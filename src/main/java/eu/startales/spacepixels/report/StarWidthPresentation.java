@@ -65,6 +65,14 @@ final class StarWidthPresentation {
     static String fastestMotion(FaintMoverSearchTelemetry t) {
         if (t.maxSpeedLimit == null) return null;
         String speed = String.format(Locale.US, "%.3f px/min", t.maxSpeedPixelsPerMinute);
+        if (t.trailScoring) {
+            String detail = switch (t.maxSpeedLimit) {
+                case "MOTION_LIMIT" -> "limited by the trial count";
+                case "TRAIL_LENGTH" -> "set by the six-star-width exposure limit";
+                default -> "set by the manual rate and the six-star-width exposure limit";
+            };
+            return "Experimental trail search up to " + speed + ", " + detail + ".";
+        }
         String point = Double.isFinite(t.pointLikeMaxSpeedPixelsPerMinute)
                 ? String.format(Locale.US, "%.3f px/min", t.pointLikeMaxSpeedPixelsPerMinute) : "unknown";
         String estimate = Double.isFinite(t.estimatedSeconds)

@@ -10,6 +10,12 @@ public final class FaintMoversSettings {
                     + "Needs at least 8 kept frames with capture times in one session. Results are unverified candidates; "
                     + "the search can add several minutes. Known-object predictions are used only for comparisons.",
             false, Boolean.class, c -> c.enableFaintMoverSearch, (c, v) -> c.enableFaintMoverSearch = v);
+    public static final DetectionSetting<Boolean> TRAILS = new DetectionSetting<>(
+            "enableTrailedFaintMoverSearch", "Search short trails (experimental)", "",
+            "Use line-shaped templates for movers that trail by two to six star widths during an exposure. "
+                    + "This selects the short-trail search for this run. Automatic fastest motion uses the measured trail length "
+                    + "and trial count. Confirm any candidates independently.",
+            false, Boolean.class, c -> c.enableTrailedFaintMoverSearch, (c, v) -> c.enableTrailedFaintMoverSearch = v);
     public static final DetectionSetting<Double> MIN_DISPLACEMENT = new DetectionSetting<>(
             "faintMoverMinDisplacementFwhm", "Slowest motion", "",
             "Smallest rate searched, in arcsec/min when WCS and session times are available. The lower bound is 2 star widths over the session; "
@@ -59,6 +65,6 @@ public final class FaintMoversSettings {
 
     /** Returns all bindings in display order; Auto-Tune preserves these values. */
     public static List<DetectionSetting<?>> all() {
-        return List.of(ENABLE, MIN_DISPLACEMENT, AUTO_MAX_SPEED, MAX_SPEED, MIN_SCORE, FRAME_LIMIT, SEARCH_SPEED, TIME_LIMIT);
+        return List.of(ENABLE, TRAILS, MIN_DISPLACEMENT, AUTO_MAX_SPEED, MAX_SPEED, MIN_SCORE, FRAME_LIMIT, SEARCH_SPEED, TIME_LIMIT);
     }
 }

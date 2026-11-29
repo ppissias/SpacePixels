@@ -1578,6 +1578,7 @@ public class DetectionConfigurationPanel extends JPanel {
         panel.add(createTabIntro("Digital tracking adds weak signals along trial motions across the kept frames. "
                 + "It searches independently of known-object predictions and reports unverified FM candidates."));
         chkEnableFaintMovers = addTypedCheckbox(panel, FaintMoversSettings.ENABLE);
+        JCheckBox trails = addTypedCheckbox(panel, FaintMoversSettings.TRAILS);
         spinFaintMoverMinMotion = createSpinner(doubleSpinnerModel(faintMoverDisplayNumber(jTransientConfig.faintMoverMinDisplacementFwhm), 2, Double.MAX_VALUE, 0.001));
         registerTypedBinding(FaintMoversSettings.MIN_DISPLACEMENT, spinFaintMoverMinMotion, () -> {
             double displayed = ((Number) spinFaintMoverMinMotion.getValue()).doubleValue();
@@ -1609,7 +1610,12 @@ public class DetectionConfigurationPanel extends JPanel {
         }, value -> setSpinnerValueClamped(spinFaintMoverTimeLimit, faintMoverDisplayNumber(value / 60)));
         addSettingRow(panel, FaintMoversSettings.TIME_LIMIT.id(), FaintMoversSettings.TIME_LIMIT.title(), FaintMoversSettings.TIME_LIMIT.help(), false, spinFaintMoverTimeLimit);
         faintMoverTimeInfo = addFaintMoverMotionInfo(spinFaintMoverTimeLimit, "Time limit warning");
-        showOnlyWhen(chkEnableFaintMovers, spinFaintMoverMinMotion, chkFaintMoverAutoMaxSpeed, spinFaintMoverMaxSpeed, score, frameLimit, speed, spinFaintMoverTimeLimit);
+        showOnlyWhen(chkEnableFaintMovers, trails, spinFaintMoverMinMotion, chkFaintMoverAutoMaxSpeed, spinFaintMoverMaxSpeed, score, frameLimit, speed, spinFaintMoverTimeLimit);
+        speed.setEnabled(!jTransientConfig.enableTrailedFaintMoverSearch);
+        trails.addItemListener(e -> {
+            speed.setEnabled(!trails.isSelected());
+            refreshFaintMoverContext();
+        });
         faintMoverGpuStatus = new WrappingHelpLabel("", 560).fillParentWidth();
         faintMoverGpuStatus.setForeground(UiStyle.helpColor());
         faintMoverGpuStatus.setBorder(BorderFactory.createEmptyBorder(UiStyle.space(4), 0, UiStyle.space(4), 0));
@@ -1718,6 +1724,16 @@ public class DetectionConfigurationPanel extends JPanel {
 
         boolean autoEnabled = jTransientConfig.faintMoverAutoMaxSpeed;
         spinFaintMoverMaxSpeed.setEnabled(!autoEnabled);
+        if (jTransientConfig.enableTrailedFaintMoverSearch) {
+            faintMoverMinInfo.setText("<html>At least two star widths per exposure</html>");
+            faintMoverAutoInfo.setText(autoEnabled ? "<html>Up to six star widths per exposure, limited by the trial count</html>"
+                    : "<html>Uses the rate below, up to six star widths per exposure</html>");
+            faintMoverMaxInfo.setText("<html>" + rateUnit + (autoEnabled ? " (automatic)" : "") + "</html>");
+            faintMoverTimeInfo.setText("<html>A time limit may leave partial coverage</html>");
+            faintMoverEstimate.setText("<html>The experimental trail search uses its own estimate of speed and coverage. "
+                    + "The report gives the range and completed area.</html>");
+            return;
+        }
         var autoSpeed = autoEnabled ? FaintMoverRuntimeEstimate.autoMaxSpeed(files, jTransientConfig, starSize, maxMotions) : null;
         DetectionConfig effectiveConfig = jTransientConfig;
         if (autoSpeed != null) {

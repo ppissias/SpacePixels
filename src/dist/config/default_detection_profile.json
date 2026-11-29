@@ -113,6 +113,7 @@
   "variableLocalRadiusPixels": 100.0,
   "variableMaxLocalCorrelation": 0.3,
   "enableFaintMoverSearch": true,
+  "enableTrailedFaintMoverSearch": false,
   "faintMoverMinDisplacementFwhm": 2.0,
   "faintMoverMaxSpeedPixelsPerMinute": 1.0,
   "faintMoverAutoMaxSpeed": true,

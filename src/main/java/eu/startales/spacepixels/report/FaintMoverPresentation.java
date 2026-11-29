@@ -235,6 +235,7 @@ final class FaintMoverPresentation {
         data.put("fwhmSource", t.fwhmSource);
         data.put("autoMaxSpeed", t.autoMaxSpeed);
         data.put("maxSpeedLimit", t.maxSpeedLimit);
+        if (t.trailScoring) data.put("trailScoring", true);
         data.put("speedBeforeTimeLimitPixelsPerMinute", finite(t.speedBeforeTimeLimitPixelsPerMinute));
         data.put("estimatedSeconds", finite(t.estimatedSeconds));
         data.put("sampleMs", t.sampleMs);

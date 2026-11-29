@@ -44,7 +44,7 @@ public class TypedDetectionSettingsTest {
             assertEquals(setting.title(), DetectionSettingsPresentation.title(setting.id()));
             checkOwnership(setting);
         }
-        assertEquals(81, identities.size());
+        assertEquals(82, identities.size());
     }
 
     /** Controls shown in one unit and stored in another store clean values, never a tail from the conversion. */
