@@ -9,6 +9,7 @@ import java.util.Random;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -50,6 +51,30 @@ public class OrbitDeterminationTest {
         double topoKm = norm(topo) * OrbitGeometry.KM_PER_AU;
         assertEquals("Topocentric radius matches WGS84 Earth radius", 6370.0, topoKm, 25.0);
         assertEquals(69.184, EarthEphemeris.ttMinusUtcSeconds(jd2026), 1e-6);
+    }
+
+    /** A held-out topocentric direction, sky motion and sample spread use the pointing epoch and site. */
+    @Test
+    public void recoveryPointingMatchesSyntheticAstrometry() {
+        var truth = new FindOrb.Orbit("2018-09-01T00:00:00Z", 2458362.5, 3.168, null, 0.126, null,
+                11.51, null, 336.5, null, 286.0, null, 42.0, null, 3.168 * (1.0 - 0.126), null,
+                null, null, 0, null, null, null, List.of(), null);
+        var obs = synthesize(truth, SITE, new double[]{3.0, 3.0 + 1.0 / 1440}, 0);
+        var utc = java.time.Instant.ofEpochMilli(obs.getFirst().midpointMillis());
+        var point = RecoveryEphemeris.predict(truth, List.of(truth), utc, SITE);
+        var first = obs.getFirst();
+        var last = obs.getLast();
+        assertEquals(first.raDegrees(), point.direction().ra(), 1e-7);
+        assertEquals(first.decDegrees(), point.direction().dec(), 1e-7);
+        assertEquals(eu.startales.spacepixels.util.SkyMath.separationArcsec(first.raDegrees(), first.decDegrees(),
+                last.raDegrees(), last.decDegrees()), point.motion(), 1e-4);
+        assertEquals(1, point.usableSamples());
+        assertEquals(0.0, point.radius(), 1e-8);
+        assertNotNull(point.altitude());
+        var geocentric = RecoveryEphemeris.predict(truth, List.of(), utc, null);
+        assertNull(geocentric.radius());
+        assertNull(geocentric.altitude());
+        assertTrue(Math.abs(geocentric.direction().ra() - point.direction().ra()) > 1e-6);
     }
 
     /** Multi-night main-belt observations recover accurate orbital elements, tight uncertainties and 0% P(NEO). */

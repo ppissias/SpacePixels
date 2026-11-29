@@ -31,6 +31,8 @@ import eu.startales.spacepixels.mpc.MpcObservation;
 import eu.startales.spacepixels.mpc.MpcRecords;
 import eu.startales.spacepixels.mpc.NightLinks;
 import eu.startales.spacepixels.mpc.ReportedObjects;
+import eu.startales.spacepixels.mpc.RecoveryEphemeris;
+import eu.startales.spacepixels.util.SkyMath;
 import eu.startales.spacepixels.mpc.SavedMeasurements;
 import io.github.ppissias.jtransient.core.SubStackAstrometry;
 import eu.startales.spacepixels.platesolve.PlateSolutionCorrection;
@@ -134,6 +136,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
     /** The full result of the last Compare again, Identify all or MPC ITF check, which the ⓘ link shows; null before one. */
     private String comparisonDetails;
     private final JButton detailsLink = AccessibleControls.link("ⓘ", "Details of the last comparison", this::showComparisonDetails);
+    private final JButton recoveryButton = new JButton("Plan recovery…");
     private final JButton showOrbitButton = new JButton("Show orbit");
     /** The open 3D orbit viewer window, or null. */
     private OrbitViewerDialog orbitWindow;
@@ -177,6 +180,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
     private SwingWorker<?, ?> nightsWorker;
     /** The running Find_Orb fit or JPL station check; null otherwise. EDT only. */
     private SwingWorker<?, ?> findOrbWorker, stationWorker;
+    private String fittingObjectId;
     /** What the user recorded about each object and the MPC, as saved beside the report; EDT only. */
     private final Map<String, MpcRecords.Entry> records;
     /** Sub-stacks, changed observation ticks and measured light curves, as saved beside the report; EDT only. */
@@ -1008,6 +1012,10 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         orbitButtons.add(showOrbitButton);
         orbitButtons.setAlignmentX(LEFT_ALIGNMENT);
         panel.add(orbitButtons);
+        recoveryButton.setToolTipText("Compute an orbit to predict where to search on a follow-up night");
+        recoveryButton.setAlignmentX(LEFT_ALIGNMENT);
+        recoveryButton.addActionListener(e -> openRecoveryPlanner());
+        panel.add(recoveryButton);
         panel.add(findOrbPathLabel);
         panel.add(orbitLabel);
         panel.add(new WrappingHelpLabel("Built-in fits preliminary short- and multi-night orbits directly in SpacePixels. "
@@ -2196,7 +2204,9 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                 }
 
                 @Override protected void done() {
-                    if (findOrbWorker == this) findOrbWorker = null;
+                    if (findOrbWorker != this) return;
+                    findOrbWorker = null;
+                    fittingObjectId = null;
                     if (closed || isCancelled()) return;
                     try {
                         var fits = get();
@@ -2220,6 +2230,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                     }
                 }
             };
+            fittingObjectId = object.id();
             findOrbWorker.execute();
             return;
         }
@@ -2279,7 +2290,9 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
             }
 
             @Override protected void done() {
-                if (findOrbWorker == this) findOrbWorker = null;
+                if (findOrbWorker != this) return;
+                findOrbWorker = null;
+                fittingObjectId = null;
                 if (closed || isCancelled()) return;
                 try {
                     var fits = get();
@@ -2303,6 +2316,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                 }
             }
         };
+        fittingObjectId = object.id();
         findOrbWorker.execute();
     }
 
@@ -2313,7 +2327,13 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         updateOrbit();
     }
 
+    /** Discards the cached and pending fit when this object's selected astrometry changes. */
     private void forgetOrbit(String id) {
+        if (id.equals(fittingObjectId) && findOrbWorker != null) {
+            findOrbWorker.cancel(true);
+            fittingObjectId = null;
+            findOrbWorker = null;
+        }
         orbits.remove(id);
         orbitSamples.remove(id);
         orbitSiteSources.remove(id);
@@ -2351,11 +2371,46 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         findOrbPathLabel.setHtml("Program: " + escape(program) + (exists ? "" : " (not found)"));
     }
 
+    /** Opens the follow-up plan using this fit, its linked nights and the current ITF search evidence. */
+    private void openRecoveryPlanner() {
+        if (shown == null || !orbits.containsKey(shown.id())) return;
+        var id = shown.id();
+        var orbit = orbits.get(id);
+        long latest = chosenObservations(shown).stream().mapToLong(MpcObservation::midpointMillis)
+                .max().orElse(report.sessionStartMillis());
+        if (orbitNights.getOrDefault(id, 1) > 1) {
+            for (var other : nightsOf(id)) {
+                var selectedOther = SavedMeasurements.selectedOrDefault(other.observations(), other.saved());
+                latest = Math.max(latest, selectedOther.stream().mapToLong(MpcObservation::midpointMillis).max().orElse(latest));
+            }
+        }
+        RecoveryPlanner.open(this, id, orbit, orbitSamples.getOrDefault(id, List.of()),
+                orbitNights.getOrDefault(id, 1), latest, resolvedSite(), itfMatches.get(id), itfSnapshotTime,
+                text -> saveRecoveryPlan(id, text));
+    }
+
+    /** Saves a complete UTF-8 plan at the observer's chosen destination. */
+    private void saveRecoveryPlan(String id, String text) {
+        var chooser = WindowSizing.fileChooser(report.folder());
+        chooser.setSelectedFile(new File(report.folder(), id.replaceAll("[^A-Za-z0-9_-]", "_") + "_recovery.txt"));
+        if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
+        File target = chooser.getSelectedFile();
+        if (target.exists() && JOptionPane.showConfirmDialog(this, "Replace " + target.getName() + "?",
+                "Save recovery plan", JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) return;
+        writeOnWorker(() -> {
+            eu.startales.spacepixels.util.StagedFile.write(target, path -> Files.writeString(path, text, StandardCharsets.UTF_8));
+            return null;
+        }, problem -> {
+            if (problem != null) JOptionPane.showMessageDialog(this, problem, "Saving recovery plan", JOptionPane.ERROR_MESSAGE);
+        });
+    }
+
     /** Shows a summary of the shown object's fitted orbit, why it could not be fitted, or how to fit one. */
     private void updateOrbit() {
         updateFindOrbPath();
         var orbit = shown == null ? null : orbits.get(shown.id());
         showOrbitButton.setEnabled(orbit != null);
+        recoveryButton.setEnabled(orbit != null);
         if (orbitWindow != null) {
             if (orbit == null) {
                 orbitWindow.dispose();
@@ -3486,14 +3541,25 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         var labels = new String[candidates.size()];
         int suggested = -1;
         double nearest = Double.MAX_VALUE;
+        var fit = orbits.get(object.id());
         for (int k = 0; k < candidates.size(); k++) {
             var candidate = candidates.get(k);
             var list = other.observations(candidate);
-            Double miss = NightLinks.extrapolationMissArcmin(own, list);
+            var middle = list.get(list.size() / 2);
+            var pointing = fit == null ? null : RecoveryEphemeris.direction(
+                    fit, Instant.ofEpochMilli(middle.midpointMillis()), other.site());
+            Double miss = null;
+            if (pointing != null) {
+                miss = 60 * SkyMath.separationDegrees(pointing.ra(), pointing.dec(),
+                        middle.raDegrees(), middle.decDegrees());
+            } else if (fit == null) {
+                miss = NightLinks.extrapolationMissArcmin(own, list);
+            }
             labels[k] = candidate.id() + " · " + statusText(candidate.status())
                     + (candidate.names().isEmpty() ? "" : " · " + String.join(" or ", candidate.names()))
                     + " · " + list.size() + " observations"
-                    + (miss == null ? "" : String.format(Locale.US, " · %.1f′ from where this night's motion leads", miss));
+                    + (miss == null ? "" : String.format(Locale.US, " · %.1f′ from %s", miss,
+                            pointing == null ? "linear prediction" : "fitted orbit"));
             boolean sameName = !object.names().isEmpty() && candidate.names().stream().anyMatch(object.names()::contains);
             if (sameName) {
                 suggested = k;
@@ -3508,8 +3574,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         JPanel content = new JPanel(new BorderLayout(0, UiStyle.space(8)));
         content.add(new JLabel(UiStyle.htmlWrappedTo(460, "Which object of " + escapeHtml(otherName) + " ("
                 + escapeHtml(other.report().folder().getName()) + ") is " + escapeHtml(object.id()) + "?<br>Link only when you are "
-                + "sure: an unidentified object's linked nights are reported together under one tracklet ID. Where this night's "
-                + "straight motion leads is a hint; over days an asteroid's path bends by a few arcminutes.")), BorderLayout.NORTH);
+                + "sure: an unidentified object's linked nights are reported together under one tracklet ID. The predicted offset is a hint. Compare the motion and astrometry before linking.")), BorderLayout.NORTH);
         content.add(choice, BorderLayout.CENTER);
         if (JOptionPane.showConfirmDialog(this, content, "Link another night", JOptionPane.OK_CANCEL_OPTION,
                 JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) return;
