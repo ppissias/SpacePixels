@@ -71,7 +71,9 @@ final class FaintMoverReviewWriter {
                     + "Local background/noise normalisation, clipping, masks and PSF filtering from the search</figcaption></figure>");
         } else out.println("<p class='fm-missing'>Residual / support evidence unavailable: "
                 + escape(review.residualUnavailableReason() == null ? review.unavailableReason() : review.residualUnavailableReason()) + ".</p>");
-        scoreFigure(out, entry.cutout(), "Whole-session shift stack", "All searched frames; score units");
+        scoreFigure(out, entry.cutout(),
+                entry.isTrailed() ? "Whole-session line-filtered shift stack" : "Whole-session shift stack",
+                entry.isTrailed() ? "All searched frames; trailed score units" : "All searched frames; score units");
         out.println("</div><p class='fm-mapping'></p>");
         out.printf(Locale.ROOT, "<p class='fm-note'>Stack panels share a signed asinh mapping from −%.2f to +%.2f score units; "
                 + "31 × 31 px around the integer scoring position. These processed views do not measure magnitude.</p>%n", scale, scale);
@@ -136,6 +138,14 @@ final class FaintMoverReviewWriter {
         data.put("normalBlackSigma", c.settings.getAutoStretchBlackSigma());
         data.put("normalWhiteSigma", c.settings.getAutoStretchWhiteSigma());
         data.put("delayMs", c.settings.getGifBlinkSpeedMs());
+        if (entry.isTrailed()) {
+            data.put("trailed", true);
+            double expMin = FaintMoverSectionWriter.meanExposureMinutes(c, entry);
+            if (Double.isFinite(expMin) && expMin > 0) {
+                data.put("trailDx", entry.vxPixelsPerMinute() * expMin);
+                data.put("trailDy", entry.vyPixelsPerMinute() * expMin);
+            }
+        }
         Files.writeString(c.file(r.data()).toPath(), "globalThis.SpacePixelsFaintMovers.accept(\"" + entry.id() + "\","
                 + new Gson().toJson(data) + ");", StandardCharsets.UTF_8);
     }

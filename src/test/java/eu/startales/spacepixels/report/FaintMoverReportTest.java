@@ -462,6 +462,58 @@ public class FaintMoverReportTest {
         assertEquals(3400, search.get("coarseMs").getAsLong());
     }
 
+    /** Faint movers appear immediately after moving-object tracks and before streaks/events and slow movers. */
+    @Test public void faintMoversAppearImmediatelyAfterMovingObjectTracks() throws Exception {
+        var files = files();
+        var c = candidate(files[0].getObservationTimestamp() + 60_000);
+        File output = export(files, c, telemetry(), ReportInclusion.all());
+        String html = Files.readString(output.toPath().resolve("detection_report.html"));
+
+        int movingIdx = html.indexOf("<section id='moving-objects'>");
+        int faintIdx = html.indexOf("<section id='faint-movers'>");
+        int streaksIdx = html.indexOf("<section id='streaks-and-events'>");
+        int slowIdx = html.indexOf("<section id='slow-movers'>");
+        assertTrue(movingIdx > 0 && faintIdx > 0 && streaksIdx > 0 && slowIdx > 0);
+        assertTrue("Faint movers must follow moving-object tracks", faintIdx > movingIdx);
+        assertTrue("Faint movers must precede streaks & events", faintIdx < streaksIdx);
+        assertTrue("Streaks & events must precede slow movers", streaksIdx < slowIdx);
+
+        int navMoving = html.indexOf("href='#moving-objects'");
+        int navFaint = html.indexOf("href='#faint-movers'");
+        int navStreaks = html.indexOf("href='#streaks-and-events'");
+        assertTrue(navMoving > 0 && navFaint > navMoving && navStreaks > navFaint);
+    }
+
+    /** Trailed faint movers carry explicit trailed markers in JSON, HTML, review JS and identifications. */
+    @Test public void trailedFaintMoverExportsDistinctKindBadgeAndTrailVector() throws Exception {
+        var files = files();
+        var c = candidate(files[0].getObservationTimestamp() + 60_000);
+        var tree = new com.google.gson.GsonBuilder().serializeSpecialFloatingPointValues().create().toJsonTree(c).getAsJsonObject();
+        tree.addProperty("trailed", true);
+        c = new Gson().fromJson(tree, FaintMoverCandidate.class);
+        var t = telemetry();
+        t.trailScoring = true;
+        t.exposureMinutes = 2.0;
+        File output = export(files, c, t, ReportInclusion.all());
+
+        String html = Files.readString(output.toPath().resolve("detection_report.html"));
+        String json = Files.readString(output.toPath().resolve("report-data.json"));
+        assertTrue(html.contains("<h2>Trailed faint mover candidates (experimental)</h2>"));
+        assertTrue(html.contains("Trailed faint mover FM1 · Unverified"));
+        assertTrue(html.contains("Short trail ·"));
+        assertTrue(html.contains("Trail / mean exposure"));
+        assertTrue(html.contains("Whole-session line-filtered shift stack"));
+
+        var data = JsonParser.parseString(json).getAsJsonObject();
+        var entry = data.getAsJsonArray("faintMovers").get(0).getAsJsonObject();
+        assertTrue(entry.get("trailed").getAsBoolean());
+        assertTrue(data.getAsJsonObject("faintMoverSearch").get("trailScoring").getAsBoolean());
+        String viewJs = Files.readString(output.toPath().resolve("faint_movers/fm1_view.js"));
+        var payload = JsonParser.parseString(viewJs.substring(viewJs.indexOf(',') + 1, viewJs.length() - 2)).getAsJsonObject();
+        assertTrue(payload.get("trailed").getAsBoolean());
+        assertTrue(payload.has("trailDx") && payload.has("trailDy"));
+    }
+
     /** Builds ambiguous matching predictions and one deliberately incompatible motion using the same WCS. */
     private static SolarSystemObjects predictions(FaintMoverCandidate c, WcsCoordinateTransformer wcs, FitsFileInformation file) {
         var objects = new SolarSystemObjects();

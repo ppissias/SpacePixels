@@ -129,22 +129,28 @@ public final class ReportExporter {
             RegistrationCheckSection.write(report, reportContext.pipelineTelemetry);
             KnownSolarSystemReport.write(report, reportContext, fieldDepth);
 
-            progress.step(20, 26, "moving objects and streaks");
+            progress.step(20, 23, "moving-object tracks");
             report.println("<section id='moving-objects'>");
-            TargetVisualizationSectionWriter.writeSection(report, reportContext);
+            TargetVisualizationSectionWriter.writeMovingTargetsSection(report, reportContext);
+            report.println("</section>");
+
+            if (FindingCategory.FAINT_MOVER.included(inclusion) && reportContext.pipelineTelemetry != null
+                    && reportContext.pipelineTelemetry.faintMoverSearchTelemetry != null) {
+                progress.step(23, 25, "faint mover candidates");
+                report.println("<section id='faint-movers'>");
+                FaintMoverSectionWriter.writeSection(report, reportContext);
+                report.println("</section>");
+            }
+
+            progress.step(25, 27, "streaks and single-frame events");
+            report.println("<section id='streaks-and-events'>");
+            TargetVisualizationSectionWriter.writeStreaksAndEventsSection(report, reportContext);
             report.println("</section>");
 
             if (FindingCategory.SLOW_MOVER.included(inclusion)) {
-                progress.step(26, 27, "slow movers");
+                progress.step(27, 28, "slow movers");
                 report.println("<section id='slow-movers'>");
                 DeepStackReportSectionWriter.writeSection(report, reportContext);
-                report.println("</section>");
-            }
-            if (FindingCategory.FAINT_MOVER.included(inclusion) && reportContext.pipelineTelemetry != null
-                    && reportContext.pipelineTelemetry.faintMoverSearchTelemetry != null) {
-                progress.step(27, 28, "faint mover candidates");
-                report.println("<section id='faint-movers'>");
-                FaintMoverSectionWriter.writeSection(report, reportContext);
                 report.println("</section>");
             }
 
@@ -222,15 +228,17 @@ public final class ReportExporter {
         }
         if (context.knownSolarSystem != null) items.add(new PipelineDiagnosticsSectionWriter.NavItem(
                 "known-solar-system", "Asteroids & comets", Integer.toString(context.knownSolarSystem.identifications().size()), false));
+        items.add(new PipelineDiagnosticsSectionWriter.NavItem("moving-objects", "Moving-object tracks",
+                String.valueOf(summary.movingTargetCount), summary.movingTargetCount == 0));
         if (FindingCategory.FAINT_MOVER.included(inclusion) && pipelineTelemetry != null && pipelineTelemetry.faintMoverSearchTelemetry != null) {
             var faint = pipelineTelemetry.faintMoverSearchTelemetry;
-            items.add(new PipelineDiagnosticsSectionWriter.NavItem("faint-movers", "Faint movers",
+            String label = faint.trailScoring ? "Trailed faint movers" : "Faint movers";
+            items.add(new PipelineDiagnosticsSectionWriter.NavItem("faint-movers", label,
                     faint.skippedReason != null ? "skipped" : faint.truncated ? "partial" : Integer.toString(context.faintMoverCandidates.size()), false));
         }
-        int movingObjects = summary.movingTargetCount + summary.streakTrackCount + summary.singleStreakCount
-                + summary.anomalyCount;
-        items.add(new PipelineDiagnosticsSectionWriter.NavItem("moving-objects", "Moving objects & events",
-                String.valueOf(movingObjects), movingObjects == 0));
+        int streaksAndEvents = summary.streakTrackCount + summary.singleStreakCount + summary.anomalyCount;
+        items.add(new PipelineDiagnosticsSectionWriter.NavItem("streaks-and-events", "Streaks & events",
+                String.valueOf(streaksAndEvents), streaksAndEvents == 0));
         if (FindingCategory.SLOW_MOVER.included(inclusion) && context.config != null && context.config.enableSlowMoverDetection) {
             items.add(new PipelineDiagnosticsSectionWriter.NavItem("slow-movers", "Slow movers",
                     String.valueOf(summary.slowMoverCandidateCount), summary.slowMoverCandidateCount == 0));

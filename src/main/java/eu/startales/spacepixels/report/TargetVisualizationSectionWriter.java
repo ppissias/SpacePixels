@@ -34,21 +34,39 @@ final class TargetVisualizationSectionWriter {
     private TargetVisualizationSectionWriter() {
     }
 
+    /** Writes both moving-object tracks and streaks/events back-to-back (convenience for section tests). */
     static void writeSection(PrintWriter report, DetectionReportContext context) throws IOException {
-        report.println("<h2>Moving Objects &amp; Single-Frame Events</h2>");
+        writeMovingTargetsSection(report, context);
+        writeStreaksAndEventsSection(report, context);
+    }
 
+    /** Writes the Moving-Object Tracks section so faint movers can follow immediately after tracks. */
+    static void writeMovingTargetsSection(PrintWriter report, DetectionReportContext context) throws IOException {
+        report.println("<h2 id='moving-targets'>Moving-Object Tracks</h2>");
+        int limit = context.settings.getMaxCategoryItems();
+        int movingTargetDisplay = limitCount(context.movingTargets.size(), limit);
+        context.progress.expect(movingTargetDisplay);
+        if (context.movingTargets.isEmpty()) {
+            report.println("<div class='panel'><p>No moving-object tracks were detected in this session.</p></div>");
+            return;
+        }
+        writeMovingTargets(report, context);
+    }
+
+    /** Writes streaks and single-frame anomaly rescues after moving-object tracks and faint movers. */
+    static void writeStreaksAndEventsSection(PrintWriter report, DetectionReportContext context) throws IOException {
+        report.println("<h2>Streaks &amp; Single-Frame Events</h2>");
         if (context.singleStreaks.isEmpty()
                 && context.streakTracks.isEmpty()
-                && context.movingTargets.isEmpty()
                 && context.anomalies.isEmpty()) {
-            report.println("<div class='panel'><p>No moving tracks, single-frame streaks or anomaly rescues were detected in this session.</p></div>");
+            report.println("<div class='panel'><p>No single-frame streaks, streak tracks or anomaly rescues were detected in this session.</p></div>");
+            return;
         }
         int limit = context.settings.getMaxCategoryItems();
         int singleStreakDisplay = limitCount(context.singleStreaks.size(), limit);
         int streakTrackDisplay = limitCount(context.streakTracks.size(), limit);
-        int movingTargetDisplay = limitCount(context.movingTargets.size(), limit);
         int anomalyDisplay = context.anomalyCards;
-        context.progress.expect(singleStreakDisplay + streakTrackDisplay + movingTargetDisplay + anomalyDisplay);
+        context.progress.expect(singleStreakDisplay + streakTrackDisplay + anomalyDisplay);
 
         if (!context.singleStreaks.isEmpty()) {
             writeSingleStreaks(report, context);
@@ -56,10 +74,6 @@ final class TargetVisualizationSectionWriter {
 
         if (!context.streakTracks.isEmpty()) {
             writeStreakTracks(report, context);
-        }
-
-        if (!context.movingTargets.isEmpty()) {
-            writeMovingTargets(report, context);
         }
 
         if (!context.anomalies.isEmpty()) {
@@ -241,7 +255,6 @@ final class TargetVisualizationSectionWriter {
 
     private static void writeMovingTargets(PrintWriter report,
                                            DetectionReportContext context) throws IOException {
-        report.println("<h3 id='moving-targets' style='color: var(--sp-accent); margin-top: 30px; border-bottom: 1px solid var(--sp-border); padding-bottom: 5px;'>Moving-Object Tracks</h3>");
         int limit = context.settings.getMaxCategoryItems();
         int total = context.movingTargets.size();
         int count = limitCount(total, limit);

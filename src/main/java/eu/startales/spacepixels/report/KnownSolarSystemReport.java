@@ -221,7 +221,8 @@ final class KnownSolarSystemReport {
         }
         double[] where = sky.raDegrees() == null || sky.decDegrees() == null ? null
                 : new double[]{sky.raDegrees(), sky.decDegrees(), entry.referenceTimeMillis()};
-        return identification(entry.id(), "faint mover", status, names, note, entry.fittedPositions().size(), arc, motion, offsets, where);
+        String kind = entry.isTrailed() ? "trailed faint mover" : "faint mover";
+        return identification(entry.id(), kind, status, names, note, entry.fittedPositions().size(), arc, motion, offsets, where);
     }
 
     /**
@@ -546,9 +547,11 @@ final class KnownSolarSystemReport {
                 + "</tr></thead><tbody>");
         for (var row : rows) {
             String link = findingAnchor(c, row.id());
+            String kindLabel = "track".equals(row.kind()) ? "Moving-object track"
+                    : "trailed faint mover".equals(row.kind()) ? "Trailed faint mover" : "Faint mover";
             out.print("<tr><td>" + (link == null ? "<strong>" + escape(row.id()) + "</strong>"
                     : "<a class='known-finding-link' href='#" + escape(link) + "'>" + escape(row.id()) + "</a>")
-                    + "<span class='known-object-meta'>" + ("track".equals(row.kind()) ? "Moving-object track" : "Faint mover") + "</span></td>");
+                    + "<span class='known-object-meta'>" + kindLabel + "</span></td>");
             out.print("<td><span class='asteroid-status asteroid-status-" + row.status() + "'>" + statusLabel(row.status()) + "</span></td>");
             out.print("<td>" + (row.names().isEmpty() ? "" : "<span class='known-object-name'>" + escape(String.join(" or ", row.names())) + "</span>")
                     + "<span class='known-object-meta'>" + escape(row.note()) + "</span></td>");

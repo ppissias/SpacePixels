@@ -22,8 +22,15 @@ final class FaintMoverSectionWriter {
     static void writeSection(PrintWriter out, DetectionReportContext c) throws IOException {
         var telemetry = c.pipelineTelemetry == null ? null : c.pipelineTelemetry.faintMoverSearchTelemetry;
         if (telemetry == null) return;
-        out.println("<h2>Faint mover candidates (experimental)</h2>");
-        out.println("<p>Independent digital tracking. These fitted paths are unverified candidates; scores are empirical, "
+        out.println(telemetry.trailScoring
+                ? "<h2>Trailed faint mover candidates (experimental)</h2>"
+                : "<h2>Faint mover candidates (experimental)</h2>");
+        out.println(telemetry.trailScoring
+                ? "<p>Independent short-trail digital tracking. Each trial integrates along the expected per-exposure trail "
+                + "vector to recover fast-moving objects that trail across single exposures. These fitted paths are unverified "
+                + "candidates; scores are empirical, not calibrated significances. Positions mark exposure midpoints and are not "
+                + "individual frame detections.</p>"
+                : "<p>Independent digital tracking. These fitted paths are unverified candidates; scores are empirical, "
                 + "not calibrated significances. Positions along a fit are not individual frame detections.</p>");
         if (telemetry.skippedReason != null) {
             out.println("<p><strong>Search skipped:</strong> " + escape(telemetry.skippedReason) + "</p>");
@@ -88,7 +95,10 @@ final class FaintMoverSectionWriter {
                 if (i < cardCount) {
                     String anchor = c.findingAnchor(FindingCategory.FAINT_MOVER, i + 1);
                     out.println("<div class='detection-card' id='" + anchor + "' style='border-left-color:var(--sp-finding-fm)'>");
-                    out.println("<div class='detection-title'>Faint mover " + entry.id() + " · Unverified</div>");
+                    String title = entry.isTrailed()
+                            ? "Trailed faint mover " + entry.id() + " · Unverified" + trailBadgeHtml(entry, c)
+                            : "Faint mover " + entry.id() + " · Unverified";
+                    out.println("<div class='detection-title'>" + title + "</div>");
                     KnownSolarSystemReport.writeFaintMoverIdentification(out, c, entry);
                     writeSummaryMetrics(out, c, entry);
                     if (entry.blink() != null) writeBlink(c, entry);
@@ -143,7 +153,15 @@ final class FaintMoverSectionWriter {
         metric(out, "Position angle", number(e.sky().positionAngleDegrees()) + "° E of N");
         metric(out, "Pixel speed", number(e.speedPixelsPerMinute()) + " px/min");
         metric(out, "Fitted displacement", number(minutes == null ? null : minutes * e.speedPixelsPerMinute()) + " px");
-        metric(out, "Motion / mean exposure", number(exposure * e.speedPixelsPerMinute()) + " px");
+        double trailPx = exposure * e.speedPixelsPerMinute();
+        if (e.isTrailed()) {
+            String trailValue = Double.isFinite(trailPx) && t != null && Double.isFinite(t.fwhmPixels) && t.fwhmPixels > 0
+                    ? String.format(Locale.ROOT, "%.2f px (%.2f FWHM)", trailPx, trailPx / t.fwhmPixels)
+                    : number(trailPx) + " px";
+            metric(out, "Trail / mean exposure", trailValue);
+        } else {
+            metric(out, "Motion / mean exposure", number(trailPx) + " px");
+        }
         metric(out, "Searched frames", Integer.toString(e.fittedPositions().size()));
         metric(out, "Unmasked path centres", e.review().unmaskedFrames() == null ? "N/A" : e.review().unmaskedFrames() + " / " + e.fittedPositions().size());
         metric(out, "Search coverage", t.tilesSearched + " / " + t.tiles + " tiles · " + (t.truncated ? "partial" : "complete"));
@@ -227,6 +245,7 @@ final class FaintMoverSectionWriter {
         double[] levels = DisplayImageRenderer.sharedDisplayLevels(crops, c.settings.getAutoStretchBlackSigma(), c.settings.getAutoStretchWhiteSigma());
         final var first = entry.fittedPositions().getFirst();
         final var last = entry.fittedPositions().getLast();
+        double meanExposure = meanExposureMinutes(c, entry);
         var source = crops.iterator();
         var frames = java.util.stream.IntStream.range(0, entry.fittedPositions().size()).mapToObj(k -> {
             CancellationScope.check();
@@ -242,7 +261,16 @@ final class FaintMoverSectionWriter {
                 // A path-following cutout shows only part of the path; keep it off the label strip.
                 g.setClip(0, 22, w, h);
                 g.draw(new java.awt.geom.Line2D.Double(first.x() - x, first.y() - y + 22, last.x() - x, last.y() - y + 22));
-                g.draw(new Ellipse2D.Double(p.x() - x - 6, p.y() - y + 16, 12, 12));
+                double frameExposure = c.fitsFiles[p.frameNumber() - 1].getExposureDurationMillis() > 0
+                        ? c.fitsFiles[p.frameNumber() - 1].getExposureDurationMillis() / 60000.0 : meanExposure;
+                double tdx = entry.vxPixelsPerMinute() * frameExposure;
+                double tdy = entry.vyPixelsPerMinute() * frameExposure;
+                double tlen = Math.hypot(tdx, tdy);
+                if (entry.isTrailed() && Double.isFinite(tlen) && tlen >= 1.5) {
+                    drawTrailBracket(g, p.x() - x, p.y() - y + 22, tdx, tdy);
+                } else {
+                    g.draw(new Ellipse2D.Double(p.x() - x - 6, p.y() - y + 16, 12, 12));
+                }
                 g.setClip(null);
                 g.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 11));
                 // A path-following cutout is too narrow for the identity; its card names it.
@@ -251,6 +279,58 @@ final class FaintMoverSectionWriter {
             return rgb;
         }).iterator();
         GifSequenceWriter.saveAnimatedGif(frames, c.file(entry.blink()), c.settings.getGifBlinkSpeedMs(), c.animations);
+    }
+
+    /** Formats a compact badge stating the expected per-exposure trail length for trailed faint-mover cards. */
+    private static String trailBadgeHtml(FaintMoverPresentation.Entry entry, DetectionReportContext c) {
+        double exposure = meanExposureMinutes(c, entry);
+        double trailPx = exposure * entry.speedPixelsPerMinute();
+        var t = c.pipelineTelemetry == null ? null : c.pipelineTelemetry.faintMoverSearchTelemetry;
+        String text;
+        if (Double.isFinite(trailPx) && trailPx > 0) {
+            if (t != null && Double.isFinite(t.fwhmPixels) && t.fwhmPixels > 0) {
+                text = String.format(Locale.ROOT, "Short trail · %.1f px (%.1f FWHM) / exposure", trailPx, trailPx / t.fwhmPixels);
+            } else {
+                text = String.format(Locale.ROOT, "Short trail · %.1f px / exposure", trailPx);
+            }
+        } else {
+            text = "Short trail";
+        }
+        return " <span style='background: var(--sp-badge-blue); color: white; font-size: 0.7em; padding: 3px 8px; "
+                + "border-radius: 5px; margin-left: 10px; vertical-align: middle;'>" + escape(text) + "</span>";
+    }
+
+    /** Mean positive exposure duration (minutes) across the searched frames, falling back to search telemetry. */
+    static double meanExposureMinutes(DetectionReportContext c, FaintMoverPresentation.Entry e) {
+        double mean = e.fittedPositions().stream()
+                .mapToLong(p -> p.frameNumber() - 1 < c.fitsFiles.length && c.fitsFiles[p.frameNumber() - 1] != null
+                        ? c.fitsFiles[p.frameNumber() - 1].getExposureDurationMillis() : 0L)
+                .filter(v -> v > 0).average().orElse(Double.NaN) / 60000.0;
+        if (Double.isFinite(mean) && mean > 0) return mean;
+        var t = c.pipelineTelemetry == null ? null : c.pipelineTelemetry.faintMoverSearchTelemetry;
+        return t != null && Double.isFinite(t.exposureMinutes) && t.exposureMinutes > 0 ? t.exposureMinutes : Double.NaN;
+    }
+
+    /** Draws two parallel rails flanking the expected per-exposure trail so the trail pixels stay unobstructed. */
+    private static void drawTrailBracket(java.awt.Graphics2D g, double cx, double cy, double tdx, double tdy) {
+        double len = Math.hypot(tdx, tdy);
+        if (len <= 0) return;
+        double ux = tdx / len, uy = tdy / len;
+        double nx = -uy, ny = ux;
+        double half = len / 2.0, offset = 4.5, cap = 2.0;
+        g.setStroke(new BasicStroke(1.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        for (double side : new double[]{-offset, offset}) {
+            double x0 = cx - ux * half + nx * side, y0 = cy - uy * half + ny * side;
+            double x1 = cx + ux * half + nx * side, y1 = cy + uy * half + ny * side;
+            g.draw(new java.awt.geom.Line2D.Double(x0, y0, x1, y1));
+        }
+        for (double end : new double[]{-half, half}) {
+            double ex = cx + ux * end, ey = cy + uy * end;
+            g.draw(new java.awt.geom.Line2D.Double(ex + nx * (offset - cap), ey + ny * (offset - cap),
+                    ex + nx * offset, ey + ny * offset));
+            g.draw(new java.awt.geom.Line2D.Double(ex - nx * (offset - cap), ey - ny * (offset - cap),
+                    ex - nx * offset, ey - ny * offset));
+        }
     }
 
     /** Formats optional evidence for readable cards. */

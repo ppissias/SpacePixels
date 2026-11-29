@@ -75,6 +75,9 @@ public class AsteroidsCometsWindowTest {
             assertEquals("FM1", onEdt(() -> objects.getValueAt(1, 1)));
             assertEquals("Known", onEdt(() -> objects.getValueAt(0, 2)));
             assertEquals("Check", onEdt(() -> objects.getValueAt(1, 2)));
+            assertEquals("Kind", onEdt(() -> objects.getColumnName(5)));
+            assertEquals("Track", onEdt(() -> objects.getValueAt(0, 5)));
+            assertEquals("Faint mover", onEdt(() -> objects.getValueAt(1, 5)));
             // External JPL SBDB details link is shown for the identified object T1 and hidden for unmatched FM1.
             assertTrue(onEdt(() -> button(window, "JPL details: 649341 (2011 DK30) ↗").isVisible()));
             assertEquals("https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html#/?sstr=649341",
@@ -397,6 +400,56 @@ public class AsteroidsCometsWindowTest {
             } finally {
                 onEdt(() -> { window.dispose(); return null; });
             }
+        }
+    }
+
+    /** Trailed faint movers appear as their own kind with trail/exposure details and line-filtered stack review. */
+    @Test(timeout = 120_000)
+    public void displaysTrailedFaintMoverAsDistinctKindWithTrailMetadata() throws Exception {
+        assumeFalse("needs a display", GraphicsEnvironment.isHeadless());
+        Path session = session(folder.newFolder("trailed-session").toPath());
+        FitsFileInformation[] files = files(session);
+        WcsCoordinateTransformer wcs = WcsCoordinateTransformer.fromHeader(files[0].getFitsHeader());
+        File reportFolder = folder.newFolder("trailed-report");
+        StringBuilder inputFrames = new StringBuilder();
+        StringBuilder fitted = new StringBuilder();
+        long t0 = files[0].getObservationTimestamp();
+        for (int i = 0; i < files.length; i++) {
+            if (i > 0) { inputFrames.append(','); fitted.append(','); }
+            long t = files[i].getObservationTimestamp();
+            double m = (t - t0) / 60_000.0;
+            inputFrames.append(String.format(java.util.Locale.US,
+                    "{\"fileName\":\"%s\",\"width\":96,\"height\":96,\"timestampMillis\":%d,\"exposureMillis\":120000}",
+                    files[i].getFileName(), t));
+            fitted.append(String.format(java.util.Locale.US,
+                    "{\"frameNumber\":%d,\"x\":%.2f,\"y\":%.2f,\"midpointMillis\":%d}", i + 1, 20.0 + 4.0 * m, 48.0, t + 60_000));
+        }
+        String json = "{\"inputFrames\":[" + inputFrames + "],\"findings\":[],\"faintMovers\":[{\"id\":\"FM1\",\"trailed\":true,"
+                + "\"x\":20.0,\"y\":48.0,\"referenceTimeMillis\":" + (t0 + 60_000) + ",\"vxPixelsPerMinute\":4.0,\"vyPixelsPerMinute\":0.0,"
+                + "\"fittedPositions\":[" + fitted + "]}],\"faintMoverSearch\":{\"fwhmPixels\":2.5,\"exposureMinutes\":2.0,\"trailScoring\":true},"
+                + "\"knownSolarSystem\":{\"bodies\":[],\"identifications\":[{\"id\":\"FM1\",\"kind\":\"trailed faint mover\","
+                + "\"status\":\"no-known-match\",\"names\":[],\"note\":\"No match.\",\"speedArcsecPerHour\":240.0,\"positionAngleDegrees\":90.0}]}}";
+        Files.writeString(new File(reportFolder, "report-data.json").toPath(), json, StandardCharsets.UTF_8);
+        var report = ReportedObjects.load(reportFolder);
+        var settings = ApplicationSettings.inMemory(new AppConfig());
+        var window = onEdt(() -> {
+            var w = new AsteroidsCometsWindow(null, files, report, wcs, correction(wcs), settings, new ApplicationStorage(),
+                    VisualizationSettings.defaults(), new ObservingSite(-30, -70, 2000, ObservingSite.FROM_CONFIGURATION), null,
+                    () -> predictions(wcs, t0));
+            w.setFocusableWindowState(false);
+            w.setSize(1200, 800);
+            w.setLocation(-4000, -4000);
+            w.setVisible(true);
+            return w;
+        });
+        try {
+            JTable objects = onEdt(() -> tables(window).getFirst());
+            assertEquals("Trailed faint mover", onEdt(() -> objects.getValueAt(0, 5)));
+            JTable idTable = onEdt(() -> tables(window).get(2));
+            assertTrue("Shows trailed faint mover object label", onEdt(() -> tableContains(idTable, "FM1 · Trailed faint mover")));
+            assertTrue("Shows trail length per exposure", onEdt(() -> tableContains(idTable, "8.0 px (3.2 FWHM)")));
+        } finally {
+            onEdt(() -> { window.dispose(); return null; });
         }
     }
 

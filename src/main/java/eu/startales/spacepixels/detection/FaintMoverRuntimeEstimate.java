@@ -153,6 +153,121 @@ public final class FaintMoverRuntimeEstimate {
         }
     }
 
+    /**
+     * Pre-run estimate for the experimental short-trail search (2–6 FWHM per exposure), using JTransient's exact
+     * anisotropic polar motion grid count and shared binned residual cube sizing.
+     */
+    public record TrailEstimate(double minSpeedPixelsPerMinute, double maxSpeedPixelsPerMinute,
+                                double requestedMaxSpeedPixelsPerMinute, double motions, int maxMotions,
+                                boolean cappedByMotionLimit, boolean exceededMotionLimit,
+                                double highestSpeedPixelsPerMinute, double estimatedSeconds, int bin,
+                                double cubeMiB, double fwhmPixels, boolean measuredStarSize,
+                                double exposureMinutes, String unavailableReason) { }
+
+    /**
+     * Estimates speed range, anisotropic trial count, shared-cube memory and runtime for the experimental trail
+     * search from imported frame headers and star size.
+     */
+    public static TrailEstimate trailEstimate(FitsFileInformation[] files, DetectionConfig config,
+                                              double measuredStarSize, int maxMotions, double gpuSpeedup) {
+        var session = importedSession(files);
+        if (session.unavailableReason() != null) {
+            return unavailableTrail(session.unavailableReason(), maxMotions);
+        }
+        int n = session.frames();
+        if (n < 8) {
+            return unavailableTrail("At least 8 kept frames in one session are needed; quality control may reduce the available frames.", maxMotions);
+        }
+        if (!session.hasSpan()) {
+            return unavailableTrail("Different capture times are required to estimate the trail search.", maxMotions);
+        }
+        double[] exposures = Arrays.stream(files).filter(java.util.Objects::nonNull)
+                .mapToDouble(f -> f.getExposureDurationMillis() / 60000.0).filter(m -> m > 0).sorted().toArray();
+        if (exposures.length == 0) {
+            return unavailableTrail("Positive exposure durations are required for the experimental trail search.", maxMotions);
+        }
+        double exposure = exposures[exposures.length / 2];
+        boolean measured = Double.isFinite(measuredStarSize) && measuredStarSize > 0;
+        double fwhm = measured ? measuredStarSize : ASSUMED_FWHM_PIXELS;
+        double rate = fwhm / exposure;
+        double step = fwhm / session.halfSpanMinutes();
+        double min = Math.max(config.faintMoverMinDisplacementFwhm * fwhm / session.spanMinutes(),
+                POINT_TRAIL_FWHM * rate);
+        double requestedMax = Math.min(config.faintMoverAutoMaxSpeed ? Double.POSITIVE_INFINITY
+                : config.faintMoverMaxSpeedPixelsPerMinute, MAX_TRAIL_FWHM * rate);
+        if (!(requestedMax >= min)) {
+            return unavailableTrail("Fastest motion is below the trail search minimum ("
+                    + String.format(Locale.ROOT, "%.2f px/min, 2 star widths per frame).", min), maxMotions);
+        }
+        double[] grid = FaintMoverSearch.estimateTrailGrid(min, requestedMax, step, exposure, fwhm, maxMotions);
+        double motions = grid[0];
+        double highest = grid[1];
+        boolean exceeded = grid[2] > 0.5;
+        boolean capped = config.faintMoverAutoMaxSpeed && exceeded;
+        double activeMax = capped ? highest : requestedMax;
+        double activeMotions = capped ? Math.min(motions, maxMotions) : motions;
+
+        int w = files[0].getSizeWidth(), h = files[0].getSizeHeight();
+        double pixels = (double) w * h;
+        int bin = fwhm >= 3.5 ? 2 : 1;
+        long maxAllowedBytes = (long) (0.25 * Runtime.getRuntime().maxMemory());
+        double cubeBytes = Math.ceil((double) w / bin) * Math.ceil((double) h / bin) * n * 4.0;
+        double workspaceBytes = Math.max(pixels * 20.0, 2.0 * pixels);
+        if (bin == 1 && fwhm >= 2.0 && cubeBytes + workspaceBytes > maxAllowedBytes) {
+            bin = 2;
+            cubeBytes = Math.ceil((double) w / bin) * Math.ceil((double) h / bin) * n * 4.0;
+        }
+        double cubeMiB = cubeBytes / (1024.0 * 1024.0);
+        // Calibrated to parallel CPU prep + Morton-blocked OpenCL/CPU coarse line stacking.
+        double coarseFactor = Double.isFinite(gpuSpeedup) && gpuSpeedup > 0 ? 1.0 / gpuSpeedup : 1.0;
+        double coarseSeconds = (bin == 1 ? 1.6e-10 : 1.4e-10) * activeMotions * n * pixels / (bin * bin) * coarseFactor;
+        double prepSeconds = 3.5e-9 * n * pixels;
+        double estimatedSeconds = coarseSeconds + prepSeconds;
+        return new TrailEstimate(min, activeMax, requestedMax, activeMotions, maxMotions, capped,
+                !config.faintMoverAutoMaxSpeed && exceeded, highest, estimatedSeconds, bin, cubeMiB,
+                fwhm, measured, exposure, null);
+    }
+
+    private static TrailEstimate unavailableTrail(String reason, int maxMotions) {
+        return new TrailEstimate(Double.NaN, Double.NaN, Double.NaN, 0, maxMotions, false, false,
+                Double.NaN, Double.NaN, 1, 0, ASSUMED_FWHM_PIXELS, false, Double.NaN, reason);
+    }
+
+    /** Formats a trail-mode runtime and memory summary for the Faint Movers settings panel. */
+    public static String describeTrail(TrailEstimate est, FitsFileInformation[] files, double timeLimitSeconds) {
+        if (est == null) return "";
+        if (est.unavailableReason() != null) return est.unavailableReason();
+        var session = importedSession(files);
+        String starText = est.measuredStarSize()
+                ? String.format(Locale.ROOT, "%.2f px measured star width", est.fwhmPixels())
+                : String.format(Locale.ROOT, "assumed %.1f px star width", est.fwhmPixels());
+        if (est.exceededMotionLimit()) {
+            return String.format(Locale.ROOT, "<b>The run will probably skip the trail search:</b> needs about "
+                            + "%,.0f anisotropic trial motions (limit %,d). Lower fastest motion to ~%.2f px/min or enable Automatic fastest motion (%d frames, %.1f min, %s).",
+                    est.motions(), est.maxMotions(), est.highestSpeedPixelsPerMinute(),
+                    session.frames(), session.spanMinutes(), starText);
+        }
+        String binText = est.bin() > 1 ? est.bin() + "×" + est.bin() + " binned coarse cube" : "full-resolution coarse cube";
+        String base = String.format(Locale.ROOT,
+                "Approximate trail-search time: %s (%,.0f anisotropic trials, %s, ~%.0f MiB shared cube; limit %.1f min). "
+                        + "Based on %d frames over %.1f min and %s (seeing, masks and surviving peaks vary actual time).",
+                minutes(est.estimatedSeconds()), est.motions(), binText, est.cubeMiB(), timeLimitSeconds / 60.0,
+                session.frames(), session.spanMinutes(), starText);
+        if (Double.isFinite(timeLimitSeconds) && timeLimitSeconds > 0) {
+            if (est.estimatedSeconds() > timeLimitSeconds) {
+                return base + String.format(Locale.ROOT,
+                        "<br><b>Warning:</b> Estimated time (%s) is likely to exceed the %.1f min time limit; the search may stop with partial coverage.",
+                        minutes(est.estimatedSeconds()), timeLimitSeconds / 60.0);
+            }
+            if (est.estimatedSeconds() * 2.0 > timeLimitSeconds) {
+                return base + String.format(Locale.ROOT,
+                        "<br><b>Note:</b> Estimated time (%s) may approach or exceed the %.1f min time limit.",
+                        minutes(est.estimatedSeconds()), timeLimitSeconds / 60.0);
+            }
+        }
+        return base;
+    }
+
     /** The trail of the fastest motion in these frames; null without exposure times. */
     public static Trail trail(FitsFileInformation[] files, DetectionConfig config, double measuredStarSize) {
         if (files == null) return null;

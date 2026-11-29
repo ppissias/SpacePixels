@@ -79,4 +79,25 @@ public class ReportedObjectsTest {
             assertTrue(expected.getMessage(), expected.getMessage().contains("report data cannot be read"));
         }
     }
+
+    /** Trailed faint movers load as their own faint-mover kind along with the search exposure duration. */
+    @Test
+    public void readsTrailedFaintMoversAsDistinctKind() throws IOException {
+        String trailedJson = """
+                {"inputFrames":[{"fileName":"a.fit","width":100,"height":80,"timestampMillis":1000,"exposureMillis":120000}],
+                 "findings":[],
+                 "faintMovers":[{"id":"FM1","trailed":true,"x":31.5,"y":40.5,"referenceTimeMillis":61000,
+                               "vxPixelsPerMinute":4.0,"vyPixelsPerMinute":3.0,
+                               "fittedPositions":[{"frameNumber":1,"x":31.5,"y":40.5,"midpointMillis":61000}]}],
+                 "faintMoverSearch":{"fwhmPixels":2.5,"exposureMinutes":2.0,"trailScoring":true}}
+                """;
+        Files.writeString(folder.getRoot().toPath().resolve("report-data.json"), trailedJson);
+        var report = ReportedObjects.load(folder.getRoot());
+        assertEquals(1, report.objects().size());
+        var fm1 = report.objects().getFirst();
+        assertEquals(ReportedObjects.TRAILED_FAINT_MOVER, fm1.kind());
+        assertTrue(fm1.trailed());
+        assertTrue(fm1.faintMover());
+        assertEquals(2.0, report.faintMoverExposureMinutes(), 1e-6);
+    }
 }

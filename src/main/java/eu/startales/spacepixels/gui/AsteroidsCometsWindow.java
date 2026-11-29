@@ -456,6 +456,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         objectsTable.setFillsViewportHeight(true);
         objectsTable.getColumnModel().getColumn(0).setMaxWidth(UiStyle.space(60));
         objectsTable.getColumnModel().getColumn(1).setMaxWidth(UiStyle.space(60));
+        objectsTable.getColumnModel().getColumn(5).setPreferredWidth(UiStyle.space(120));
         JButton compare = new JButton("Compare again");
         compare.setToolTipText("Compares every object with the session's saved asteroid and comet predictions again, by the "
                 + "report's rules: after Fetch Asteroids and Comets, without detecting again. Nothing is sent.");
@@ -1262,9 +1263,40 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
     }
 
     /** Populates both the Identification summary table and the nearby/MPC-ITF candidate matches table for {@code object}. */
+    /** Human-readable finding kind distinguishing tracks, point-like faint movers and short-trail faint movers. */
+    private static String objectKindLabel(ReportedObjects.ReportedObject object) {
+        if (object.measured()) return "Track";
+        return object.trailed() ? "Trailed faint mover" : "Faint mover";
+    }
+
+    /** Positive exposure length in minutes for one frame, falling back to mean session/faint-mover exposure. */
+    private double exposureMinutesForFrame(int frameNumber) {
+        if (frameNumber >= 1 && frameNumber <= report.frames().size()) {
+            long ms = report.frames().get(frameNumber - 1).exposureMillis();
+            if (ms > 0) return ms / 60000.0;
+        }
+        if (report.faintMoverExposureMinutes() != null && Double.isFinite(report.faintMoverExposureMinutes())
+                && report.faintMoverExposureMinutes() > 0) {
+            return report.faintMoverExposureMinutes();
+        }
+        double mean = report.frames().stream().mapToLong(ReportedObjects.Frame::exposureMillis)
+                .filter(ms -> ms > 0).average().orElse(Double.NaN) / 60000.0;
+        return Double.isFinite(mean) && mean > 0 ? mean : Double.NaN;
+    }
+
+    /** Expected per-exposure trail vector in image pixels for a trailed faint mover, or null when unavailable. */
+    private double[] trailVectorPixels(ReportedObjects.ReportedObject object, int frameNumber) {
+        if (object == null || !object.trailed() || object.motion() == null) return null;
+        double expMin = exposureMinutesForFrame(frameNumber);
+        double vx = object.motion().vxPerMinute(), vy = object.motion().vyPerMinute();
+        if (!Double.isFinite(expMin) || expMin <= 0 || !Double.isFinite(vx) || !Double.isFinite(vy)) return null;
+        double dx = vx * expMin, dy = vy * expMin;
+        return Double.isFinite(dx) && Double.isFinite(dy) ? new double[]{dx, dy} : null;
+    }
+
     private void updateIdentificationTables(ReportedObjects.ReportedObject object) {
         var rows = new ArrayList<String[]>();
-        String kindLabel = object.measured() ? "Track" : "Faint mover";
+        String kindLabel = objectKindLabel(object);
         rows.add(new String[]{"Object", object.id() + " · " + kindLabel});
         rows.add(new String[]{"Status", statusText(status(object))});
         if (!object.names().isEmpty()) {
@@ -1275,6 +1307,19 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                     + (object.positionAngleDegrees() != null && Double.isFinite(object.positionAngleDegrees())
                     ? String.format(Locale.US, " · PA %.1f°", object.positionAngleDegrees()) : "");
             rows.add(new String[]{"Motion", motion});
+        }
+        if (object.trailed() && object.motion() != null) {
+            int sampleFrame = object.positions().isEmpty() ? 0 : object.positions().getFirst().frameNumber();
+            double expMin = exposureMinutesForFrame(sampleFrame);
+            double speedPxMin = Math.hypot(object.motion().vxPerMinute(), object.motion().vyPerMinute());
+            if (Double.isFinite(expMin) && expMin > 0 && Double.isFinite(speedPxMin)) {
+                double trailPx = speedPxMin * expMin;
+                Double fwhm = report.faintMoverFwhm();
+                String trailDesc = fwhm != null && Double.isFinite(fwhm) && fwhm > 0
+                        ? String.format(Locale.US, "%.1f px (%.1f FWHM) per %.2f min exposure", trailPx, trailPx / fwhm, expMin)
+                        : String.format(Locale.US, "%.1f px per %.2f min exposure", trailPx, expMin);
+                rows.add(new String[]{"Trail / exposure", trailDesc});
+            }
         }
         if (object.note() != null && !object.note().isBlank()) {
             rows.add(new String[]{"Report note", object.note()});
@@ -1312,7 +1357,9 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                 } else if (reduction.reduction() == null) {
                     rows.add(new String[]{"Sub-stacks", "Plate solution needed before measuring sub-stacks."});
                 } else {
-                    rows.add(new String[]{"Sub-stacks", "Not measured (" + SUB_STACKS + " independent sub-stacks)."});
+                    rows.add(new String[]{"Sub-stacks", object.trailed()
+                            ? "Not measured (" + SUB_STACKS + " independent sub-stacks; source is trailed in single exposures)."
+                            : "Not measured (" + SUB_STACKS + " independent sub-stacks)."});
                 }
             } else {
                 var sb = new StringBuilder();
@@ -1703,9 +1750,12 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                 maskNote = resFrame.unmasked() ? " · centre unmasked" : " · centre masked";
             }
         }
-        pictureLabel.setText(String.format(Locale.US, "%s · frame %d of the session · %s UTC · %d of %d · %s%s", shown.id(),
+        String positionKind = shown.measured() ? "measured centroid" : shown.trailed() ? "trailed fitted position" : "fitted position";
+        double[] trail = trailVectorPixels(shown, p.frameNumber());
+        String trailNote = trail != null ? String.format(Locale.US, " · ~%.1f px trail", Math.hypot(trail[0], trail[1])) : "";
+        pictureLabel.setText(String.format(Locale.US, "%s · frame %d of the session · %s UTC · %d of %d · %s%s%s", shown.id(),
                 p.frameNumber(), time > 0 ? UTC.format(Instant.ofEpochMilli(time)) : "time unknown", i + 1, pictures.size(),
-                shown.measured() ? "measured centroid" : "fitted position", maskNote));
+                positionKind, trailNote, maskNote));
     }
 
     /** Applies a new selection rule to the shown object's observations. */
@@ -3769,9 +3819,9 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         }
     }
 
-    /** The objects: export mark, ID, status, identification and selected observations. */
+    /** The objects: export mark, ID, status, identification, selected observations and finding kind. */
     private final class ObjectsModel extends AbstractTableModel {
-        private final String[] columns = {"Export", "Finding", "Status", "Identification", "Observations"};
+        private final String[] columns = {"Export", "Finding", "Status", "Identification", "Observations", "Kind"};
 
         @Override public int getRowCount() { return report.objects().size(); }
         @Override public int getColumnCount() { return columns.length; }
@@ -3802,9 +3852,10 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                     }
                     yield "";
                 }
-                default -> (object.measured() ? selected.get(object.id()).size() + " of " + observations.get(object.id()).size()
+                case 4 -> (object.measured() ? selected.get(object.id()).size() + " of " + observations.get(object.id()).size()
                         : subStacks.containsKey(object.id()) ? subStacks.get(object.id()).size() + " sub-stacks" : "fitted only")
                         + linkedNightsSuffix(nightsOf(object.id()).size(), includedLinkedNightsCount(object));
+                default -> objectKindLabel(object);
             };
         }
 
@@ -3969,9 +4020,10 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                 FaintMoverReviewAssets.ResidualFrame resFrame = cube == null ? null : cube.frameForNumber(p.frameNumber());
                 BufferedImage stackImage = showEvidence ? shownReviewAssets.shiftStack() : null;
 
+                double[] trail = trailVectorPixels(shown, p.frameNumber());
                 int panelCount = 1 + (resFrame != null ? 1 : 0) + (stackImage != null ? 1 : 0);
                 if (panelCount == 1) {
-                    drawSourceTile(g, 0, 0, getWidth(), getHeight(), null, sourceImage, px, py);
+                    drawSourceTile(g, 0, 0, getWidth(), getHeight(), null, sourceImage, px, py, trail);
                     return;
                 }
 
@@ -3980,16 +4032,16 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                 int tileW = Math.max(20, (getWidth() - 2 * pad - (panelCount - 1) * gap) / panelCount);
                 int tileH = Math.max(20, getHeight() - 2 * pad);
                 int slot = 0;
-                drawSourceTile(g, pad + slot * (tileW + gap), pad, tileW, tileH, "Source frames", sourceImage, px, py);
+                drawSourceTile(g, pad + slot * (tileW + gap), pad, tileW, tileH, "Source frames", sourceImage, px, py, trail);
                 slot++;
                 if (resFrame != null) {
                     drawResidualTile(g, pad + slot * (tileW + gap), pad, tileW, tileH,
-                            "PSF-filtered residual", cube, resFrame, !fixed);
+                            "PSF-filtered residual", cube, resFrame, !fixed, trail);
                     slot++;
                 }
                 if (stackImage != null) {
                     drawShiftStackTile(g, pad + slot * (tileW + gap), pad, tileW, tileH,
-                            "Whole-session shift stack", stackImage);
+                            shown.trailed() ? "Line-filtered shift stack" : "Whole-session shift stack", stackImage);
                 }
             } finally {
                 g.dispose();
@@ -3997,7 +4049,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         }
 
         private void drawSourceTile(Graphics2D g, int x, int y, int width, int height, String caption,
-                                    BufferedImage image, double px, double py) {
+                                    BufferedImage image, double px, double py, double[] trail) {
             int topOffset = drawCaption(g, x, y, width, caption);
             int availH = Math.max(1, height - topOffset);
             double scale = Math.min(width / (double) image.getWidth(), availH / (double) image.getHeight());
@@ -4007,16 +4059,18 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
             int top = y + topOffset + (availH - h) / 2;
             g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
             g.drawImage(image, left, top, w, h, null);
-            double r = Math.max(6, 4 * scale);
+            Shape previousClip = g.getClip();
+            g.clipRect(left, top, w, h);
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             g.setColor(OVERLAY_CYAN);
-            g.setStroke(new BasicStroke(1.5f));
-            g.draw(new Ellipse2D.Double(left + (px + 0.5) * scale - r, top + (py + 0.5) * scale - r, 2 * r, 2 * r));
+            drawTargetOverlay(g, left + (px + 0.5) * scale, top + (py + 0.5) * scale, trail, scale);
+            g.setClip(previousClip);
         }
 
         private void drawResidualTile(Graphics2D g, int x, int y, int width, int height, String caption,
                                       FaintMoverReviewAssets.ResidualCube cube,
-                                      FaintMoverReviewAssets.ResidualFrame frame, boolean objectCentredMode) {
+                                      FaintMoverReviewAssets.ResidualFrame frame, boolean objectCentredMode,
+                                      double[] trail) {
             int topOffset = drawCaption(g, x, y, width, caption);
             int availH = Math.max(1, height - topOffset);
             double bound = residualRangeSlider.getValue() / 10.0;
@@ -4049,10 +4103,40 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
             }
             double cx = frame.x() - dx;
             double cy = frame.y() - dy;
-            double r = Math.max(6, 4 * scale);
-            g.setStroke(new BasicStroke(1.5f));
-            g.draw(new Ellipse2D.Double(left + (cx + 0.5) * scale - r, top + (cy + 0.5) * scale - r, 2 * r, 2 * r));
+            drawTargetOverlay(g, left + (cx + 0.5) * scale, top + (cy + 0.5) * scale, trail, scale);
             g.setClip(previousClip);
+        }
+
+        /** Draws a point circle or, for trailed faint movers, parallel flanking rails matching the exposure trail. */
+        private void drawTargetOverlay(Graphics2D g, double cx, double cy, double[] trail, double scale) {
+            g.setStroke(new BasicStroke(1.5f));
+            if (trail != null) {
+                double tlen = Math.hypot(trail[0], trail[1]);
+                if (Double.isFinite(tlen) && tlen >= 1.5) {
+                    double ux = trail[0] / tlen, uy = trail[1] / tlen;
+                    double nx = -uy, ny = ux;
+                    double half = 0.5 * tlen * scale;
+                    double offset = Math.max(5.5, 3.8 * scale);
+                    double cap = Math.max(2.5, 1.5 * scale);
+                    for (double side : new double[]{-offset, offset}) {
+                        g.draw(new java.awt.geom.Line2D.Double(
+                                cx - ux * half + nx * side, cy - uy * half + ny * side,
+                                cx + ux * half + nx * side, cy + uy * half + ny * side));
+                    }
+                    for (double end : new double[]{-half, half}) {
+                        double ex = cx + ux * end, ey = cy + uy * end;
+                        g.draw(new java.awt.geom.Line2D.Double(
+                                ex + nx * (offset - cap), ey + ny * (offset - cap),
+                                ex + nx * offset, ey + ny * offset));
+                        g.draw(new java.awt.geom.Line2D.Double(
+                                ex - nx * (offset - cap), ey - ny * (offset - cap),
+                                ex - nx * offset, ey - ny * offset));
+                    }
+                    return;
+                }
+            }
+            double r = Math.max(6, 4 * scale);
+            g.draw(new Ellipse2D.Double(cx - r, cy - r, 2 * r, 2 * r));
         }
 
         private void drawShiftStackTile(Graphics2D g, int x, int y, int width, int height, String caption,

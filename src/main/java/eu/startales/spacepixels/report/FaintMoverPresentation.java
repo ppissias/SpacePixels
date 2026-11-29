@@ -41,12 +41,15 @@ final class FaintMoverPresentation {
         Origin origin(int index) { return followsPath ? frameOrigins.get(index) : new Origin(x, y); }
     }
     /** Finite export values and image links for one unverified candidate; no image arrays are retained here. */
-    record Entry(String id, double x, double y, long referenceTimeMillis, double vxPixelsPerMinute,
+    record Entry(String id, Boolean trailed, double x, double y, long referenceTimeMillis, double vxPixelsPerMinute,
                  double vyPixelsPerMinute, double speedPixelsPerMinute, double score, Double firstHalfScore,
                  Double secondHalfScore, Double stationaryScore, Double cameraScore, boolean firstHalfAvailable,
                  boolean secondHalfAvailable, boolean cameraComparisonAvailable, Sky sky, List<Position> fittedPositions,
                  boolean catalogueComparisonAvailable, List<Match> catalogueComparisons, String cutout, String blink,
-                 Review review) { }
+                 Review review) {
+        /** Whether this candidate came from the short-trail faint-mover search rather than point-like search. */
+        boolean isTrailed() { return Boolean.TRUE.equals(trailed); }
+    }
 
     /** Prevents construction of this report projection utility. */
     private FaintMoverPresentation() { }
@@ -75,7 +78,7 @@ final class FaintMoverPresentation {
             long end = positions.stream().mapToLong(Position::midpointMillis).max().orElse(c.referenceTimeMillis);
             var objects = context.runContext.solarSystem();
             Review review = review(context, c, id, positions, reviewBudget);
-            output.add(new Entry(id, c.x, c.y, c.referenceTimeMillis, c.vx, c.vy, c.speedPixelsPerMinute(), c.score,
+            output.add(new Entry(id, c.trailed ? Boolean.TRUE : null, c.x, c.y, c.referenceTimeMillis, c.vx, c.vy, c.speedPixelsPerMinute(), c.score,
                     finite(c.firstHalfScore), finite(c.secondHalfScore), finite(c.stationaryScore), finite(c.cameraScore),
                     Double.isFinite(c.firstHalfScore), Double.isFinite(c.secondHalfScore), Double.isFinite(c.cameraScore),
                     sky(c, wcs, c.referenceTimeMillis), List.copyOf(positions),

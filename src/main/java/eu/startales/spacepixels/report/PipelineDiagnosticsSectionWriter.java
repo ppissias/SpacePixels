@@ -181,12 +181,15 @@ final class PipelineDiagnosticsSectionWriter {
         List<String> cards = new ArrayList<>();
         List<String> empty = new ArrayList<>();
         addResult(cards, empty, summary.movingTargetCount, "Moving-object tracks", "moving-targets");
+        if (reportContext.config.enableFaintMoverSearch) {
+            boolean trailed = pipelineTelemetry.faintMoverSearchTelemetry != null
+                    && pipelineTelemetry.faintMoverSearchTelemetry.trailScoring;
+            String label = trailed ? "Trailed faint mover candidates (experimental)" : "Faint mover candidates (experimental)";
+            if (inclusion.faintMovers) addResult(cards, empty, reportContext.faintMoverCandidates.size(), label, "faint-movers");
+            else empty.add(trailed ? "trailed faint movers (left out of this report)" : "faint movers (left out of this report)");
+        }
         addResult(cards, empty, summary.streakTrackCount, "Streak tracks", "streak-tracks");
         addResult(cards, empty, summary.singleStreakCount, "Single-frame streaks", "single-streaks");
-        if (reportContext.config.enableFaintMoverSearch) {
-            if (inclusion.faintMovers) addResult(cards, empty, reportContext.faintMoverCandidates.size(), "Faint mover candidates (experimental)", "faint-movers");
-            else empty.add("faint movers (left out of this report)");
-        }
         if (!inclusion.anomalies) {
             empty.add("single-frame anomalies (left out of this report)");
         } else {

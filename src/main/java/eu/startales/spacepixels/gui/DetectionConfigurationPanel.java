@@ -1725,13 +1725,56 @@ public class DetectionConfigurationPanel extends JPanel {
         boolean autoEnabled = jTransientConfig.faintMoverAutoMaxSpeed;
         spinFaintMoverMaxSpeed.setEnabled(!autoEnabled);
         if (jTransientConfig.enableTrailedFaintMoverSearch) {
-            faintMoverMinInfo.setText("<html>At least two star widths per exposure</html>");
-            faintMoverAutoInfo.setText(autoEnabled ? "<html>Up to six star widths per exposure, limited by the trial count</html>"
-                    : "<html>Uses the rate below, up to six star widths per exposure</html>");
-            faintMoverMaxInfo.setText("<html>" + rateUnit + (autoEnabled ? " (automatic)" : "") + "</html>");
-            faintMoverTimeInfo.setText("<html>A time limit may leave partial coverage</html>");
-            faintMoverEstimate.setText("<html>The experimental trail search uses its own estimate of speed and coverage. "
-                    + "The report gives the range and completed area.</html>");
+            var trailEst = FaintMoverRuntimeEstimate.trailEstimate(files, jTransientConfig, starSize, maxMotions, gpuSpeedup);
+            if (trailEst.unavailableReason() != null) {
+                faintMoverMinInfo.setText("<html>At least two star widths per exposure</html>");
+                faintMoverAutoInfo.setText(autoEnabled ? "<html>Up to six star widths per exposure, limited by the trial count</html>"
+                        : "<html>Uses the rate below, up to six star widths per exposure</html>");
+                faintMoverMaxInfo.setText("<html>" + rateUnit + (autoEnabled ? " (automatic)" : "") + "</html>");
+                faintMoverTimeInfo.setText("<html>A time limit may leave partial coverage</html>");
+                faintMoverEstimate.setText("<html>" + trailEst.unavailableReason() + "</html>");
+            } else {
+                String minRateText = shortRate(trailEst.minSpeedPixelsPerMinute() * maximumScale, rateUnit)
+                        + (Double.isFinite(faintMoverAngularScale)
+                        ? " (" + shortRate(trailEst.minSpeedPixelsPerMinute(), "px/min") + ")" : "");
+                faintMoverMinInfo.setText("<html>" + minRateText + "<br>Fixed at 2 star widths per "
+                        + exposureText(trailEst.exposureMinutes()) + " frame</html>");
+                String activeMaxText = "About " + shortRate(trailEst.maxSpeedPixelsPerMinute() * maximumScale, rateUnit)
+                        + (Double.isFinite(faintMoverAngularScale)
+                        ? " (" + shortRate(trailEst.maxSpeedPixelsPerMinute(), "px/min") + ")" : "");
+                if (autoEnabled) {
+                    String detail = trailEst.cappedByMotionLimit()
+                            ? String.format(java.util.Locale.ROOT, "<br>Capped at %,d anisotropic motions (6 star widths would be %s)",
+                                    trailEst.maxMotions(), shortRate(trailEst.requestedMaxSpeedPixelsPerMinute() * maximumScale, rateUnit))
+                            : String.format(java.util.Locale.ROOT, "<br>Up to %.0f star widths per frame (%,.0f anisotropic motions)",
+                                    FaintMoverRuntimeEstimate.MAX_TRAIL_FWHM, trailEst.motions());
+                    faintMoverAutoInfo.setText("<html>" + activeMaxText + detail + "</html>");
+                } else {
+                    faintMoverAutoInfo.setText("<html>Manual fastest motion below is used (clamped to 6 star widths/frame)</html>");
+                }
+                double trailPx = trailEst.maxSpeedPixelsPerMinute() * trailEst.exposureMinutes();
+                double trailFwhm = trailPx / trailEst.fwhmPixels();
+                faintMoverMaxInfo.setText("<html>" + rateUnit + (autoEnabled ? " (automatic)" : "")
+                        + (Double.isFinite(faintMoverAngularScale)
+                        ? "<br>" + faintMoverRate(trailEst.maxSpeedPixelsPerMinute(), "px/min", autoEnabled) : "<br>No usable WCS")
+                        + String.format(java.util.Locale.ROOT, "<br>Trail %.0f px = %.1f star widths per %s frame",
+                                trailPx, trailFwhm, exposureText(trailEst.exposureMinutes()))
+                        + (trailEst.exceededMotionLimit() ? "<br><font color='" + warningHex() + "'>Over the search limit (est.): "
+                                + "highest ≈ " + shortRate(trailEst.highestSpeedPixelsPerMinute() * maximumScale, rateUnit) + "</font>" : "")
+                        + "</html>");
+                if (faintMoverTimeInfo != null) {
+                    if (Double.isFinite(timeLimitSeconds) && timeLimitSeconds > 0 && trailEst.estimatedSeconds() > timeLimitSeconds) {
+                        faintMoverTimeInfo.setText("<html><font color='" + warningHex()
+                                + "'>Likely to exceed limit: search may stop with partial coverage</font></html>");
+                    } else if (Double.isFinite(timeLimitSeconds) && timeLimitSeconds > 0 && trailEst.estimatedSeconds() * 2.0 > timeLimitSeconds) {
+                        faintMoverTimeInfo.setText("<html><font color='" + warningHex()
+                                + "'>May approach time limit depending on seeing and kept frames</font></html>");
+                    } else {
+                        faintMoverTimeInfo.setText("");
+                    }
+                }
+                faintMoverEstimate.setText("<html>" + FaintMoverRuntimeEstimate.describeTrail(trailEst, files, timeLimitSeconds) + "</html>");
+            }
             return;
         }
         var autoSpeed = autoEnabled ? FaintMoverRuntimeEstimate.autoMaxSpeed(files, jTransientConfig, starSize, maxMotions) : null;

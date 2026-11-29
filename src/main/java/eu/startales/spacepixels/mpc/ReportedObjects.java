@@ -22,7 +22,7 @@ import java.util.Map;
  */
 public final class ReportedObjects {
     /** Track and faint-mover kinds. */
-    public static final String TRACK = "track", FAINT_MOVER = "faint mover";
+    public static final String TRACK = "track", FAINT_MOVER = "faint mover", TRAILED_FAINT_MOVER = "trailed faint mover";
     /** The report's statuses, and the one used when the report had no predictions. */
     public static final String KNOWN = "known", CHECK = "check", NO_KNOWN_MATCH = "no-known-match", NOT_COMPARED = "not-compared";
     /**
@@ -45,6 +45,10 @@ public final class ReportedObjects {
                                  List<Position> positions, Double speedArcsecPerHour, Double positionAngleDegrees, Motion motion) {
         /** Whether the positions were measured frame by frame, rather than fitted along a path. */
         public boolean measured() { return TRACK.equals(kind); }
+        /** Whether this finding is a short-trail faint mover candidate. */
+        public boolean trailed() { return TRAILED_FAINT_MOVER.equals(kind); }
+        /** Whether this finding is any faint mover candidate (point-like or short-trail). */
+        public boolean faintMover() { return FAINT_MOVER.equals(kind) || TRAILED_FAINT_MOVER.equals(kind); }
     }
 
     /** One frame of the report, as the report recorded it. */
@@ -58,19 +62,26 @@ public final class ReportedObjects {
 
     /**
      * The report's frames, in its one-based order, its objects (tracks first, then faint movers), the stars' FWHM
-     * in pixels the faint-mover search used (null without that search), plus optional known-body metadata and
-     * faint-mover review asset paths.
+     * in pixels the faint-mover search used (null without that search), optional known-body metadata,
+     * faint-mover review asset paths, and the mean exposure length in minutes recorded by faint-mover search.
      */
     public record Report(File folder, List<Frame> frames, List<ReportedObject> objects, Double faintMoverFwhm,
-                         Map<String, KnownBody> knownBodies, Map<String, FaintMoverAssetPaths> faintMoverAssets) {
+                         Map<String, KnownBody> knownBodies, Map<String, FaintMoverAssetPaths> faintMoverAssets,
+                         Double faintMoverExposureMinutes) {
         /** Convenience constructor for reports without extra known-body metadata or faint-mover asset paths. */
         public Report(File folder, List<Frame> frames, List<ReportedObject> objects, Double faintMoverFwhm) {
-            this(folder, frames, objects, faintMoverFwhm, Map.of(), Map.of());
+            this(folder, frames, objects, faintMoverFwhm, Map.of(), Map.of(), null);
+        }
+
+        /** Convenience constructor for reports without an explicit faint-mover exposure duration. */
+        public Report(File folder, List<Frame> frames, List<ReportedObject> objects, Double faintMoverFwhm,
+                      Map<String, KnownBody> knownBodies, Map<String, FaintMoverAssetPaths> faintMoverAssets) {
+            this(folder, frames, objects, faintMoverFwhm, knownBodies, faintMoverAssets, null);
         }
 
         /** The same report with other objects, for identifications made after it was written. */
         public Report withObjects(List<ReportedObject> replaced) {
-            return new Report(folder, frames, List.copyOf(replaced), faintMoverFwhm, knownBodies, faintMoverAssets);
+            return new Report(folder, frames, List.copyOf(replaced), faintMoverFwhm, knownBodies, faintMoverAssets, faintMoverExposureMinutes);
         }
 
         /**
@@ -141,6 +152,9 @@ public final class ReportedObjects {
             }
             objects.add(object(id, TRACK, identifications.get(id), positions, null));
         }
+        JsonObject search = data.has("faintMoverSearch") && data.get("faintMoverSearch").isJsonObject()
+                ? data.getAsJsonObject("faintMoverSearch") : null;
+        boolean trailSearch = search != null && flag(search, "trailScoring");
         for (JsonElement element : array(data, "faintMovers")) {
             JsonObject entry = element.getAsJsonObject();
             String id = text(entry, "id");
@@ -153,7 +167,8 @@ public final class ReportedObjects {
             var motion = new Motion(number(entry, "x", Double.NaN), number(entry, "y", Double.NaN),
                     (long) number(entry, "referenceTimeMillis", 0), number(entry, "vxPixelsPerMinute", Double.NaN),
                     number(entry, "vyPixelsPerMinute", Double.NaN));
-            objects.add(object(id, FAINT_MOVER, identifications.get(id), positions, motion));
+            String kind = flag(entry, "trailed") || trailSearch ? TRAILED_FAINT_MOVER : FAINT_MOVER;
+            objects.add(object(id, kind, identifications.get(id), positions, motion));
             if (id != null) {
                 String cutout = text(entry, "cutout");
                 JsonObject review = entry.has("review") && entry.get("review").isJsonObject()
@@ -164,10 +179,8 @@ public final class ReportedObjects {
                 }
             }
         }
-        JsonObject search = data.has("faintMoverSearch") && data.get("faintMoverSearch").isJsonObject()
-                ? data.getAsJsonObject("faintMoverSearch") : null;
         return new Report(folder, List.copyOf(frames), List.copyOf(objects), search == null ? null : optional(search, "fwhmPixels"),
-                Map.copyOf(knownBodies), Map.copyOf(faintMoverAssets));
+                Map.copyOf(knownBodies), Map.copyOf(faintMoverAssets), search == null ? null : optional(search, "exposureMinutes"));
     }
 
     /** One object with the report's identification, or "not compared" when the report had no predictions. */
@@ -204,5 +217,9 @@ public final class ReportedObjects {
 
     private static Double optional(JsonObject object, String key) {
         return object.has(key) && object.get(key).isJsonPrimitive() ? object.get(key).getAsDouble() : null;
+    }
+
+    private static boolean flag(JsonObject object, String key) {
+        return object.has(key) && object.get(key).isJsonPrimitive() && object.get(key).getAsBoolean();
     }
 }

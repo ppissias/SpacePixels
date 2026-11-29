@@ -126,8 +126,29 @@
         const last = data.frames[data.frames.length - 1];
         context.moveTo(px(data.frames[0]), py(data.frames[0]));
         context.lineTo(px(last), py(last));
-        context.stroke(); context.setLineDash([]); context.beginPath();
-        context.arc(frame.x - dx, frame.y - dy, 6, 0, Math.PI * 2); context.stroke();
+        context.stroke(); context.setLineDash([]);
+        const cx = frame.x - dx, cy = frame.y - dy;
+        const tlen = data.trailed && Number.isFinite(data.trailDx) && Number.isFinite(data.trailDy)
+            ? Math.hypot(data.trailDx, data.trailDy) : 0;
+        if (tlen >= 1.5) {
+          const ux = data.trailDx / tlen, uy = data.trailDy / tlen, nx = -uy, ny = ux;
+          const half = tlen / 2, offset = 4.5, cap = 2;
+          context.beginPath();
+          for (const side of [-offset, offset]) {
+            context.moveTo(cx - ux * half + nx * side, cy - uy * half + ny * side);
+            context.lineTo(cx + ux * half + nx * side, cy + uy * half + ny * side);
+          }
+          for (const end of [-half, half]) {
+            const ex = cx + ux * end, ey = cy + uy * end;
+            context.moveTo(ex + nx * (offset - cap), ey + ny * (offset - cap));
+            context.lineTo(ex + nx * offset, ey + ny * offset);
+            context.moveTo(ex - nx * (offset - cap), ey - ny * (offset - cap));
+            context.lineTo(ex - nx * offset, ey - ny * offset);
+          }
+          context.stroke();
+        } else {
+          context.beginPath(); context.arc(cx, cy, 6, 0, Math.PI * 2); context.stroke();
+        }
       }
       const factor = displayScale(zoom.value, data.width, data.height);
       canvas.style.width = (factor * data.width) + 'px'; canvas.style.height = (factor * data.height) + 'px';
