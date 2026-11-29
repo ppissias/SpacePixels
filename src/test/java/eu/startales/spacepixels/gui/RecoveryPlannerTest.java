@@ -53,4 +53,41 @@ public class RecoveryPlannerTest {
             assertTrue(saved.get().contains("no candidates in the search window"));
         });
     }
+
+    /** Planner displays sexagesimal + decimal coords, Sun/Moon, exposure guide, LOV mosaic panels and dark-window jump. */
+    @Test public void rendersSexagesimalLovMosaicExposureGuideAndCadence() throws Exception {
+        var nominal = new FindOrb.Orbit("", 2458362.5, 3.0, null, 0.10, null, 11.0, null, 336.0, null,
+                286.0, null, 42.0, null, 2.7, null, null, null, 0, null, null, null, List.of(), null);
+        var plus = new FindOrb.Orbit("", 2458362.5, 3.0, null, 0.10, null, 11.0, null, 336.0, null,
+                286.0, null, 42.6, null, 2.7, null, null, null, 0, null, null, null, List.of(), null);
+        var minus = new FindOrb.Orbit("", 2458362.5, 3.0, null, 0.10, null, 11.0, null, 336.0, null,
+                286.0, null, 41.4, null, 2.7, null, null, null, 0, null, null, null, List.of(), null);
+        var epoch = Instant.parse("2018-09-01T00:00:00Z");
+        var site = new eu.startales.spacepixels.fits.ObservingSite(37.98, 23.72, 200.0,
+                eu.startales.spacepixels.fits.ObservingSite.FROM_CONFIGURATION);
+        var camera = new RecoveryPlanner.CameraContext(18.0, 12.0, 2.8);
+        var saved = new AtomicReference<String>();
+        SwingUtilities.invokeAndWait(() -> {
+            var panel = RecoveryPlanner.panel("T1", nominal, List.of(minus, nominal, plus), 1, epoch.toEpochMilli(),
+                    site, null, null, camera, saved::set);
+            find(panel, JButton.class, "Save plan…").doClick();
+            String text = saved.get();
+            assertNotNull(text);
+            assertTrue("Shows sexagesimal RA/Dec header", text.contains("RA J2000") && text.contains("Dec J2000"));
+            assertTrue("Shows camera FOV header", text.contains("Camera FOV: 18.0′ × 12.0′"));
+            assertTrue("Shows exposure guide", text.contains("Exposure guide"));
+            assertTrue("Shows multi-panel LOV mosaic", text.contains("LOV +1") && text.contains("LOV -1"));
+            assertTrue("Shows LOV 3-sigma column", text.contains("LOV 3σ"));
+
+            var nextDark = find(panel, JButton.class, "Next dark");
+            assertNotNull(nextDark);
+            assertTrue(nextDark.isEnabled());
+            nextDark.doClick();
+            var start = find(panel, JTextField.class, null);
+            assertNotNull(Instant.parse(start.getText()));
+            find(panel, JButton.class, "Save plan…").doClick();
+            assertTrue("Jumped to a dark or astro-twilight window",
+                    saved.get().contains("Dark") || saved.get().contains("Astro"));
+        });
+    }
 }

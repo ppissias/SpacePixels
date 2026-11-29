@@ -58,10 +58,15 @@ public final class OrbitDetermination {
 
     /**
      * Full outcome of a built-in orbit determination: the nominal fitted {@link FindOrb.Orbit} (compatible with the 3D
-     * viewer and UI summaries) plus optional alternative sample orbits consistent with the observations (for 3D
-     * uncertainty cloud rendering on short or weakly constrained arcs).
+     * viewer and UI summaries), concise representative sample orbits for 3D uncertainty cloud rendering, and a fuller
+     * ensemble covering the 3-sigma posterior/covariance region for recovery ephemeris uncertainty ellipses.
      */
-    public record Solution(FindOrb.Orbit orbit, List<FindOrb.Orbit> sampleOrbits) { }
+    public record Solution(FindOrb.Orbit orbit, List<FindOrb.Orbit> sampleOrbits, List<FindOrb.Orbit> recoverySamples) {
+        /** Convenience constructor using the same sample list for both 3D display and recovery uncertainty. */
+        public Solution(FindOrb.Orbit orbit, List<FindOrb.Orbit> sampleOrbits) {
+            this(orbit, sampleOrbits, sampleOrbits);
+        }
+    }
 
     /** Preprocessed astrometric observation in J2000 ecliptic coordinates. */
     private record Obs(String isoTime, double jdUtc, double jdTt, double raDeg, double decDeg,
@@ -265,8 +270,9 @@ public final class OrbitDetermination {
         double pNeo = sumW > 0 ? 100.0 * neoW / sumW : (nomElem[6] <= 1.3 ? 100.0 : 0.0);
         double[] sigmas = ensembleSigmas(weighted, nomElem);
         List<FindOrb.Orbit> samples = selectSampleOrbits(weighted, epochJd, 18);
+        List<FindOrb.Orbit> recoverySamples = selectRecoveryOrbits(weighted, epochJd, 120);
         FindOrb.Orbit orbit = buildOrbitRecord(obs, epochJd, nominal, nomElem, sigmas, pNeo, perturbed);
-        return new Solution(orbit, samples);
+        return new Solution(orbit, samples, recoverySamples);
     }
 
     /**
@@ -483,7 +489,7 @@ public final class OrbitDetermination {
         }
 
         FindOrb.Orbit orbit = buildOrbitRecord(obs, epochJd, refined, elem, cov.elemSigmas(), cov.pNeo(), true);
-        return new Solution(orbit, cov.samples());
+        return new Solution(orbit, cov.samples(), cov.recoverySamples());
     }
 
     // =========================================================================
@@ -761,15 +767,39 @@ public final class OrbitDetermination {
         return new State(r, v);
     }
 
+    /**
+     * Propagates {@code orbit} from its osculating epoch to {@code targetJdTt} using the RK4 N-body model
+     * (Sun + Venus, Earth+Moon, Mars, Jupiter, Saturn), falling back to two-body motion outside ±730 days or if
+     * elements cannot be converted to a state vector.
+     */
+    static double[] propagateOrbitPerturbed(FindOrb.Orbit orbit, double targetJdTt) {
+        if (orbit == null || !Double.isFinite(targetJdTt)) return null;
+        double epoch = Double.isFinite(orbit.epochJd()) ? orbit.epochJd()
+                : (orbit.perihelionJd() != null && Double.isFinite(orbit.perihelionJd()) ? orbit.perihelionJd() : Double.NaN);
+        if (!Double.isFinite(epoch) || Math.abs(targetJdTt - epoch) > 730.0) {
+            return OrbitGeometry.positionAt(orbit, targetJdTt);
+        }
+        double[][] sv = OrbitGeometry.stateAt(orbit, epoch);
+        if (sv == null) return OrbitGeometry.positionAt(orbit, targetJdTt);
+        State propagated = propagatePerturbed(new State(sv[0], sv[1]), epoch, targetJdTt);
+        return propagated == null ? OrbitGeometry.positionAt(orbit, targetJdTt) : propagated.r();
+    }
+
     private static State propagatePerturbed(State s0, double t0, double tTarget) {
         double dtTotal = tTarget - t0;
         if (Math.abs(dtTotal) < 1e-11) return new State(s0.r().clone(), s0.v().clone());
-        double maxStep = Math.min(2.0, Math.max(0.25, norm(s0.r()) * 0.5));
-        int steps = Math.max(1, (int) Math.ceil(Math.abs(dtTotal) / maxStep));
-        double h = dtTotal / steps;
+        double dir = Math.signum(dtTotal);
         double[] y = {s0.r()[0], s0.r()[1], s0.r()[2], s0.v()[0], s0.v()[1], s0.v()[2]};
         double t = t0;
-        for (int s = 0; s < steps; s++) {
+        int guard = 0;
+        while (Math.abs(tTarget - t) > 1e-11 && guard++ < 4000) {
+            double rem = Math.abs(tTarget - t);
+            double rMag = Math.sqrt(y[0] * y[0] + y[1] * y[1] + y[2] * y[2]);
+            double[] earth = EarthEphemeris.earthPositionJ2000(t);
+            double edx = y[0] - earth[0], edy = y[1] - earth[1], edz = y[2] - earth[2];
+            double earthDist = Math.sqrt(edx * edx + edy * edy + edz * edz);
+            double maxStep = Math.min(2.0, Math.min(Math.max(0.25, rMag * 0.5), Math.max(0.02, earthDist * 0.35)));
+            double h = dir * Math.min(rem, maxStep);
             double[] k1 = nBodyDeriv(t, y);
             double[] k2 = nBodyDeriv(t + 0.5 * h, addScaled(y, k1, 0.5 * h));
             double[] k3 = nBodyDeriv(t + 0.5 * h, addScaled(y, k2, 0.5 * h));
@@ -950,7 +980,8 @@ public final class OrbitDetermination {
     // Covariance, Uncertainties, Earth MOID & Orbital Elements Conversion
     // =========================================================================
 
-    private record CovarianceResult(double[] elemSigmas, double pNeo, List<FindOrb.Orbit> samples) { }
+    private record CovarianceResult(double[] elemSigmas, double pNeo,
+                                    List<FindOrb.Orbit> samples, List<FindOrb.Orbit> recoverySamples) { }
 
     private static CovarianceResult computeCovariance(List<Obs> obs, double epochJd, State nominal,
                                                       double[] nomElem, boolean perturbed) {
@@ -966,7 +997,7 @@ public final class OrbitDetermination {
             x[col] = orig - h;
             double[] rm = weightedResiduals(obs, epochJd, toState(x), perturbed);
             x[col] = orig;
-            if (rp == null || rm == null) return new CovarianceResult(new double[7], nomElem[6] <= 1.3 ? 100.0 : 0.0, List.of());
+            if (rp == null || rm == null) return new CovarianceResult(new double[7], nomElem[6] <= 1.3 ? 100.0 : 0.0, List.of(), List.of());
             for (int r = 0; r < m; r++) jMat[r][col] = (rp[r] - rm[r]) / (2.0 * h);
         }
         double[][] normal = new double[6][6];
@@ -977,7 +1008,7 @@ public final class OrbitDetermination {
         }
         for (int i = 0; i < 6; i++) normal[i][i] += 1e-12 * Math.max(1.0, normal[i][i]);
         double[][] covState = invertSymmetric(normal);
-        if (covState == null) return new CovarianceResult(new double[7], nomElem[6] <= 1.3 ? 100.0 : 0.0, List.of());
+        if (covState == null) return new CovarianceResult(new double[7], nomElem[6] <= 1.3 ? 100.0 : 0.0, List.of(), List.of());
 
         double chi2 = chiSquared(obs, epochJd, nominal, perturbed);
         double dof = Math.max(1.0, m - 6.0);
@@ -1011,6 +1042,7 @@ public final class OrbitDetermination {
         double[][] chol = cholesky(covState);
         double pNeo = nomElem[6] <= 1.3 ? 100.0 : 0.0;
         List<FindOrb.Orbit> samples = new ArrayList<>();
+        List<FindOrb.Orbit> recoverySamples = new ArrayList<>();
         if (chol != null) {
             java.util.Random rng = new java.util.Random(42L);
             int total = 120, valid = 0, neo = 0;
@@ -1025,13 +1057,28 @@ public final class OrbitDetermination {
                 if (es == null || !Double.isFinite(es[6]) || es[6] <= 0.01) continue;
                 valid++;
                 if (es[6] <= 1.3) neo++;
-                if (samples.size() < 16 && es[1] < 1.8 && (!Double.isFinite(es[0]) || Math.abs(es[0]) < 80.0)) {
-                    samples.add(lightweightOrbit(epochJd, es));
+                if (es[1] < 1.8 && (!Double.isFinite(es[0]) || Math.abs(es[0]) < 80.0)) {
+                    FindOrb.Orbit sample = lightweightOrbit(epochJd, es);
+                    if (samples.size() < 16) samples.add(sample);
+                    recoverySamples.add(sample);
+                }
+            }
+            // Add deterministic +-3-sigma probes along each Cholesky basis direction so the 3-sigma LOV envelope
+            // does not suffer Monte Carlo underestimation.
+            for (int col = 0; col < 6; col++) {
+                for (double sign : new double[]{-3.0, 3.0}) {
+                    double[] xs = x.clone();
+                    for (int i = col; i < 6; i++) xs[i] += sign * chol[i][col];
+                    double[] es = stateToElements(new double[]{xs[0], xs[1], xs[2]}, new double[]{xs[3], xs[4], xs[5]}, epochJd);
+                    if (es != null && Double.isFinite(es[6]) && es[6] > 0.01
+                            && es[1] < 1.8 && (!Double.isFinite(es[0]) || Math.abs(es[0]) < 80.0)) {
+                        recoverySamples.add(lightweightOrbit(epochJd, es));
+                    }
                 }
             }
             if (valid > 0) pNeo = 100.0 * neo / valid;
         }
-        return new CovarianceResult(sigmas, pNeo, List.copyOf(samples));
+        return new CovarianceResult(sigmas, pNeo, List.copyOf(samples), List.copyOf(recoverySamples));
     }
 
     /**
@@ -1239,6 +1286,26 @@ public final class OrbitDetermination {
         List<Candidate> plausible = new ArrayList<>(weighted.stream().filter(c -> c.prior() >= peak * 0.12).toList());
         if (plausible.isEmpty()) return List.of();
         plausible.sort(Comparator.comparingDouble(c -> c.elem()[0]));
+        List<FindOrb.Orbit> out = new ArrayList<>();
+        int count = Math.min(maxCount, plausible.size());
+        for (int k = 0; k < count; k++) {
+            int idx = count == 1 ? 0 : (int) Math.round(k * (plausible.size() - 1.0) / (count - 1.0));
+            out.add(lightweightOrbit(epochJd, plausible.get(idx).elem()));
+        }
+        return List.copyOf(out);
+    }
+
+    /**
+     * Selects a denser (~3-sigma posterior tail, {@code post >= 0.005 * peak}) ensemble sorted along topocentric
+     * range {@code rho1} so short-arc recovery uncertainty captures the full Line of Variation, including plausible
+     * NEO and outer-belt tails.
+     */
+    private static List<FindOrb.Orbit> selectRecoveryOrbits(List<Candidate> weighted, double epochJd, int maxCount) {
+        if (weighted.isEmpty()) return List.of();
+        double peak = weighted.stream().mapToDouble(Candidate::prior).max().orElse(0.0);
+        List<Candidate> plausible = new ArrayList<>(weighted.stream().filter(c -> c.prior() >= peak * 0.005).toList());
+        if (plausible.isEmpty()) return selectSampleOrbits(weighted, epochJd, maxCount);
+        plausible.sort(Comparator.comparingDouble(Candidate::rho1));
         List<FindOrb.Orbit> out = new ArrayList<>();
         int count = Math.min(maxCount, plausible.size());
         for (int k = 0; k < count; k++) {

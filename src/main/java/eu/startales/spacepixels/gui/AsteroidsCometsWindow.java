@@ -162,6 +162,8 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
     private final Map<String, FindOrb.Orbit> singleNightOrbits = new HashMap<>();
     /** Alternative sample orbits consistent with the observations (from the built-in solver), by object. */
     private final Map<String, List<FindOrb.Orbit>> orbitSamples = new HashMap<>();
+    /** Fuller 3-sigma recovery orbit ensembles for LOV uncertainty ellipses, by object. */
+    private final Map<String, List<FindOrb.Orbit>> orbitRecoverySamples = new HashMap<>();
     /** Short description of the site-coordinate source used by the built-in orbit fit, by object. */
     private final Map<String, String> orbitSiteSources = new HashMap<>();
     /** How many nights each orbit in {@link #orbits} was fitted to. */
@@ -2212,6 +2214,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                         var fits = get();
                         orbits.put(object.id(), fits[0].orbit());
                         orbitSamples.put(object.id(), fits[0].sampleOrbits());
+                        orbitRecoverySamples.put(object.id(), fits[0].recoverySamples());
                         orbitSiteSources.put(object.id(), siteNote);
                         orbitNights.put(object.id(), totalNights);
                         if (fits[1] == null) singleNightOrbits.remove(object.id()); else singleNightOrbits.put(object.id(), fits[1].orbit());
@@ -2220,6 +2223,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                         Throwable cause = e.getCause() == null ? e : e.getCause();
                         orbits.remove(object.id());
                         orbitSamples.remove(object.id());
+                        orbitRecoverySamples.remove(object.id());
                         orbitSiteSources.remove(object.id());
                         singleNightOrbits.remove(object.id());
                         orbitProblems.put(object.id(), cause.getMessage());
@@ -2298,6 +2302,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                     var fits = get();
                     orbits.put(object.id(), fits[0]);
                     orbitSamples.remove(object.id());
+                    orbitRecoverySamples.remove(object.id());
                     orbitSiteSources.put(object.id(), "station " + context.stationCode().trim());
                     orbitNights.put(object.id(), nights);
                     if (fits[1] == null) singleNightOrbits.remove(object.id()); else singleNightOrbits.put(object.id(), fits[1]);
@@ -2306,6 +2311,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                     Throwable cause = e.getCause() == null ? e : e.getCause();
                     orbits.remove(object.id());
                     orbitSamples.remove(object.id());
+                    orbitRecoverySamples.remove(object.id());
                     orbitSiteSources.remove(object.id());
                     singleNightOrbits.remove(object.id());
                     orbitProblems.put(object.id(), cause.getMessage());
@@ -2336,6 +2342,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         }
         orbits.remove(id);
         orbitSamples.remove(id);
+        orbitRecoverySamples.remove(id);
         orbitSiteSources.remove(id);
         singleNightOrbits.remove(id);
         orbitNights.remove(id);
@@ -2384,9 +2391,48 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                 latest = Math.max(latest, selectedOther.stream().mapToLong(MpcObservation::midpointMillis).max().orElse(latest));
             }
         }
-        RecoveryPlanner.open(this, id, orbit, orbitSamples.getOrDefault(id, List.of()),
+        var recoveryEnsemble = orbitRecoverySamples.getOrDefault(id, orbitSamples.getOrDefault(id, List.of()));
+        RecoveryPlanner.open(this, id, orbit, recoveryEnsemble,
                 orbitNights.getOrDefault(id, 1), latest, resolvedSite(), itfMatches.get(id), itfSnapshotTime,
-                text -> saveRecoveryPlan(id, text));
+                recoveryCameraContext(shown), text -> saveRecoveryPlan(id, text));
+    }
+
+    /** Derives the session's camera FOV (arcminutes) and typical seeing FWHM (arcseconds) for recovery planning. */
+    private RecoveryPlanner.CameraContext recoveryCameraContext(ReportedObjects.ReportedObject object) {
+        WcsCoordinateTransformer wcs = sky();
+        if (wcs == null) return null;
+        int w = files.length > 0 && files[0] != null ? files[0].getSizeWidth()
+                : (!report.frames().isEmpty() ? report.frames().getFirst().width() : 0);
+        int h = files.length > 0 && files[0] != null ? files[0].getSizeHeight()
+                : (!report.frames().isEmpty() ? report.frames().getFirst().height() : 0);
+        if (w <= 0 || h <= 0) return null;
+        var center = wcs.pixelToSky(w * 0.5, h * 0.5);
+        var right = wcs.pixelToSky(w * 0.5 + 1.0, h * 0.5);
+        var down = wcs.pixelToSky(w * 0.5, h * 0.5 + 1.0);
+        if (center == null || right == null || down == null) return null;
+        double scaleX = SkyMath.separationArcsec(center.getRaDegrees(), center.getDecDegrees(),
+                right.getRaDegrees(), right.getDecDegrees());
+        double scaleY = SkyMath.separationArcsec(center.getRaDegrees(), center.getDecDegrees(),
+                down.getRaDegrees(), down.getDecDegrees());
+        if (!(scaleX > 0) || !(scaleY > 0) || !Double.isFinite(scaleX) || !Double.isFinite(scaleY)) return null;
+        double fovW = w * scaleX / 60.0;
+        double fovH = h * scaleY / 60.0;
+        double fwhmPx = report.faintMoverFwhm() != null && Double.isFinite(report.faintMoverFwhm()) && report.faintMoverFwhm() > 0
+                ? report.faintMoverFwhm() : medianMeasuredFwhmPixels(object);
+        double fwhmArcsec = Double.isFinite(fwhmPx) && fwhmPx > 0 ? fwhmPx * 0.5 * (scaleX + scaleY) : Double.NaN;
+        return new RecoveryPlanner.CameraContext(fovW, fovH, fwhmArcsec);
+    }
+
+    /** Median measured detection FWHM in pixels for this object (falling back across the report's tracks). */
+    private double medianMeasuredFwhmPixels(ReportedObjects.ReportedObject object) {
+        double[] own = object == null ? new double[0] : object.positions().stream()
+                .map(ReportedObjects.Position::fwhm).filter(v -> v != null && Double.isFinite(v) && v > 0)
+                .mapToDouble(Double::doubleValue).sorted().toArray();
+        if (own.length > 0) return own[own.length / 2];
+        double[] all = report.objects().stream().flatMap(o -> o.positions().stream())
+                .map(ReportedObjects.Position::fwhm).filter(v -> v != null && Double.isFinite(v) && v > 0)
+                .mapToDouble(Double::doubleValue).sorted().toArray();
+        return all.length > 0 ? all[all.length / 2] : Double.NaN;
     }
 
     /** Saves a complete UTF-8 plan at the observer's chosen destination. */
@@ -3540,33 +3586,63 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         }
         var labels = new String[candidates.size()];
         int suggested = -1;
-        double nearest = Double.MAX_VALUE;
+        double bestRank = Double.MAX_VALUE;
         var fit = orbits.get(object.id());
+        var recoveryEnsemble = orbitRecoverySamples.getOrDefault(object.id(), orbitSamples.getOrDefault(object.id(), List.of()));
         for (int k = 0; k < candidates.size(); k++) {
             var candidate = candidates.get(k);
             var list = other.observations(candidate);
             var middle = list.get(list.size() / 2);
-            var pointing = fit == null ? null : RecoveryEphemeris.direction(
-                    fit, Instant.ofEpochMilli(middle.midpointMillis()), other.site());
+            var predicted = fit == null ? null : RecoveryEphemeris.predict(
+                    fit, recoveryEnsemble, Instant.ofEpochMilli(middle.midpointMillis()), other.site());
             Double miss = null;
-            if (pointing != null) {
-                miss = 60 * SkyMath.separationDegrees(pointing.ra(), pointing.dec(),
-                        middle.raDegrees(), middle.decDegrees());
+            boolean insideLov = false;
+            String motionDiffNote = "";
+            boolean motionAgrees = true;
+            if (predicted != null) {
+                var targetDir = new RecoveryEphemeris.Direction(middle.raDegrees(), middle.decDegrees());
+                miss = 60.0 * SkyMath.separationDegrees(predicted.direction().ra(), predicted.direction().dec(),
+                        targetDir.ra(), targetDir.dec());
+                if (predicted.ellipse() != null) {
+                    insideLov = predicted.ellipse().contains(predicted.direction(), targetDir);
+                }
+                if (list.size() >= 2) {
+                    var firstObs = list.getFirst();
+                    var lastObs = list.getLast();
+                    double dtMin = (lastObs.midpointMillis() - firstObs.midpointMillis()) / 60_000.0;
+                    if (dtMin > 0) {
+                        double obsRate = SkyMath.separationArcsec(firstObs.raDegrees(), firstObs.decDegrees(),
+                                lastObs.raDegrees(), lastObs.decDegrees()) / dtMin;
+                        double obsPa = SkyMath.positionAngleDegrees(firstObs.raDegrees(), firstObs.decDegrees(),
+                                lastObs.raDegrees(), lastObs.decDegrees());
+                        double dRate = Math.abs(obsRate - predicted.motion());
+                        double dPa = Math.abs(SkyMath.normalizeSignedDegrees(obsPa - predicted.pa()));
+                        motionAgrees = dRate <= Math.max(0.25, 0.35 * predicted.motion()) && dPa <= 25.0;
+                        motionDiffNote = String.format(Locale.US, " · Δv %.2f″/min, ΔPA %.0f°", dRate, dPa);
+                    }
+                }
             } else if (fit == null) {
                 miss = NightLinks.extrapolationMissArcmin(own, list);
             }
+            String lovNote = predicted != null && predicted.ellipse() != null && insideLov
+                    ? String.format(Locale.US, " (inside ±%.1f′ LOV)", predicted.ellipse().semiMajorArcmin()) : "";
             labels[k] = candidate.id() + " · " + statusText(candidate.status())
                     + (candidate.names().isEmpty() ? "" : " · " + String.join(" or ", candidate.names()))
                     + " · " + list.size() + " observations"
-                    + (miss == null ? "" : String.format(Locale.US, " · %.1f′ from %s", miss,
-                            pointing == null ? "linear prediction" : "fitted orbit"));
+                    + (miss == null ? "" : String.format(Locale.US, " · %.1f′ from %s%s", miss,
+                            predicted == null ? "linear prediction" : "fitted orbit", lovNote))
+                    + motionDiffNote;
             boolean sameName = !object.names().isEmpty() && candidate.names().stream().anyMatch(object.names()::contains);
             if (sameName) {
                 suggested = k;
-                nearest = -1;
-            } else if (miss != null && miss < nearest) {
-                nearest = miss;
-                suggested = k;
+                bestRank = -1.0;
+            } else if (miss != null) {
+                // Strongly prefer candidates whose sky rate/PA agree with the orbit over closer unrelated movers.
+                double rank = miss + (motionAgrees ? 0.0 : 1_000.0);
+                if (rank < bestRank) {
+                    bestRank = rank;
+                    suggested = k;
+                }
             }
         }
         JComboBox<String> choice = new JComboBox<>(labels);

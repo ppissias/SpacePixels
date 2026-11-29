@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Random;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -61,20 +62,84 @@ public class OrbitDeterminationTest {
                 null, null, 0, null, null, null, List.of(), null);
         var obs = synthesize(truth, SITE, new double[]{3.0, 3.0 + 1.0 / 1440}, 0);
         var utc = java.time.Instant.ofEpochMilli(obs.getFirst().midpointMillis());
-        var point = RecoveryEphemeris.predict(truth, List.of(truth), utc, SITE);
+        var ref = OrbitGeometry.jdToInstant(truth.epochJd());
+        var point = RecoveryEphemeris.predict(truth, List.of(truth), utc, SITE, ref);
         var first = obs.getFirst();
         var last = obs.getLast();
-        assertEquals(first.raDegrees(), point.direction().ra(), 1e-7);
-        assertEquals(first.decDegrees(), point.direction().dec(), 1e-7);
+        // N-body perturbations shift a main-belt asteroid by ~0.02" over 3 days relative to two-body synthesis.
+        assertEquals(first.raDegrees(), point.direction().ra(), 1e-4);
+        assertEquals(first.decDegrees(), point.direction().dec(), 1e-4);
         assertEquals(eu.startales.spacepixels.util.SkyMath.separationArcsec(first.raDegrees(), first.decDegrees(),
-                last.raDegrees(), last.decDegrees()), point.motion(), 1e-4);
+                last.raDegrees(), last.decDegrees()), point.motion(), 1e-2);
         assertEquals(1, point.usableSamples());
         assertEquals(0.0, point.radius(), 1e-8);
+        assertNotNull(point.ellipse());
+        assertEquals(0.0, point.ellipse().semiMajorArcmin(), 1e-8);
         assertNotNull(point.altitude());
+        assertNotNull(point.azimuth());
+        assertNotNull(point.sunAltitude());
+        assertNotNull(point.deltaMagnitude());
+        assertTrue(point.moonSeparationDeg() >= 0.0 && point.moonSeparationDeg() <= 180.0);
+        assertTrue(point.moonIlluminationPercent() >= 0.0 && point.moonIlluminationPercent() <= 100.0);
         var geocentric = RecoveryEphemeris.predict(truth, List.of(), utc, null);
         assertNull(geocentric.radius());
+        assertNull(geocentric.ellipse());
         assertNull(geocentric.altitude());
+        assertNull(geocentric.sunAltitude());
         assertTrue(Math.abs(geocentric.direction().ra() - point.direction().ra()) > 1e-6);
+    }
+
+    /** Recovery ensembles produce elongated LOV ellipses, accurate FOV mosaics, N-body close-NEO shifts and dark windows. */
+    @Test
+    public void recoveryEphemerisComputesLovMosaicNBodyAndDarkWindow() {
+        var truth = new FindOrb.Orbit("2018-09-01T00:00:00Z", 2458362.5, 3.168, null, 0.126, null,
+                11.51, null, 336.5, null, 286.0, null, 42.0, null, 3.168 * (1.0 - 0.126), null,
+                null, null, 0, null, null, null, List.of(), null, 2458120.0);
+        var obs = synthesize(truth, SITE, new double[]{0.0, 0.04, 0.08, 3.0, 3.04, 3.08, 6.0, 6.04, 6.08}, 0.15);
+        var solution = OrbitDetermination.fit(obs, SITE);
+        assertTrue("Multi-night fit retains fuller 3-sigma recovery ensemble",
+                solution.recoverySamples().size() > solution.sampleOrbits().size());
+
+        var refUtc = java.time.Instant.ofEpochMilli(obs.getLast().midpointMillis());
+        var futureUtc = refUtc.plusSeconds(3L * 86_400L);
+        var point = RecoveryEphemeris.predict(solution.orbit(), solution.recoverySamples(), futureUtc, SITE, refUtc);
+        assertNotNull(point);
+        assertNotNull(point.ellipse());
+        assertTrue(point.ellipse().semiMajorArcmin() >= point.ellipse().semiMinorArcmin());
+        assertTrue(point.ellipse().contains(point.direction(), point.direction()));
+        var farOff = RecoveryEphemeris.offsetDirection(point.direction(),
+                Math.max(10.0, 5.0 * point.ellipse().semiMajorArcmin()), 0.0);
+        assertFalse(point.ellipse().contains(point.direction(), farOff));
+
+        var bigFov = RecoveryEphemeris.mosaicPlan(point.direction(),
+                new RecoveryEphemeris.UncertaintyEllipse(5.0, 0.4, 65.0, 80), 40.0);
+        assertTrue(bigFov.singleFrame());
+        assertEquals(1, bigFov.totalPanels());
+        var smallFov = RecoveryEphemeris.mosaicPlan(point.direction(),
+                new RecoveryEphemeris.UncertaintyEllipse(30.0, 0.8, 65.0, 80), 20.0);
+        assertFalse(smallFov.singleFrame());
+        assertTrue(smallFov.totalPanels() >= 5);
+        assertEquals("Center", smallFov.panels().getFirst().label());
+
+        double epochJd = 2461109.5;
+        double[] earth = EarthEphemeris.earthPositionJ2000(epochJd);
+        double[] earthVel = EarthEphemeris.earthVelocityJ2000(epochJd);
+        double[] neoR = {earth[0] + 0.015, earth[1] + 0.005, earth[2] + 0.002};
+        double[] neoV = {earthVel[0] - 0.003, earthVel[1] + 0.004, earthVel[2] + 0.001};
+        double[] neoElem = OrbitDetermination.stateToElements(neoR, neoV, epochJd);
+        var neoOrbit = new FindOrb.Orbit("2026-03-10T00:00:00Z", epochJd, neoElem[0], null, neoElem[1], null,
+                neoElem[2], null, neoElem[3], null, neoElem[4], null, neoElem[5], null, neoElem[6], null,
+                22.0, null, 0, null, null, null, List.of(), null, neoElem[7]);
+        double[] twoBody = OrbitGeometry.positionAt(neoOrbit, epochJd + 2.0);
+        double[] nBody = OrbitDetermination.propagateOrbitPerturbed(neoOrbit, epochJd + 2.0);
+        double shiftAu = norm(new double[]{nBody[0] - twoBody[0], nBody[1] - twoBody[1], nBody[2] - twoBody[2]});
+        assertTrue("Earth gravity perturbs close NEO by > 3e-6 AU (~500+ km) in 2 days, got " + shiftAu, shiftAu > 3e-6);
+
+        var dark = RecoveryEphemeris.nextDarkWindow(truth, java.time.Instant.parse("2018-09-02T12:00:00Z"), SITE, 10.0);
+        assertNotNull(dark);
+        var darkPt = RecoveryEphemeris.predict(truth, List.of(), dark, SITE);
+        assertTrue("Dark slot has Sun <= -12 deg", darkPt.sunAltitude() <= -12.0);
+        assertTrue("Dark slot has target >= 10 deg", darkPt.altitude() >= 10.0);
     }
 
     /** Multi-night main-belt observations recover accurate orbital elements, tight uncertainties and 0% P(NEO). */

@@ -245,6 +245,71 @@ public final class OrbitGeometry {
     }
 
     /**
+     * Computes two-body heliocentric J2000 ecliptic state {@code {r (AU), v (AU/day)}} at {@code julianDate},
+     * or null when the orbit elements cannot be evaluated.
+     */
+    static double[][] stateAt(FindOrb.Orbit orbit, double julianDate) {
+        if (orbit == null || !Double.isFinite(julianDate) || !Double.isFinite(orbit.e()) || !Double.isFinite(orbit.q())
+                || orbit.q() <= 0) {
+            return null;
+        }
+        double e = orbit.e();
+        double nu;
+        if (e < 1.0 - PARABOLIC_EPSILON && Double.isFinite(orbit.a()) && orbit.a() > 0) {
+            double meanMotion = GAUSS_K / Math.pow(orbit.a(), 1.5);
+            double m;
+            if (Double.isFinite(orbit.meanAnomaly()) && Double.isFinite(orbit.epochJd())) {
+                m = Math.toRadians(orbit.meanAnomaly()) + meanMotion * (julianDate - orbit.epochJd());
+            } else if (orbit.perihelionJd() != null && Double.isFinite(orbit.perihelionJd())) {
+                m = meanMotion * (julianDate - orbit.perihelionJd());
+            } else {
+                return null;
+            }
+            double ecc = solveEllipticKepler(normalizeRadians(m), e);
+            nu = trueAnomalyFromEccentric(ecc, e);
+        } else {
+            Double tp = orbit.perihelionJd();
+            if (tp == null || !Double.isFinite(tp)) return null;
+            double dt = julianDate - tp;
+            if (Math.abs(e - 1.0) <= PARABOLIC_EPSILON) {
+                double w = GAUSS_K * dt / (Math.sqrt(2.0) * Math.pow(orbit.q(), 1.5));
+                double halfThreeW = 1.5 * w;
+                double y = Math.cbrt(halfThreeW + Math.sqrt(1.0 + halfThreeW * halfThreeW));
+                nu = 2.0 * Math.atan(y - 1.0 / y);
+            } else {
+                double aAbs = orbit.q() / (e - 1.0);
+                double mh = GAUSS_K * dt / Math.pow(aAbs, 1.5);
+                double h = solveHyperbolicKepler(mh, e);
+                nu = 2.0 * Math.atan2(Math.sqrt(e + 1.0) * Math.sinh(h / 2.0), Math.sqrt(e - 1.0) * Math.cosh(h / 2.0));
+            }
+        }
+        double p = orbit.q() * (1.0 + e);
+        double denom = 1.0 + e * Math.cos(nu);
+        if (!(p > 0) || !(denom > 1e-12)) return null;
+        double rMag = p / denom;
+        double cosNu = Math.cos(nu), sinNu = Math.sin(nu);
+        double xp = rMag * cosNu, yp = rMag * sinNu;
+        double velScale = GAUSS_K / Math.sqrt(p);
+        double vxp = -velScale * sinNu, vyp = velScale * (e + cosNu);
+        double inc = Math.toRadians(orbit.i());
+        double node = Math.toRadians(orbit.ascendingNode());
+        double arg = Math.toRadians(orbit.argumentOfPerihelion());
+        double cosO = Math.cos(node), sinO = Math.sin(node);
+        double cosW = Math.cos(arg), sinW = Math.sin(arg);
+        double cosI = Math.cos(inc), sinI = Math.sin(inc);
+        double px = cosO * cosW - sinO * sinW * cosI;
+        double qx = -cosO * sinW - sinO * cosW * cosI;
+        double py = sinO * cosW + cosO * sinW * cosI;
+        double qy = -sinO * sinW + cosO * cosW * cosI;
+        double pz = sinW * sinI;
+        double qz = cosW * sinI;
+        return new double[][]{
+                {xp * px + yp * qx, xp * py + yp * qy, xp * pz + yp * qz},
+                {vxp * px + vyp * qx, vxp * py + vyp * qy, vxp * pz + vyp * qz}
+        };
+    }
+
+    /**
      * Generates a trailing arc of {@code samples} 3D positions ending at {@code julianDate} and going back by
      * {@code spanDays} days, for rendering a directional motion trail during animation.
      */
