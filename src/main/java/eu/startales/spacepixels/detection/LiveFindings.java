@@ -56,6 +56,7 @@ public final class LiveFindings implements PipelineStageObserver, AutoCloseable 
     /** How long the end of the engine call waits for the pictures already handed to the worker. */
     static final int FINISH_SECONDS = 2;
     private static final String PROVISIONAL = "provisional";
+    private static final String FAINT_STREAK_PHASE = "Faint streak search";
 
     private final VisualizationSettings settings;
     private final RunPreviewSink sink;
@@ -121,7 +122,7 @@ public final class LiveFindings implements PipelineStageObserver, AutoCloseable 
         if (snapshot == null) {
             return;
         }
-        if ("Faint-mover search".equals(snapshot.phase())) {
+        if ("Faint-mover search".equals(snapshot.phase()) || FAINT_STREAK_PHASE.equals(snapshot.phase())) {
             synchronized (faintDelivery) { pendingFaint.set(new FaintWork(snapshot, phaseGeneration)); }
             scheduleFaint();
             return;
@@ -143,8 +144,10 @@ public final class LiveFindings implements PipelineStageObserver, AutoCloseable 
                     while ((work = pendingFaint.getAndSet(null)) != null) {
                         synchronized (faintDelivery) { if (work.generation() != phaseGeneration) continue; }
                         RunPreview preview;
-                        try { preview = faintPicture(work.snapshot()); }
-                        catch (RuntimeException failure) { LOGGER.log(Level.FINE, "Skipped a faint-search picture", failure); continue; }
+                        try {
+                            preview = FAINT_STREAK_PHASE.equals(work.snapshot().phase())
+                                    ? snapshotPicture(work.snapshot()) : faintPicture(work.snapshot());
+                        } catch (RuntimeException failure) { LOGGER.log(Level.FINE, "Skipped a faint-search picture", failure); continue; }
                         synchronized (faintDelivery) {
                             if (work.generation() == phaseGeneration) sink.preview(preview);
                         }
@@ -407,7 +410,11 @@ public final class LiveFindings implements PipelineStageObserver, AutoCloseable 
             return RunPreview.captionOnly(snapshot.caption());
         }
         BufferedImage thumbnail = PreviewThumbnails.frame(image, settings.getAutoStretchBlackSigma(), settings.getAutoStretchWhiteSigma());
-        Color ringColor = "Photometry".equals(snapshot.phase()) ? LiveFindingPictures.VARIABLE_STAR : LiveFindingPictures.MOVING_OBJECT;
+        Color ringColor = switch (snapshot.phase()) {
+            case "Photometry" -> LiveFindingPictures.VARIABLE_STAR;
+            case FAINT_STREAK_PHASE -> LiveFindingPictures.STREAK;
+            case null, default -> LiveFindingPictures.MOVING_OBJECT;
+        };
         BufferedImage ringed = LiveFindingPictures.withRings(thumbnail, image[0].length, image.length,
                 snapshot.x(), snapshot.y(), ringColor);
         return RunPreview.of(ringed, snapshot.caption());

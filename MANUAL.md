@@ -233,6 +233,7 @@ Below the progress bar, the **Live view** shows a small picture of the work unde
 - a frame as it loads, with its number and observation time;
 - during source extraction, the frame just processed, with detected sources ringed;
 - the stationary-sky reference (the median of the kept frames) once the detection has built it;
+- during **Faint Streak Search**, a completed frame with provisional streak candidates ringed. The progress text shows how many frames have been searched;
 - one picture from the running stage: a slow-mover candidate, the star mask or a track found so far, a local-rescue candidate, or photometry measurements. During photometry the view cycles through sampled stars and can show a variable-star crop beside its current light curve; a candidate and its curve can also appear when photometry finishes. Candidates are marked **provisional**: later stages and your report choices can still leave a finding out. The caption gives the counts so far, and a stage that finds nothing says so;
 - the report's pictures, such as the track map and object crops, as they are written.
 

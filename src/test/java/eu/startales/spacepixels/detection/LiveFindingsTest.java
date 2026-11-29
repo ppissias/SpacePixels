@@ -1,5 +1,6 @@
 package eu.startales.spacepixels.detection;
 
+import eu.startales.spacepixels.report.LiveFindingPictures;
 import io.github.ppissias.jtransient.core.ResidualTransientAnalysis;
 import io.github.ppissias.jtransient.engine.PipelineStage;
 import io.github.ppissias.jtransient.model.AnomalyDetection;
@@ -23,6 +24,20 @@ import static org.junit.Assert.*;
 
 /** Feeds engine stages through the live-view observer and checks the pictures and captions it hands over. */
 public class LiveFindingsTest {
+    /** Faint-streak snapshots render the completed source frame with the provisional preview caption. */
+    @Test public void faintStreakSnapshotShowsAProvisionalFrame() throws Exception {
+        var previews = new CopyOnWriteArrayList<RunPreview>();
+        var findings = new LiveFindings(sink(previews, true), frames(1));
+        findings.stageStarted("Faint streak search");
+        findings.liveUpdate(new LiveSnapshot("Faint streak search", 0, "One provisional streak",
+                new double[]{30}, new double[]{40}));
+        findings.finishPictures();
+        assertEquals(1, previews.size());
+        assertEquals("One provisional streak", previews.getFirst().caption());
+        assertNotNull(previews.getFirst().image());
+        assertEquals(LiveFindingPictures.STREAK.getRGB(), previews.getFirst().image().getRGB(34, 40));
+    }
+
     /** Work pictures show only bounded active-tile source pixels and explicitly provisional trial geometry. */
     @Test public void faintSearchPicturesAreBoundedDetachedAndLabelledAsWork() throws Exception {
         var previews = new CopyOnWriteArrayList<RunPreview>();
