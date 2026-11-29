@@ -104,11 +104,24 @@ public final class MpcItfCatalog {
         }
     }
 
+    /** One parsed 80-column MPC observation belonging to an ITF tracklet. */
+    public record Observation(long epochMillis, double raDegrees, double decDegrees, String magnitude) { }
+
     /** Summary of one isolated tracklet assembled from its 80-column MPC observation lines. */
     public record Tracklet(String observatoryCode, String trackletId, int observationCount,
                            long startMillis, long endMillis, long midMillis,
                            double midRaDegrees, double midDecDegrees,
-                           Double speedArcsecPerHour, Double positionAngleDegrees, String magnitude) {
+                           Double speedArcsecPerHour, Double positionAngleDegrees, String magnitude,
+                           List<Observation> observations) {
+        /** Convenience constructor without retained individual observation lines. */
+        public Tracklet(String observatoryCode, String trackletId, int observationCount,
+                        long startMillis, long endMillis, long midMillis,
+                        double midRaDegrees, double midDecDegrees,
+                        Double speedArcsecPerHour, Double positionAngleDegrees, String magnitude) {
+            this(observatoryCode, trackletId, observationCount, startMillis, endMillis, midMillis,
+                    midRaDegrees, midDecDegrees, speedArcsecPerHour, positionAngleDegrees, magnitude, List.of());
+        }
+
         /** Short display identifier, e.g. {@code W84 Iuja1KU}. */
         public String label() {
             return observatoryCode + " " + trackletId;
@@ -134,7 +147,17 @@ public final class MpcItfCatalog {
     public record SearchResult(Instant snapshotTime, long linesScanned, int candidateTracklets,
                                Map<String, FindingMatches> byFinding) { }
 
-    private record RawObs(long epochMillis, double raDegrees, double decDegrees, String magnitude) { }
+    /** Converts an ITF tracklet's retained observations to read-only {@link MpcObservation} records for trial orbit fitting. */
+    public static List<MpcObservation> toMpcObservations(Tracklet tracklet) {
+        if (tracklet == null || tracklet.observations() == null || tracklet.observations().isEmpty()) return List.of();
+        var list = new ArrayList<MpcObservation>(tracklet.observations().size());
+        int index = 1;
+        for (Observation o : tracklet.observations()) {
+            list.add(new MpcObservation(index++, o.epochMillis(), 0L, 0.0, 0.0,
+                    o.raDegrees(), o.decDegrees(), 0.7, 0.7, "ITF", "ITF " + tracklet.label()));
+        }
+        return List.copyOf(list);
+    }
 
     private MpcItfCatalog() { }
 
@@ -293,7 +316,7 @@ public final class MpcItfCatalog {
             }
         }
 
-        Map<String, List<RawObs>> grouped = new HashMap<>();
+        Map<String, List<Observation>> grouped = new HashMap<>();
         long lines = 0L;
         try (InputStream raw = new BufferedInputStream(Files.newInputStream(itfGzipFile), 64 * 1024);
              GZIPInputStream gz = new GZIPInputStream(raw, 64 * 1024);
@@ -313,7 +336,7 @@ public final class MpcItfCatalog {
                 int raHour = parseTwoDigits(line, 32);
                 if (raHour < 0 || raHour >= 24 || !allowedRaHours[raHour]) continue;
 
-                RawObs obs = parseObservation(line);
+                Observation obs = parseObservation(line);
                 if (obs == null) continue;
                 if (obs.decDegrees() < decLo || obs.decDegrees() > decHi) continue;
                 if (!withinAnyRaBox(obs.raDegrees(), queries, raPadDeg)) continue;
@@ -328,7 +351,7 @@ public final class MpcItfCatalog {
         if (lineProgress != null) lineProgress.accept(lines);
 
         List<Tracklet> tracklets = new ArrayList<>(grouped.size());
-        for (Map.Entry<String, List<RawObs>> entry : grouped.entrySet()) {
+        for (Map.Entry<String, List<Observation>> entry : grouped.entrySet()) {
             int tab = entry.getKey().indexOf('\t');
             String obsCode = entry.getKey().substring(0, tab);
             String tid = entry.getKey().substring(tab + 1);
@@ -399,16 +422,16 @@ public final class MpcItfCatalog {
         return new FindingMatches(q.id(), List.copyOf(sameNight), List.copyOf(nearby));
     }
 
-    private static Tracklet summarizeTracklet(String obsCode, String tid, List<RawObs> list) {
+    private static Tracklet summarizeTracklet(String obsCode, String tid, List<Observation> list) {
         if (list.isEmpty()) return null;
-        list.sort(Comparator.comparingLong(RawObs::epochMillis));
-        RawObs first = list.getFirst();
-        RawObs last = list.getLast();
+        list.sort(Comparator.comparingLong(Observation::epochMillis));
+        Observation first = list.getFirst();
+        Observation last = list.getLast();
         long midMillis = first.epochMillis() + (last.epochMillis() - first.epochMillis()) / 2L;
         double ra0 = first.raDegrees();
         double sumRa = 0.0, sumDec = 0.0;
         String mag = "";
-        for (RawObs o : list) {
+        for (Observation o : list) {
             sumRa += ra0 + wrapDeltaDeg(o.raDegrees() - ra0);
             sumDec += o.decDegrees();
             if (mag.isEmpty() && !o.magnitude().isEmpty()) mag = o.magnitude();
@@ -427,7 +450,7 @@ public final class MpcItfCatalog {
             pa = angle < 0 ? angle + 360.0 : angle;
         }
         return new Tracklet(obsCode, tid, list.size(), first.epochMillis(), last.epochMillis(), midMillis,
-                midRa, midDec, speed, pa, mag);
+                midRa, midDec, speed, pa, mag, List.copyOf(list));
     }
 
     private static boolean withinAnyRaBox(double raDeg, List<FindingQuery> queries, double raPadDeg) {
@@ -457,7 +480,7 @@ public final class MpcItfCatalog {
     }
 
     /** Parses an 80-column MPC observation line (UTC time, RA, Dec, magnitude+band). */
-    static RawObs parseObservation(String line) {
+    static Observation parseObservation(String line) {
         try {
             int year = Integer.parseInt(line.substring(15, 19).trim());
             int month = Integer.parseInt(line.substring(20, 22).trim());
@@ -479,7 +502,7 @@ public final class MpcItfCatalog {
             if (!Double.isFinite(ra) || !Double.isFinite(dec) || dec < -90.0 || dec > 90.0) return null;
 
             String mag = line.length() >= 71 ? line.substring(65, 71).trim().replaceAll("\\s+", " ") : "";
-            return new RawObs(epochMillis, normalizeRa(ra), dec, mag);
+            return new Observation(epochMillis, normalizeRa(ra), dec, mag);
         } catch (RuntimeException badLine) {
             return null;
         }

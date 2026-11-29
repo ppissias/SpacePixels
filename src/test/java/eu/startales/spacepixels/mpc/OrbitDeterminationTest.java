@@ -142,6 +142,47 @@ public class OrbitDeterminationTest {
         assertTrue("Dark slot has target >= 10 deg", darkPt.altitude() >= 10.0);
     }
 
+    /** Read-only ITF trial orbit confirms a genuine nearby-night link with sub-arcsecond RMS and flags an offset decoy. */
+    @Test
+    public void itfTrialOrbitVerifiesGenuineLinkAndFlagsOffsetDecoy() {
+        var truth = new FindOrb.Orbit("2018-09-01T00:00:00Z", 2458362.5, 3.168, null, 0.126, null,
+                11.51, null, 336.5, null, 286.0, null, 42.0, null, 3.168 * (1.0 - 0.126), null,
+                null, null, 0, null, null, null, List.of(), null, 2458120.0);
+        var ownObs = synthesize(truth, SITE, new double[]{0.0, 0.03, 0.06, 0.09}, 0.1);
+        var ownSited = ownObs.stream().map(o -> new OrbitDetermination.SitedObservation(o, SITE)).toList();
+
+        // Simulate a genuine geocentric ITF tracklet observed 3 days earlier by another station.
+        var itfRaw = synthesize(truth, null, new double[]{-3.0, -2.97, -2.94}, 0.15);
+        var itfLines = itfRaw.stream()
+                .map(o -> new MpcItfCatalog.Observation(o.midpointMillis(), o.raDegrees(), o.decDegrees(), "19.2 V"))
+                .toList();
+        var goodTracklet = new MpcItfCatalog.Tracklet("F51", "Abcd123", itfLines.size(),
+                itfLines.getFirst().epochMillis(), itfLines.getLast().epochMillis(), itfLines.get(1).epochMillis(),
+                itfLines.get(1).raDegrees(), itfLines.get(1).decDegrees(), 25.0, 260.0, "19.2 V", itfLines);
+        var goodMatch = new MpcItfCatalog.Match(goodTracklet, false, -3.0, 40.0, 1.0, 2.0);
+
+        var trial = RecoveryEphemeris.fitItfTrial(ownSited, goodMatch);
+        assertEquals(4, trial.ownObservationCount());
+        assertEquals(3, trial.itfObservationCount());
+        assertTrue("Arc spans ~3 days", trial.arcDays() > 2.9 && trial.arcDays() < 3.2);
+        assertTrue("Genuine ITF link fits with low RMS, got " + trial.overallRmsArcsec(), trial.overallRmsArcsec() < 1.5);
+        assertTrue("Verdict confirms likely same object: " + trial.verdict(), trial.verdict().startsWith("Likely"));
+
+        // Decoy tracklet shifted by 20 arcsec on one observation produces large residuals.
+        var badLines = List.of(
+                itfLines.get(0),
+                new MpcItfCatalog.Observation(itfLines.get(1).epochMillis(),
+                        itfLines.get(1).raDegrees() + 0.02, itfLines.get(1).decDegrees() - 0.02, "19.2 V"),
+                itfLines.get(2));
+        var badTracklet = new MpcItfCatalog.Tracklet("F51", "Decoy99", badLines.size(),
+                badLines.getFirst().epochMillis(), badLines.getLast().epochMillis(), badLines.get(1).epochMillis(),
+                badLines.get(1).raDegrees(), badLines.get(1).decDegrees(), 25.0, 260.0, "19.2 V", badLines);
+        var badTrial = RecoveryEphemeris.fitItfTrial(ownSited,
+                new MpcItfCatalog.Match(badTracklet, false, -3.0, 40.0, 1.0, 2.0));
+        assertTrue("Inconsistent decoy yields large RMS, got " + badTrial.overallRmsArcsec(), badTrial.overallRmsArcsec() > 4.0);
+        assertTrue("Verdict flags unlikely link: " + badTrial.verdict(), badTrial.verdict().startsWith("Unlikely"));
+    }
+
     /** Multi-night main-belt observations recover accurate orbital elements, tight uncertainties and 0% P(NEO). */
     @Test
     public void recoversMainBeltOrbitAcrossThreeNights() {

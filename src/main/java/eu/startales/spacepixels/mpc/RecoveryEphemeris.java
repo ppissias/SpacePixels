@@ -53,6 +53,15 @@ public final class RecoveryEphemeris {
     public record MosaicPlan(int totalPanels, boolean singleFrame, double stepArcmin, List<MosaicPanel> panels) { }
 
     /**
+     * Read-only trial orbit fit combining the observer's own measurements with an MPC ITF candidate tracklet to test
+     * whether they belong to the same object and produce a tighter multi-night recovery pointing.
+     */
+    public record ItfTrialFit(MpcItfCatalog.Match match, OrbitDetermination.Solution solution,
+                              int ownObservationCount, int itfObservationCount,
+                              double overallRmsArcsec, double ownRmsArcsec, double itfRmsArcsec,
+                              double arcDays, String verdict) { }
+
+    /**
      * Full recovery ephemeris row: J2000 direction, apparent motion (″/min) and PA (° E of N), local altitude/azimuth
      * and Sun altitude (null when geocentric), Moon separation (°) and illumination (%), radial and LOV uncertainty,
      * brightness change relative to discovery ({@code deltaMagnitude}, positive = fainter) and estimated V magnitude,
@@ -197,6 +206,67 @@ public final class RecoveryEphemeris {
         if (sunAltitudeDeg <= -6.0) return "Naut";
         if (sunAltitudeDeg < 0.0) return "Civil";
         return "Day";
+    }
+
+    /**
+     * Runs a read-only preliminary orbit fit combining {@code ownObservations} (with their observing sites) and an
+     * MPC ITF candidate tracklet (treated geocentrically, since {@code itf.txt.gz} carries only the 3-character
+     * observatory code). Intended solely for verifying a candidate link and planning recovery pointings — ITF
+     * observations must never be exported as the user's own astrometry.
+     */
+    public static ItfTrialFit fitItfTrial(List<OrbitDetermination.SitedObservation> ownObservations,
+                                          MpcItfCatalog.Match match) {
+        if (ownObservations == null || ownObservations.isEmpty()) {
+            throw new IllegalArgumentException("At least one measured observation of this object is required.");
+        }
+        if (match == null || match.tracklet() == null) {
+            throw new IllegalArgumentException("Select an MPC ITF candidate tracklet first.");
+        }
+        List<MpcObservation> itfObs = MpcItfCatalog.toMpcObservations(match.tracklet());
+        if (itfObs.isEmpty()) {
+            throw new IllegalArgumentException("The selected ITF tracklet has no retained observation lines.");
+        }
+        record Tagged(OrbitDetermination.SitedObservation obs, boolean fromItf) { }
+        List<Tagged> tagged = new ArrayList<>(ownObservations.size() + itfObs.size());
+        for (var o : ownObservations) tagged.add(new Tagged(o, false));
+        for (var o : itfObs) tagged.add(new Tagged(new OrbitDetermination.SitedObservation(o, null), true));
+        if (tagged.size() < 3) {
+            throw new IllegalArgumentException("At least three combined observations are required to fit a trial orbit.");
+        }
+        tagged.sort(java.util.Comparator.comparingLong(t -> t.obs().observation().midpointMillis()));
+
+        List<OrbitDetermination.SitedObservation> combined = tagged.stream().map(Tagged::obs).toList();
+        OrbitDetermination.Solution solution = OrbitDetermination.fitSited(combined);
+        var residuals = solution.orbit().residuals();
+        double ownSq = 0, itfSq = 0;
+        int ownCount = 0, itfCount = 0;
+        for (int i = 0; i < Math.min(tagged.size(), residuals.size()); i++) {
+            var r = residuals.get(i);
+            double sq = r.raArcsec() * r.raArcsec() + r.decArcsec() * r.decArcsec();
+            if (tagged.get(i).fromItf()) {
+                itfSq += sq;
+                itfCount++;
+            } else {
+                ownSq += sq;
+                ownCount++;
+            }
+        }
+        double overallRms = solution.orbit().rmsArcsec() != null && Double.isFinite(solution.orbit().rmsArcsec())
+                ? solution.orbit().rmsArcsec()
+                : Math.sqrt((ownSq + itfSq) / Math.max(1, 2 * (ownCount + itfCount)));
+        double ownRms = ownCount > 0 ? Math.sqrt(ownSq / (2.0 * ownCount)) : Double.NaN;
+        double itfRms = itfCount > 0 ? Math.sqrt(itfSq / (2.0 * itfCount)) : Double.NaN;
+        double arcDays = (tagged.getLast().obs().observation().midpointMillis()
+                - tagged.getFirst().obs().observation().midpointMillis()) / 86_400_000.0;
+        String verdict;
+        if (overallRms <= 1.5) {
+            verdict = "Likely same object";
+        } else if (overallRms <= 4.0) {
+            verdict = "Possible link (check ITF station parallax / timing)";
+        } else {
+            verdict = "Unlikely link (large residuals)";
+        }
+        return new ItfTrialFit(match, solution, ownCount, itfCount, overallRms, ownRms, itfRms, arcDays, verdict);
     }
 
     /**

@@ -34,14 +34,20 @@ public final class MpcRecords {
     private static final Pattern PROVISIONAL = Pattern.compile("^(\\d{4} [A-Z]{2}\\d*)$");
     private static final Pattern TEMPORARY = Pattern.compile("^[A-Za-z0-9]{1,7}$");
 
-    /** One object's record: its designation from the MPC (else null) and the UTC date (yyyy-MM-dd) it was marked submitted (else null). */
+    /**
+     * One object's record: its designation from the MPC (else null), the UTC date (yyyy-MM-dd) it was marked submitted
+     * (else null), and the temporary tracklet ID ({@code trkSub}) exported when submitted without a designation.
+     */
     public static final class Entry {
         public String id;
         public String designation;
         public String submittedUtc;
+        public String trkSub;
 
         boolean isEmpty() {
-            return (designation == null || designation.isBlank()) && submittedUtc == null;
+            return (designation == null || designation.isBlank())
+                    && submittedUtc == null
+                    && (trkSub == null || trkSub.isBlank());
         }
     }
 

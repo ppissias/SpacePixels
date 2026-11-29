@@ -453,6 +453,31 @@ public class AsteroidsCometsWindowTest {
         }
     }
 
+    /** Workflow guidance adapts cleanly to NEO probability, main-belt 1-night, earlier ITF, linked nights and submitted state. */
+    @Test
+    public void workflowHintAdaptsToNeoMainBeltItfAndLinkedNights() {
+        var unmatched = new ReportedObjects.ReportedObject("T1", ReportedObjects.TRACK, ReportedObjects.NO_KNOWN_MATCH,
+                List.of(), "No match.", List.of(), 30.0, 250.0, null);
+        var neoOrbit = new eu.startales.spacepixels.mpc.FindOrb.Orbit("2026-03-10T00:00:00Z", 2461109.5, 1.1, null,
+                0.5, null, 20.0, null, 100.0, null, 50.0, null, 10.0, null, 0.55, null, null, 0.3, 6, 85.0, 0.05,
+                null, List.of(), null);
+        assertTrue(AsteroidsCometsWindow.workflowHintText(unmatched, null, null, neoOrbit, 0, null).contains("possible NEO"));
+        assertTrue(AsteroidsCometsWindow.workflowHintText(unmatched, null, null, null, 0, null).contains("likely main-belt"));
+        assertTrue(AsteroidsCometsWindow.workflowHintText(unmatched, null, null, null, 1, null).contains("2 linked nights ready"));
+
+        var earlierItf = new eu.startales.spacepixels.mpc.MpcItfCatalog.FindingMatches("T1", List.of(), List.of(
+                new eu.startales.spacepixels.mpc.MpcItfCatalog.Match(
+                        new eu.startales.spacepixels.mpc.MpcItfCatalog.Tracklet("F51", "X1", 3, 0, 1000, 500, 10, 10, 20.0, 250.0, "19 V"),
+                        false, -3.0, 45.0, 1.0, 2.0)));
+        assertTrue(AsteroidsCometsWindow.workflowHintText(unmatched, null, null, null, 0, earlierItf).contains("Test orbit with ITF"));
+
+        var submitted = new eu.startales.spacepixels.mpc.MpcRecords.Entry();
+        submitted.id = "T1";
+        submitted.submittedUtc = "2026-11-29";
+        submitted.trkSub = "S112900";
+        assertTrue(AsteroidsCometsWindow.workflowHintText(unmatched, submitted, null, null, 0, null).contains("watch MPC/NEOCP"));
+    }
+
     /**
      * Five solved 96 x 96 frames, two minutes apart, of sky 1000 with noise 10 and an object of FWHM 3 moving along
      * T1's path at (30 + 4k, 40).

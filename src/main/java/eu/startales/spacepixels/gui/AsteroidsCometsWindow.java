@@ -180,8 +180,8 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
     private final JButton unlinkButton = new JButton("Unlink");
     /** The running read of the linked nights; null otherwise. EDT only. */
     private SwingWorker<?, ?> nightsWorker;
-    /** The running Find_Orb fit or JPL station check; null otherwise. EDT only. */
-    private SwingWorker<?, ?> findOrbWorker, stationWorker;
+    /** The running Find_Orb fit, ITF trial fit or JPL station check; null otherwise. EDT only. */
+    private SwingWorker<?, ?> findOrbWorker, itfTrialWorker, stationWorker;
     private String fittingObjectId;
     /** What the user recorded about each object and the MPC, as saved beside the report; EDT only. */
     private final Map<String, MpcRecords.Entry> records;
@@ -194,6 +194,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
     private final JButton designationSave = new JButton("Save");
     private final JCheckBox submittedBox = new JCheckBox("Submitted from this night");
     private final WrappingHelpLabel recordLabel = new WrappingHelpLabel(" ", 320);
+    private final WrappingHelpLabel workflowHintLabel = new WrappingHelpLabel(" ", 320);
     /** UTC date of a night, by the start of its first exposure. */
     private static final DateTimeFormatter NIGHT = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.US).withZone(ZoneOffset.UTC);
     /** Each measured faint mover's sub-stacks, in time order. */
@@ -279,6 +280,9 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
     };
     private final IdentificationMatchesModel identificationMatchesModel = new IdentificationMatchesModel();
     private final JTable identificationMatchesTable = new JTable(identificationMatchesModel);
+    /** Parallel ITF match entry for each row of {@link #identificationMatchesTable} (null for non-ITF rows). */
+    private final List<MpcItfCatalog.Match> matchTableItfMatches = new ArrayList<>();
+    private final JButton testItfOrbitButton = new JButton("Test orbit with ITF…");
     private JScrollPane identificationMatchesScroll;
     private final JPanel identificationLinksPanel = new JPanel();
     private JScrollPane sideScroll;
@@ -933,6 +937,11 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         identificationMatchesHeader.setAlignmentX(LEFT_ALIGNMENT);
         identificationMatchesHeader.add(identificationMatchesTitle);
         identificationMatchesHeader.add(identificationMatchesInfoLink);
+        testItfOrbitButton.setToolTipText("Run a read-only trial orbit combining your selected observations with the selected MPC ITF tracklet "
+                + "(never exported as your observations)");
+        testItfOrbitButton.setVisible(false);
+        testItfOrbitButton.addActionListener(e -> testOrbitWithSelectedItf());
+        identificationMatchesHeader.add(testItfOrbitButton);
         identificationMatchesHeader.setVisible(false);
         panel.add(identificationMatchesHeader);
         panel.add(identificationMatchesScroll);
@@ -989,6 +998,8 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         panel.add(submittedBox);
         recordLabel.setAlignmentX(LEFT_ALIGNMENT);
         panel.add(recordLabel);
+        workflowHintLabel.setAlignmentX(LEFT_ALIGNMENT);
+        panel.add(workflowHintLabel);
         updateNights();
         panel.add(Box.createVerticalStrut(UiStyle.space(10)));
         panel.add(title("Orbit · Built-in & Find_Orb"));
@@ -1266,6 +1277,14 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                 updateIdentificationTableSizes();
             }
         });
+        identificationMatchesTable.getSelectionModel().addListSelectionListener(e -> {
+            if (!e.getValueIsAdjusting()) updateTestItfOrbitButton();
+        });
+        identificationMatchesTable.addMouseListener(new java.awt.event.MouseAdapter() {
+            @Override public void mouseClicked(java.awt.event.MouseEvent e) {
+                if (e.getClickCount() == 2 && selectedItfMatch() != null) testOrbitWithSelectedItf();
+            }
+        });
         identificationMatchesScroll = new JScrollPane(identificationMatchesTable);
         identificationMatchesScroll.setAlignmentX(LEFT_ALIGNMENT);
         identificationMatchesScroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_AS_NEEDED);
@@ -1388,6 +1407,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         identificationModel.setRows(rows);
 
         var matchRows = new ArrayList<String[]>();
+        matchTableItfMatches.clear();
         if (near != null) {
             for (var m : near) {
                 String mag = m.magnitude() == null ? "–" : String.format(Locale.US, "V %.1f", m.magnitude());
@@ -1396,6 +1416,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                         m.motionAgrees() ? "agreeing" : "differing", m.rateDifferenceArcsecPerHour(),
                         m.nearerFinding() == null ? "" : String.format(Locale.US, "; %s nearer (%.0f″)", m.nearerFinding(), m.nearerOffsetArcsec()));
                 matchRows.add(new String[]{"Identify all", m.name(), "Mid-session", mag, offset, motion});
+                matchTableItfMatches.add(null);
             }
         }
         if (itfSnapshotTime != null) {
@@ -1403,9 +1424,11 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
             if (fm != null) {
                 for (var m : fm.sameNight()) {
                     matchRows.add(itfMatchRow("ITF same night", m));
+                    matchTableItfMatches.add(m);
                 }
                 for (var m : fm.nearbyNights()) {
                     matchRows.add(itfMatchRow("ITF nearby", m));
+                    matchTableItfMatches.add(m);
                 }
             }
         }
@@ -1413,9 +1436,141 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         boolean hasMatches = !matchRows.isEmpty();
         identificationMatchesHeader.setVisible(hasMatches);
         identificationMatchesScroll.setVisible(hasMatches);
+        updateTestItfOrbitButton();
         adjustWrappedRowHeights(identificationTable);
         if (hasMatches) adjustWrappedRowHeights(identificationMatchesTable);
         updateIdentificationTableSizes();
+    }
+
+    /** Returns the currently selected ITF match row, else the first nearby/same-night ITF match with retained observations. */
+    private MpcItfCatalog.Match selectedItfMatch() {
+        int viewRow = identificationMatchesTable.getSelectedRow();
+        if (viewRow >= 0) {
+            int modelRow = identificationMatchesTable.convertRowIndexToModel(viewRow);
+            if (modelRow >= 0 && modelRow < matchTableItfMatches.size()) {
+                var chosen = matchTableItfMatches.get(modelRow);
+                if (chosen != null && !chosen.tracklet().observations().isEmpty()) return chosen;
+            }
+        }
+        MpcItfCatalog.Match fallback = null;
+        for (var m : matchTableItfMatches) {
+            if (m == null || m.tracklet().observations().isEmpty()) continue;
+            if (!m.sameNight()) return m;
+            if (fallback == null) fallback = m;
+        }
+        return fallback;
+    }
+
+    /** Updates visibility and tooltip of the read-only ITF trial orbit button above the matches table. */
+    private void updateTestItfOrbitButton() {
+        var match = selectedItfMatch();
+        boolean hasItfObs = match != null;
+        boolean canRun = hasItfObs && shown != null && !chosenObservations(shown).isEmpty() && itfTrialWorker == null;
+        testItfOrbitButton.setVisible(hasItfObs);
+        testItfOrbitButton.setEnabled(canRun);
+        if (match != null) {
+            testItfOrbitButton.setToolTipText("Run a read-only trial orbit combining " + (shown == null ? "this object" : shown.id())
+                    + " with MPC ITF " + match.tracklet().label() + " (" + match.tracklet().midDateUtc()
+                    + "); ITF observations are never exported as your own");
+        }
+    }
+
+    /** Runs a read-only trial orbit combining the shown object with the selected MPC ITF tracklet on a worker. */
+    private void testOrbitWithSelectedItf() {
+        var object = shown;
+        var match = selectedItfMatch();
+        if (object == null || match == null) return;
+        var ownChosen = chosenObservations(object);
+        if (ownChosen.isEmpty()) return;
+        var ownSited = new ArrayList<OrbitDetermination.SitedObservation>();
+        ObservingSite thisSite = resolvedSite();
+        for (var o : ownChosen) ownSited.add(new OrbitDetermination.SitedObservation(o, thisSite));
+        for (var other : nightsOf(object.id())) {
+            for (var o : SavedMeasurements.selectedOrDefault(other.observations(), other.saved())) {
+                ownSited.add(new OrbitDetermination.SitedObservation(o, other.night().site()));
+            }
+        }
+        if (itfTrialWorker != null) itfTrialWorker.cancel(true);
+        testItfOrbitButton.setEnabled(false);
+        testItfOrbitButton.setText("Testing ITF orbit…");
+        var camera = recoveryCameraContext(object);
+        var ownSingleOrbit = orbits.get(object.id());
+        itfTrialWorker = new SwingWorker<RecoveryEphemeris.ItfTrialFit, Void>() {
+            @Override protected RecoveryEphemeris.ItfTrialFit doInBackground() {
+                return RecoveryEphemeris.fitItfTrial(ownSited, match);
+            }
+
+            @Override protected void done() {
+                if (itfTrialWorker != this) return;
+                itfTrialWorker = null;
+                testItfOrbitButton.setText("Test orbit with ITF…");
+                updateTestItfOrbitButton();
+                if (closed || isCancelled()) return;
+                try {
+                    showItfTrialOrbitDialog(object, get(), ownSingleOrbit, camera);
+                } catch (Exception e) {
+                    Throwable cause = e.getCause() == null ? e : e.getCause();
+                    JOptionPane.showMessageDialog(AsteroidsCometsWindow.this,
+                            "Trial orbit with ITF " + match.tracklet().label() + " failed: " + cause.getMessage(),
+                            "Test orbit with MPC ITF", JOptionPane.WARNING_MESSAGE);
+                }
+            }
+        };
+        itfTrialWorker.execute();
+    }
+
+    /** Displays a read-only trial orbit result with optional 3D view and recovery-planner launch. */
+    private void showItfTrialOrbitDialog(ReportedObjects.ReportedObject object,
+                                         RecoveryEphemeris.ItfTrialFit trial,
+                                         FindOrb.Orbit comparisonOrbit,
+                                         RecoveryPlanner.CameraContext camera) {
+        var orbit = trial.solution().orbit();
+        var tr = trial.match().tracklet();
+        var summary = new StringBuilder();
+        summary.append(object.id()).append(" + MPC ITF ").append(tr.label())
+                .append(" (").append(tr.midDateUtc()).append(", ")
+                .append(String.format(Locale.US, "%+.1f d", trial.match().deltaDays())).append(")\n");
+        summary.append("Verdict: ").append(trial.verdict()).append("\n\n");
+        summary.append(String.format(Locale.US,
+                "Combined arc: %.2f days  ·  Overall RMS: %.2f″  (your %d obs: %.2f″, ITF %d obs: %.2f″)%n",
+                trial.arcDays(), trial.overallRmsArcsec(), trial.ownObservationCount(), trial.ownRmsArcsec(),
+                trial.itfObservationCount(), trial.itfRmsArcsec()));
+        summary.append(String.format(Locale.US,
+                "Class: %s  ·  a = %.3f AU  ·  e = %.3f  ·  i = %.2f°  ·  q = %.3f AU%n",
+                OrbitGeometry.orbitClass(orbit), orbit.a(), orbit.e(), orbit.i(), orbit.q()));
+        if (orbit.neoProbability() != null || orbit.earthMoid() != null) {
+            summary.append(String.format(Locale.US, "P(NEO): %s  ·  Earth MOID: %s%n",
+                    orbit.neoProbability() == null ? "—" : String.format(Locale.US, "%.0f%%", orbit.neoProbability()),
+                    orbit.earthMoid() == null ? "—" : String.format(Locale.US, "%.3f AU", orbit.earthMoid())));
+        }
+        summary.append("\nRead-only verification fit: the ITF observations are treated geocentrically and are never\n")
+                .append("added to your ADES export or saved as your own astrometry.");
+
+        JTextArea area = new JTextArea(summary.toString(), 10, 74);
+        area.setEditable(false);
+        area.setFont(new Font(Font.MONOSPACED, Font.PLAIN, area.getFont().getSize()));
+
+        long latest = Math.max(
+                chosenObservations(object).stream().mapToLong(MpcObservation::midpointMillis).max().orElse(report.sessionStartMillis()),
+                tr.endMillis());
+        Object[] options = {"Plan recovery from trial orbit…", "View 3D orbit", "Close"};
+        int choice = JOptionPane.showOptionDialog(this, new JScrollPane(area),
+                "Read-only ITF trial orbit · " + object.id() + " + " + tr.label(),
+                JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, options, options[0]);
+        if (choice == 0) {
+            RecoveryPlanner.open(this, object.id() + " (ITF trial " + tr.label() + ")",
+                    orbit, trial.solution().recoverySamples(), 2, latest, resolvedSite(),
+                    itfMatches.get(object.id()), itfSnapshotTime, camera,
+                    text -> saveRecoveryPlan(object.id() + "_itf_trial", text));
+        } else if (choice == 1) {
+            var dialog = new OrbitViewerDialog(this, report.folder(),
+                    (action, done) -> writeOnWorker(action::write, done),
+                    message -> orbitLabel.setHtml(escape(message)));
+            dialog.setOrbit(object.id(), object.id() + " + ITF " + tr.label() + " (trial)",
+                    orbit, comparisonOrbit, trial.solution().sampleOrbits(), 2,
+                    orbitText(orbit, comparisonOrbit, 2, "read-only trial with geocentric ITF " + tr.label()));
+            dialog.setVisible(true);
+        }
     }
 
     private static String[] itfMatchRow(String source, MpcItfCatalog.Match m) {
@@ -2457,6 +2612,8 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         var orbit = shown == null ? null : orbits.get(shown.id());
         showOrbitButton.setEnabled(orbit != null);
         recoveryButton.setEnabled(orbit != null);
+        updateWorkflowHint();
+        updateTestItfOrbitButton();
         if (orbitWindow != null) {
             if (orbit == null) {
                 orbitWindow.dispose();
@@ -3580,8 +3737,8 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         var own = observations.get(object.id());
         var candidates = other.report().objects().stream().filter(o -> !other.observations(o).isEmpty()).toList();
         if (candidates.isEmpty()) {
-            nightsLabel.setHtml(escape("The report of " + otherName + " has no measured object to link: only tracks, with positions "
-                    + "measured frame by frame, can be linked from another night."));
+            nightsLabel.setHtml(escape("The report of " + otherName + " has no measured object to link: only tracks, or faint movers "
+                    + "with saved sub-stack measurements, can be linked from another night."));
             return;
         }
         var labels = new String[candidates.size()];
@@ -3717,22 +3874,115 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
             designationField.setText("");
             submittedBox.setSelected(false);
             recordLabel.setText(" ");
+            workflowHintLabel.setText(" ");
             return;
         }
         var own = records.get(object.id());
         designationField.setText(own == null || own.designation == null ? "" : own.designation);
         submittedBox.setSelected(own != null && own.submittedUtc != null);
         var text = new StringBuilder();
-        if (own != null && own.submittedUtc != null) text.append("Marked submitted on ").append(own.submittedUtc).append(". ");
+        if (own != null && own.submittedUtc != null) {
+            text.append("Marked submitted on ").append(own.submittedUtc);
+            if (own.trkSub != null && !own.trkSub.isBlank()) {
+                text.append(" (tracklet ID ").append(escape(own.trkSub)).append(")");
+            }
+            text.append(". ");
+        }
         String designation = designation(object.id());
         if (designation != null && (own == null || MpcRecords.tidy(own.designation) == null)) {
             text.append("Reported as ").append(escape(designation)).append(", the designation entered on a linked night. ");
+        } else if (designation == null) {
+            String trk = exportedTrkSub(object);
+            if (trk != null && (own == null || own.submittedUtc == null)) {
+                text.append("Export tracklet ID: <b>").append(escape(trk)).append("</b>. ");
+            }
+            for (var other : nightsOf(object.id())) {
+                if (other.submitted() && other.record().trkSub != null && !other.record().trkSub.isBlank()) {
+                    text.append("Linked night ").append(escape(other.name())).append(" was submitted as <b>")
+                            .append(escape(other.record().trkSub))
+                            .append("</b> (enter it above for NEOCP follow-ups, or enter the MPC provisional designation once issued). ");
+                    break;
+                }
+            }
         }
         if (text.isEmpty()) {
             text.append("When the MPC designates the object, or lists it on the NEO Confirmation Page, enter that designation: "
                     + "later nights are then reported by it. Tick Submitted once you have sent this night.");
         }
         recordLabel.setHtml(text.toString().trim());
+        updateWorkflowHint();
+    }
+
+    /** Returns the temporary {@code trkSub} SpacePixels exports for an unidentified object, or null if already named. */
+    private String exportedTrkSub(ReportedObjects.ReportedObject object) {
+        if (object == null || designation(object.id()) != null) return null;
+        int idx = report.objects().indexOf(object);
+        if (idx < 0) return null;
+        var others = nightsOf(object.id());
+        var named = namedObject(object, others);
+        var base = MpcExport.tracklet(named, List.of(), report.sessionStartMillis(), idx);
+        if (base.permID() != null || base.provID() != null) return null;
+        String trkSub = base.trkSub();
+        long first = report.sessionStartMillis();
+        if (!thisNightOnly.contains(object.id())) {
+            for (var other : others) {
+                if (other.submitted()) continue;
+                long start = other.night().report().sessionStartMillis();
+                if (start > 0 && start < first) {
+                    first = start;
+                    trkSub = other.night().trkSub(other.object());
+                }
+            }
+        }
+        return trkSub;
+    }
+
+    /** Computes a concise, actionable MPC follow-up workflow hint for {@code object} from live orbit, link and ITF evidence. */
+    static String workflowHintText(ReportedObjects.ReportedObject object, MpcRecords.Entry record, String designation,
+                                   FindOrb.Orbit orbit, int unsentLinkedNights, MpcItfCatalog.FindingMatches itf) {
+        if (object == null) return "";
+        if (ReportedObjects.KNOWN.equals(object.status()) && object.names().size() == 1) {
+            return "Known object — submit measured astrometry as usual to refine its orbit.";
+        }
+        if (record != null && record.submittedUtc != null) {
+            return designation == null
+                    ? "Submitted — watch MPC/NEOCP for a designation and enter it above so follow-up nights stay linked."
+                    : "Submitted as " + designation + ".";
+        }
+        boolean neoHint = (orbit != null && ((orbit.neoProbability() != null && orbit.neoProbability() >= 25.0)
+                || OrbitGeometry.isNeo(orbit)))
+                || (object.note() != null && (object.note().toLowerCase(Locale.ROOT).contains("near-earth")
+                || object.note().toLowerCase(Locale.ROOT).contains("faster than")));
+        if (neoHint) {
+            return "Next step (possible NEO): submit Night 1 promptly to the MPC for NEOCP confirmation, then follow up under the NEOCP designation.";
+        }
+        if (unsentLinkedNights >= 1) {
+            int total = unsentLinkedNights + 1;
+            return "Next step: " + total + " linked nights ready — compute the multi-night orbit to confirm low residuals, then submit all unsent nights together under one tracklet ID.";
+        }
+        if (itf != null) {
+            boolean hasEarlierNearby = itf.nearbyNights().stream().anyMatch(m -> m.deltaDays() < -0.5);
+            if (hasEarlierNearby) {
+                return "Next step: an earlier MPC ITF tracklet exists — use Test orbit with ITF… above to verify, recover on another night, and submit your own nights (MPC links the ITF automatically).";
+            }
+            if (itf.hasSameNight()) {
+                return "Next step: already reported on this night in the MPC ITF — recover on another night and link both nights so the MPC can designate it.";
+            }
+        }
+        return "Next step (likely main-belt): compute an orbit, use Plan recovery… for 1–4 nights later, link both nights, and submit them together under one tracklet ID.";
+    }
+
+    /** Refreshes the workflow guidance label from the shown object's current orbit, linked nights and ITF status. */
+    private void updateWorkflowHint() {
+        var object = shown;
+        if (object == null) {
+            workflowHintLabel.setText(" ");
+            return;
+        }
+        int unsentLinked = (int) nightsOf(object.id()).stream().filter(o -> !o.submitted()).count();
+        String hint = workflowHintText(object, records.get(object.id()), designation(object.id()),
+                orbits.get(object.id()), unsentLinked, itfMatches.get(object.id()));
+        workflowHintLabel.setHtml(escape(hint));
     }
 
     /** Saves the typed designation of the shown object beside the report, or clears it when the field is empty. */
@@ -3764,6 +4014,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
             return created;
         });
         entry.submittedUtc = submittedBox.isSelected() ? java.time.LocalDate.now(ZoneOffset.UTC).toString() : null;
+        entry.trkSub = submittedBox.isSelected() ? exportedTrkSub(object) : null;
         if (submittedBox.isSelected()) {
             exported.put(object.id(), false);
             refreshObjects();
@@ -3780,6 +4031,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
             copy.id = entry.getValue().id;
             copy.designation = entry.getValue().designation;
             copy.submittedUtc = entry.getValue().submittedUtc;
+            copy.trkSub = entry.getValue().trkSub;
             snapshot.put(entry.getKey(), copy);
         }
         writeOnWorker(() -> {
@@ -3885,10 +4137,10 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
             }
             if (worker != null) worker.cancel(true);
             worker = null;
-            for (var running : new SwingWorker<?, ?>[]{identifyWorker, itfWorker, curveWorker, subStackWorker, nightsWorker, findOrbWorker, stationWorker}) {
+            for (var running : new SwingWorker<?, ?>[]{identifyWorker, itfWorker, curveWorker, subStackWorker, nightsWorker, findOrbWorker, itfTrialWorker, stationWorker}) {
                 if (running != null) running.cancel(true);
             }
-            identifyWorker = itfWorker = curveWorker = subStackWorker = nightsWorker = findOrbWorker = stationWorker = null;
+            identifyWorker = itfWorker = curveWorker = subStackWorker = nightsWorker = findOrbWorker = itfTrialWorker = stationWorker = null;
             pictures = List.of();
             shownReviewAssets = null;
             pictureCache.clear();

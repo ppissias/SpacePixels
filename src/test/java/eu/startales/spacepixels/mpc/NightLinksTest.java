@@ -128,6 +128,36 @@ public class NightLinksTest {
         assertEquals(6, NightLinks.defaultSelection(path(START, 0, 16)).size());
     }
 
+    @Test
+    public void nightReadsSavedSubStackObservationsForFaintMovers() throws Exception {
+        File reportDir = new File(folder.getRoot(), "fm/r");
+        assertTrue(reportDir.mkdirs());
+        Files.writeString(new File(reportDir, "report-data.json").toPath(), "{}");
+        var fm = new ReportedObjects.ReportedObject("FM1", ReportedObjects.FAINT_MOVER, ReportedObjects.NO_KNOWN_MATCH,
+                List.of(), null, List.of(), null, null, null);
+        var frames = List.of(new ReportedObjects.Frame("f1.fit", 100, 100, START, 180_000));
+        var savedEntry = new SavedMeasurements.Entry();
+        savedEntry.id = "FM1";
+        var sub = new SavedMeasurements.SavedSubStack();
+        sub.frames = 4;
+        sub.midpointMillis = START + 90_000L;
+        sub.observation = SavedMeasurements.SavedObservation.from(observation(START + 90_000L, 337.3, -20.9));
+        savedEntry.subStacks = List.of(sub);
+
+        var nightWithSubStacks = new NightLinks.Night(
+                new ReportedObjects.Report(reportDir, frames, List.of(fm), null),
+                new AstrometricReduction.Result(null, "no plate solution"), null,
+                java.util.Map.of("FM1", savedEntry));
+        var restored = nightWithSubStacks.observations(fm);
+        assertEquals(1, restored.size());
+        assertEquals(337.3, restored.getFirst().raDegrees(), 1e-6);
+
+        var nightWithout = new NightLinks.Night(
+                new ReportedObjects.Report(reportDir, frames, List.of(fm), null),
+                new AstrometricReduction.Result(null, "no plate solution"), null);
+        assertTrue(nightWithout.observations(fm).isEmpty());
+    }
+
     /** A report folder with a placeholder report-data.json, and a night holding these tracks. */
     private NightLinks.Night night(String path, long start, String... ids) throws Exception {
         File report = new File(folder.getRoot(), path);

@@ -143,6 +143,12 @@ public class MpcItfCatalogTest {
         assertEquals(1, fm.sameNight().size());
         assertEquals("F51 Wrap001", fm.sameNight().getFirst().tracklet().label());
         assertEquals(-0.25, fm.sameNight().getFirst().tracklet().midDecDegrees(), 1e-3);
+        var retained = fm.sameNight().getFirst().tracklet().observations();
+        assertEquals(2, retained.size());
+        assertTrue(retained.get(0).epochMillis() < retained.get(1).epochMillis());
+        var mpcObs = MpcItfCatalog.toMpcObservations(fm.sameNight().getFirst().tracklet());
+        assertEquals(2, mpcObs.size());
+        assertEquals("ITF", mpcObs.getFirst().astCat());
     }
 
     @Test

@@ -25,6 +25,7 @@ public class MpcRecordsTest {
         entry.id = "T1";
         entry.designation = "2018 RX5";
         entry.submittedUtc = "2026-11-16";
+        entry.trkSub = "S111600";
         var empty = new MpcRecords.Entry();
         empty.id = "T2";
         var entries = new LinkedHashMap<String, MpcRecords.Entry>();
@@ -35,8 +36,10 @@ public class MpcRecordsTest {
         assertEquals(List.of("T1"), List.copyOf(loaded.keySet()));
         assertEquals("2018 RX5", loaded.get("T1").designation);
         assertEquals("2026-11-16", loaded.get("T1").submittedUtc);
+        assertEquals("S111600", loaded.get("T1").trkSub);
         entry.designation = " ";
         entry.submittedUtc = null;
+        entry.trkSub = null;
         MpcRecords.save(folder.getRoot(), entries);
         assertFalse(new File(folder.getRoot(), MpcRecords.FILE_NAME).exists());
         assertTrue(MpcRecords.load(folder.getRoot()).isEmpty());

@@ -64,17 +64,34 @@ public final class NightLinks {
     /** The other nights of an object, nearest link first, and the linked report folders that are not where the links say. */
     public record Linked(List<Ref> nights, List<String> missing) { }
 
-    /** A report opened for its positions: its objects (with later identifications), their reduction and the observing site. */
-    public record Night(ReportedObjects.Report report, AstrometricReduction.Result reduction, ObservingSite site) {
+    /**
+     * A report opened for its positions: its objects (with later identifications), their reduction, observing site,
+     * and any saved faint-mover sub-stack measurements beside the report.
+     */
+    public record Night(ReportedObjects.Report report, AstrometricReduction.Result reduction, ObservingSite site,
+                        java.util.Map<String, SavedMeasurements.Entry> savedMeasurements) {
+        /** Convenience constructor without saved faint-mover sub-stack measurements. */
+        public Night(ReportedObjects.Report report, AstrometricReduction.Result reduction, ObservingSite site) {
+            this(report, reduction, site, java.util.Map.of());
+        }
+
         /** The object of that identifier, or null. */
         public ReportedObjects.ReportedObject object(String id) {
             return report.objects().stream().filter(o -> o.id().equals(id)).findFirst().orElse(null);
         }
 
-        /** An object's measured positions as observations, in time order; empty for a faint mover or without a reduction. */
+        /**
+         * An object's measured positions as observations, in time order: reduced frame detections for tracks, or
+         * saved sub-stack observations for faint movers when measured.
+         */
         public List<MpcObservation> observations(ReportedObjects.ReportedObject object) {
-            if (object == null || !object.measured() || reduction.reduction() == null) return List.of();
-            return reduction.reduction().reducePositions(object.positions());
+            if (object == null) return List.of();
+            if (object.measured()) {
+                return reduction.reduction() == null ? List.of() : reduction.reduction().reducePositions(object.positions());
+            }
+            if (savedMeasurements == null) return List.of();
+            SavedMeasurements.Entry saved = savedMeasurements.get(object.id());
+            return saved == null ? List.of() : saved.restoredSubStackObservations();
         }
 
         /** Whether the object's positions lack the detection sizes and signal-to-noise an export needs. */
@@ -209,7 +226,8 @@ public final class NightLinks {
         var resolved = WcsSolutionResolver.resolveUncorrected(null, files);
         var reduction = AstrometricReduction.create(resolved == null ? null : resolved.getTransformer(),
                 PlateSolutionCorrection.load(session), files);
-        return new Night(report, reduction, ObservingSite.resolve(files, fallbackLatitude, fallbackLongitude, fallbackAltitude));
+        return new Night(report, reduction, ObservingSite.resolve(files, fallbackLatitude, fallbackLongitude, fallbackAltitude),
+                java.util.Map.copyOf(SavedMeasurements.load(reportFolder)));
     }
 
     /**
