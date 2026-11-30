@@ -33,11 +33,52 @@ final class Help {
                       already done are skipped; predictions shallower than the frames are fetched again.""";
             case "detect": return """
                     detect [<session>...] [--search point|trailed|both] [--auto-tune low|medium|high|maximum|off]
-                           [--report] [--workspace <folder>]
+                           [--html] [--workspace <folder>]
                       Applies the data-quality masks, then detects with the workspace's profile: the point faint-mover
                       search, the short-trail one, or both (default), auto-tuned (default maximum). If Auto-Tune cannot
                       tune, the profile is used as given and the output says so. Writes report data only unless
-                      --report. Sessions with fewer frames than the workspace's minimum are skipped.""";
+                      --html. Sessions with fewer frames than the workspace's minimum are skipped.""";
+            case "objects": return """
+                    objects [<session>...] [--report <detections folder>] [--ids <id,id,...>] [--measure-faint-movers]
+                            [--workspace <folder>]
+                      Lists the objects of each session's latest point and short-trail reports (or the report named):
+                      kind, known-object status and names, rate and direction, score, artefact flags (satellite-trail
+                      line, stationary, edge) and observations reduced against the Gaia-checked plate solution. Tracks
+                      are measured frame by frame; faint movers are measured in sub-stacks with --measure-faint-movers
+                      (this reads the frames, so name the ones you need with --ids).""";
+            case "itf": return """
+                    itf [<session>...] [--report <detections folder>] [--refresh] [--workspace <folder>]
+                      Looks up every object of the sessions' reports in the MPC Isolated Tracklet File, in one scan:
+                      tracklets of the same night and of nights up to 15 days away, with offset, rate and direction
+                      differences. Uses SpacePixels' cached copy, downloading it when missing or with --refresh.""";
+            case "link": return """
+                    link [<session>...] [--max-days <d>] [--max-rms <arcsec>] [--control <session>] [--all-pairs]
+                         [--workspace <folder>]
+                      Follows the objects of the sessions' latest reports across nights, all against all: each object's
+                      one-night orbit is predicted to the other sessions' objects; pairs within 0.5' + 0.35' per day
+                      (a straight line for objects slower than 15"/h), with similar rate (6"/h or 35 %) and direction
+                      (25 degrees), nights at most --max-days apart (10), are fitted together, and a joint RMS within
+                      --max-rms (0.35") accepts the mutually best ones. Lists the links and the groups they form.
+                      --control moves that session's objects to the opposite side of its field and counts the links
+                      chance gives. Faint movers without measured positions use their fitted path.""";
+            case "orbit": return """
+                    orbit <session/report#id>... [--at <time,time,...>] [--workspace <folder>]
+                      Fits one orbit (built-in solver) to the named objects together and predicts it at the given
+                      UTC times (ISO 8601) for the workspace's site, with the uncertainty ellipse.""";
+            case "coverage": return """
+                    coverage <session/report#id>... [--sessions <name,name,...>] [--workspace <folder>]
+                      Fits one orbit to the named objects and says which frames of the sessions (all unless named)
+                      it falls in, with the pixel positions at the first and last of them.""";
+            case "stamps": return """
+                    stamps [<session>...] --ids <id,id,...> [--report <detections folder>] [--size <pixels>]
+                           [--workspace <folder>]
+                      Writes a PNG per object into the session's stamps folder: cut-outs (64 px unless --size) from the
+                      first, middle and last frames of its path and the mean of all its frames shifted along the path.""";
+            case "export": return """
+                    export <session/report#id>... --out <file.psv> [--all-observations] [--workspace <folder>]
+                      Writes the objects' observations as an MPC ADES PSV file (six spread observations each unless
+                      --all-observations), with the submission details of your SpacePixels settings, and lists what
+                      the MPC's checks would object to. Faint movers are measured in sub-stacks when needed.""";
             default: break;
         }
         return """
@@ -51,6 +92,13 @@ final class Help {
                   prepare            convert and align the sessions with Siril
                   solve              plate solve, catalogue, plate correction, known-object predictions
                   detect             apply data-quality masks and detect
+                  objects            the reports' objects with observations and artefact flags
+                  itf                look the objects up in the MPC Isolated Tracklet File
+                  link               follow objects across nights, with a chance-link control
+                  orbit              fit an orbit to chosen objects and predict it
+                  coverage           where an orbit falls in the sessions' frames
+                  stamps             pictures of chosen objects
+                  export             MPC ADES observations of chosen objects
                   help <command>     the options of a command
 
                 The commands after init find the workspace in the current folder or one above it, or use --workspace.""";

@@ -72,7 +72,7 @@
 
 ### Command line for batch searches
 
-- **`spacepixels-cli`** works on a whole folder of sessions: `init <folder>` makes it a workspace (each subfolder one session of calibrated frames), `inventory` says what each session has and needs, `prepare` converts and aligns with Siril, `solve` plate solves and fetches the Gaia catalogue, the plate correction and the known asteroids and comets for your site, and `detect` applies the data-quality masks and runs the point and short-trail searches, auto-tuned. Every command prints one JSON document, asks nothing and skips what is done. See [CLI.md](CLI.md).
+- **`spacepixels-cli`** works on a whole folder of sessions: `init <folder>` makes it a workspace (each subfolder one session of calibrated frames), `inventory` says what each session has and needs, `prepare` converts and aligns with Siril, `solve` plate solves and fetches the Gaia catalogue, the plate correction and the known asteroids and comets for your site, and `detect` applies the data-quality masks and runs the point and short-trail searches, auto-tuned. Every command prints one JSON document, asks nothing and skips what is done. After detection, `objects` lists each report's objects with Gaia-reduced observations (faint movers measured in sub-stacks on request) and artefact flags, `itf` looks them all up in the MPC Isolated Tracklet File in one scan, `link` follows objects across nights all against all with a chance-link control, `orbit` and `coverage` fit an orbit to chosen objects and say where it falls in other sessions, `stamps` writes pictures, and `export` writes the MPC ADES file. See [CLI.md](CLI.md).
 
 ### Excluded areas from data-quality masks
 

@@ -147,6 +147,44 @@ public final class MpcItfCatalog {
     public record SearchResult(Instant snapshotTime, long linesScanned, int candidateTracklets,
                                Map<String, FindingMatches> byFinding) { }
 
+    /**
+     * The ITF queries of a report's objects: each object's sky position and motion at the middle of its own
+     * observations (or of the session), placed through {@code sky}, the session's corrected plate solution. Objects
+     * without a position or motion are left out. The Asteroids &amp; Comets window and the command line both use it.
+     */
+    public static List<FindingQuery> queries(ReportedObjects.Report report, eu.startales.spacepixels.fits.WcsCoordinateTransformer sky) {
+        List<FindingQuery> queries = new ArrayList<>();
+        long first = report.frames().stream().mapToLong(ReportedObjects.Frame::timestampMillis).filter(t -> t > 0).min().orElse(0);
+        long last = report.frames().stream().filter(f -> f.timestampMillis() > 0)
+                .mapToLong(f -> f.timestampMillis() + Math.max(0, f.exposureMillis())).max().orElse(0);
+        if (first <= 0 || sky == null) return queries;
+        long sessionMid = first + (last - first) / 2;
+        for (var object : report.objects()) {
+            var samples = LightCurve.samples(report, object);
+            long epoch = findingMidEpoch(samples, object.motion(), sessionMid);
+            var place = NearbyKnown.place(samples, object.motion(), epoch, sky);
+            if (place != null) queries.add(new FindingQuery(object.id(), epoch, place.ra(), place.dec(),
+                    place.raRateArcsecPerHour(), place.decRateArcsecPerHour()));
+        }
+        return queries;
+    }
+
+    /** The middle of an object's sample times, else its motion's reference time, else {@code fallback}. */
+    private static long findingMidEpoch(List<LightCurve.Sample> samples, ReportedObjects.Motion motion, long fallback) {
+        if (samples != null && !samples.isEmpty()) {
+            long min = Long.MAX_VALUE, max = Long.MIN_VALUE;
+            for (var s : samples) {
+                if (s.midpointMillis() > 0) {
+                    min = Math.min(min, s.midpointMillis());
+                    max = Math.max(max, s.midpointMillis());
+                }
+            }
+            if (min <= max) return min + (max - min) / 2;
+        }
+        if (motion != null && motion.referenceMillis() > 0) return motion.referenceMillis();
+        return fallback;
+    }
+
     /** Converts an ITF tracklet's retained observations to read-only {@link MpcObservation} records for trial orbit fitting. */
     public static List<MpcObservation> toMpcObservations(Tracklet tracklet) {
         if (tracklet == null || tracklet.observations() == null || tracklet.observations().isEmpty()) return List.of();

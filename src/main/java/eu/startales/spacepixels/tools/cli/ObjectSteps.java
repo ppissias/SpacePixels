@@ -1,0 +1,276 @@
+package eu.startales.spacepixels.tools.cli;
+
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import eu.startales.spacepixels.fits.FitsFileInformation;
+import eu.startales.spacepixels.fits.FitsImportService;
+import eu.startales.spacepixels.mpc.FaintMoverSubStacks;
+import eu.startales.spacepixels.mpc.MpcItfCatalog;
+import eu.startales.spacepixels.mpc.MpcObservation;
+import eu.startales.spacepixels.mpc.NightLinks;
+import eu.startales.spacepixels.mpc.ReportedObjects;
+
+import java.io.File;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * The {@code objects} and {@code itf} commands: a session's reported objects with observations reduced against the
+ * Gaia-checked plate solution (as the Asteroids &amp; Comets window reduces them), artefact flags, and their matches in
+ * the MPC's Isolated Tracklet File.
+ */
+final class ObjectSteps {
+    /** Stateless. */
+    private ObjectSteps() { }
+
+    /** Pixels from the frame border within which an object is flagged {@code edge}. */
+    static final int EDGE_PIXELS = 25;
+
+    /**
+     * The reports a command reads: the one named, or the latest of each search (point and short-trail) of the
+     * prepared session.
+     */
+    static List<File> reports(WorkspaceSession session, String named) {
+        List<File> all = session.reports();
+        if (named != null) {
+            for (File report : all) if (report.getName().equals(named)) return List.of(report);
+            throw new CliException(CliException.INVALID_INPUT, "No report " + named + " in " + session.name() + ".");
+        }
+        File point = null, trailed = null;
+        for (File report : all) {
+            if ("trailed".equals(ReportSummary.of(report).get("search"))) trailed = report; else point = report;
+        }
+        List<File> chosen = new ArrayList<>();
+        if (point != null) chosen.add(point);
+        if (trailed != null) chosen.add(trailed);
+        return chosen;
+    }
+
+    /**
+     * The session's objects, report by report: kind, known-object status and names, rate and direction, observations
+     * (tracks: measured frame by frame; faint movers: measured in sub-stacks when asked, else none) and artefact flags.
+     */
+    static Map<String, Object> objects(WorkspaceSession session, Workspace workspace, String report, boolean measureFaintMovers,
+                                       Set<String> ids, PrintStream log) {
+        Map<String, Object> entry = new LinkedHashMap<>();
+        entry.put("name", session.name());
+        List<File> reports = reports(session, report);
+        if (reports.isEmpty()) return SessionSteps.fail(entry, CliException.NEEDS_OPTION, "No detection report: run 'detect' first.");
+        try {
+            var settings = workspace.settings();
+            FitsFileInformation[] files = null;
+            List<Map<String, Object>> out = new ArrayList<>();
+            for (File folder : reports) {
+                NightLinks.Night night = NightLinks.open(folder, settings.latitude, settings.longitude, settings.altitude);
+                Map<String, double[]> scores = scores(folder);
+                Set<String> trailLines = trailLines(night.report());
+                int width = night.report().frames().isEmpty() ? 0 : night.report().frames().get(0).width();
+                int height = night.report().frames().isEmpty() ? 0 : night.report().frames().get(0).height();
+                boolean trailedReport = "trailed".equals(ReportSummary.of(folder).get("search"));
+                for (ReportedObjects.ReportedObject o : night.report().objects()) {
+                    if (!ids.isEmpty() && !ids.contains(o.id())) continue;
+                    // A short-trail report repeats the point report's tracks: only its trailed faint movers are its own.
+                    if (trailedReport && reports.size() > 1 && !o.trailed()) continue;
+                    Map<String, Object> obj = new LinkedHashMap<>();
+                    obj.put("report", folder.getName());
+                    obj.put("id", o.id());
+                    obj.put("kind", o.kind());
+                    obj.put("status", o.status());
+                    obj.put("names", o.names());
+                    obj.put("frames", o.positions().size());
+                    obj.put("speedArcsecPerHour", o.speedArcsecPerHour());
+                    obj.put("positionAngleDegrees", o.positionAngleDegrees());
+                    double[] score = scores.get(o.id());
+                    if (score != null) obj.put("score", WorkspaceSession.round(score[0]));
+                    List<MpcObservation> observations = List.of();
+                    String source;
+                    if (o.measured()) {
+                        observations = night.observations(o);
+                        source = "measured";
+                    } else if (!night.observations(o).isEmpty()) {
+                        observations = night.observations(o);
+                        source = "sub-stacks measured in the window";
+                    } else if (measureFaintMovers && o.faintMover() && o.motion() != null && night.reduction().reduction() != null) {
+                        if (files == null) files = frames(session.prepared());
+                        log.println(session.name() + ": measuring " + o.id() + " in sub-stacks");
+                        var measured = FaintMoverSubStacks.measure(night.report(), o, files, night.reduction().reduction(), () -> false);
+                        observations = measured == null ? List.of() : measured.observations();
+                        source = "sub-stacks";
+                    } else {
+                        source = "none (a faint mover's path is fitted; --measure-faint-movers measures it)";
+                    }
+                    obj.put("observationSource", source);
+                    obj.put("observations", observations.stream().map(ObjectSteps::observation).toList());
+                    obj.put("flags", flags(o, score, trailLines, width, height));
+                    out.add(obj);
+                }
+            }
+            entry.put("reports", reports.stream().map(File::getName).toList());
+            entry.put("objects", out);
+            entry.put("status", "listed");
+            return entry;
+        } catch (Exception failure) {
+            return SessionSteps.fail(entry, CliException.INTERNAL, "Objects could not be read: " + failure.getMessage());
+        }
+    }
+
+    /** An observation as output: time, sky position with uncertainty, frame and pixel position, notes. */
+    static Map<String, Object> observation(MpcObservation m) {
+        Map<String, Object> o = new LinkedHashMap<>();
+        o.put("time", Instant.ofEpochMilli(m.midpointMillis()).toString());
+        o.put("raDegrees", Math.round(m.raDegrees() * 1e7) / 1e7);
+        o.put("decDegrees", Math.round(m.decDegrees() * 1e7) / 1e7);
+        o.put("raSigmaArcsec", WorkspaceSession.round(m.rmsRaArcsec()));
+        o.put("decSigmaArcsec", WorkspaceSession.round(m.rmsDecArcsec()));
+        o.put("frame", m.frameNumber());
+        o.put("x", WorkspaceSession.round(m.x()));
+        o.put("y", WorkspaceSession.round(m.y()));
+        if (m.notes() != null && !m.notes().isBlank()) o.put("notes", m.notes());
+        return o;
+    }
+
+    /**
+     * Artefact flags: {@code satellite-trail line} (a short-trail faint mover sharing its direction, within 4°, with at
+     * least three others lying within 80 px across its line: pieces of one trail), {@code stationary} (the faint
+     * mover's signal stacks better without motion than with it) and {@code edge} (within {@value #EDGE_PIXELS} px of
+     * the frame border).
+     */
+    static List<String> flags(ReportedObjects.ReportedObject o, double[] score, Set<String> trailLines, int width, int height) {
+        List<String> flags = new ArrayList<>();
+        if (trailLines.contains(o.id())) flags.add("satellite-trail line");
+        if (score != null && score.length > 1 && score[1] > score[0]) flags.add("stationary");
+        if (width > 0 && !o.positions().isEmpty()) {
+            double x = o.positions().stream().mapToDouble(ReportedObjects.Position::x).average().orElse(0);
+            double y = o.positions().stream().mapToDouble(ReportedObjects.Position::y).average().orElse(0);
+            if (x < EDGE_PIXELS || y < EDGE_PIXELS || x > width - EDGE_PIXELS || y > height - EDGE_PIXELS) flags.add("edge");
+        }
+        return flags;
+    }
+
+    /** The short-trail faint movers that lie on a common line with at least three others (see {@link #flags}). */
+    static Set<String> trailLines(ReportedObjects.Report report) {
+        List<ReportedObjects.ReportedObject> trailed = report.objects().stream().filter(o -> o.trailed() && o.motion() != null).toList();
+        Set<String> onLines = new java.util.HashSet<>();
+        for (var a : trailed) {
+            double angle = Math.atan2(a.motion().vyPerMinute(), a.motion().vxPerMinute());
+            double ux = Math.cos(angle), uy = Math.sin(angle);
+            int mates = 0;
+            for (var b : trailed) {
+                if (a == b) continue;
+                double other = Math.atan2(b.motion().vyPerMinute(), b.motion().vxPerMinute());
+                double diff = Math.toDegrees(Math.abs(((other - angle) % Math.PI + 1.5 * Math.PI) % Math.PI - 0.5 * Math.PI));
+                if (diff > 4) continue;
+                double across = Math.abs(-(b.motion().x() - a.motion().x()) * uy + (b.motion().y() - a.motion().y()) * ux);
+                if (across < 80) mates++;
+            }
+            if (mates >= 3) onLines.add(a.id());
+        }
+        return onLines;
+    }
+
+    /** Each faint mover's score and stationary score from the report's data, by ID. */
+    static Map<String, double[]> scores(File report) {
+        Map<String, double[]> scores = new HashMap<>();
+        try {
+            JsonObject data = JsonParser.parseString(Files.readString(new File(report, "report-data.json").toPath(),
+                    StandardCharsets.UTF_8)).getAsJsonObject();
+            if (data.has("faintMovers")) for (var e : data.getAsJsonArray("faintMovers")) {
+                JsonObject fm = e.getAsJsonObject();
+                double s = fm.has("score") ? fm.get("score").getAsDouble() : Double.NaN;
+                double st = fm.has("stationaryScore") && !fm.get("stationaryScore").isJsonNull() ? fm.get("stationaryScore").getAsDouble() : Double.NaN;
+                scores.put(fm.get("id").getAsString(), new double[]{s, st});
+            }
+        } catch (Exception unreadable) {
+            return scores;
+        }
+        return scores;
+    }
+
+    private static FitsFileInformation[] frames(File prepared) throws Exception {
+        try (FitsImportService importer = new FitsImportService(prepared, null)) {
+            return importer.readFiles();
+        }
+    }
+
+    /**
+     * Matches every object of the chosen sessions' reports in the MPC Isolated Tracklet File in one scan: same-night
+     * tracklets and tracklets of nearby nights ({@value MpcItfCatalog#DEFAULT_NEARBY_DAYS} days), as **Check MPC ITF…**
+     * does. Uses the cached copy SpacePixels keeps, downloading it when missing or when {@code refresh}.
+     */
+    static Map<String, Object> itf(Workspace workspace, List<WorkspaceSession> sessions, String report, boolean refresh,
+                                   PrintStream log) throws Exception {
+        Path home = Path.of(System.getProperty("user.home"));
+        var status = MpcItfCatalog.cacheStatus(home);
+        if (!status.exists() || refresh) {
+            log.println("Downloading the MPC Isolated Tracklet File...");
+            MpcItfCatalog.download(home, refresh, (done, total) -> { });
+        }
+        Map<String, String> owner = new HashMap<>();
+        List<MpcItfCatalog.FindingQuery> queries = new ArrayList<>();
+        Map<String, Object> result = new LinkedHashMap<>();
+        var settings = workspace.settings();
+        for (WorkspaceSession session : sessions) {
+            if (session.duplicateOf() != null) continue;
+            List<File> folders = reports(session, report);
+            if (folders.isEmpty()) continue;
+            var solution = eu.startales.spacepixels.fits.WcsSolutionResolver.resolve(null, frames(session.prepared()),
+                    eu.startales.spacepixels.platesolve.PlateSolutionCorrection.load(session.prepared()));
+            if (solution == null) continue;
+            for (File folder : folders) {
+                NightLinks.Night night = NightLinks.open(folder, settings.latitude, settings.longitude, settings.altitude);
+                boolean trailedReport = folders.size() > 1 && "trailed".equals(ReportSummary.of(folder).get("search"));
+                Set<String> trailedIds = new java.util.HashSet<>();
+                for (var o : night.report().objects()) if (o.trailed()) trailedIds.add(o.id());
+                for (var q : MpcItfCatalog.queries(night.report(), solution.getTransformer())) {
+                    if (trailedReport && !trailedIds.contains(q.id())) continue;
+                    String key = session.name() + "/" + folder.getName() + "#" + q.id();
+                    owner.put(key, q.id());
+                    queries.add(new MpcItfCatalog.FindingQuery(key, q.epochMillis(), q.raDegrees(), q.decDegrees(),
+                            q.raRateArcsecPerHour(), q.decRateArcsecPerHour()));
+                }
+            }
+        }
+        log.println("Scanning the ITF for " + queries.size() + " objects...");
+        var search = MpcItfCatalog.search(MpcItfCatalog.cacheFile(home), queries, MpcItfCatalog.DEFAULT_NEARBY_DAYS, lines -> { });
+        result.put("itfSnapshot", search.snapshotTime() == null ? null : search.snapshotTime().toString());
+        result.put("objectsChecked", queries.size());
+        List<Map<String, Object>> matches = new ArrayList<>();
+        for (var e : search.byFinding().entrySet()) {
+            var m = e.getValue();
+            if (!m.hasSameNight() && !m.hasNearbyNights()) continue;
+            Map<String, Object> row = new LinkedHashMap<>();
+            String key = e.getKey();
+            row.put("session", key.substring(0, key.indexOf('/')));
+            row.put("report", key.substring(key.indexOf('/') + 1, key.indexOf('#')));
+            row.put("id", owner.get(key));
+            row.put("sameNight", m.sameNight().stream().map(ObjectSteps::match).toList());
+            row.put("nearbyNights", m.nearbyNights().stream().map(ObjectSteps::match).toList());
+            matches.add(row);
+        }
+        matches.sort(java.util.Comparator.comparing((Map<String, Object> r) -> (String) r.get("session")).thenComparing(r -> (String) r.get("id")));
+        result.put("matches", matches);
+        return result;
+    }
+
+    private static Map<String, Object> match(MpcItfCatalog.Match m) {
+        Map<String, Object> o = new LinkedHashMap<>();
+        o.put("tracklet", m.tracklet().trackletId());
+        o.put("observatory", m.tracklet().observatoryCode());
+        o.put("observations", m.tracklet().observationCount());
+        o.put("deltaDays", WorkspaceSession.round(m.deltaDays()));
+        o.put("offsetArcsec", WorkspaceSession.round(m.offsetArcsec()));
+        if (m.speedDiffArcsecPerHour() != null) o.put("rateDifferenceArcsecPerHour", WorkspaceSession.round(m.speedDiffArcsecPerHour()));
+        if (m.paDiffDegrees() != null) o.put("directionDifferenceDegrees", WorkspaceSession.round(m.paDiffDegrees()));
+        o.put("description", MpcItfCatalog.describeMatch(m));
+        return o;
+    }
+}

@@ -87,7 +87,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
     /** The status of a faint mover with a marginal sub-stack. */
     static final String WEAK = "weak";
     /** The most cut-out pixels a sub-stack measurement may read, in bytes. */
-    static final long MAX_SUB_STACK_BYTES = 512L * 1024 * 1024;
+    static final long MAX_SUB_STACK_BYTES = eu.startales.spacepixels.mpc.FaintMoverSubStacks.MAX_BYTES;
     /** Gaia depth fetched for comparison stars when the saved catalogue has too few usable ones. */
     static final double DEEPER_COMPARISON_STARS = 20.0;
     /** Largest field, in square degrees, for that fetch: deeper than this, a wide field would bring too many stars. */
@@ -201,7 +201,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
     private final Map<String, List<SubStackAstrometry.Measurement>> subStacks = new HashMap<>();
     private final JButton measureButton = new JButton("Measure in sub-stacks");
     /** Sub-stacks a faint mover is measured in; the MPC asks for at least two per night, preferably three to five. */
-    static final int SUB_STACKS = 3;
+    static final int SUB_STACKS = eu.startales.spacepixels.mpc.FaintMoverSubStacks.SUB_STACKS;
     private final WrappingHelpLabel findOrbPathLabel = new WrappingHelpLabel("Program: Not set", 320);
     private final WrappingHelpLabel orbitLabel = new WrappingHelpLabel(" ", 320);
     private static final String CARD_PICTURE = "picture";
@@ -3219,24 +3219,11 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
             compareLabel.setHtml("The frames have no plate solution to compare with the MPC ITF.");
             return;
         }
-        long first = report.frames().stream().mapToLong(ReportedObjects.Frame::timestampMillis).filter(t -> t > 0).min().orElse(0);
-        long last = report.frames().stream().filter(f -> f.timestampMillis() > 0)
-                .mapToLong(f -> f.timestampMillis() + Math.max(0, f.exposureMillis())).max().orElse(0);
-        if (first <= 0) {
+        if (report.frames().stream().mapToLong(ReportedObjects.Frame::timestampMillis).noneMatch(t -> t > 0)) {
             compareLabel.setHtml("The frames have no times to compare with the MPC ITF.");
             return;
         }
-        long sessionMid = first + (last - first) / 2;
-        var queries = new ArrayList<MpcItfCatalog.FindingQuery>();
-        for (var object : report.objects()) {
-            var samples = LightCurve.samples(report, object);
-            long objEpoch = findingMidEpoch(samples, object.motion(), sessionMid);
-            var place = eu.startales.spacepixels.mpc.NearbyKnown.place(samples, object.motion(), objEpoch, sky());
-            if (place != null) {
-                queries.add(new MpcItfCatalog.FindingQuery(object.id(), objEpoch,
-                        place.ra(), place.dec(), place.raRateArcsecPerHour(), place.decRateArcsecPerHour()));
-            }
-        }
+        var queries = MpcItfCatalog.queries(report, sky());
         if (queries.isEmpty()) {
             compareLabel.setHtml("No objects have a sky position and motion to compare with the MPC ITF.");
             return;
@@ -3333,21 +3320,6 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         itfWorker.execute();
     }
 
-    private static long findingMidEpoch(List<LightCurve.Sample> samples, ReportedObjects.Motion motion, long fallback) {
-        if (samples != null && !samples.isEmpty()) {
-            long min = Long.MAX_VALUE, max = Long.MIN_VALUE;
-            for (var s : samples) {
-                if (s.midpointMillis() > 0) {
-                    min = Math.min(min, s.midpointMillis());
-                    max = Math.max(max, s.midpointMillis());
-                }
-            }
-            if (min <= max) return min + (max - min) / 2;
-        }
-        if (motion != null && motion.referenceMillis() > 0) return motion.referenceMillis();
-        return fallback;
-    }
-
     void applyItfResult(MpcItfCatalog.SearchResult result) {
         itfMatches.clear();
         itfMatches.putAll(result.byFinding());
@@ -3439,45 +3411,23 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         }
         autoSubStackTried.add(object.id());
         subStackNeedsRetry.remove(object.id());
-        var motion = object.motion();
-        double fwhm = report.faintMoverFwhm() == null ? 3 : report.faintMoverFwhm();
-        int margin = (int) Math.ceil(Math.max(10, 5 * fwhm)) + 4;
-        var positions = object.positions();
-        int x0 = (int) Math.floor(positions.stream().mapToDouble(ReportedObjects.Position::x).min().orElse(0)) - margin;
-        int y0 = (int) Math.floor(positions.stream().mapToDouble(ReportedObjects.Position::y).min().orElse(0)) - margin;
-        int width = (int) Math.ceil(positions.stream().mapToDouble(ReportedObjects.Position::x).max().orElse(0)) + margin - x0;
-        int height = (int) Math.ceil(positions.stream().mapToDouble(ReportedObjects.Position::y).max().orElse(0)) + margin - y0;
-        if ((long) width * height * positions.size() * 2 > MAX_SUB_STACK_BYTES) {
+        double fwhm = eu.startales.spacepixels.mpc.FaintMoverSubStacks.fwhm(report);
+        if (!eu.startales.spacepixels.mpc.FaintMoverSubStacks.fits(object, fwhm)) {
+            int[] region = eu.startales.spacepixels.mpc.FaintMoverSubStacks.region(object, fwhm);
             subStackNeedsRetry.add(object.id());
             updateAutoMeasureButtons();
-            problemsArea.setText(object.id() + "'s path is too long to stack here (" + width + " × " + height + " px over "
-                    + positions.size() + " frames).");
+            problemsArea.setText(object.id() + "'s path is too long to stack here (" + region[2] + " × " + region[3] + " px over "
+                    + object.positions().size() + " frames).");
             return;
         }
         subStackTargetId = object.id();
         updateAutoMeasureButtons();
         problemsArea.setText("Measuring " + object.id() + " in " + SUB_STACKS + " sub-stacks…");
-        subStackWorker = new SwingWorker<List<SubStackAstrometry.Measurement>, Void>() {
-            private final List<Integer> frameIndexes = new ArrayList<>();
-
-            @Override protected List<SubStackAstrometry.Measurement> doInBackground() throws Exception {
-                var cutouts = new ArrayList<SubStackAstrometry.Cutout>();
-                for (var p : positions) {
-                    if (closed || isCancelled()) return List.of();
-                    int index = p.frameNumber() - 1;
-                    var file = files[index];
-                    short[][] frame;
-                    try (Fits fits = new Fits(new File(file.getFilePath()))) {
-                        Object kernel = FitsInput.getImageHDU(fits).getKernel();
-                        if (!(kernel instanceof short[][] pixels)) throw new java.io.IOException(file.getFileName() + " is not a 16-bit monochrome frame");
-                        frame = pixels;
-                    }
-                    long midpoint = file.getObservationTimestamp() + Math.max(0, file.getExposureDurationMillis()) / 2;
-                    cutouts.add(new SubStackAstrometry.Cutout(x0, y0, crop(frame, x0, y0, width, height), midpoint, file.getExposureDurationMillis()));
-                    frameIndexes.add(index);
-                }
-                return SubStackAstrometry.measure(cutouts, motion.x(), motion.y(), motion.referenceMillis(), motion.vxPerMinute(),
-                        motion.vyPerMinute(), SUB_STACKS, fwhm);
+        subStackWorker = new SwingWorker<eu.startales.spacepixels.mpc.FaintMoverSubStacks.Result, Void>() {
+            @Override protected eu.startales.spacepixels.mpc.FaintMoverSubStacks.Result doInBackground() throws Exception {
+                var result = eu.startales.spacepixels.mpc.FaintMoverSubStacks.measure(report, object, files, reduction.reduction(),
+                        () -> closed || isCancelled());
+                return result == null ? new eu.startales.spacepixels.mpc.FaintMoverSubStacks.Result(List.of(), List.of()) : result;
             }
 
             @Override protected void done() {
@@ -3499,13 +3449,9 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                     return;
                 }
                 try {
-                    var stacks = get();
-                    var list = new ArrayList<MpcObservation>();
-                    for (var m : stacks) {
-                        int nearest = frameIndexes.get((m.firstCutout() + m.lastCutout()) / 2);
-                        var o = reduction.reduction().observeStack(nearest, m.midpointMillis(), m.exposureMillis(), m.x(), m.y(), fwhm, m.snr());
-                        if (o != null) list.add(o);
-                    }
+                    var measured = get();
+                    var stacks = measured.measurements();
+                    var list = new ArrayList<MpcObservation>(measured.observations());
                     subStacks.put(object.id(), stacks);
                     observations.put(object.id(), list);
                     var allIndices = new TreeSet<>(java.util.stream.IntStream.range(0, list.size()).boxed().toList());

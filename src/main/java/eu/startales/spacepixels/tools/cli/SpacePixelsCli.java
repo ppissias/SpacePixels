@@ -29,7 +29,7 @@ public final class SpacePixelsCli {
     /** Version of the JSON output's layout. */
     static final int SCHEMA_VERSION = 1;
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().serializeNulls().create();
-    private static final Set<String> FLAGS = Set.of("report", "help");
+    private static final Set<String> FLAGS = Set.of("html", "help", "measure-faint-movers", "refresh", "all-pairs", "all-observations");
 
     /** Not instantiated. */
     private SpacePixelsCli() { }
@@ -107,8 +107,49 @@ public final class SpacePixelsCli {
             case "detect": {
                 List<String> searches = searches(a.option("search"));
                 AutoTuneProfile tune = autoTune(a.option("auto-tune"));
-                boolean report = a.flag("report");
+                boolean report = a.flag("html");
                 return each(workspace, a, document, s -> SessionSteps.detect(s, workspace, searches, tune, report, log));
+            }
+            case "objects": {
+                Set<String> ids = a.option("ids") == null ? Set.of() : Set.of(a.option("ids").split(","));
+                boolean measure = a.flag("measure-faint-movers");
+                return each(workspace, a, document, s -> ObjectSteps.objects(s, workspace, a.option("report"), measure, ids, log));
+            }
+            case "itf": {
+                document.put("workspace", workspace.root().getPath());
+                document.put("site", workspace.siteLabel());
+                document.putAll(ObjectSteps.itf(workspace, workspace.sessions(a.positional), a.option("report"), a.flag("refresh"), log));
+                return CliException.OK;
+            }
+            case "link": {
+                var d = eu.startales.spacepixels.mpc.NightLinker.Gates.defaults();
+                var gates = new eu.startales.spacepixels.mpc.NightLinker.Gates(
+                        a.option("max-days") == null ? d.maxDays() : Double.parseDouble(a.option("max-days")),
+                        d.offsetArcmin(), d.offsetArcminPerDay(), d.slowArcsecPerHour(),
+                        a.option("max-rms") == null ? d.maxRmsArcsec() : Double.parseDouble(a.option("max-rms")));
+                document.put("workspace", workspace.root().getPath());
+                document.putAll(LinkSteps.link(workspace, workspace.sessions(a.positional), gates, a.option("control"), a.flag("all-pairs"), log));
+                return CliException.OK;
+            }
+            case "orbit": {
+                List<String> times = a.option("at") == null ? List.of() : List.of(a.option("at").split(","));
+                document.putAll(LinkSteps.orbit(workspace, a.positional, times, log));
+                return CliException.OK;
+            }
+            case "coverage": {
+                List<String> names = a.option("sessions") == null ? List.of() : List.of(a.option("sessions").split(","));
+                document.putAll(LinkSteps.coverage(workspace, a.positional, workspace.sessions(names), log));
+                return CliException.OK;
+            }
+            case "stamps": {
+                Set<String> ids = a.option("ids") == null ? Set.of() : Set.of(a.option("ids").split(","));
+                int size = a.option("size") == null ? 64 : Integer.parseInt(a.option("size"));
+                return each(workspace, a, document, s -> StampSteps.stamps(s, a.option("report"), ids, size, log));
+            }
+            case "export": {
+                if (a.option("out") == null) throw new CliException(CliException.INVALID_INPUT, "export needs --out <file.psv>.");
+                document.putAll(StampSteps.export(workspace, a.positional, new File(a.option("out")), a.flag("all-observations"), log));
+                return CliException.OK;
             }
             default:
                 throw new CliException(CliException.INVALID_INPUT, "Unknown command '" + a.command + "'. 'help' lists the commands.");
@@ -196,7 +237,8 @@ public final class SpacePixelsCli {
                     positional.add(arg);
                 }
             }
-            return new Arguments(command, options, positional);
+            // Trimmed: keys and names are often pasted from earlier output, with stray line ends.
+            return new Arguments(command, options, positional.stream().map(String::strip).filter(p -> !p.isEmpty()).toList());
         }
 
         String option(String name) { return options.get(name); }

@@ -9,7 +9,7 @@ Each command does one step for every session (or the sessions you name), with th
 - skips work that is already done, so an interrupted run can simply be started again;
 - ends with an exit code (below).
 
-The command line is new in 2026.12-01. Later versions add commands for the objects of the reports, identification, the MPC Isolated Tracklet File, orbits, linking across nights, pictures and MPC observations ([feature request F04](FEATURE-REQUESTS.md#f04-command-line-for-asteroid-searches-by-ai-agents)).
+The command line is new in 2026.12-01 ([feature request F04](FEATURE-REQUESTS.md#f04-command-line-for-asteroid-searches-by-ai-agents)).
 
 ## The workspace
 
@@ -146,10 +146,10 @@ For each prepared session: plate solves one frame (default: the online Astrometr
 
 ```
 spacepixels-cli detect [<session>...] [--search point|trailed|both] [--auto-tune low|medium|high|maximum|off]
-                       [--report] [--workspace <folder>]
+                       [--html] [--workspace <folder>]
 ```
 
-For each prepared session with at least the workspace's minimum of frames: derives the excluded areas from the data-quality masks (once), then runs detection with the workspace's profile, once for each search: the point faint-mover search, the short-trail one (faint movers that trail 2 to 6 star widths in an exposure), or both (default). Auto-Tune runs first (default: maximum); when it cannot tune, the profile is used as given and `autoTune` says so. Only `report-data.json` and `detection_config.json` are written, unless `--report` asks for the full HTML report.
+For each prepared session with at least the workspace's minimum of frames: derives the excluded areas from the data-quality masks (once), then runs detection with the workspace's profile, once for each search: the point faint-mover search, the short-trail one (faint movers that trail 2 to 6 star widths in an exposure), or both (default). Auto-Tune runs first (default: maximum); when it cannot tune, the profile is used as given and `autoTune` says so. Only `report-data.json` and `detection_config.json` are written, unless `--html` asks for the full HTML report.
 
 ```json
 {
@@ -167,6 +167,102 @@ For each prepared session with at least the workspace's minimum of frames: deriv
   ]
 }
 ```
+
+### `objects`
+
+```
+spacepixels-cli objects [<session>...] [--report <detections folder>] [--ids <id,id,...>] [--measure-faint-movers]
+                        [--workspace <folder>]
+```
+
+Lists the objects of each session's latest point report and its short-trail report (only the short-trail faint movers of the latter, since it repeats the point report's tracks), or of the report named. For each: kind, known-object status and names, frames, rate and direction, the faint-mover score, observations reduced against the Gaia-checked plate solution as the Asteroids & Comets window reduces them, and artefact flags:
+
+- `satellite-trail line`: a short-trail faint mover sharing its direction (within 4°) with at least three others within 80 px across its line, that is, pieces of one trail;
+- `stationary`: a faint mover whose signal stacks better without motion than with it;
+- `edge`: within 25 px of the frame border.
+
+Tracks are measured frame by frame. A faint mover's path is fitted, not measured: its observations are the sub-stacks measured in the window, if any, or are measured now with `--measure-faint-movers` (three sub-stacks along the path, read from the frames, so choose the objects with `--ids`).
+
+```json
+{ "report": "detections_20261130_112249", "id": "FM17", "kind": "faint mover", "status": "check", "frames": 59,
+  "speedArcsecPerHour": 6.8, "score": 12.4801, "observationSource": "sub-stacks", "flags": [],
+  "observations": [ { "time": "2022-08-28T07:39:10.728Z", "raDegrees": 356.5406816, "decDegrees": -2.177378,
+                      "raSigmaArcsec": 0.0901, "decSigmaArcsec": 0.0901, "frame": 10, "x": 749.7726, "y": 2068.1529, "notes": "K" }, ... ] }
+```
+
+### `itf`
+
+```
+spacepixels-cli itf [<session>...] [--report <detections folder>] [--refresh] [--workspace <folder>]
+```
+
+Looks every object of the sessions' reports up in the MPC's Isolated Tracklet File, in one scan of the archive, as **Check MPC ITF…** does: tracklets of the same night within 30″ (with similar rate and direction), and tracklets of nights up to 15 days away near the object's straight-line path. Uses the copy SpacePixels keeps in your home folder, downloading it (about 130 MB) when it is missing or with `--refresh`; `itfSnapshot` gives its date.
+
+```json
+{ "session": "2022-08-28_B1i_VR_S13", "report": "detections_20261130_112249", "id": "T6",
+  "sameNight": [ { "tracklet": "Iv9j1Q3", "observatory": "W84", "observations": 4, "deltaDays": 0.0, "offsetArcsec": 0.0316, ... } ],
+  "nearbyNights": [ ... ] }
+```
+
+### `link`
+
+```
+spacepixels-cli link [<session>...] [--max-days <d>] [--max-rms <arcsec>] [--control <session>] [--all-pairs]
+                     [--workspace <folder>]
+```
+
+Follows the objects of the sessions' latest reports across nights, all against all. Each object's one-night orbit (SpacePixels' built-in solver) is predicted to the time of every object of the other sessions. A pair is fitted together when the nights are at most `--max-days` apart (10), the prediction is within 0.5′ plus 0.35′ per day (for objects slower than 15″/h, a straight-line prediction counts too, since a one-night orbit of a distant object is nearly unconstrained), the rates agree within 6″/h or 35 %, and the directions within 25°. Links whose joint fit has an RMS within `--max-rms` (0.35″) and that are each side's best are kept, and links sharing an object form groups across several nights. Faint movers without measured positions use three positions along their fitted path (`"positions": "fitted path"`); faint movers flagged stationary are left out.
+
+`--control <session>` repeats the linking with that session's objects moved to the opposite side of its field (each mirrored about the session's mean position, keeping its motion): the links that remain are chance alignments. `--all-pairs` adds every gated pair with its joint RMS. The limits were measured on DECam survey data at 0.26″ per pixel; other telescopes may need others.
+
+A group from the 2022 DECam test data, with the control on one session:
+
+```json
+"groups": [ { "nights": ["2022-08-23", "2022-08-24", "2022-08-28"], "known": false, "names": [],
+              "members": [ { "key": "2022-08-23_B1m_VR_S29/detections_20261130_083551#T2", "kind": "track", "status": "no-known-match" },
+                           { "key": "2022-08-24_B1m_VR_S29 aligned/detections_20261126_211115#T9", ... },
+                           { "key": "2022-08-28_B1i_VR_S24/detections_20261130_113455#T6", ... } ] }, ... ],
+"control": { "session": "2022-08-28_B1i_VR_S13", "linksWithItsObjects": 7, "chanceLinks": 0, "chance": [] }
+```
+
+### `orbit`
+
+```
+spacepixels-cli orbit <session/report#id>... [--at <time,time,...>] [--workspace <folder>]
+```
+
+Fits one orbit to the named objects together (their keys as `link` and `objects` give them) and predicts it at the UTC times given (ISO 8601) for the workspace's site, with the motion and the uncertainty ellipse.
+
+```json
+"orbit": { "epoch": "2022-08-25T19:20:15.966Z", "aAu": 3.1453, "e": 0.0973, "iDegrees": 8.0673, "rmsArcsec": 0.0477 },
+"predictions": [ { "time": "2022-08-26T07:00:00Z", "raDegrees": 356.707568, "decDegrees": -1.837065, "motionArcsecPerHour": 26.178,
+                   "positionAngleDegrees": 261.5983, "uncertainty": { "semiMajorArcmin": 0.0141, "semiMinorArcmin": 0.012, "paDegrees": 109.3291 } } ]
+```
+
+### `coverage`
+
+```
+spacepixels-cli coverage <session/report#id>... [--sessions <name,name,...>] [--workspace <folder>]
+```
+
+Fits one orbit to the named objects and says in which frames of the sessions (all, or those named) it falls: how many frames, and the pixel position at the first and last of them. Sessions it misses are not listed.
+
+### `stamps`
+
+```
+spacepixels-cli stamps [<session>...] --ids <id,id,...> [--report <detections folder>] [--size <pixels>]
+                       [--workspace <folder>]
+```
+
+Writes a PNG per object into the prepared session's `stamps` folder: cut-outs of `--size` pixels (64) around the object in the first, middle and last frames of its path, and the mean of all its frames shifted along the path, which shows a faint mover. Each tile is stretched from 2σ below to 8σ above its median, with the frames' first row at the bottom, as FITS stores it.
+
+### `export`
+
+```
+spacepixels-cli export <session/report#id>... --out <file.psv> [--all-observations] [--workspace <folder>]
+```
+
+Writes the objects' observations as an MPC ADES PSV file: six observations spread over each object's arc, as the Asteroids & Comets window chooses them, or all with `--all-observations`. Faint movers are measured in sub-stacks when the window has not measured them. A known numbered or provisionally designated object is named so; any other gets a tracklet ID unique within its night. The submitter, observers, measurers and telescope come from your SpacePixels settings; `problems` lists what the MPC's checks would reject (for example a missing submitter), and the file is written as it is.
 
 ## Output and exit codes
 
@@ -189,6 +285,14 @@ spacepixels-cli prepare --workspace survey
 spacepixels-cli solve --workspace survey
 spacepixels-cli detect --workspace survey
 spacepixels-cli inventory --workspace survey
+spacepixels-cli link --workspace survey --control <one session>
+spacepixels-cli itf --workspace survey
+spacepixels-cli objects <session> --ids <id,...> --measure-faint-movers --workspace survey
+spacepixels-cli coverage <session/report#id>... --workspace survey
+spacepixels-cli stamps <session> --ids <id,...> --workspace survey
+spacepixels-cli export <session/report#id>... --out candidates.psv --workspace survey
 ```
+
+`link` finds the objects seen on several nights; `itf` says which of them the MPC already has as unidentified tracklets, and the status says which are known asteroids; `coverage` shows where a linked object's orbit falls in other sessions, for example a short visit where it was too faint to be detected on its own; `stamps` gives pictures to judge a candidate by eye; `export` writes the observations to report.
 
 Run one command at a time per workspace: detection uses a lot of memory, and two commands writing the same session would compete. The launcher's memory limit is set like the batch detection launcher's.
