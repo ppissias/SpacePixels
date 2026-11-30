@@ -15,7 +15,7 @@ A request is a proposal until the maintainer decides on it. A settled choice is 
 | [F34](#f34-moving-object-light-curves-and-rotation-periods) | Moving-object light curves and rotation periods | Decided 2026-11-14: part of F33, with JTransient MP-1 (stage 5) |
 | [F35](#f35-raw-colour-frames-in-the-viewers) | Raw colour frames in the viewers | Left for later (2026-11-24); the rest of the Bayer-metadata request is implemented |
 | [F37](#f37-data-quality-masks-and-a-session-exclusion-mask) | Data-quality masks and a session exclusion mask | First version implemented 2026-11-30 (DECam masks); download and other formats remain |
-| [F38](#f38-agent-board-the-agent-shows-results-and-the-user-reviews-them) | Agent board: the agent shows results and the user reviews them | Decided 2026-11-30: step 1 (file-based board, blinks, review marks) to be built next |
+| [F38](#f38-agent-board-the-agent-shows-results-and-the-user-reviews-them) | Agent board: the agent shows results and the user reviews them | Decided 2026-11-30: step 1 (file-based board, blinks, review marks), opened from the menu without a session; to be built after the DECam identify run |
 
 Registration quality is owned by JTransient: [registration quality](../JTransient/FEATURE-REQUESTS.md#pt-5-registration-quality-and-shared-jitter-tolerances). ST-7 is closed: the maintainer confirmed that the [existing single faint-streak retention](../JTransient/ALGORITHM.md#135-faint-streak-search), using the shared elongation/size and shape checks, meets the request; no separate threshold is needed. The requested [plain-English scientific photometry overview](../JTransient/ALGORITHM.md#photometry-in-plain-english) is now in the algorithm reference. Application settings, reports and callers must follow any agreed engine changes in the same work.
 
@@ -356,6 +356,17 @@ A short trend may remain useful even when no period is supported. Do not force a
 - **Documentation.** The board and review formats are documented in [CLI.md](CLI.md), so any agent can write and read them.
 - **Acceptance.** The agent builds a board of the DECam candidates of 2026-11-30 (2022, 2024, 2025), the user reviews them in the window, and the agent reads the marks.
 
+**Starting point (decided, 2026-11-30).** "Please add this clarification to F38." In step 1 the conversation with the agent stays in the agent's own terminal or app; SpacePixels is where the agent shows its results and where the user gives verdicts. No session needs to be imported or open:
+
+1. The user asks the agent (for example "check the 2024 candidates").
+2. The agent works through the command line on the workspace.
+3. The agent writes a board into the workspace's `boards/` folder and says it is ready.
+4. The user opens it in SpacePixels from a menu item (for example **Agent → Open board…**), with nothing else open; a list of recently opened boards saves browsing. The board names the session folder and frame of each cut-out, and SpacePixels reads those frames directly, also for sessions never opened in the window.
+5. The user marks the panels; the marks are saved beside the board.
+6. The user tells the agent, which reads the marks and continues.
+
+A board is a file, so it can also sit in any folder, for example beside a session opened in the window. SpacePixels does not wake the agent in step 1: the agent reads the marks when the user tells it to. Opening the board from the agent's side is the later **show** step, and asking the agent from inside SpacePixels the later assistant.
+
 ### Later steps (proposed, not decided)
 
 - **Show from the agent.** A command (`spacepixels-cli show ...`) that brings the running SpacePixels to a board panel, a session or an object, through a small local connection.
@@ -371,6 +382,6 @@ A short trend may remain useful even when no period is supported. Do not force a
 
 ### Still to decide
 
-- Where the Board window lives (its own window, or a tab of an existing one) and how a board is chosen when there are several.
+- Where the Board window lives (its own window, or a tab of an existing one).
 - The blink's stretch and size limits, and whether cut-outs from frames of different sizes or scales are resampled to one scale.
 - Whether a mark can be more than real, artefact or unsure (for example "follow up").
