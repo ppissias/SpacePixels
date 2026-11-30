@@ -22,7 +22,9 @@ import java.util.Set;
  * prediction within {@link Gates#offsetArcmin} plus {@link Gates#offsetArcminPerDay} per day (one-night orbits are
  * that uncertain); for objects slower than {@link Gates#slowArcsecPerHour} also a straight-line prediction, since a
  * one-night orbit of a distant object is nearly unconstrained; rates within the larger of 6"/h and 35 %; directions
- * within 25° (above 5"/h); and a joint RMS of at most {@link Gates#maxRmsArcsec}.
+ * within 25° (from {@link Gates#directionFromArcsecPerHour}); no object slower than {@link Gates#minimumArcsecPerHour}
+ * (over one night it cannot be told from a fixed residual: on DECam data such pairs linked as often with the control's
+ * mirrored positions as without); and a joint RMS of at most {@link Gates#maxRmsArcsec}.
  */
 public final class NightLinker {
     /** Stateless. */
@@ -30,9 +32,9 @@ public final class NightLinker {
 
     /** Linking limits. */
     public record Gates(double maxDays, double offsetArcmin, double offsetArcminPerDay, double slowArcsecPerHour,
-                        double maxRmsArcsec) {
+                        double maxRmsArcsec, double minimumArcsecPerHour, double directionFromArcsecPerHour) {
         /** The limits measured on DECam survey data. */
-        public static Gates defaults() { return new Gates(10, 0.5, 0.35, 15, 0.35); }
+        public static Gates defaults() { return new Gates(10, 0.5, 0.35, 15, 0.35, 1, 2); }
     }
 
     /**
@@ -133,6 +135,7 @@ public final class NightLinker {
         double cd = Math.cos(Math.toRadians(am.decDegrees()));
         double lra = am.raDegrees() + ra[0] * hours / 3600 / cd, ldec = am.decDegrees() + ra[1] * hours / 3600;
         double sa = Math.hypot(ra[0], ra[1]), sb = Math.hypot(rb[0], rb[1]);
+        if (Math.min(sa, sb) < gates.minimumArcsecPerHour()) return null;
         if (separationArcsec(lra, ldec, bm.raDegrees(), bm.decDegrees()) > 0.5 * sa * Math.abs(hours) + 600) return null;
         boolean slow = sa < gates.slowArcsecPerHour() && sb < gates.slowArcsecPerHour();
         double offset = Double.POSITIVE_INFINITY;
@@ -144,7 +147,7 @@ public final class NightLinker {
         double gate = days < 0.5 ? gates.offsetArcmin() : gates.offsetArcmin() + gates.offsetArcminPerDay() * days;
         if (!(offset <= gate)) return null;
         double dpa = Math.abs(((Math.toDegrees(Math.atan2(ra[0], ra[1])) - Math.toDegrees(Math.atan2(rb[0], rb[1]))) + 540) % 360 - 180);
-        if (Math.abs(sa - sb) > Math.max(6, 0.35 * Math.max(sa, sb)) || (Math.max(sa, sb) > 5 && dpa > 25)) return null;
+        if (Math.abs(sa - sb) > Math.max(6, 0.35 * Math.max(sa, sb)) || (Math.max(sa, sb) >= gates.directionFromArcsecPerHour() && dpa > 25)) return null;
         List<OrbitDetermination.SitedObservation> joint = new ArrayList<>();
         for (MpcObservation o : a.observations()) joint.add(new OrbitDetermination.SitedObservation(o, a.site()));
         for (MpcObservation o : b.observations()) joint.add(new OrbitDetermination.SitedObservation(o, b.site()));

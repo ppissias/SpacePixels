@@ -126,7 +126,8 @@ public final class SpacePixelsCli {
                 var gates = new eu.startales.spacepixels.mpc.NightLinker.Gates(
                         a.option("max-days") == null ? d.maxDays() : Double.parseDouble(a.option("max-days")),
                         d.offsetArcmin(), d.offsetArcminPerDay(), d.slowArcsecPerHour(),
-                        a.option("max-rms") == null ? d.maxRmsArcsec() : Double.parseDouble(a.option("max-rms")));
+                        a.option("max-rms") == null ? d.maxRmsArcsec() : Double.parseDouble(a.option("max-rms")),
+                        d.minimumArcsecPerHour(), d.directionFromArcsecPerHour());
                 document.put("workspace", workspace.root().getPath());
                 document.putAll(LinkSteps.link(workspace, workspace.sessions(a.positional), gates, a.option("control"), a.flag("all-pairs"), log));
                 return CliException.OK;

@@ -57,7 +57,8 @@ final class Help {
                       Follows the objects of the sessions' latest reports across nights, all against all: each object's
                       one-night orbit is predicted to the other sessions' objects; pairs within 0.5' + 0.35' per day
                       (a straight line for objects slower than 15"/h), with similar rate (6"/h or 35 %) and direction
-                      (25 degrees), nights at most --max-days apart (10), are fitted together, and a joint RMS within
+                      (25 degrees from 2"/h), none slower than 1"/h, nights at most --max-days apart (10), are fitted
+                      together, and a joint RMS within
                       --max-rms (0.35") accepts the mutually best ones. Lists the links and the groups they form.
                       --control moves that session's objects to the opposite side of its field and counts the links
                       chance gives. Faint movers without measured positions use their fitted path.""";

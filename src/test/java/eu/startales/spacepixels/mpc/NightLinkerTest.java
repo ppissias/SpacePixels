@@ -61,4 +61,33 @@ public class NightLinkerTest {
         assertEquals(9.6 - 0.005, mc.raDegrees(), 1e-9);
         assertTrue(moved.get(1).observations().get(0).raDegrees() - mb.raDegrees() > 0.004);  // motion kept
     }
+
+    /** Three observations over two hours of an object moving west at {@code rate} arcsec/h (east when {@code reverse}). */
+    private static NightLinker.Candidate mover(String session, String id, double rate, boolean reverse, long start, double ra0) {
+        List<MpcObservation> obs = new java.util.ArrayList<>();
+        for (int k = 0; k < 3; k++) {
+            long t = start + k * 3_600_000L;
+            double hours = (t - 0) / 3.6e6;
+            double ra = ra0 + (reverse ? 1 : -1) * rate * hours / 3600;
+            obs.add(new MpcObservation(k + 1, t, 120_000, 0, 0, ra, 0, 0.05, 0.05, "Gaia3", null));
+        }
+        return new NightLinker.Candidate(session, "r", id, "faint mover", "check", List.of(), 10.0, obs, true, null, null);
+    }
+
+    /**
+     * Slow movers are gated on their straight-line motion: one at 3"/h continuing its motion links two nights later,
+     * one at 0.5"/h never links (it cannot be told from a fixed residual), and one at 3"/h coming back does not.
+     */
+    @Test public void slowMoversNeedMotionAndDirection() {
+        var gates = NightLinker.Gates.defaults();
+        long day2 = 2 * 86_400_000L;
+        var first = mover("night1", "FM1", 3, false, 0, 10);
+        var later = mover("night2", "FM2", 3, false, day2, 10);
+        assertEquals(1, NightLinker.link(List.of(first, later), gates).size());
+        var slow = mover("night1", "FM3", 0.5, false, 0, 10);
+        var slowLater = mover("night2", "FM4", 0.5, false, day2, 10);
+        assertTrue(NightLinker.link(List.of(slow, slowLater), gates).isEmpty());
+        var back = mover("night2", "FM5", 3, true, day2, 10 - 2 * 3 * 48 / 3600.0);
+        assertTrue(NightLinker.link(List.of(first, back), gates).isEmpty());
+    }
 }
