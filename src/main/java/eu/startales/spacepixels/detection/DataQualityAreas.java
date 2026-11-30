@@ -124,7 +124,7 @@ public final class DataQualityAreas {
     }
 
     /** The {@value #MASK_FOLDER} folders beside the session and up to three folders above it. */
-    static List<File> maskFolders(File sessionFolder) {
+    public static List<File> maskFolders(File sessionFolder) {
         List<File> folders = new ArrayList<>();
         File folder = sessionFolder.getAbsoluteFile();
         for (int level = 0; level <= 3 && folder != null; level++, folder = folder.getParentFile()) {

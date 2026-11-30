@@ -997,6 +997,8 @@ bin\batchDetect.bat "C:\astro\session1" "config\default_detection_profile.json" 
 
 On Linux and macOS use `bin/batchDetect`. The profile can be `low`, `medium`, `high` or `maximum`, and `--gpu=auto|gpu|cpu` (or `--gpu <mode>`) overrides the saved **First pass compute** policy for the run. The CLI requires already prepared, uncompressed unsigned 16-bit monochrome FITS. It does not calibrate, align or convert input images. It refuses raw colour exposures, frames with one image plane and a `BAYERPAT` card that names a pattern (not `NONE`), and names their pattern: prepare them first, for example with **Prepare Frames…**. The example profile also runs variable-star photometry and the experimental faint-mover search, which add run time; switch them off in a copy for quicker runs. See the [command-line guide in the README](README.md#command-line-utilities) for launcher examples, profile files and memory settings; `--help` lists the accepted arguments.
 
+**Many sessions at once.** `spacepixels-cli` (`bin\spacepixels-cli.bat`) works on a whole folder of sessions, for batch searches of survey data: `init <folder>` makes the folder a workspace whose subfolders are sessions of calibrated frames, then `prepare` converts and aligns them with Siril, `solve` plate solves them and fetches the Gaia catalogue, the plate correction and the known asteroids and comets, and `detect` applies the data-quality masks and runs the searches. Every command prints a JSON document and skips what is already done. See [CLI.md](CLI.md).
+
 ---
 
 ## 8. Detection settings in brief

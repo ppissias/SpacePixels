@@ -157,33 +157,18 @@ final class SolarSystemController implements AutoCloseable {
         executor.execute(request.future);
     }
 
-    /**
-     * The depth to fetch to: the setting, or deeper when the frames reach fainter (their limit from the catalogue's
-     * stars plus {@link eu.startales.spacepixels.skycatalog.PhotometryStars#DEPTH_MARGIN}, at most the allowed depth),
-     * with a step that says so; the catalogue's saved check is used, or made now for an older catalogue.
-     */
-    static DepthChoice depth(SolarSystemQuery query, eu.startales.spacepixels.fits.FitsFileInformation[] files,
-                             eu.startales.spacepixels.skycatalog.SkyCatalogue catalogue) {
-        if (catalogue == null || catalogue.stars == null || catalogue.stars.isEmpty()) return new DepthChoice(query, null);
-        var check = catalogue.photometryCheck != null && catalogue.photometryCheck.limitingMagnitude > 0
-                ? catalogue.photometryCheck : SkyCatalogueController.photometryCheck(files, catalogue);
-        double frames = check == null ? Double.NaN : check.solarSystemDepth(eu.startales.spacepixels.config.AppConfig.MAX_SOLAR_SYSTEM_MAGNITUDE);
-        if (!(frames > query.magnitudeLimit())) return new DepthChoice(query, null);
-        String why = String.format(java.util.Locale.US, "The frames reach G %.1f, so objects to V %.1f are asked for; the setting is V %.1f.",
-                check.limitingMagnitude, frames, query.magnitudeLimit());
-        return new DepthChoice(query.withMagnitudeLimit(frames), FetchStep.of("SpacePixels", "Depth from the frames",
-                FetchStep.Status.SUCCEEDED, String.format(java.util.Locale.US, "V %.1f", frames), why, null, null));
+    /** The depth to fetch to ({@link eu.startales.spacepixels.solarsystem.SolarSystemDepth#choose}). */
+    static eu.startales.spacepixels.solarsystem.SolarSystemDepth.Choice depth(SolarSystemQuery query,
+            eu.startales.spacepixels.fits.FitsFileInformation[] files, eu.startales.spacepixels.skycatalog.SkyCatalogue catalogue) {
+        return eu.startales.spacepixels.solarsystem.SolarSystemDepth.choose(query, files, catalogue);
     }
-
-    /** The query to fetch and, when the frames made it deeper, the step that says so. */
-    record DepthChoice(SolarSystemQuery query, FetchStep step) { }
 
     /** Runs the fetch off the EDT, publishing only guarded callbacks. */
     private void run(Request request) {
         SolarSystemObjects result;
         try {
             post(request, () -> showStage(request, "Asteroids and comets: how deep the frames go"));
-            DepthChoice depth = depth(request.query, request.files, request.catalogue);
+            eu.startales.spacepixels.solarsystem.SolarSystemDepth.Choice depth = depth(request.query, request.files, request.catalogue);
             if (depth.step() != null) {
                 post(request, () -> listener.message(String.format(java.util.Locale.US,
                         "Asking for the asteroids and comets of the field to V %.1f, as deep as the frames go…", depth.query().magnitudeLimit())));

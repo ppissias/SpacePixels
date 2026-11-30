@@ -1,0 +1,126 @@
+package eu.startales.spacepixels.tools.cli;
+
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import eu.startales.spacepixels.testsupport.SyntheticDatasetFactory;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.Map;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+/**
+ * The command line's workspace: sessions are found in the root's subfolders, duplicates and output folders are left
+ * out, steps skip what they need not do, and every command prints one JSON document with its exit code. Commands
+ * that need Siril or online services are checked on real data, not here.
+ */
+public class SpacePixelsCliTest {
+    @Rule public final TemporaryFolder temporary = new TemporaryFolder();
+
+    /** The output of one command: its JSON document and exit code. */
+    private record Run(int exitCode, JsonObject json, String log) { }
+
+    private Run run(String... args) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream(), err = new ByteArrayOutputStream();
+        int code = SpacePixelsCli.execute(args, new PrintStream(out, true, StandardCharsets.UTF_8),
+                new PrintStream(err, true, StandardCharsets.UTF_8));
+        String text = out.toString(StandardCharsets.UTF_8).trim();
+        JsonObject json = text.startsWith("{") ? JsonParser.parseString(text).getAsJsonObject() : null;
+        return new Run(code, json, err.toString(StandardCharsets.UTF_8));
+    }
+
+    /**
+     * A root with a prepared session (frame_*.fit), raw copies of the same exposures (duplicates of the prepared one)
+     * and folders that are not sessions.
+     */
+    private File workspace() throws Exception {
+        File root = temporary.newFolder("root");
+        Path rootPath = root.toPath();
+        SyntheticDatasetFactory.createMono16FitsSequence(rootPath, "prepared", 5);
+        for (String raw : new String[]{"raw", "raw_copy"}) {
+            Path folder = Files.createDirectories(rootPath.resolve(raw));
+            try (var frames = Files.list(rootPath.resolve("prepared"))) {
+                for (Path frame : frames.toList()) Files.copy(frame, folder.resolve("img_" + frame.getFileName().toString().substring(6)));
+            }
+        }
+        SyntheticDatasetFactory.createMono16FitsSequence(rootPath.resolve("raw"), "_16bit_converted", 2);
+        SyntheticDatasetFactory.createMono16FitsSequence(rootPath, "dq_masks", 1);
+        Files.createDirectories(rootPath.resolve("empty"));
+        return root;
+    }
+
+    /** init saves the workspace's settings and lists the sessions; the site is shown by its code only. */
+    @Test public void initFindsTheSessionsAndMarksDuplicates() throws Exception {
+        File root = workspace();
+        Run init = run("init", root.getPath(), "--site", "w84", "--latitude", "-30.1", "--longitude", "-70.8",
+                "--altitude", "2200", "--min-frames", "4");
+        assertEquals(init.log, 0, init.exitCode);
+        assertTrue(new File(root, Workspace.FILE_NAME).isFile());
+        assertEquals("W84", init.json.get("site").getAsString());
+        assertFalse("Coordinates are never output", init.json.toString().contains("-30.1"));
+        Map<String, JsonObject> sessions = new HashMap<>();
+        init.json.getAsJsonArray("sessions").forEach(e -> sessions.put(e.getAsJsonObject().get("name").getAsString(), e.getAsJsonObject()));
+        assertEquals(sessions.keySet().toString(), 3, sessions.size());
+        assertEquals("solve", sessions.get("prepared").get("next").getAsString());
+        assertEquals(5, sessions.get("prepared").get("frames").getAsInt());
+        assertEquals("prepared", sessions.get("raw").get("duplicateOf").getAsString());
+        assertEquals("prepared", sessions.get("raw_copy").get("duplicateOf").getAsString());
+
+        Run inventory = run("inventory", "--workspace", root.getPath());
+        assertEquals(0, inventory.exitCode);
+        assertEquals(3, inventory.json.getAsJsonArray("sessions").size());
+    }
+
+    /** Steps skip what is done or not wanted: a prepared session, duplicates, a session below the frame minimum. */
+    @Test public void stepsSkipPreparedDuplicateAndSmallSessions() throws Exception {
+        File root = workspace();
+        assertEquals(0, run("init", root.getPath(), "--site", "W84", "--min-frames", "6").exitCode);
+        Run prepare = run("prepare", "--workspace", root.getPath(), "--siril", "missing-siril");
+        assertEquals(prepare.json.toString(), 0, prepare.exitCode);
+        String text = prepare.json.toString();
+        assertTrue(text, text.contains("already prepared"));
+        assertTrue(text, text.contains("the same exposures as prepared"));
+        Run detect = run("detect", "prepared", "--workspace", root.getPath());
+        assertEquals(0, detect.exitCode);
+        JsonObject entry = detect.json.getAsJsonArray("sessions").get(0).getAsJsonObject();
+        assertEquals("skipped", entry.get("status").getAsString());
+        assertTrue(entry.get("reason").getAsString().contains("minimum of 6"));
+    }
+
+    /** Wrong input and missing setup end with their exit codes and a JSON problem; help needs no workspace. */
+    @Test public void errorsHaveTheirExitCodes() throws Exception {
+        File root = workspace();
+        Run none = run("inventory", "--workspace", temporary.newFolder("nowhere").getPath());
+        assertEquals(CliException.NEEDS_OPTION, none.exitCode);
+        assertTrue(none.json.get("problem").getAsString().contains("init"));
+        assertEquals(0, run("init", root.getPath(), "--site", "W84").exitCode);
+        assertEquals(CliException.INVALID_INPUT, run("solve", "nosuch", "--workspace", root.getPath()).exitCode);
+        assertEquals(CliException.INVALID_INPUT, run("solve", "--workspace", root.getPath(), "--solver", "bad").exitCode);
+        assertEquals(CliException.INVALID_INPUT, run("frobnicate", "--workspace", root.getPath()).exitCode);
+        assertEquals(CliException.INVALID_INPUT, run("detect", "--workspace").exitCode);
+        Run help = run("help", "detect");
+        assertEquals(0, help.exitCode);
+        assertTrue(help.json == null);
+    }
+
+    /** CLI.md documents every command and every option the help gives. */
+    @Test public void everyCommandAndOptionIsDocumented() throws Exception {
+        String manual = Files.readString(Path.of("CLI.md"), StandardCharsets.UTF_8);
+        for (String command : new String[]{"init", "inventory", "prepare", "solve", "detect"}) {
+            assertTrue("CLI.md has no section for " + command, manual.contains("### `" + command + "`"));
+            var options = java.util.regex.Pattern.compile("--[a-z-]+").matcher(Help.text(command));
+            while (options.find()) assertTrue(command + " option " + options.group() + " is not in CLI.md", manual.contains(options.group()));
+        }
+    }
+}

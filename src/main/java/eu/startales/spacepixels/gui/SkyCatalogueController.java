@@ -155,9 +155,7 @@ final class SkyCatalogueController implements AutoCloseable {
 
     /** Resolves the uncorrected field from the captured session metadata, as before the extraction. */
     private static SkyField field(FitsFileInformation[] files) {
-        if (files.length == 0) return null;
-        var solution = WcsSolutionResolver.resolveUncorrected(null, files);
-        return solution == null ? null : SkyField.of(solution.getTransformer(), files[0].getSizeWidth(), files[0].getSizeHeight());
+        return SkyField.ofFrames(files);
     }
 
     /** Admits or replaces a request on the EDT; the request identity invalidates all older queued callbacks. */
@@ -252,20 +250,7 @@ final class SkyCatalogueController implements AutoCloseable {
      * shallow for the telescope is noticed at the fetch; null when the frame cannot be read.
      */
     static PhotometryStars.Check photometryCheck(FitsFileInformation[] files, SkyCatalogue catalogue) {
-        if (files.length == 0) return null;
-        try {
-            var solution = WcsSolutionResolver.resolveUncorrected(null, files);
-            if (solution == null) return null;
-            FitsFileInformation file = files[files.length / 2];
-            try (nom.tam.fits.Fits fits = new nom.tam.fits.Fits(new java.io.File(file.getFilePath()))) {
-                Object kernel = eu.startales.spacepixels.fits.FitsInput.getImageHDU(fits).getKernel();
-                return kernel instanceof short[][] pixels
-                        ? PhotometryStars.check(pixels, file.getFileName(), solution.getTransformer(), catalogue) : null;
-            }
-        } catch (IOException | RuntimeException cannotCheck) {
-            LOGGER.log(Level.FINE, "Cannot check the comparison stars", cannotCheck);
-            return null;
-        }
+        return PhotometryStars.checkSession(files, catalogue);
     }
 
     /** Queues delivery without trusting cancellation to retract callbacks already on the EDT. */

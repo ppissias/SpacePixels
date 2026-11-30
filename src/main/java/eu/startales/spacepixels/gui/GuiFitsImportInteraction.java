@@ -81,10 +81,8 @@ public final class GuiFitsImportInteraction implements FitsImportInteraction {
         Interpretation interpretation = interpretation(frames);
         if (interpretation == null) throw new java.io.IOException("The row order of these raw colour exposures is unknown. Use Prepare observing session.");
         var source = java.nio.file.Path.of(frames[0].getFilePath()).toAbsolutePath().getParent();
-        var request = new PreparationRequest(java.nio.file.Path.of(sirilPath),
-                java.util.Map.of(eu.startales.spacepixels.preparation.PreparationInputs.Role.LIGHTS, source),
-                interpretation.sensor(), PreparationRequest.Bayer.METADATA, interpretation.rowOrder(),
-                0, 0, source, false, false, java.util.Set.of(), interpretation.preset());
+        var request = PreparationRequest.importAlignment(java.nio.file.Path.of(sirilPath), source,
+                interpretation.sensor(), interpretation.rowOrder(), interpretation.preset());
         try (Progress progress = progress("Aligning frames with Siril...")) {
             var result = new eu.startales.spacepixels.preparation.FramePreparationService().prepare(request,
                     () -> { io.github.ppissias.jtransient.execution.CancellationScope.check(); return false; },

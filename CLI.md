@@ -1,0 +1,194 @@
+# SpacePixels command line
+
+`spacepixels-cli` runs SpacePixels over many observing sessions without the window: for a person working in a terminal, a script, or an AI agent. It is built for batch searches for asteroids in survey data, such as the calibrated DECam frames of the NOIRLab archive.
+
+Each command does one step for every session (or the sessions you name), with the same services the window and the [Java API](API.md) use: the import and **Align with Siril**, plate solving, the Gaia catalogue and plate correction, the known asteroids and comets, the data-quality masks and detection. Every command:
+
+- asks no questions: every choice the window would ask about is an option or a documented default;
+- prints one JSON document to standard output (UTF-8), and its progress to standard error;
+- skips work that is already done, so an interrupted run can simply be started again;
+- ends with an exit code (below).
+
+The command line is new in 2026.12-01. Later versions add commands for the objects of the reports, identification, the MPC Isolated Tracklet File, orbits, linking across nights, pictures and MPC observations ([feature request F04](FEATURE-REQUESTS.md#f04-command-line-for-asteroid-searches-by-ai-agents)).
+
+## The workspace
+
+A workspace is a folder whose subfolders each hold one **session**: the calibrated frames of one detector over one night (or one block of a night).
+
+```
+survey/                               the workspace (init survey)
+  spacepixels_workspace.json          its settings, written by init
+  2022-08-28_B1i_VR_S13/              a session: calibrated frames (.fits, .fits.fz, .fit, .xisf)
+    c4d_220828_071440_ooi_VR_v1_S13.fits.fz
+    ...
+    dq_masks/                         optional: each frame's data-quality mask
+  2022-08-24_B1m_VR_S29 aligned/      a session already prepared by SpacePixels (frame_*.fit)
+```
+
+What SpacePixels assumes:
+
+- **Frames are calibrated.** There is no bias, dark or flat step; use the window's **Prepare Frames** for that.
+- **Frames are monochrome.** Raw colour frames are refused.
+- **Frames are aligned by `prepare`** with Siril. A folder that already holds aligned frames written by SpacePixels (`frame_*.fit`) is used as it is.
+- **Data-quality masks**, when there are any, are in a `dq_masks` folder inside the session (or up to three folders above the prepared frames). See [Excluded areas](MANUAL.md#excluded-areas).
+- **Two sessions with the same first exposure and detector hold the same frames** (a raw folder and its aligned copy, a preview subset). The prepared one counts, else the one with the most images; the others are listed as duplicates and skipped.
+- Folders whose names start with `_`, `spacepixels_prepared_` or `detections_`, and `dq_masks`, are never sessions.
+
+Prepared frames, reports and the other products are written where the window writes them: `_16bit_converted/spacepixels_prepared_<time>/aligned` inside the session, and the catalogue, predictions and reports in that `aligned` folder.
+
+## Settings
+
+`init` writes `spacepixels_workspace.json` in the workspace:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `observatoryCode`, `latitude`, `longitude`, `altitude` | the site selected in your SpacePixels settings | The observing site, for the known-object predictions. Output names the observatory code only, never the coordinates. |
+| `profile` | your saved detection profile (`spacepixels_detection_profile.json` in your home folder) | The detection profile `detect` uses. |
+| `minimumFrames` | 6 | Sessions with fewer frames are not detected on (Auto-Tune needs frames left after quality control), and are prepared only when named. |
+| `exclude` | none | Session folder names to leave out; edit the file to set it. |
+
+Other settings come from your SpacePixels settings, read but never changed: the Siril path, the plate solvers and the Astrometry.net key, the catalogue depth.
+
+## Commands
+
+The commands after `init` find the workspace in the current folder or a folder above it, or in the folder given with `--workspace <folder>`. Session names are the subfolder names; without names, a command works on every session. `spacepixels-cli help <command>` prints a command's options.
+
+### `init`
+
+```
+spacepixels-cli init <folder> [--site <IAU code>] [--latitude <deg>] [--longitude <deg>] [--altitude <m>]
+                              [--profile <detection profile .json>] [--min-frames <n>]
+```
+
+Makes `<folder>` a workspace and lists its sessions, as `inventory` does. Running it again changes only the settings given.
+
+### `inventory`
+
+```
+spacepixels-cli inventory [--workspace <folder>]
+```
+
+Lists every session: its images (time span, exposure, filter, instrument, detector, field centre), its data-quality masks, where it was prepared and how many frames that kept, its products and their provenance (plate solution, catalogue depth, plate correction, known-object predictions with their depth and date), its excluded areas (drawn and derived from masks), its detection reports with their counts, and `next`: the step it needs (`prepare`, `solve`, `detect`, `done`, or `none: …` with the reason). An excerpt:
+
+```json
+{
+  "name": "2022-08-28_B1i_VR_S13",
+  "images": 65,
+  "start": "2022-08-28T07:14:40.709650",
+  "exposureSeconds": 120.0,
+  "detector": "S13",
+  "fieldCentre": { "decDegrees": -2.1976, "raDegrees": 356.5406 },
+  "dataQualityMasks": 65,
+  "prepared": "_16bit_converted/spacepixels_prepared_20261129_222243/aligned",
+  "frames": 65,
+  "products": {
+    "plateSolution": true,
+    "skyCatalogue": { "starMagnitudeLimit": 18.0, "fetchedAtUtc": "2026-11-29T20:25:48.038131Z", "stars": 29 },
+    "plateCorrection": { "enabled": false, "beforeMedianPx": 0.4166611554570589 },
+    "solarSystem": { "magnitudeLimit": 25.0, "fetchedAtUtc": "2026-11-29T20:27:30.777978300Z",
+                     "source": "JPL SB-Ident API 1.1, IMCCE SkyBoT, JPL Horizons API 1.2", "bodies": 10 }
+  },
+  "excludedAreas": { "drawn": 0, "percentOfFrame": 7.9386, "derived": 19 },
+  "reports": [
+    { "report": "detections_20261130_112249", "search": "point",
+      "counts": { "inputFrames": 65, "rejectedFrames": 6, "findings": 730, "faintMovers": 91 } }
+  ],
+  "next": "done"
+}
+```
+
+### `prepare`
+
+```
+spacepixels-cli prepare [<session>...] [--siril <siril-cli>] [--workspace <folder>]
+```
+
+Converts each session's frames to 16 bits when needed and aligns them with Siril, as the window's import does when every question is answered yes and **Align with Siril** is chosen. Survey frames are always aligned: the import's sampled check can miss a shift. The output lists every question and the answer given, and the frames Siril's registration left out. Siril's path comes from your settings unless `--siril` gives it. Sessions already prepared are left as they are; sessions with fewer images than the minimum are prepared only when named.
+
+```json
+{
+  "name": "vk2",
+  "status": "prepared",
+  "prepared": "_16bit_converted/spacepixels_prepared_20261130_112436/aligned",
+  "frames": 8,
+  "decisions": [
+    "Combined FITS Preparation: yes",
+    "Pixel Values Below Zero: Add an Offset (Recommended)",
+    "Success: yes",
+    "Dataset Quality Warning: Align with Siril",
+    "Aligned with Siril: 8 frames"
+  ]
+}
+```
+
+### `solve`
+
+```
+spacepixels-cli solve [<session>...] [--solver astrometry-net|local|astap] [--workspace <folder>]
+```
+
+For each prepared session: plate solves one frame (default: the online Astrometry.net service, with the key in your settings), fetches the Gaia catalogue and measures how deep the frames reach, fits the plate correction to the Gaia stars, and fetches the known asteroids and comets for the workspace's site to that depth. A step whose product exists is skipped, except predictions shallower than the frames reach, which are fetched again.
+
+```json
+{
+  "name": "vk2",
+  "steps": {
+    "plateSolution": "solved frame_000005.fit in 17 s",
+    "skyCatalogue": "fetched: 41 stars · 0 deep-sky · 3 variables",
+    "plateCorrection": "fitted, not needed: 0.40 → 0.09 px",
+    "solarSystem": "fetched to V 24.0: 0 objects"
+  },
+  "status": "solved"
+}
+```
+
+### `detect`
+
+```
+spacepixels-cli detect [<session>...] [--search point|trailed|both] [--auto-tune low|medium|high|maximum|off]
+                       [--report] [--workspace <folder>]
+```
+
+For each prepared session with at least the workspace's minimum of frames: derives the excluded areas from the data-quality masks (once), then runs detection with the workspace's profile, once for each search: the point faint-mover search, the short-trail one (faint movers that trail 2 to 6 star widths in an exposure), or both (default). Auto-Tune runs first (default: maximum); when it cannot tune, the profile is used as given and `autoTune` says so. Only `report-data.json` and `detection_config.json` are written, unless `--report` asks for the full HTML report.
+
+```json
+{
+  "name": "vk2",
+  "dataQualityMasks": "Data-quality masks were found for 8 of 8 frames and placed through the alignment's registration. Excluded from detection: the chip edges (left 22, right 31, bottom 45, top 27 pixels, ...) and 7 saturated stars and bleed trails, ...",
+  "status": "detected",
+  "runs": [
+    {
+      "search": "point",
+      "autoTune": "maximum",
+      "report": "detections_20261130_112949",
+      "counts": { "inputFrames": 8, "rejectedFrames": 2, "excludedAreas": 11, "findings": 35, "faintMovers": 0 },
+      "findingsByCategory": { "Single-frame streak": 7, "Single-frame anomaly": 28 }
+    }
+  ]
+}
+```
+
+## Output and exit codes
+
+Every document has `schemaVersion` (1), `command`, `version`, and `exitCode`; commands on sessions add `workspace`, `site` and one entry per session in `sessions`, with `status` and, when a session failed, `problem` and its own `exitCode`. A failure before any session is worked on gives `problem` at the top.
+
+| Code | Meaning |
+|---|---|
+| 0 | Done: every session succeeded or was skipped for a stated reason. |
+| 1 | An unexpected error; `problem` says what. |
+| 2 | Invalid input: an unknown command, option, value or session name. |
+| 3 | A setting or an earlier step is needed: no workspace, no Siril, a session not prepared yet. |
+| 4 | An external service or tool failed: Siril, the plate solver, the catalogue or the predictions. |
+| 5 | Some sessions failed and others succeeded; each entry says which. |
+
+## A whole search
+
+```
+spacepixels-cli init survey
+spacepixels-cli prepare --workspace survey
+spacepixels-cli solve --workspace survey
+spacepixels-cli detect --workspace survey
+spacepixels-cli inventory --workspace survey
+```
+
+Run one command at a time per workspace: detection uses a lot of memory, and two commands writing the same session would compete. The launcher's memory limit is set like the batch detection launcher's.

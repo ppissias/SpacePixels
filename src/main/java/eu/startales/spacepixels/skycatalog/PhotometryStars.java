@@ -237,4 +237,26 @@ public final class PhotometryStars {
         }
         return chosen;
     }
+
+    /**
+     * Measures the catalogue's stars on the session's middle frame ({@link #check}), so a catalogue too shallow for
+     * the telescope is noticed at the fetch; null when the frames have no plate solution or the frame cannot be read.
+     * The window's catalogue fetch and the command line both use it.
+     */
+    public static Check checkSession(eu.startales.spacepixels.fits.FitsFileInformation[] files, SkyCatalogue catalogue) {
+        if (files == null || files.length == 0) return null;
+        try {
+            var solution = eu.startales.spacepixels.fits.WcsSolutionResolver.resolveUncorrected(null, files);
+            if (solution == null) return null;
+            eu.startales.spacepixels.fits.FitsFileInformation file = files[files.length / 2];
+            try (nom.tam.fits.Fits fits = new nom.tam.fits.Fits(new java.io.File(file.getFilePath()))) {
+                Object kernel = eu.startales.spacepixels.fits.FitsInput.getImageHDU(fits).getKernel();
+                return kernel instanceof short[][] pixels ? check(pixels, file.getFileName(), solution.getTransformer(), catalogue) : null;
+            }
+        } catch (java.io.IOException | RuntimeException cannotCheck) {
+            java.util.logging.Logger.getLogger(PhotometryStars.class.getName()).log(java.util.logging.Level.FINE,
+                    "Cannot check the comparison stars", cannotCheck);
+            return null;
+        }
+    }
 }

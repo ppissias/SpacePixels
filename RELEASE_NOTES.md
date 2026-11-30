@@ -5,6 +5,7 @@
 
 - [2026.12-01](#202612-01)
   - [Identify all and the asteroid filter](#identify-all-and-the-asteroid-filter)
+  - [Command line for batch searches](#command-line-for-batch-searches)
   - [Excluded areas from data-quality masks](#excluded-areas-from-data-quality-masks)
   - [Fixes](#fixes)
 - [2026.11-05](#202611-05)
@@ -68,6 +69,10 @@
 - **Identify all works like Fetch Asteroids and Comets.** **Identify all…** in **Asteroids & Comets** now asks the same searches as the main window's fetch, for the same observer, and JPL Horizons for the positions over the session, about every known object within 1′ of your objects and without a magnitude limit. Each object is then compared by the report's own rules, as **Compare again** does: **Known** means it follows one prediction in every frame. **Possible** remains for an unconfirmed object with a known one within 1′ and agreeing motion, now measured from the Horizons positions. Before, it used one field-search position at mid-session, asked SkyBoT for the geocentre, and checked only some candidates with Horizons. [Asteroids & Comets](MANUAL.md#asteroids--comets)
 - **Identify all adds what it finds to the session's predictions.** The objects it finds that the saved predictions lack, often fainter than the fetch's limit, are added to `solar_system.json`, marked as added by Identify all, so Preview, Blink, **Compare again** and the next report know them too. The predictions stay complete only to the magnitude of the fetch, which the report's notes keep quoting.
 - **Faintest asteroids and comets in Preview and Blink.** A **Faintest** slider under **Known asteroids & comets** in **Catalog annotations** limits the asteroids and comets shown by their predicted V, from the brightest to the faintest fetched; its right end shows them all. Like **Faintest magnitude…**, it is remembered for viewers opened later and changes only the display.
+
+### Command line for batch searches
+
+- **`spacepixels-cli`** works on a whole folder of sessions: `init <folder>` makes it a workspace (each subfolder one session of calibrated frames), `inventory` says what each session has and needs, `prepare` converts and aligns with Siril, `solve` plate solves and fetches the Gaia catalogue, the plate correction and the known asteroids and comets for your site, and `detect` applies the data-quality masks and runs the point and short-trail searches, auto-tuned. Every command prints one JSON document, asks nothing and skips what is done. See [CLI.md](CLI.md).
 
 ### Excluded areas from data-quality masks
 

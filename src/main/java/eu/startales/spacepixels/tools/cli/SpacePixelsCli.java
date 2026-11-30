@@ -1,0 +1,206 @@
+package eu.startales.spacepixels.tools.cli;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import eu.startales.spacepixels.platesolve.PlateSolveService;
+import eu.startales.spacepixels.util.BuildInfo;
+import eu.startales.spacepixels.util.DebugOutput;
+import io.github.ppissias.jtransient.engine.AutoTuneProfile;
+
+import java.io.File;
+import java.io.PrintStream;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * The SpacePixels command line for batch searches of many sessions, for people and AI agents. A workspace is a
+ * root folder whose subfolders each hold one session of calibrated frames ({@code init} creates it); the commands
+ * prepare, solve and detect its sessions with the services the window and the API use. Every command writes one JSON
+ * document to standard output and its progress to standard error, asks no questions, and ends with an exit code from
+ * {@link CliException}. See CLI.md.
+ */
+public final class SpacePixelsCli {
+    /** Version of the JSON output's layout. */
+    static final int SCHEMA_VERSION = 1;
+    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().serializeNulls().create();
+    private static final Set<String> FLAGS = Set.of("report", "help");
+
+    /** Not instantiated. */
+    private SpacePixelsCli() { }
+
+    /** Runs one command and exits with its code. */
+    public static void main(String[] args) {
+        DebugOutput.configureApplicationLogging();
+        System.setProperty("java.awt.headless", "true");
+        // UTF-8 for both streams: the output carries names and text such as "·" and "°" on every platform.
+        System.exit(execute(args, new PrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.out), true,
+                java.nio.charset.StandardCharsets.UTF_8), new PrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.err),
+                true, java.nio.charset.StandardCharsets.UTF_8)));
+    }
+
+    /** Runs one command, writing its JSON to {@code out} and progress to {@code log}; returns the exit code. */
+    static int execute(String[] args, PrintStream out, PrintStream log) {
+        Arguments a;
+        try {
+            a = Arguments.parse(args);
+        } catch (CliException wrong) {
+            log.println(wrong.getMessage());
+            log.println(Help.text(null));
+            return wrong.exitCode();
+        }
+        if (a.command == null || a.command.equals("help") || a.flag("help")) {
+            out.println(Help.text(a.command == null || a.command.equals("help") ? (a.positional.isEmpty() ? null : a.positional.get(0)) : a.command));
+            return CliException.OK;
+        }
+        Map<String, Object> document = new LinkedHashMap<>();
+        document.put("schemaVersion", SCHEMA_VERSION);
+        document.put("command", a.command);
+        document.put("version", BuildInfo.version("spacepixels"));
+        int code;
+        try {
+            code = run(a, document, log);
+        } catch (CliException failure) {
+            document.put("problem", failure.getMessage());
+            code = failure.exitCode();
+        } catch (Exception failure) {
+            document.put("problem", failure.getClass().getSimpleName() + ": " + failure.getMessage());
+            code = CliException.INTERNAL;
+        }
+        document.put("exitCode", code);
+        out.println(GSON.toJson(document));
+        return code;
+    }
+
+    private static int run(Arguments a, Map<String, Object> document, PrintStream log) throws Exception {
+        if (a.command.equals("init")) {
+            if (a.positional.size() != 1) throw new CliException(CliException.INVALID_INPUT, "init needs the workspace's root folder.");
+            Integer minimum = a.option("min-frames") == null ? null : Integer.valueOf(a.option("min-frames"));
+            Workspace workspace = Workspace.create(new File(a.positional.get(0)), a.option("site"), a.option("latitude"),
+                    a.option("longitude"), a.option("altitude"), a.option("profile"), minimum);
+            return inventory(workspace, document);
+        }
+        Workspace workspace = Workspace.find(new File(a.option("workspace") == null ? "." : a.option("workspace")));
+        switch (a.command) {
+            case "inventory":
+                return inventory(workspace, document);
+            case "prepare": {
+                String siril = a.option("siril") != null ? a.option("siril") : workspace.config().sirilExecutablePath;
+                Path executable = siril == null || siril.isBlank() ? null : Path.of(siril);
+                int minimum = workspace.settings().minimumFrames;
+                boolean named = !a.positional.isEmpty();
+                return each(workspace, a, document, s -> !named && s.prepared() == null && WorkspaceSession.imageFiles(s.source()).length < minimum
+                        ? new LinkedHashMap<>(Map.of("name", s.name(), "status", "skipped", "reason",
+                                "fewer than " + minimum + " images; name the session to prepare it anyway"))
+                        : SessionSteps.prepare(s, executable, log));
+            }
+            case "solve": {
+                PlateSolveService.Solver solver = solver(a.option("solver"));
+                var config = workspace.config();
+                return each(workspace, a, document, s -> SessionSteps.solve(s, config, solver, log));
+            }
+            case "detect": {
+                List<String> searches = searches(a.option("search"));
+                AutoTuneProfile tune = autoTune(a.option("auto-tune"));
+                boolean report = a.flag("report");
+                return each(workspace, a, document, s -> SessionSteps.detect(s, workspace, searches, tune, report, log));
+            }
+            default:
+                throw new CliException(CliException.INVALID_INPUT, "Unknown command '" + a.command + "'. 'help' lists the commands.");
+        }
+    }
+
+    private static int inventory(Workspace workspace, Map<String, Object> document) {
+        document.put("workspace", workspace.root().getPath());
+        document.put("site", workspace.siteLabel());
+        document.put("minimumFrames", workspace.settings().minimumFrames);
+        List<Map<String, Object>> sessions = new ArrayList<>();
+        for (WorkspaceSession session : workspace.sessions()) sessions.add(session.describe(workspace.settings().minimumFrames));
+        document.put("sessions", sessions);
+        return CliException.OK;
+    }
+
+    /** Runs a step for each named session (all when none is named) and sums the exit codes. */
+    private static int each(Workspace workspace, Arguments a, Map<String, Object> document,
+                            java.util.function.Function<WorkspaceSession, Map<String, Object>> step) {
+        document.put("workspace", workspace.root().getPath());
+        document.put("site", workspace.siteLabel());
+        List<Map<String, Object>> results = new ArrayList<>();
+        int failed = 0, first = CliException.OK;
+        List<WorkspaceSession> sessions = workspace.sessions(a.positional);
+        for (WorkspaceSession session : sessions) {
+            if (session.duplicateOf() != null && a.positional.isEmpty()) {
+                results.add(new LinkedHashMap<>(Map.of("name", session.name(), "status", "skipped",
+                        "reason", "the same exposures as " + session.duplicateOf())));
+                continue;
+            }
+            Map<String, Object> entry = step.apply(session);
+            results.add(entry);
+            int code = SessionSteps.code(entry);
+            if (code != CliException.OK) { failed++; if (first == CliException.OK) first = code; }
+        }
+        document.put("sessions", results);
+        if (failed == 0) return CliException.OK;
+        return failed == sessions.size() ? first : CliException.PARTIAL;
+    }
+
+    private static PlateSolveService.Solver solver(String name) {
+        if (name == null || name.equalsIgnoreCase("astrometry-net")) return PlateSolveService.Solver.ASTROMETRY_NET;
+        if (name.equalsIgnoreCase("local")) return PlateSolveService.Solver.LOCAL_SOLVER;
+        if (name.equalsIgnoreCase("astap")) return PlateSolveService.Solver.ASTAP;
+        throw new CliException(CliException.INVALID_INPUT, "--solver is astrometry-net, local or astap, not " + name + ".");
+    }
+
+    private static List<String> searches(String value) {
+        if (value == null || value.equalsIgnoreCase("both")) return List.of("point", "trailed");
+        if (value.equalsIgnoreCase("point") || value.equalsIgnoreCase("trailed")) return List.of(value.toLowerCase(Locale.ROOT));
+        throw new CliException(CliException.INVALID_INPUT, "--search is point, trailed or both, not " + value + ".");
+    }
+
+    private static AutoTuneProfile autoTune(String value) {
+        if (value == null) return AutoTuneProfile.MAXIMUM;
+        if (value.equalsIgnoreCase("off")) return null;
+        try {
+            return AutoTuneProfile.valueOf(value.toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException unknown) {
+            throw new CliException(CliException.INVALID_INPUT, "--auto-tune is low, medium, high, maximum or off, not " + value + ".");
+        }
+    }
+
+    /** A command, its options ({@code --name value} or a flag) and its positional arguments (session names). */
+    record Arguments(String command, Map<String, String> options, List<String> positional) {
+        static Arguments parse(String[] args) {
+            String command = null;
+            Map<String, String> options = new HashMap<>();
+            List<String> positional = new ArrayList<>();
+            for (int i = 0; i < args.length; i++) {
+                String arg = args[i];
+                if (arg.startsWith("--")) {
+                    String name = arg.substring(2);
+                    String value = null;
+                    int eq = name.indexOf('=');
+                    if (eq > 0) { value = name.substring(eq + 1); name = name.substring(0, eq); }
+                    else if (!FLAGS.contains(name)) {
+                        if (i + 1 >= args.length) throw new CliException(CliException.INVALID_INPUT, "--" + name + " needs a value.");
+                        value = args[++i];
+                    }
+                    options.put(name, value == null ? "" : value);
+                } else if (command == null) {
+                    command = arg.toLowerCase(Locale.ROOT);
+                } else {
+                    positional.add(arg);
+                }
+            }
+            return new Arguments(command, options, positional);
+        }
+
+        String option(String name) { return options.get(name); }
+
+        boolean flag(String name) { return options.containsKey(name); }
+    }
+}

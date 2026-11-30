@@ -32,6 +32,13 @@ public final class SkyField {
     public double heightDeg;
 
     /** The field of a frame of this size, from its plate solution. */
+    /** The field of a session's frames from their uncorrected plate solution, or null without one. */
+    public static SkyField ofFrames(eu.startales.spacepixels.fits.FitsFileInformation[] files) {
+        if (files == null || files.length == 0) return null;
+        var solution = eu.startales.spacepixels.fits.WcsSolutionResolver.resolveUncorrected(null, files);
+        return solution == null ? null : of(solution.getTransformer(), files[0].getSizeWidth(), files[0].getSizeHeight());
+    }
+
     public static SkyField of(WcsCoordinateTransformer transformer, int width, int height) {
         SkyField field = new SkyField();
         double marginX = width * MARGIN;

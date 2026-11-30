@@ -16,6 +16,15 @@ public record PreparationRequest(Path executable, Map<PreparationInputs.Role, Pa
                                  Sensor sensor, Bayer bayer, RowOrder rowOrder, int offsetX, int offsetY,
                                  Path outputParent, boolean referenceStack, boolean keepWorkingFiles,
                                  Set<Path> omittedInputs, String cameraPreset) {
+    /**
+     * The request **Align with Siril** makes at import, in the window and on the command line: the lights of
+     * {@code source} only (no calibration frames), no offsets, output beside them, working files removed.
+     */
+    public static PreparationRequest importAlignment(Path executable, Path source, Sensor sensor, RowOrder rowOrder, String cameraPreset) {
+        return new PreparationRequest(executable, Map.of(PreparationInputs.Role.LIGHTS, source), sensor, Bayer.METADATA,
+                rowOrder, 0, 0, source, false, false, Set.of(), cameraPreset);
+    }
+
     /** A request that keeps every inspected image. */
     public PreparationRequest(Path executable, Map<PreparationInputs.Role, Path> inputs,
                               Sensor sensor, Bayer bayer, RowOrder rowOrder, int offsetX, int offsetY,

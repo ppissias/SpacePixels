@@ -218,7 +218,7 @@ All packages are under `eu.startales.spacepixels`.
 | `mpc` | Observations for the Minor Planet Center: the astrometric reduction of detections against the Gaia-checked plate solution, ADES PSV export with its checks, ADES schema checks and the MPC's test service, Find_Orb orbits, moving-object light curves and the main-belt motion check; no Swing | `AstrometricReduction`, `MpcObservation`, `AdesPsv`, `AdesValidation`, `MpcTestSubmission`, `FindOrb`, `LightCurve`, `MainBeltMotion`, `NearbyKnown` |
 | `report` | The HTML report, its model, section writers, and lookup proxy/builders (`report.lookup`) | `ReportExporter`, `ReportRequest`, `ReportData`, `FindingCategory`, `ReportLookupProxyServer` |
 | `util` | General cross-cutting utilities | `StagedFile`, `Statistics`, `SkyMath`, `BuildInfo`, `Cancellation`, `DebugOutput` |
-| `api`, `tools` | The public Java API and the command-line tools | `DefaultSpacePixelsPipelineApi`, `SpacePixelsPipelineRequest`, `BatchDetectionCli` |
+| `api`, `tools` | The public Java API and the command-line tools; `tools.cli` is the workspace command line ([CLI.md](CLI.md)) | `DefaultSpacePixelsPipelineApi`, `SpacePixelsPipelineRequest`, `BatchDetectionCli`, `SpacePixelsCli` |
 
 Other locations: `src/main/resources` (icons, build metadata), `src/dist/config` (the default detection profile), `src/launchers`, `src/consumerTest` (the isolated API consumer build).
 
@@ -327,7 +327,7 @@ The report never changes the engine's results. When the engine stops after quali
 
 ## Headless: the API and the command line
 
-`DefaultSpacePixelsPipelineApi.run(request)` prepares the input according to the request's policy (no questions), validates the frames strictly, optionally runs Auto-Tune, detects, and optionally writes the report. It is synchronous, reads the frames with its own `FitsImportService`, which it closes, and never touches a GUI session or creates a plate solver. `BatchDetectionCli` is a thin client of it. The supported surface is the `api` package and the types it exposes ([API.md](API.md)); everything else is internal.
+`DefaultSpacePixelsPipelineApi.run(request)` prepares the input according to the request's policy (no questions), validates the frames strictly, optionally runs Auto-Tune, detects, and optionally writes the report. It is synchronous, reads the frames with its own `FitsImportService`, which it closes, and never touches a GUI session or creates a plate solver. `BatchDetectionCli` is a thin client of it. `SpacePixelsCli` (`tools.cli`, documented in [CLI.md](CLI.md)) runs the window's steps over a workspace of sessions: the import with **Align with Siril** (`CliImportInteraction` answers its questions; the request is `PreparationRequest.importAlignment`, as in the window), plate solving, the catalogue, the plate correction and the predictions (`PhotometryStars.checkSession`, `SkyField.ofFrames`, `SolarSystemDepth.choose`, shared with the window's controllers), the data-quality areas, and the API's `run`. `CLI.md` and `Help` must list the same commands and options (`SpacePixelsCliTest`). The supported surface is the `api` package and the types it exposes ([API.md](API.md)); everything else is internal.
 
 A change to an exposed API type needs an explicit compatibility decision, updated consumer checks and release documentation; updating the sibling callers does not update external consumers.
 
