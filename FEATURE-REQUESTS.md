@@ -343,8 +343,10 @@ Stars are about 20 % wider up to 22 px from the left and right chip edges, a few
 ### Still to decide
 
 - Excluded areas (rectangles) or a per-pixel session mask. The engine already writes excluded areas as registration fill, so a pixel mask could use the same mechanism. Rectangles stay editable in the existing tools.
-- What share of the frames must flag a sensor pixel before it counts (proposed: any frame for fixed defects).
-- How much to widen saturated areas, from their size or from the star width.
-- The format for already-aligned sessions whose alignment SpacePixels did not do: whether a sky solution in every frame is required.
+- Whether interior bad columns (value 1 away from the chip edge) are excluded. The pipeline has already interpolated them, the user's areas leave them out, and with the drift they would add 100–150 px bands near both edges of B1m.
+- The margin beyond the flagged edge band for the blur: a fixed number of pixels, or measured from the star widths near the edges (3–8 px on B1m).
+- How much to widen saturated areas and bleed trails, from their size or from the star width.
+- What share of the frames must flag a pixel before it counts. Proposed, and supported by B1m: any frame, for fixed defects and for saturation.
+- Already-aligned sessions whose alignment SpacePixels did not do: whether a sky solution in every original frame is required to move the masks (as in the B1m check), or whether a measured shift is enough.
 
-**Acceptance.** On B1m, the derived areas cover the user's hand-drawn areas, apart from blurred regions that the mask does not flag. On sessions of the same detector without drawn areas, false detections at bad columns and blooming stars drop, and no known asteroid or confirmed faint mover is lost. The regression rules in [DEVELOPER.md](DEVELOPER.md#real-data-regression) apply.
+**Acceptance.** On B1m, the derived edge bands and bleed trails match the hand-drawn areas within the margins above (the drawn areas are 10–20 px wider on the left and bottom edges). On sessions of the same detector without drawn areas, false detections at bad columns and blooming stars drop, and no known asteroid or confirmed faint mover is lost. The regression rules in [DEVELOPER.md](DEVELOPER.md#real-data-regression) apply.
