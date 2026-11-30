@@ -5,6 +5,7 @@
 
 - [2026.12-01](#202612-01)
   - [Identify all and the asteroid filter](#identify-all-and-the-asteroid-filter)
+  - [Excluded areas from data-quality masks](#excluded-areas-from-data-quality-masks)
   - [Fixes](#fixes)
 - [2026.11-05](#202611-05)
   - [Built-in orbit solver and 3D orbit viewer](#built-in-orbit-solver-and-3d-orbit-viewer)
@@ -67,6 +68,11 @@
 - **Identify all works like Fetch Asteroids and Comets.** **Identify all…** in **Asteroids & Comets** now asks the same searches as the main window's fetch, for the same observer, and JPL Horizons for the positions over the session, about every known object within 1′ of your objects and without a magnitude limit. Each object is then compared by the report's own rules, as **Compare again** does: **Known** means it follows one prediction in every frame. **Possible** remains for an unconfirmed object with a known one within 1′ and agreeing motion, now measured from the Horizons positions. Before, it used one field-search position at mid-session, asked SkyBoT for the geocentre, and checked only some candidates with Horizons. [Asteroids & Comets](MANUAL.md#asteroids--comets)
 - **Identify all adds what it finds to the session's predictions.** The objects it finds that the saved predictions lack, often fainter than the fetch's limit, are added to `solar_system.json`, marked as added by Identify all, so Preview, Blink, **Compare again** and the next report know them too. The predictions stay complete only to the magnitude of the fetch, which the report's notes keep quoting.
 - **Faintest asteroids and comets in Preview and Blink.** A **Faintest** slider under **Known asteroids & comets** in **Catalog annotations** limits the asteroids and comets shown by their predicted V, from the brightest to the faintest fetched; its right end shows them all. Like **Faintest magnitude…**, it is remembered for viewers opened later and changes only the display.
+
+### Excluded areas from data-quality masks
+
+- **Survey masks become excluded areas.** When each frame has a DECam Community Pipeline data-quality mask (`ood`) in a `dq_masks` folder next to the frames or above them, import turns them into excluded areas for the whole session: the chip edges, with the blurred edge and the drift between frames, and the saturated stars with their bleed trails. This happens after **Align with Siril** and at import of a session that is already aligned, in the window, the API and the command line. A message says what was excluded; your own areas are kept, and the derived ones are marked **mask** in the list. See [the manual](MANUAL.md#excluded-areas).
+- **Prepare Frames records the alignment.** `preparation.json` now holds each frame's registration from Siril, which places the masks.
 
 ### Fixes
 

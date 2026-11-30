@@ -212,6 +212,10 @@ var request = SpacePixelsPipelineRequest.builder(inputDirectory)
 
 In either mode, raw colour exposures are refused with `SpacePixelsPipelineException` before anything is converted. A raw colour exposure is a FITS image with one plane whose header names a Bayer pattern (`BAYERPAT`). `BAYERPAT = 'NONE'`, which some capture programs write for a monochrome camera, names none. The message names the pattern. Calibrate, debayer and register such frames first, for example with the desktop application's Prepare Frames, and run on the prepared folder.
 
+## Data-quality masks
+
+When the frames have data-quality masks (DECam Community Pipeline `ood` files in a `dq_masks` folder next to the frames or up to three folders above them), `run` derives the session's excluded areas from them before detection, as the desktop import does, and logs what was excluded. It does nothing when the session already has derived areas. See the [manual](MANUAL.md#excluded-areas).
+
 ## Sampled calibration and alignment warnings
 
 The prepared sequence is checked for sharp sensor defects and coherent star displacement before Auto-Tune or detection. The default request policy keeps processing and records any warning in `SpacePixelsPipelineResult.getCalibrationWarning()` (`null` when none was found); `hasCalibrationWarning()` tests its presence. The batch command prints this warning as well as the report location.

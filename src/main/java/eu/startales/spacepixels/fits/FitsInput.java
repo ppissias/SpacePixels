@@ -381,7 +381,7 @@ public final class FitsInput {
     }
 
     /** The header's cards as key to raw value, the form {@link FitsFileInformation#getFitsHeader()} holds. */
-    static Map<String, String> headerMap(Header header) {
+    public static Map<String, String> headerMap(Header header) {
         Map<String, String> headerMap = new HashMap<>();
         Cursor<String, HeaderCard> cards = header.iterator();
         while (cards.hasNext()) {

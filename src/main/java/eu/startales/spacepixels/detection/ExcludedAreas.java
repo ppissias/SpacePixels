@@ -17,18 +17,23 @@ import java.util.List;
 
 /**
  * Rectangles of a session's frames that detection leaves out, such as sensor defects or blurred edges, in the pixel
- * coordinates of its (registered) frames. Every frame loses the same rectangles. Immutable; saved in the session's
- * folder as {@value #FILE_NAME}.
+ * coordinates of its (registered) frames. Every frame loses the same rectangles. Some may be derived from the frames'
+ * data-quality masks ({@link DataQualityAreas}); the others were drawn by the user. Immutable; saved in the
+ * session's folder as {@value #FILE_NAME}.
  */
 public final class ExcludedAreas {
     /** The file in a session's folder. */
     public static final String FILE_NAME = "excluded_areas.json";
+    /** The saved {@code source} of an area derived from data-quality masks; drawn areas have none. */
+    static final String DERIVED_SOURCE = "data-quality masks";
     static final int CURRENT_VERSION = 1;
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
 
     private final int width;
     private final int height;
     private final List<ExcludedArea> areas;
+    /** Whether the area at the same index was derived from data-quality masks. */
+    private final List<Boolean> derived;
 
     /**
      * Rectangles for frames of this size, each clipped to the frame; rectangles outside it are dropped.
@@ -38,11 +43,18 @@ public final class ExcludedAreas {
      * @param areas rectangles in frame pixels, in the order they were drawn
      */
     public ExcludedAreas(int width, int height, List<ExcludedArea> areas) {
+        this(width, height, areas, null);
+    }
+
+    /** As {@link #ExcludedAreas(int, int, List)}, with whether each area was derived (null: none was). */
+    ExcludedAreas(int width, int height, List<ExcludedArea> areas, List<Boolean> derivedFlags) {
         this.width = width;
         this.height = height;
         List<ExcludedArea> clipped = new ArrayList<>();
+        List<Boolean> flags = new ArrayList<>();
         if (areas != null) {
-            for (ExcludedArea area : areas) {
+            for (int i = 0; i < areas.size(); i++) {
+                ExcludedArea area = areas.get(i);
                 if (area == null) {
                     continue;
                 }
@@ -52,10 +64,12 @@ public final class ExcludedAreas {
                 long y1 = Math.min(height, (long) area.y() + area.height());
                 if (x1 > x0 && y1 > y0) {
                     clipped.add(new ExcludedArea((int) x0, (int) y0, (int) (x1 - x0), (int) (y1 - y0)));
+                    flags.add(derivedFlags != null && i < derivedFlags.size() && Boolean.TRUE.equals(derivedFlags.get(i)));
                 }
             }
         }
         this.areas = List.copyOf(clipped);
+        this.derived = List.copyOf(flags);
     }
 
     /** No excluded areas, for frames of this size. */
@@ -78,6 +92,27 @@ public final class ExcludedAreas {
         return height;
     }
 
+    /** Whether the area at {@code index} was derived from data-quality masks rather than drawn. */
+    public boolean isDerived(int index) {
+        return derived.get(index);
+    }
+
+    /** How many areas were derived from data-quality masks. */
+    public int derivedCount() {
+        return (int) derived.stream().filter(Boolean::booleanValue).count();
+    }
+
+    /** The drawn areas, followed by {@code derivedAreas} in place of the previously derived ones. */
+    public ExcludedAreas withDerived(List<ExcludedArea> derivedAreas) {
+        List<ExcludedArea> all = new ArrayList<>();
+        List<Boolean> flags = new ArrayList<>();
+        for (int i = 0; i < areas.size(); i++) {
+            if (!derived.get(i)) { all.add(areas.get(i)); flags.add(false); }
+        }
+        for (ExcludedArea area : derivedAreas) { all.add(area); flags.add(true); }
+        return new ExcludedAreas(width, height, all, flags);
+    }
+
     /** Whether there is no area. */
     public boolean isEmpty() {
         return areas.isEmpty();
@@ -92,21 +127,27 @@ public final class ExcludedAreas {
     public ExcludedAreas with(ExcludedArea area) {
         List<ExcludedArea> more = new ArrayList<>(areas);
         more.add(area);
-        return new ExcludedAreas(width, height, more);
+        List<Boolean> flags = new ArrayList<>(derived);
+        flags.add(false);
+        return new ExcludedAreas(width, height, more, flags);
     }
 
     /** These areas without the one at {@code index}. */
     public ExcludedAreas without(int index) {
         List<ExcludedArea> fewer = new ArrayList<>(areas);
         fewer.remove(index);
-        return new ExcludedAreas(width, height, fewer);
+        List<Boolean> flags = new ArrayList<>(derived);
+        flags.remove(index);
+        return new ExcludedAreas(width, height, fewer, flags);
     }
 
-    /** These areas with the one at {@code index} replaced. */
+    /** These areas with the one at {@code index} replaced; a changed derived area becomes a drawn one. */
     public ExcludedAreas replacing(int index, ExcludedArea area) {
         List<ExcludedArea> changed = new ArrayList<>(areas);
         changed.set(index, area);
-        return new ExcludedAreas(width, height, changed);
+        List<Boolean> flags = new ArrayList<>(derived);
+        flags.set(index, false);
+        return new ExcludedAreas(width, height, changed, flags);
     }
 
     /**
@@ -194,8 +235,10 @@ public final class ExcludedAreas {
         document.width = areas.width;
         document.height = areas.height;
         document.areas = new ArrayList<>();
-        for (ExcludedArea area : areas.areas) {
-            document.areas.add(new Rectangle(area.x(), area.y(), area.width(), area.height()));
+        for (int i = 0; i < areas.areas.size(); i++) {
+            ExcludedArea area = areas.areas.get(i);
+            document.areas.add(new Rectangle(area.x(), area.y(), area.width(), area.height(),
+                    areas.derived.get(i) ? DERIVED_SOURCE : null));
         }
         try (StagedFile staged = new StagedFile(file)) {
             try (Writer writer = staged.newWriter()) {
@@ -218,12 +261,14 @@ public final class ExcludedAreas {
                 return null;
             }
             List<ExcludedArea> areas = new ArrayList<>();
+            List<Boolean> flags = new ArrayList<>();
             for (Rectangle r : document.areas) {
                 if (r != null && r.width > 0 && r.height > 0) {
                     areas.add(new ExcludedArea(r.x, r.y, r.width, r.height));
+                    flags.add(DERIVED_SOURCE.equals(r.source));
                 }
             }
-            return new ExcludedAreas(document.width, document.height, areas);
+            return new ExcludedAreas(document.width, document.height, areas, flags);
         } catch (IOException | JsonParseException | IllegalArgumentException failure) {
             return null;
         }
@@ -237,6 +282,6 @@ public final class ExcludedAreas {
         List<Rectangle> areas;
     }
 
-    /** One saved rectangle, in frame pixels. */
-    private record Rectangle(int x, int y, int width, int height) { }
+    /** One saved rectangle, in frame pixels; {@code source} is {@value #DERIVED_SOURCE} for a derived one, else absent. */
+    private record Rectangle(int x, int y, int width, int height, String source) { }
 }

@@ -80,11 +80,27 @@ public final class FramePreparationService {
     /** Local header-fix provenance, written only in the run's manifest. */
     private record HeaderFix(String source, List<SirilHeaderCorrections.Correction> corrections) { }
 
-    /** Per-frame identity in the completed manifest. */
-    private record FrameMapping(String source, String copied, String output) { }
+    /**
+     * Per-frame identity in the completed manifest. {@code sourceToAligned} is Siril's registration of the frame as a
+     * row-major 3x3 homography from source to aligned pixels, in FITS pixel coordinates (0-based, rows from the
+     * bottom); null when Siril recorded none. Data-quality masks of the source frames are placed with it.
+     */
+    private record FrameMapping(String source, String copied, String output, double[] sourceToAligned) { }
 
     /** The service never owns application settings or mutable GUI/session state. */
     public FramePreparationService() { }
+
+    /**
+     * The registration of one registered output ({@code r_lights_00005.fit} is image 5 of the sequence) in FITS pixel
+     * coordinates, or null when Siril recorded none for it.
+     */
+    private static double[] sourceToAligned(Map<Integer, double[]> registration, Path registered) throws Exception {
+        java.util.regex.Matcher number = java.util.regex.Pattern.compile("(\\d+)\\.[^.]+$").matcher(registered.getFileName().toString());
+        if (!number.find()) return null;
+        double[] siril = registration.get(Integer.parseInt(number.group(1)));
+        if (siril == null) return null;
+        return SirilRegistration.toFits(siril, SirilHeaderCorrections.imageHeader(registered).getIntValue("NAXIS2", 0));
+    }
 
     /** Inventories explicitly selected roles; a supplied calibration file means an existing master FITS. */
     public static Inputs inspect(Map<Role, Path> paths) throws IOException {
@@ -253,6 +269,7 @@ public final class FramePreparationService {
             progress.accept(15, "Siril: calibrating and registering individual exposures…");
             runSiril(executable, run, "prepare.ssf", SirilPreparationRecipe.processing(request, counts, inputs.masters()), log, cancelled, details);
             Path lights = run.resolve("converted/lights");
+            Map<Integer, double[]> registration = SirilRegistration.read(lights.resolve("lights_.seq"));
             List<Path> registered = sequence(lights, "r_");
             List<Path> converted = sequence(lights, "lights_");
             List<Path> originalMetadata = new ArrayList<>();
@@ -284,7 +301,8 @@ public final class FramePreparationService {
             check(cancelled);
             List<FrameMapping> mappings = new ArrayList<>();
             for (int i = 0; i < frames.size(); i++) mappings.add(new FrameMapping(frames.get(i).original().toString(),
-                    run.relativize(frames.get(i).metadata()).toString(), run.relativize(written.files().get(i)).toString()));
+                    run.relativize(frames.get(i).metadata()).toString(), run.relativize(written.files().get(i)).toString(),
+                    sourceToAligned(registration, frames.get(i).registered())));
             manifest.put("tool", tool);
             manifest.put("frames", mappings);
             manifest.put("intensityMultiplier", written.multiplier());

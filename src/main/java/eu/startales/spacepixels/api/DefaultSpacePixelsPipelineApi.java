@@ -71,6 +71,7 @@ public final class DefaultSpacePixelsPipelineApi implements SpacePixelsPipelineA
             try (FitsImportService importer = new FitsImportService(preparedDirectory.getPreparedInputDirectory(), null)) {
                 filesInfo = importer.readFiles();
             }
+            applyDataQualityMasks(preparedDirectory.getPreparedInputDirectory(), filesInfo);
 
             FrameCalibrationInspector.InspectionResult inspection = FrameCalibrationInspector.inspect(filesInfo);
             String calibrationWarning = null;
@@ -212,6 +213,20 @@ public final class DefaultSpacePixelsPipelineApi implements SpacePixelsPipelineA
     private static void emitProgress(SpacePixelsProgressListener progressListener, int percentage, String message) {
         if (progressListener != null) {
             progressListener.onProgress(Math.max(0, Math.min(100, percentage)), message);
+        }
+    }
+
+    /**
+     * Derives the session's excluded areas from its frames' data-quality masks when there are any (the same step as
+     * the window's import), and logs what was excluded. A mask that cannot be read is logged, not a failed run.
+     */
+    private static void applyDataQualityMasks(java.io.File sessionFolder, FitsFileInformation[] files) {
+        var log = java.util.logging.Logger.getLogger(DefaultSpacePixelsPipelineApi.class.getName());
+        try {
+            var outcome = eu.startales.spacepixels.detection.DataQualityAreas.apply(sessionFolder, files);
+            if (outcome != null) log.info(outcome.message());
+        } catch (java.io.IOException failure) {
+            log.warning("Data-quality masks were not applied: " + failure.getMessage());
         }
     }
 }

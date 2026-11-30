@@ -752,6 +752,14 @@ Some sensors leave parts of every frame unusable: a blurred edge, a bad or smear
 - Preview Frame's own detection, **Test Star Mask** and **Manual Transient Inspection** leave them out as well, as a detection run does. After you draw an area, Preview finds the frame's sources again: what lay inside the area disappears. The star mask's stack is black inside the areas, as the run's stack is.
 - Auto-Tune leaves them out too: its sample regions keep their places and measure without the areas, so a defect there no longer makes it choose stricter settings. After you change the areas, the Overview says that the run on show was measured with other areas; run Auto-Tune again.
 
+**Areas from data-quality masks.** Survey pipelines publish a data-quality mask for each frame, which flags the pixels that cannot be trusted. SpacePixels reads the DECam Community Pipeline's masks (the `ood` files next to the `ooi` images in the NOIRLab archive) and turns them into excluded areas for the whole session:
+
+- Download each frame's mask, the same detector as the frame, and put them in a folder called `dq_masks` next to the frames or up to three folders above them (for example the folder of the original `.fz` files, when the frames are its converted and aligned copies). Each mask is matched to its frame by exposure number and detector.
+- At import, after **Align with Siril** or of a session that is already aligned, SpacePixels places every frame's mask in the aligned frames and joins them. After its own alignment it uses the registration it recorded; otherwise it uses each mask's plate solution and the session's, so plate solve the session first.
+- Two kinds of pixels count: the band of bad pixels at the chip edge, with 8 pixels more for the blurred edge, and saturated stars with their bleed trails, widened by one star width (the frames' `FWHM`, at least 3 pixels). The frames drift, so the edge strips grow by the drift. The pipeline has already smoothed over the bad pixels and columns inside the chip, and the masks of cosmic rays and other changing things are not used: they can mark the moving objects themselves.
+- A message says how many frames had a mask and what was excluded. The derived areas are added to your own, which are kept, and are marked **mask** in the list. To derive them again, remove all areas and import the session again.
+- On a 115-frame DECam session, the derived edge strips came within 15 pixels of the hand-drawn ones; in two unmasked sessions, the saturated areas held 4 to 40 times more false detections than the rest of the frame.
+
 ### Manual Transient Inspection
 
 ![Manual Transient Inspection with trial thresholds in the side panel and the captured master-mask settings above the comet frame](docs/images/manual/ui-inspection.png)

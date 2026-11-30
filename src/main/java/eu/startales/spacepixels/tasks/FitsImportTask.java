@@ -37,8 +37,13 @@ import java.util.logging.Logger;
 public class FitsImportTask implements Job<FitsImportTask.Result> {
 
     /** Imported frames and session metadata, the newest report, and any compatible restored findings/availability note. */
+    /**
+     * The imported session. {@code dataQualityNotice} says what the frames' data-quality masks excluded (or why they
+     * could not be applied), or is null when there were none to apply.
+     */
     public record Result(FitsFileInformation[] files, File lastReport, SessionMetadata metadata,
-                         eu.startales.spacepixels.detection.DetectionOverlays overlays, String overlayNotice) {
+                         eu.startales.spacepixels.detection.DetectionOverlays overlays, String overlayNotice,
+                         String dataQualityNotice) {
     }
 
     private static final Logger LOGGER = Logger.getLogger(FitsImportTask.class.getName());
@@ -72,6 +77,22 @@ public class FitsImportTask implements Job<FitsImportTask.Result> {
         }
     }
 
+    /**
+     * Derives the session's excluded areas from its frames' data-quality masks before the session's saved metadata is
+     * read, so the session opens with them. A mask that cannot be read is reported, never a failed import.
+     */
+    static String applyDataQualityMasks(File sessionFolder, FitsFileInformation[] files) {
+        try {
+            var outcome = eu.startales.spacepixels.detection.DataQualityAreas.apply(sessionFolder, files);
+            if (outcome == null) return null;
+            LOGGER.info(outcome.message());
+            return outcome.message();
+        } catch (java.io.IOException failure) {
+            LOGGER.warning("Data-quality masks were not applied: " + failure.getMessage());
+            return "Data-quality masks were found but not applied: " + failure.getMessage();
+        }
+    }
+
     /** Runs import and its pixel inspection under the job's cooperative cancellation scope. */
     private JobOutcome<Result> runCancellable(JobContext context) throws Exception {
         File folder = directory;
@@ -93,6 +114,8 @@ public class FitsImportTask implements Job<FitsImportTask.Result> {
                     return JobOutcome.declined("No frames were imported.");
                 }
                 File sessionFolder = new File(filesInfo[0].getFilePath()).getParentFile();
+                context.progress(92, "Checking for data-quality masks...");
+                String dataQualityNotice = applyDataQualityMasks(sessionFolder, filesInfo);
                 File lastReport = SessionReports.latest(sessionFolder);
                 context.progress(95, "Loading saved session metadata...");
                 SessionMetadata metadata = storage == null
@@ -100,7 +123,8 @@ public class FitsImportTask implements Job<FitsImportTask.Result> {
                         : storage.submit(() -> storage.store().load(sessionFolder, filesInfo)).get();
                 var overlays = eu.startales.spacepixels.detection.SavedReportOverlays.latest(sessionFolder, filesInfo);
                 context.progress(100, "Import complete.");
-                return JobOutcome.completed(new Result(filesInfo, lastReport, metadata, overlays.overlays(), overlays.notice()));
+                return JobOutcome.completed(new Result(filesInfo, lastReport, metadata, overlays.overlays(), overlays.notice(),
+                        dataQualityNotice));
 
             } catch (eu.startales.spacepixels.fits.ImageScaling.DecisionCancelledException declined) {
                 return JobOutcome.declined("The import was cancelled.");

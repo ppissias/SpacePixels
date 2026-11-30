@@ -82,4 +82,34 @@ public class ExcludedAreasTest {
         Files.writeString(ExcludedAreas.fileIn(session).toPath(), "{not json");
         assertNull(ExcludedAreas.load(session));
     }
+
+    /**
+     * Derived areas keep their mark through save and load; deriving again replaces only them; an edited derived area
+     * becomes a drawn one; a file of drawn areas only is written as before (no source field).
+     */
+    @Test
+    public void derivedAreasAreMarkedAndReplacedWithoutTouchingDrawnOnes() throws Exception {
+        File session = folder.newFolder("derived");
+        ExcludedAreas drawn = new ExcludedAreas(100, 100, List.of(new ExcludedArea(0, 0, 10, 10)));
+        ExcludedAreas.save(session, drawn);
+        assertFalse(Files.readString(ExcludedAreas.fileIn(session).toPath()).contains("source"));
+        ExcludedAreas both = drawn.withDerived(List.of(new ExcludedArea(50, 50, 5, 5), new ExcludedArea(90, 0, 10, 100)));
+        assertEquals(3, both.areas().size());
+        assertEquals(2, both.derivedCount());
+        assertFalse(both.isDerived(0));
+        assertTrue(both.isDerived(1));
+        ExcludedAreas.save(session, both);
+        ExcludedAreas loaded = ExcludedAreas.load(session);
+        assertEquals(both.areas(), loaded.areas());
+        assertEquals(2, loaded.derivedCount());
+        assertTrue(loaded.isDerived(2));
+        ExcludedAreas again = loaded.withDerived(List.of(new ExcludedArea(20, 20, 4, 4)));
+        assertEquals(List.of(new ExcludedArea(0, 0, 10, 10), new ExcludedArea(20, 20, 4, 4)), again.areas());
+        assertEquals(1, again.derivedCount());
+        ExcludedAreas edited = loaded.replacing(1, new ExcludedArea(50, 50, 8, 8));
+        assertFalse(edited.isDerived(1));
+        assertEquals(1, edited.derivedCount());
+        assertEquals(1, loaded.without(2).derivedCount());
+        assertEquals(2, loaded.with(new ExcludedArea(1, 1, 1, 1)).derivedCount());
+    }
 }

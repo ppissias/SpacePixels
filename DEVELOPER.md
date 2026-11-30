@@ -340,7 +340,7 @@ A change to an exposed API type needs an explicit compatibility decision, update
 | `user.home/spacepixels_visualization.json` | Rendering and export preferences |
 | Java preferences `/eu/startales/spacepixels` | Window placement, stretch and viewer preferences |
 | `user.home/spacepixels_appearance.json` | Desktop theme, interface size and optional custom-properties file |
-| Dataset folder | `sky_catalogue.json`, `plate_correction.json`, `auto_tune.json`, `solar_system.json`, `excluded_areas.json` |
+| Dataset folder | `sky_catalogue.json`, `plate_correction.json`, `auto_tune.json`, `solar_system.json`, `excluded_areas.json` (drawn and mask-derived areas); read only: data-quality masks in a `dq_masks` folder beside the frames or up to three folders above |
 | Run output folder | `detection_report.html`, `report.css`, `report.js`, `report-custom.css`, `detection_config.json`, `report-data.json`, CSVs, images and GIFs; iterative runs add per-pass folders, `index.html`, `run-data.json` and input manifests |
 | Selected preparation output parent | A unique `spacepixels_prepared_…` folder with private working copies, `aligned/`, optional reference stack, generated instructions, log and versioned preparation manifest |
 

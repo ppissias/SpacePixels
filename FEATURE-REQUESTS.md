@@ -14,7 +14,7 @@ A request is a proposal until the maintainer decides on it. A settled choice is 
 | [F33](#f33-mpc-observation-export-and-find_orb) | MPC observation export and Find_Orb | Decided 2026-11-14: Asteroids & Comets window, five stages; stage 1 done, stage 2 next |
 | [F34](#f34-moving-object-light-curves-and-rotation-periods) | Moving-object light curves and rotation periods | Decided 2026-11-14: part of F33, with JTransient MP-1 (stage 5) |
 | [F35](#f35-raw-colour-frames-in-the-viewers) | Raw colour frames in the viewers | Left for later (2026-11-24); the rest of the Bayer-metadata request is implemented |
-| [F37](#f37-data-quality-masks-and-a-session-exclusion-mask) | Data-quality masks and a session exclusion mask | Requested 2026-11-30; design to finalise |
+| [F37](#f37-data-quality-masks-and-a-session-exclusion-mask) | Data-quality masks and a session exclusion mask | First version implemented 2026-11-30 (DECam masks); download and other formats remain |
 
 Registration quality is owned by JTransient: [registration quality](../JTransient/FEATURE-REQUESTS.md#pt-5-registration-quality-and-shared-jitter-tolerances). ST-7 is closed: the maintainer confirmed that the [existing single faint-streak retention](../JTransient/ALGORITHM.md#135-faint-streak-search), using the shared elongation/size and shape checks, meets the request; no separate threshold is needed. The requested [plain-English scientific photometry overview](../JTransient/ALGORITHM.md#photometry-in-plain-english) is now in the algorithm reference. Application settings, reports and callers must follow any agreed engine changes in the same work.
 
@@ -305,48 +305,9 @@ A short trend may remain useful even when no period is supported. Do not force a
 
 ## F37. Data-quality masks and a session exclusion mask
 
-**Request (2026-11-30).** "If we have that kind of input for each frame, I would actually like to have a process like now, where we have a mask that applies to the entire dataset. I think we can derive this probably from the per-frame masks. I mostly care about bad columns, bad sensor areas and where we have significant blooming (this causes false positives when the edge of the blooming star moves). We could support various data quality mask formats, starting with the DECam ones. If we have this information for each frame it should be taken into account and produce the master exclusion mask after alignment, or if the dataset is already aligned, it should do it at import and in both cases notify the user. We should have this also as part of the cli functionality, to take into account automatically the data quality mask for each frame if it exists."
+**Decision (made, 2026-11-30):** "I agree with the F37 comments. excellent. Lets go ahead." The first version is implemented: DECam Community Pipeline masks become derived excluded areas at import (chip-edge band plus 8 px, saturated stars and bleed trails widened by the FWHM, joined over all frames, interior bad pixels and changing values not used), placed by the registration Siril preparation records or by the sky solutions. See the [manual](MANUAL.md#excluded-areas).
 
-**Why.** On sensors with bad columns, blurred areas and heavy blooming, most false detections come from the same places in every frame. Today the user draws the excluded areas by hand for each session. Pipelines such as DECam's already flag those pixels in a mask for each frame.
-
-### Proposal (for agreement)
-
-1. **Reading the masks.** First format: the DECam Community Pipeline's data-quality mask, the `ood` product delivered beside each `ooi` image. The match is by file name: same exposure and same detector extension. The masks are found automatically next to the frames, or in a folder given by option. A frame without a mask is listed, never guessed. Further formats (other pipelines, plain FITS masks with documented values) can follow.
-2. **Which flags count.** Only flags for fixed sensor problems and blooming: bad pixels and columns, saturated pixels and bleed trails, and edge or bad-amplifier areas. Flags that mark things that change from exposure to exposure are never used: cosmic rays, transients or difference detections, streaks. They can mark the very objects the search is for. The values are taken from the pipeline's documentation and checked on real masks before they are relied on.
-3. **The session mask.** Each frame's mask moves with the same transformation as its frame. After **Align with Siril**, that is the registration of each frame. For a session that was already aligned at import, it is the shift between the frame's original and aligned positions, from the sky solutions or from the stars. Then:
-   - a sensor defect is excluded where it falls in any frame;
-   - saturated areas and bleed trails are joined over all frames and widened by a few pixels, because false detections come from their moving edges.
-   One mask then applies to the whole session, as the excluded areas do today.
-4. **Storing it.** Proposed: as excluded areas, marked as derived from the masks, so they show in **Preview → Excluded areas** and in Blink, can be edited, and are used by the window, the command line and the API alike. Bad columns and bleed trails are column runs, so rectangles describe them well. Areas the user drew are kept. Deriving the masks again replaces only the derived areas.
-5. **Telling the user.** After alignment, or at import of an aligned session, a message says how many frames had masks and how much of the frame is now excluded, by cause (bad columns, sensor areas, saturated stars). It also says how to review the areas. The command line reports the same in its output (see [F04](#f04-command-line-for-asteroid-searches-by-ai-agents)) and applies the masks automatically when they exist, unless turned off.
-
-### Getting the masks
-
-The `ood` masks are separate products of the same exposures in the NOIRLab archive (product type `dqmask`, processing `instcal`). They are downloaded like the images, the same detector extension for each frame (about 200 KB each). For the test datasets they are now in a `dq_masks` subfolder of each dataset, which import does not read as frames. Whether SpacePixels downloads them itself is a decision point; at first the user downloads them.
-
-**What the values hold (seen on the test datasets, to be checked against the pipeline's documentation).** 1: the chip edges, bad columns and single bad pixels, with the image at sky level there. 3: saturated pixels, including bleed trails up to 680 pixels long. 4: a rim a few pixels wide around 3. 5: interpolated regions 10 to 170 pixels across, many of them elongated, probably cosmic-ray tracks. 7: about a hundred small spots per frame. Values 1, 3 and 4 are the ones this request needs; 5 and 7 are not used. Under value 1 the image is already interpolated to the sky level.
-
-**Check on B1m (2026-11-30), with each frame's mask moved into the aligned frames through its own and the aligned set's plate solutions.** The mapping agrees with the aligned frames to 1 pixel, and the frames' no-data borders match the registration fill. The frames drift by up to 42 px in x and 220 px in y, so the edge bands grow with the alignment:
-
-| Edge | Mask edge band plus drift | Blur seen in star widths, plus drift | Drawn by the user |
-|---|---|---|---|
-| Left | 25 px | 32 px | 45 px |
-| Right | 50 px | 55 px | 49 px |
-| Bottom (y = 0) | 42 px | 42 px (no blur) | 57 px |
-| Top | 205 px | 205 px (no blur) | 216 px |
-
-Stars are about 20 % wider up to 22 px from the left and right chip edges, a few pixels beyond the flagged band (14 and 19 px). The two bleed trails' extents agree with the drawn rectangles to within 5–15 px. This changes three points of the proposal:
-- The edge band needs a margin beyond the flag, for the blur (measured here as 3–8 px).
-- Interior bad columns (value 1 away from the edge) sweep sideways with the drift and would add 100–150 px bands near both edges. The pipeline has interpolated them and the user's areas leave them out. Whether they are excluded is a decision point.
-- Fixed defects are joined over all frames, as proposed. Joining only defects flagged in half the frames would cut the top band from 205 to 93 px, too little: false detections come from every frame's edge.
-
-### Still to decide
-
-- Excluded areas (rectangles) or a per-pixel session mask. The engine already writes excluded areas as registration fill, so a pixel mask could use the same mechanism. Rectangles stay editable in the existing tools.
-- Whether interior bad columns (value 1 away from the chip edge) are excluded. The pipeline has already interpolated them, the user's areas leave them out, and with the drift they would add 100–150 px bands near both edges of B1m.
-- The margin beyond the flagged edge band for the blur: a fixed number of pixels, or measured from the star widths near the edges (3–8 px on B1m).
-- How much to widen saturated areas and bleed trails, from their size or from the star width.
-- What share of the frames must flag a pixel before it counts. Proposed, and supported by B1m: any frame, for fixed defects and for saturation.
-- Already-aligned sessions whose alignment SpacePixels did not do: whether a sky solution in every original frame is required to move the masks (as in the B1m check), or whether a measured shift is enough.
-
-**Acceptance.** On B1m, the derived edge bands and bleed trails match the hand-drawn areas within the margins above (the drawn areas are 10–20 px wider on the left and bottom edges). On sessions of the same detector without drawn areas, false detections at bad columns and blooming stars drop, and no known asteroid or confirmed faint mover is lost. The regression rules in [DEVELOPER.md](DEVELOPER.md#real-data-regression) apply.
+**Remaining.**
+- Downloading the masks: at first the user downloads them; a download could come with the [F04](#f04-command-line-for-asteroid-searches-by-ai-agents) command line.
+- Other mask formats (other pipelines, plain FITS masks with documented values).
+- Re-deriving when masks are added or change: today the user removes all areas and imports again.

@@ -128,17 +128,22 @@ final class ExcludedAreasSection {
         shown.setSelected(state.isVisible(ViewerLayer.EXCLUDED_AREAS));
         ExcludedAreas areas = areas();
         display.accept(areas.areas());
+        int derived = areas.derivedCount();
         summary.setText(areas.isEmpty() ? "No excluded areas."
-                : String.format(Locale.ROOT, "%d %s · %.1f %% of the frame", areas.areas().size(),
-                areas.areas().size() == 1 ? "area" : "areas", 100 * areas.fraction()));
+                : String.format(Locale.ROOT, "%d %s%s · %.1f %% of the frame", areas.areas().size(),
+                areas.areas().size() == 1 ? "area" : "areas",
+                derived == 0 ? "" : ", " + derived + " from data-quality masks", 100 * areas.fraction()));
         list.removeAll();
         for (int i = 0; i < areas.areas().size(); i++) {
             ExcludedArea area = areas.areas().get(i);
             JPanel row = new JPanel(new BorderLayout(UiStyle.space(6), 0));
             row.setOpaque(false);
             row.setAlignmentX(Component.LEFT_ALIGNMENT);
-            JLabel text = new JLabel(String.format(Locale.ROOT, "x %d–%d, y %d–%d (%d × %d px)", area.x(),
-                    area.x() + area.width() - 1, area.y(), area.y() + area.height() - 1, area.width(), area.height()));
+            JLabel text = new JLabel(String.format(Locale.ROOT, "x %d–%d, y %d–%d (%d × %d px)%s", area.x(),
+                    area.x() + area.width() - 1, area.y(), area.y() + area.height() - 1, area.width(), area.height(),
+                    areas.isDerived(i) ? " · mask" : ""));
+            if (areas.isDerived(i)) text.setToolTipText("Derived from the frames' data-quality masks. Removing all areas and "
+                    + "importing the session again derives them anew.");
             JButton remove = new JButton("✕");
             remove.setToolTipText("Remove this area.");
             remove.getAccessibleContext().setAccessibleName("Remove area " + (i + 1));

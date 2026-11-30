@@ -475,6 +475,10 @@ public class ApplicationWindow {
                 mainApplicationPanel.showLastReport(imported.getLastReport());
                 if (completed.result().overlayNotice() != null) mainApplicationPanel.showStatus(completed.result().overlayNotice());
                 afterImport.accept(imported);
+                String dataQuality = completed.result().dataQualityNotice();
+                if (dataQuality != null) EventQueue.invokeLater(() -> JOptionPane.showMessageDialog(frmIpodImage,
+                        "<html><body style='width: 420px;'>" + dataQuality.replace("&", "&amp;").replace("<", "&lt;")
+                                + "</body></html>", "Data-Quality Masks", JOptionPane.INFORMATION_MESSAGE));
                 EventQueue.invokeLater(() -> offerMonochromeConversion(imported));
             }
             return;
