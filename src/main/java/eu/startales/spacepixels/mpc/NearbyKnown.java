@@ -122,16 +122,18 @@ public final class NearbyKnown {
 
     /**
      * The objects after Identify all: one without a known identification (not Known, and not a Check that names known
-     * objects) whose nearby known objects include one with agreeing motion becomes {@link ReportedObjects#POSSIBLE},
-     * named after the nearest such object, with a note saying so ({@code describe} words a match); the others are
-     * unchanged. {@code date} names the day of the search in the note.
+     * objects) whose nearby known objects include one with agreeing motion, to which no other object lies nearer
+     * ({@link #noteNearer}), becomes {@link ReportedObjects#POSSIBLE}, named after the nearest such object, with a note
+     * saying so ({@code describe} words a match); the others are unchanged. One known object thus names at most its
+     * nearest object, not every faint candidate within the radius. {@code date} names the day of the search in the note.
      */
     public static List<ReportedObjects.ReportedObject> markPossible(List<ReportedObjects.ReportedObject> objects,
                                                                     java.util.Map<String, List<Match>> byFinding, String date,
                                                                     java.util.function.Function<Match, String> describe) {
         var marked = new ArrayList<ReportedObjects.ReportedObject>();
         for (var object : objects) {
-            var agreeing = byFinding.getOrDefault(object.id(), List.of()).stream().filter(Match::motionAgrees).toList();
+            var agreeing = byFinding.getOrDefault(object.id(), List.of()).stream()
+                    .filter(Match::motionAgrees).filter(m -> m.nearerFinding() == null).toList();
             boolean identified = ReportedObjects.KNOWN.equals(object.status())
                     || ReportedObjects.CHECK.equals(object.status()) && !object.names().isEmpty();
             if (agreeing.isEmpty() || identified) {

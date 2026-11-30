@@ -305,13 +305,15 @@ final class SessionSteps {
     /**
      * The searches ({@code point}, {@code trailed}) whose latest report is newer than everything detection reads: the
      * detection profile, and the session's excluded areas, sky catalogue, plate correction and known-object
-     * predictions. Each maps to that report's folder name.
+     * predictions (when they were fetched: objects added later by {@code identify} do not make reports out of date,
+     * since those reports have their identifications already). Each maps to that report's folder name.
      */
     static Map<String, String> upToDate(WorkspaceSession session, Workspace workspace) {
         File prepared = session.prepared();
         long inputs = workspace.profileFile().lastModified();
-        for (String name : new String[]{ExcludedAreas.FILE_NAME, SkyCatalogue.FILE_NAME, PlateSolutionCorrection.FILE_NAME, SolarSystemObjects.FILE_NAME})
+        for (String name : new String[]{ExcludedAreas.FILE_NAME, SkyCatalogue.FILE_NAME, PlateSolutionCorrection.FILE_NAME})
             inputs = Math.max(inputs, new File(prepared, name).lastModified());
+        inputs = Math.max(inputs, predictionsFetched(prepared));
         Map<String, String> done = new LinkedHashMap<>();
         for (File report : session.reports()) {
             if (new File(report, "report-data.json").lastModified() <= inputs) continue;
@@ -319,6 +321,21 @@ final class SessionSteps {
             if (search != null) done.put(search.toString(), report.getName());   // oldest first: the latest wins
         }
         return done;
+    }
+
+    /** When the session's predictions were fetched, else when their file was written; 0 without predictions. */
+    private static long predictionsFetched(File prepared) {
+        File file = new File(prepared, SolarSystemObjects.FILE_NAME);
+        if (!file.isFile()) return 0;
+        SolarSystemObjects saved = SolarSystemStore.load(prepared);
+        if (saved != null && saved.fetchedAtUtc != null) {
+            try {
+                return java.time.Instant.parse(saved.fetchedAtUtc).toEpochMilli();
+            } catch (java.time.format.DateTimeParseException unreadable) {
+                // the file's time below
+            }
+        }
+        return file.lastModified();
     }
 
     private static SpacePixelsPipelineResult runPipeline(File folder, DetectionConfig detection, SpacePixelsDetectionProfile profile,

@@ -51,6 +51,13 @@ final class Help {
                       line, stationary, edge) and observations reduced against the Gaia-checked plate solution. Tracks
                       are measured frame by frame; faint movers are measured in sub-stacks with --measure-faint-movers
                       (this reads the frames, so name the ones you need with --ids).""";
+            case "identify": return """
+                    identify [<session>...] [--report <detections folder>] [--workspace <folder>]
+                      Identify all, as in the Asteroids & Comets window: asks JPL and SkyBoT, without a magnitude limit,
+                      for every known object near the objects that are not Known, compares every object with the
+                      predictions with those added, and marks Possible an object with a known one within 1' whose motion
+                      agrees. Saves the changes beside the report (objects, link and export read them) and adds the
+                      objects found to the session's predictions. Run it again later: newly designated objects are found.""";
             case "itf": return """
                     itf [<session>...] [--report <detections folder>] [--refresh] [--workspace <folder>]
                       Looks up every object of the sessions' reports in the MPC Isolated Tracklet File, in one scan:
@@ -106,6 +113,7 @@ final class Help {
                   solve              plate solve, catalogue, plate correction, known-object predictions
                   detect             apply data-quality masks and detect
                   objects            the reports' objects with observations and artefact flags
+                  identify           identify unknown objects with every known object nearby (no magnitude limit)
                   itf                look the objects up in the MPC Isolated Tracklet File
                   link               follow objects across nights, with a chance-link control
                   orbit              fit an orbit to chosen objects and predict it

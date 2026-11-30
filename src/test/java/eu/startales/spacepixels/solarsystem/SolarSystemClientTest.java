@@ -595,6 +595,35 @@ public class SolarSystemClientTest {
         assertNull(result.bodies.stream().filter(body -> body.name.contains("Prokne")).findFirst().orElseThrow().orbitSolution);
     }
 
+    /**
+     * JPL sometimes fails a field search it answers moments later: an error answer is asked again (three times), so
+     * two failures and a success make a successful search; four failures fail it.
+     */
+    @Test
+    public void aFieldSearchErrorIsAskedAgain() throws Exception {
+        int[] fieldCalls = {0};
+        SolarSystemObjects result = new SolarSystemClient(emptySkybot((uri, timeout) -> {
+            String url = URLDecoder.decode(uri.toString(), StandardCharsets.UTF_8);
+            if (url.contains("sb_ident.api") && !url.contains("sb-group=neo")) {
+                if (++fieldCalls[0] <= 2) throw new IOException("JPL answered HTTP 500: unexpected error: please notify the webmaster");
+                return fieldAnswer(List.of());
+            }
+            if (url.contains("sb_ident.api")) return fieldAnswer(List.of());
+            throw new AssertionError(url);
+        })).fetch(query(), text -> { });
+        assertEquals(3, fieldCalls[0]);
+        assertEquals(FetchStep.Status.SUCCEEDED, step(result.fetchSteps, "JPL SB-Ident", "Field search").status);
+        assertFalse(result.source.isEmpty());
+
+        int[] failing = {0};
+        SolarSystemObjects failed = new SolarSystemClient(emptySkybot((uri, timeout) -> {
+            failing[0]++;
+            throw new IOException("JPL answered HTTP 500: unexpected error: please notify the webmaster");
+        })).fetch(query(), text -> { });
+        assertEquals("asked four times, then given up", 4, failing[0]);
+        assertEquals("", failed.source);
+    }
+
     /** An empty field is a successful count of zero, and Horizons is not asked. */
     @Test
     public void anEmptyFieldSucceedsAndDoesNotAskHorizons() throws Exception {

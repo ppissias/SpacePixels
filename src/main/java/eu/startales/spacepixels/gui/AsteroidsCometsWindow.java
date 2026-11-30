@@ -22,6 +22,7 @@ import eu.startales.spacepixels.mpc.AdesPsv;
 import eu.startales.spacepixels.mpc.AstrometricReduction;
 import eu.startales.spacepixels.mpc.FaintMoverReviewAssets;
 import eu.startales.spacepixels.mpc.FindOrb;
+import eu.startales.spacepixels.mpc.KnownObjectIdentification;
 import eu.startales.spacepixels.mpc.LightCurve;
 import eu.startales.spacepixels.mpc.OrbitDetermination;
 import eu.startales.spacepixels.mpc.OrbitGeometry;
@@ -2846,62 +2847,23 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
     private record PredictionUpdate(List<ReportedObjects.ReportedObject> replaced, List<String> changes) { }
 
     /**
-     * Compares every finding against {@code objects} using {@link eu.startales.spacepixels.report.PredictionMatch}.
-     * When {@code onlyPromoteUnidentified} is true, existing {@code KNOWN} findings and non-matches are preserved so
-     * caller-supplied partial ephemeris sets (such as from Identify all) never downgrade earlier detections.
+     * Compares every finding against {@code objects} ({@link KnownObjectIdentification#compare}) and keeps each changed
+     * identification for export and as a later identification of {@code rememberSource}.
      */
     private PredictionUpdate applyPredictions(eu.startales.spacepixels.solarsystem.SolarSystemObjects objects,
                                               List<ReportedObjects.ReportedObject> sourceObjects,
                                               String rememberSource, String noteSuffix,
                                               boolean onlyPromoteUnidentified) {
-        if (onlyPromoteUnidentified && (objects == null || objects.bodies == null || objects.bodies.isEmpty())) {
-            return new PredictionUpdate(new ArrayList<>(sourceObjects), List.of());
-        }
-        double diagonal = report.frames().isEmpty() ? 0 : Math.hypot(report.frames().getFirst().width(), report.frames().getFirst().height());
-        double floor = report.reviewFloorPixels();
-        double fwhm = report.faintMoverFwhm() == null ? Double.NaN : report.faintMoverFwhm();
-        WcsCoordinateTransformer solution = sky();
-        var replaced = new ArrayList<ReportedObjects.ReportedObject>();
+        var comparison = KnownObjectIdentification.compare(report, sourceObjects, objects, sky(), noteSuffix, onlyPromoteUnidentified);
         var changes = new ArrayList<String>();
-        for (var object : sourceObjects) {
-            if (onlyPromoteUnidentified && ReportedObjects.KNOWN.equals(object.status())) {
-                replaced.add(object);
-                continue;
-            }
-            var points = new ArrayList<eu.startales.spacepixels.report.PredictionMatch.Point>();
-            for (var sample : LightCurve.samples(report, object)) {
-                points.add(new eu.startales.spacepixels.report.PredictionMatch.Point(sample.frameNumber(), sample.midpointMillis(), sample.x(), sample.y()));
-            }
-            var motion = object.motion();
-            var result = object.measured()
-                    ? eu.startales.spacepixels.report.PredictionMatch.track(points, objects, solution, floor, diagonal)
-                    : motion == null ? null : eu.startales.spacepixels.report.PredictionMatch.faintMover(motion.x(), motion.y(),
-                    motion.referenceMillis(), motion.vxPerMinute(), motion.vyPerMinute(), points, objects, solution, fwhm, diagonal);
-            if (result == null
-                    || (onlyPromoteUnidentified && ReportedObjects.NO_KNOWN_MATCH.equals(result.status()))
-                    || (result.status().equals(object.status()) && result.names().equals(object.names()))) {
-                replaced.add(object);
-                continue;
-            }
-            // A check for unusual motion stays a check, and a possible identification stays possible, while nothing known agrees.
-            boolean unusual = ReportedObjects.CHECK.equals(object.status()) && object.note() != null
-                    && object.note().toLowerCase(Locale.ROOT).contains("unusual");
-            String status = ReportedObjects.NO_KNOWN_MATCH.equals(result.status()) && (unusual || ReportedObjects.POSSIBLE.equals(object.status()))
-                    ? object.status() : result.status();
-            if (status.equals(object.status()) && (ReportedObjects.POSSIBLE.equals(status) || result.names().equals(object.names()))) {
-                replaced.add(object);
-                continue;
-            }
-            var updated = new ReportedObjects.ReportedObject(object.id(), object.kind(), status, result.names(),
-                    result.note() + noteSuffix,
-                    object.positions(), object.speedArcsecPerHour(), object.positionAngleDegrees(), object.motion());
-            replaced.add(updated);
-            exported.put(object.id(), MpcExport.includedByDefault(updated));
+        for (var changed : comparison.changed()) {
+            var updated = changed.after();
+            exported.put(updated.id(), MpcExport.includedByDefault(updated));
             remember(updated, rememberSource);
-            changes.add(object.id() + " " + statusText(object.status()) + " → " + statusText(status)
-                    + (result.names().isEmpty() ? "" : " " + String.join(" or ", result.names())));
+            changes.add(updated.id() + " " + statusText(changed.before().status()) + " → " + statusText(updated.status())
+                    + (updated.names().isEmpty() ? "" : " " + String.join(" or ", updated.names())));
         }
-        return new PredictionUpdate(replaced, changes);
+        return new PredictionUpdate(comparison.objects(), changes);
     }
 
     /**
@@ -2917,19 +2879,6 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
             identifyWorker.cancel(true);
             return;
         }
-        if (header == null || report.frames().isEmpty()) {
-            compareLabel.setHtml("The frames have no plate solution to search around.");
-            return;
-        }
-        long first = report.frames().stream().mapToLong(ReportedObjects.Frame::timestampMillis).filter(t -> t > 0).min().orElse(0);
-        long last = report.frames().stream().filter(f -> f.timestampMillis() > 0)
-                .mapToLong(f -> f.timestampMillis() + Math.max(0, f.exposureMillis())).max().orElse(0);
-        if (first <= 0) {
-            compareLabel.setHtml("The frames have no times to search at.");
-            return;
-        }
-        // The fetch's field search is at the middle of the span: the findings' places are taken there too.
-        long epoch = first + (Math.max(first, last) - first) / 2;
         eu.startales.spacepixels.solarsystem.SolarSystemQuery.Observer observer;
         try {
             observer = eu.startales.spacepixels.solarsystem.SolarSystemQuery.observer(files, settings.getConfig());
@@ -2937,20 +2886,15 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
             compareLabel.setHtml(escape(noSite.getMessage()));
             return;
         }
-        var query = new eu.startales.spacepixels.solarsystem.SolarSystemQuery(header,
-                report.frames().getFirst().width(), report.frames().getFirst().height(),
-                first, Math.max(first, last), Double.POSITIVE_INFINITY, observer);
-        WcsCoordinateTransformer solution = sky();
-        var places = new java.util.LinkedHashMap<String, eu.startales.spacepixels.mpc.NearbyKnown.Place>();
-        for (var object : report.objects()) {
-            var place = eu.startales.spacepixels.mpc.NearbyKnown.place(LightCurve.samples(report, object), object.motion(), epoch, solution);
-            if (place != null) places.put(object.id(), place);
-        }
-        if (places.isEmpty()) {
-            compareLabel.setHtml("No object has a place on the sky to search around.");
+        KnownObjectIdentification.Search search;
+        try {
+            search = KnownObjectIdentification.search(report, report.objects(), header, sky(), observer);
+        } catch (IllegalStateException nothing) {
+            compareLabel.setHtml(escape(nothing.getMessage()));
             return;
         }
-        List<double[]> around = places.values().stream().map(p -> new double[]{p.ra(), p.dec()}).toList();
+        var query = search.query();
+        List<double[]> around = search.around();
         identifyAllButton.setText("Cancel Identify all");
         compareLabel.setText("Asking JPL and SkyBoT for the known objects near the findings…");
         identifyWorker = new SwingWorker<eu.startales.spacepixels.solarsystem.SolarSystemObjects, String>() {
@@ -2981,7 +2925,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                     compareLabel.setHtml("Identify all could not ask the services: " + escape(String.valueOf(cause.getMessage())));
                     return;
                 }
-                applyIdentifyOutcome(new IdentifyOutcome(fetched, places, epoch));
+                applyIdentifyOutcome(new IdentifyOutcome(fetched, search.places(), search.epochMillis()));
             }
         };
         identifyWorker.execute();
@@ -3013,8 +2957,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
      */
     static WcsCoordinateTransformer sessionSolution(WcsCoordinateTransformer header, PlateSolutionCorrection correction,
                                                     FitsFileInformation[] files) {
-        if (header == null || correction == null || !correction.enabled || files.length == 0 || files[0] == null) return header;
-        return correction.apply(header, null, files[0].getSizeWidth(), files[0].getSizeHeight());
+        return KnownObjectIdentification.sessionSolution(header, correction, files);
     }
 
     /**
@@ -3030,42 +2973,36 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
             compareLabel.setHtml("Identify all could not ask the services: " + escape(why));
             return;
         }
-        var saved = predictions.get();
-        boolean merged = saved != null && saved.bodies != null;
-        var used = merged ? saved.withAdded(fetched, "Identify all") : fetched;
-        int added = merged ? used.bodies.size() - saved.bodies.size() : 0;
-        if (added > 0 && savePredictions != null) savePredictions.accept(used);
-
-        var known = eu.startales.spacepixels.mpc.NearbyKnown.at(fetched.bodies, outcome.epochMillis());
-        var rawNearby = new java.util.LinkedHashMap<String, List<eu.startales.spacepixels.mpc.NearbyKnown.Match>>();
-        for (var object : report.objects()) {
-            rawNearby.put(object.id(), eu.startales.spacepixels.mpc.NearbyKnown.near(outcome.places().get(object.id()), known));
-        }
+        String today = java.time.LocalDate.now(java.time.ZoneOffset.UTC).toString();
+        var result = KnownObjectIdentification.apply(report, report.objects(), predictions.get(), fetched,
+                new KnownObjectIdentification.Search(null, outcome.places(), outcome.epochMillis()), sky(), today);
+        boolean merged = result.merged();
+        int added = result.added();
+        if (added > 0 && savePredictions != null) savePredictions.accept(result.used());
         nearby.clear();
-        nearby.putAll(eu.startales.spacepixels.mpc.NearbyKnown.noteNearer(rawNearby));
-        int empty = 0;
+        nearby.putAll(result.nearby());
+        int empty = result.withoutNearby();
         int alreadyKnownAgree = 0;
         for (var object : report.objects()) {
-            var agreeing = nearby.getOrDefault(object.id(), List.of()).stream()
-                    .filter(eu.startales.spacepixels.mpc.NearbyKnown.Match::motionAgrees).toList();
-            if (agreeing.isEmpty()) empty++;
-            else if (ReportedObjects.KNOWN.equals(object.status())) alreadyKnownAgree++;
+            boolean agrees = nearby.getOrDefault(object.id(), List.of()).stream()
+                    .anyMatch(eu.startales.spacepixels.mpc.NearbyKnown.Match::motionAgrees);
+            if (agrees && ReportedObjects.KNOWN.equals(object.status())) alreadyKnownAgree++;
         }
-        String today = java.time.LocalDate.now(java.time.ZoneOffset.UTC).toString();
-        String suffix = " (Identify all, " + today + ", JPL and SkyBoT without a magnitude limit)";
-        // With the session's predictions this is Compare again with the objects added; without them only promotions count.
-        PredictionUpdate confirmed = applyPredictions(used, report.objects(), "Identify all", suffix, !merged);
-        var beforePossible = confirmed.replaced();
-        var marked = eu.startales.spacepixels.mpc.NearbyKnown.markPossible(beforePossible, nearby,
-                today, AsteroidsCometsWindow::nearbyText);
+        var confirmed = new PredictionUpdate(result.confirmed().objects(), new ArrayList<>());
+        for (var changed : result.confirmed().changed()) {
+            var updated = changed.after();
+            exported.put(updated.id(), MpcExport.includedByDefault(updated));
+            remember(updated, "Identify all");
+            confirmed.changes().add(updated.id() + " " + statusText(changed.before().status()) + " → " + statusText(updated.status())
+                    + (updated.names().isEmpty() ? "" : " " + String.join(" or ", updated.names())));
+        }
         var possible = new ArrayList<String>();
-        for (int k = 0; k < marked.size(); k++) {
-            if (marked.get(k) == beforePossible.get(k)) continue;
-            exported.put(marked.get(k).id(), MpcExport.includedByDefault(marked.get(k)));
-            remember(marked.get(k), "Identify all");
-            possible.add(marked.get(k).id());
+        for (var marked : result.possible()) {
+            exported.put(marked.id(), MpcExport.includedByDefault(marked));
+            remember(marked, "Identify all");
+            possible.add(marked.id());
         }
-        report = report.withObjects(marked);
+        report = report.withObjects(result.objects());
         refreshObjects();
         refreshExport();
         var problems = fetched.problems == null ? List.<String>of() : fetched.problems;
@@ -3097,14 +3034,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
 
     /** Records an object's identification made in this window, to save beside the report. */
     private void remember(ReportedObjects.ReportedObject object, String source) {
-        var entry = new eu.startales.spacepixels.mpc.LaterIdentifications.Entry();
-        entry.id = object.id();
-        entry.status = object.status();
-        entry.names = new ArrayList<>(object.names());
-        entry.note = object.note();
-        entry.source = source;
-        entry.madeAtUtc = java.time.Instant.now().toString();
-        later.put(object.id(), entry);
+        later.put(object.id(), KnownObjectIdentification.entry(object, source));
     }
 
     /** Saves the later identifications beside the report and says so, or why not. */
@@ -3386,11 +3316,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
 
     /** One nearby known object in words: name, magnitude, distance and rate difference. */
     static String nearbyText(eu.startales.spacepixels.mpc.NearbyKnown.Match m) {
-        return String.format(Locale.US, "%s%s, %.0f″ away, motion %s by %.1f″/h%s", m.name(),
-                m.magnitude() == null ? "" : String.format(Locale.US, " (V %.1f)", m.magnitude()), m.offsetArcsec(),
-                m.motionAgrees() ? "agreeing" : "differing", m.rateDifferenceArcsecPerHour(),
-                m.nearerFinding() == null ? "" : String.format(Locale.US, " (%s is nearer, %.0f″: perhaps a piece of its track)",
-                        m.nearerFinding(), m.nearerOffsetArcsec()));
+        return KnownObjectIdentification.describe(m);
     }
 
     /** The report's status, or Weak for a faint mover with a marginal sub-stack. */

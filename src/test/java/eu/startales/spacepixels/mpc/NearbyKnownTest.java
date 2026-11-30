@@ -107,4 +107,21 @@ public class NearbyKnownTest {
         assertTrue(marked.get(2).note().contains("motion unusual"));
         assertTrue("nothing near: unchanged", marked.get(3) == lonely);
     }
+
+    /** One known object names only its nearest object: the others with another object nearer to it stay unchanged. */
+    @Test
+    public void aKnownObjectMarksOnlyItsNearestObject() {
+        var position = List.of(new ReportedObjects.Position(1, 10, 20, 3.0, 40.0));
+        var near = new ReportedObjects.ReportedObject("FM8", ReportedObjects.FAINT_MOVER, ReportedObjects.NO_KNOWN_MATCH, List.of(),
+                "none", position, null, null, null);
+        var far = new ReportedObjects.ReportedObject("FM10", ReportedObjects.FAINT_MOVER, ReportedObjects.NO_KNOWN_MATCH, List.of(),
+                "none", position, null, null, null);
+        var byFinding = new LinkedHashMap<String, List<NearbyKnown.Match>>();
+        byFinding.put("FM8", List.of(new NearbyKnown.Match("(2014 YR73)", 24.5, 8, 1, true, null, null)));
+        byFinding.put("FM10", List.of(new NearbyKnown.Match("(2014 YR73)", 24.5, 40, 1, true, null, null)));
+        var noted = NearbyKnown.noteNearer(byFinding);
+        var marked = NearbyKnown.markPossible(List.of(near, far), noted, "2026-11-30", m -> m.name());
+        assertEquals(ReportedObjects.POSSIBLE, marked.get(0).status());
+        assertTrue("FM8 is nearer: FM10 is not marked", marked.get(1) == far);
+    }
 }

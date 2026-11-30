@@ -118,6 +118,12 @@ public final class SpacePixelsCli {
                 boolean measure = a.flag("measure-faint-movers");
                 return each(workspace, a, document, s -> ObjectSteps.objects(s, workspace, a.option("report"), measure, ids, log));
             }
+            case "identify": {
+                boolean named = !a.positional.isEmpty();
+                return each(workspace, a, document, s -> !named && s.reports().isEmpty()
+                        ? skipped(s, "no detection report")
+                        : ObjectSteps.identify(s, workspace, a.option("report"), log));
+            }
             case "itf": {
                 document.put("workspace", workspace.root().getPath());
                 document.put("site", workspace.siteLabel());

@@ -153,7 +153,7 @@ spacepixels-cli detect [<session>...] [--search point|trailed|both] [--auto-tune
 
 For each prepared session with at least the workspace's minimum of frames: derives the excluded areas from the data-quality masks (once), then runs detection with the workspace's profile, once for each search: the point faint-mover search, the short-trail one (faint movers that trail 2 to 6 star widths in an exposure), or both (default). Auto-Tune runs first (default: maximum); when it cannot tune, the profile is used as given and `autoTune` says so. Only `report-data.json` and `detection_config.json` are written, unless `--html` asks for the full HTML report.
 
-Each session's reports are saved as soon as its search finishes, so a stopped run loses only the search in progress. Running `detect` again resumes: a search is not run again when the session already has a report of it that is newer than everything detection reads (the profile file, and the session's excluded areas, sky catalogue, plate correction and known-object predictions). Such searches are listed in `upToDate` with their report, and a session with all its searches up to date has the status `already detected`. A report older than any of those inputs, for example after `solve` fetched deeper predictions or excluded areas were edited, is out of date, and the search runs again. Other options (`--auto-tune`, `--html`) are not compared; `--again` runs every search again.
+Each session's reports are saved as soon as its search finishes, so a stopped run loses only the search in progress. Running `detect` again resumes: a search is not run again when the session already has a report of it that is newer than everything detection reads (the profile file, and the session's excluded areas, sky catalogue, plate correction and known-object predictions; for the predictions, when they were fetched, so objects that `identify` adds do not count). Such searches are listed in `upToDate` with their report, and a session with all its searches up to date has the status `already detected`. A report older than any of those inputs, for example after `solve` fetched deeper predictions or excluded areas were edited, is out of date, and the search runs again. Other options (`--auto-tune`, `--html`) are not compared; `--again` runs every search again.
 
 ```json
 {
@@ -193,6 +193,18 @@ Tracks are measured frame by frame. A faint mover's path is fitted, not measured
   "observations": [ { "time": "2022-08-28T07:39:10.728Z", "raDegrees": 356.5406816, "decDegrees": -2.177378,
                       "raSigmaArcsec": 0.0901, "decSigmaArcsec": 0.0901, "frame": 10, "x": 749.7726, "y": 2068.1529, "notes": "K" }, ... ] }
 ```
+
+### `identify`
+
+```
+spacepixels-cli identify [<session>...] [--report <detections folder>] [--workspace <folder>]
+```
+
+**Identify all**, as in the Asteroids & Comets window, for the latest report of each search (or the one named). The predictions `solve` fetches stop at a magnitude limit, because every object in the field gets its own JPL Horizons request; an object fainter than that limit, or designated after the predictions were fetched, would look new. `identify` asks JPL and SkyBoT, **without a magnitude limit**, for every known object near the objects that are not Known yet (within 1′ at the middle of the session), so it asks few objects in any field. It then compares every object with the session's predictions with those added, by the report's rules, and marks **Possible** an object that no prediction confirms but that has a known object within 1′ whose motion agrees.
+
+The changes are saved beside the report as later identifications (`later_identifications.json`), which `objects`, `link` and `export` read; the report's own files are not changed. The objects found are added to the session's predictions; that does not make the reports out of date for `detect`. Run `identify` again later: objects designated since are found then. Without session names, sessions without a report are skipped.
+
+For each report: `objectsAskedAbout` (objects not Known), `knownObjectsNearby` (known objects JPL and SkyBoT listed near them, at any brightness), `addedToPredictions`, `changed` (each object's `id`, `from` and `to` status, `names` and `note`), `withoutKnownNearby` (objects with no known object within 1′ whose motion agrees), and `nearby` (for each object with known objects within 1′: name, V magnitude, offset and whether the motion agrees). When JPL's field search does not answer, nothing is changed and the session fails with exit code 4.
 
 ### `itf`
 

@@ -119,12 +119,19 @@ public final class SolarSystemClient {
             .optionalStart().appendFraction(ChronoField.NANO_OF_SECOND, 1, 9, true).optionalEnd()
             .toFormatter(Locale.US);
 
+    /**
+     * Waits before asking SB-Ident again after it answered with an error: JPL's service sometimes fails a request (HTTP
+     * 500, or 400 without a message) that it answers moments later. Timeouts and no connection are not asked again.
+     */
+    static final Duration[] RETRY_WAITS = {Duration.ofSeconds(10), Duration.ofSeconds(30), Duration.ofSeconds(60)};
+
     private final Http http;
     /** How many crossing objects are asked of Horizons. Production uses {@link #MAX_REFINED}. */
     private final int maxRefined;
+    private final Duration[] retryWaits;
 
     public SolarSystemClient() {
-        this(defaultHttp(), MAX_REFINED);
+        this(defaultHttp(), MAX_REFINED, RETRY_WAITS);
     }
 
     /** A client whose HTTP GET is answered by {@code http}. The desktop uses {@link #SolarSystemClient()}. */
@@ -136,8 +143,13 @@ public final class SolarSystemClient {
      * A client with a test limit on how many objects Horizons is asked for. The desktop uses {@link #MAX_REFINED}.
      */
     SolarSystemClient(Http http, int maxRefined) {
+        this(http, maxRefined, java.util.Collections.nCopies(RETRY_WAITS.length, Duration.ZERO).toArray(new Duration[0]));
+    }
+
+    private SolarSystemClient(Http http, int maxRefined, Duration[] retryWaits) {
         this.http = http;
         this.maxRefined = maxRefined;
+        this.retryWaits = retryWaits;
     }
 
     /** An object found by the field search: its position at {@code epochMillis} and its rates on the sky. */
@@ -567,7 +579,15 @@ public final class SolarSystemClient {
         if (url == null) {
             throw new IOException("the search could not be formed from the field, time and observer.");
         }
-        return parseFieldSearch(http.get(URI.create(url), SB_IDENT_TIMEOUT), epochMillis);
+        for (int attempt = 0; ; attempt++) {
+            try {
+                return parseFieldSearch(http.get(URI.create(url), SB_IDENT_TIMEOUT), epochMillis);
+            } catch (IOException problem) {
+                boolean errorAnswer = problem.getMessage() != null && problem.getMessage().contains("answered HTTP");
+                if (!errorAnswer || attempt >= retryWaits.length) throw problem;
+                Thread.sleep(retryWaits[attempt].toMillis());
+            }
+        }
     }
 
     /**

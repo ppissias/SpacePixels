@@ -6,7 +6,7 @@ A request is a proposal until the maintainer decides on it. A settled choice is 
 
 | ID | Request | Status |
 |---|---|---|
-| [F04](#f04-command-line-for-asteroid-searches-by-ai-agents) | Command line for asteroid searches by AI agents | Stages 1 and 2 and recover implemented 2026-11-30; identify, masks and batch remain; stage 3 (general use) proposed |
+| [F04](#f04-command-line-for-asteroid-searches-by-ai-agents) | Command line for asteroid searches by AI agents | Stages 1 and 2, recover and identify implemented 2026-11-30; masks and batch remain; stage 3 (general use) proposed |
 | [F09](#f09-consolidated-super-report-for-iterative-runs) | Consolidated "super report" for iterative runs | Retained for future work; the matching policy is to be proposed. |
 | [F23](#f23-fixed-camera-and-all-sky-sequence-analysis) | Fixed-camera and all-sky sequence analysis | Analysed 2026-11-02: streaming design proposed; needs camera details and sample data |
 | [F24](#f24-calibrated-magnitudes-for-variable-stars) | Calibrated magnitudes for variable stars | Reviewed 2026-11-03; estimated-G scope proposed, implementation deferred |
@@ -37,7 +37,7 @@ The engine's [XC-3 background proposal](../JTransient/FEATURE-REQUESTS.md#xc-3-l
 
 **Decision (made, 2026-11-30):** "I would actually like you to proceed with the cli implementation, to implement what you need to do all this work using the cli tool." "I would also start by pointing to a directory like the [DECam sessions folder] (this is the first command I think), which kind of sets the root processing folder for this asteroid batch detection work. and then make some assumptions, that each folder has the images (and maybe a folder with the masks) and then this is the input to SpacePixels. (we would obviously not supoport calibration, we expect calibratewd frames - but we would align them if they are not aligned)"
 
-**Implemented (2026-11-30):** the launcher `spacepixels-cli` with the workspace (`init`), `inventory`, `prepare`, `solve` and `detect` (stage 1), and `objects`, `itf`, `link`, `orbit`, `coverage`, `stamps` and `export` (stage 2); see [CLI.md](CLI.md). Also done: `recover`, and `solve --solver` with several solvers tried in order. Not yet: `identify` (identification against predictions fetched after detection), `masks` (suggesting excluded areas without data-quality masks) and `batch`.
+**Implemented (2026-11-30):** the launcher `spacepixels-cli` with the workspace (`init`), `inventory`, `prepare`, `solve` and `detect` (stage 1), and `objects`, `itf`, `link`, `orbit`, `coverage`, `stamps` and `export` (stage 2); see [CLI.md](CLI.md). Also done: `recover`, `identify` (Identify all without a magnitude limit, shared with the window), and `solve --solver` with several solvers tried in order. Not yet: `masks` (suggesting excluded areas without data-quality masks) and `batch`.
 
 **Where the list comes from.** An agent searched 30 DECam datasets from one site (2026-11-29/30) with the current command line. It had to write its own program for every step in the table except detection: headless preparation, solving, re-identification, ITF checks, orbits, linking, targeted recovery, pictures and artefact filters. Each command below replaces one of those programs.
 
