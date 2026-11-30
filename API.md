@@ -218,7 +218,7 @@ The prepared sequence is checked for sharp sensor defects and coherent star disp
 
 Use `.failIfUncalibratedOrMisaligned(true)` on the request builder to reject a flagged sequence with `SpacePixelsPipelineException` before tuning, detection or report export. The default is `false`. An unreadable sample fails inspection; cancellation remains cancellation. No desktop dialog is created by the API.
 
-The inspector samples the first, middle and last frames. It requires a coherent displacement of at least three optical stars before reporting a registration shift; dimming or missing stars alone are not a measured displacement. A clean result means no sampled warning was found, not that every frame is certified calibrated and aligned. The check does not edit input pixels, engine settings or findings.
+The inspector samples the first, middle and last frames and compares every pair. It requires a coherent displacement of at least three optical stars (and half of the reference stars) before reporting a registration shift; dimming or missing stars alone are not a measured displacement. Bad columns and the flat cores of saturated stars are not used as stars. When the stars of a pair cannot be matched and both frames carry a plate solution, the shift is taken from the two solutions. When a sampled frame that has stars matches none of the others, alignment could not be checked: this is not a calibration warning and does not fail `.failIfUncalibratedOrMisaligned(true)`; the desktop import asks whether to align with Siril. A clean result means no sampled warning was found, not that every frame is certified calibrated and aligned. The check does not edit input pixels, engine settings or findings.
 
 ## Example: auto-prepare inputs and return raw results only
 

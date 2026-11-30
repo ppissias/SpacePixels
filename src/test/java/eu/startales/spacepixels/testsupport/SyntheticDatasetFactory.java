@@ -98,6 +98,22 @@ public final class SyntheticDatasetFactory {
     }
 
     /**
+     * Frames whose first star field matches none of the later ones (a different pattern, no sky solution), so their
+     * alignment cannot be checked; the later frames match each other.
+     */
+    public static Path createUnmatchedStarsMono16FitsSequence(Path rootDirectory, String directoryName, int frameCount) throws Exception {
+        int[][] otherCenters = {{20, 30}, {55, 12}, {86, 44}, {12, 62}, {50, 58}, {68, 30}, {36, 86}, {84, 84}, {60, 80}, {24, 20}};
+        Path sequenceDirectory = Files.createDirectories(rootDirectory.resolve(directoryName));
+        for (int i = 0; i < frameCount; i++) {
+            short[][] frame = new short[DEFAULT_HEIGHT][DEFAULT_WIDTH];
+            fill(frame, (short) 640);
+            for (int[] center : i == 0 ? STAR_CENTERS : otherCenters) stampStar(frame, center[0], center[1], 620);
+            writeFits(sequenceDirectory.resolve(frameFilename(i)), frame, standardHeaderValues(i));
+        }
+        return sequenceDirectory;
+    }
+
+    /**
      * The same frames as {@link #createMono16FitsSequence}, with a TAN plate solution so the file table says Solved.
      * The reference pixel is the centre of the {@link #DEFAULT_WIDTH} by {@link #DEFAULT_HEIGHT} frame.
      */

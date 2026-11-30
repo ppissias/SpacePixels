@@ -38,7 +38,8 @@ public class GuiDetectionReportPromptTest {
     @Test(timeout = 10_000)
     public void qualityWarningChoicesAreDispatchedAndFailClosed() {
         var inspection = new eu.startales.spacepixels.fits.FrameCalibrationInspector.InspectionResult(
-                true, false, 40, 242, 0, "sensor defects");
+                true, false, 40, 242, 0, eu.startales.spacepixels.fits.FrameCalibrationInspector.AlignmentEvidence.STARS,
+                "sensor defects");
         for (int answer : new int[]{-1, 0, 1}) {
             AtomicBoolean asked = new AtomicBoolean();
             GuiDetectionReportPrompt prompt = new GuiDetectionReportPrompt(panel -> {

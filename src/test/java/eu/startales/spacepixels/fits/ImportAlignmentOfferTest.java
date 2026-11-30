@@ -45,6 +45,28 @@ public class ImportAlignmentOfferTest {
         }
     }
 
+    /** Alignment that could not be checked is asked about (never a silent "aligned"); Align with Siril redirects. */
+    @Test public void uncheckedAlignmentIsOfferedSeparately() throws Exception {
+        var source = SyntheticDatasetFactory.createUnmatchedStarsMono16FitsSequence(temporary.getRoot().toPath(), "unmatched", 3);
+        Answer align = new Answer(true, 1);
+        try (var importer = new FitsImportService(source.toFile(), align)) {
+            assertThrows(RedirectImportException.class, importer::readFiles);
+            assertEquals("Alignment Not Checked", align.title);
+            assertEquals(3, align.alignedFrames);
+        }
+        Answer asIs = new Answer(true, 0);
+        try (var importer = new FitsImportService(source.toFile(), asIs)) {
+            assertEquals(3, importer.readFiles().length);
+            assertTrue(asIs.offered);
+            assertEquals(0, asIs.alignedFrames);
+        }
+        Answer noSiril = new Answer(false, 1);
+        try (var importer = new FitsImportService(source.toFile(), noSiril)) {
+            assertEquals("Without alignment to offer, nothing is asked", 3, importer.readFiles().length);
+            assertNull(noSiril.title);
+        }
+    }
+
     /** Raw colour exposures are named before anything else; only an explicit choice imports them as monochrome. */
     @Test public void rawColourExposuresAreNamedBeforeImport() throws Exception {
         var source = SyntheticDatasetFactory.createRawColourFitsSequence(temporary.getRoot().toPath(), "raw", 3, java.util.Map.of());
@@ -91,6 +113,7 @@ public class ImportAlignmentOfferTest {
         private boolean offered;
         private int alignedFrames;
         private String rawColourAsked;
+        private String title;
         private RawColourChoice rawColourChoice = RawColourChoice.CANCEL;
         /** Captures capability and the chosen option. */
         Answer(boolean available, int choice) { this.available = available; this.choice = choice; }
@@ -102,6 +125,7 @@ public class ImportAlignmentOfferTest {
         @Override public File alignFrames(FitsFileInformation[] frames) { alignedFrames = frames.length; return temporary.getRoot(); }
         @Override public int choose(String message, String title, String[] options) {
             offered = java.util.Arrays.asList(options).contains("Align with Siril");
+            this.title = title;
             return choice;
         }
         @Override public int confirm(String message, String title) { return 1; }

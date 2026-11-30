@@ -373,18 +373,22 @@ public final class FitsInput {
             int width = axes == null || axes.length < 2 ? 0 : axes[axes.length - 1];
             int height = axes == null || axes.length < 2 ? 0 : axes[axes.length - 2];
             Header header = image.getHeader();
-            Map<String, String> headerMap = new HashMap<>();
-
-            Cursor<String, HeaderCard> cards = header.iterator();
-            while (cards.hasNext()) {
-                HeaderCard card = cards.next();
-                headerMap.put(card.getKey(), card.getValue());
-            }
             FitsFileInformation information = new FitsFileInformation(file.getAbsolutePath(), file.getName(),
-                    axes != null && axes.length == 2, width, height, headerMap);
+                    axes != null && axes.length == 2, width, height, headerMap(header));
             return new Input(information, axes, header.getIntValue("BITPIX", 0),
                     header.getDoubleValue("BZERO", 0.0), header.getDoubleValue("BSCALE", 1.0), compressed);
         }
+    }
+
+    /** The header's cards as key to raw value, the form {@link FitsFileInformation#getFitsHeader()} holds. */
+    static Map<String, String> headerMap(Header header) {
+        Map<String, String> headerMap = new HashMap<>();
+        Cursor<String, HeaderCard> cards = header.iterator();
+        while (cards.hasNext()) {
+            HeaderCard card = cards.next();
+            headerMap.put(card.getKey(), card.getValue());
+        }
+        return headerMap;
     }
 
     /** True for the layout the detection reads directly: 16-bit integers stored as unsigned (BZERO 32768, BSCALE 1). */

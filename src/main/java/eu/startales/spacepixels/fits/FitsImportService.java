@@ -166,14 +166,33 @@ public final class FitsImportService implements AutoCloseable {
             return metadata;
         }
         FrameCalibrationInspector.InspectionResult inspection = FrameCalibrationInspector.inspect(metadata);
+        boolean canAlign = (inspection.isMisaligned() || inspection.alignmentUnchecked()) && interaction != null
+                && metadata.length >= 3 && Arrays.stream(metadata).allMatch(FitsFileInformation::isMonochrome)
+                && interaction.canAlignFrames(metadata);
+        if (inspection.alignmentUnchecked() && metadata.length >= 3) {
+            LOGGER.warning("Alignment could not be checked: the sampled frames' stars did not match and they have no sky solutions.");
+        }
+        if (!inspection.hasWarning() && inspection.alignmentUnchecked() && canAlign) {
+            // Not a quality warning (tiny, starless or clouded frames stay acceptable), but never a silent "aligned".
+            int choice = interaction.choose(inspection.alignmentUncheckedDialogText(), "Alignment Not Checked",
+                    new String[]{"Import As Is", "Align with Siril"});
+            if (choice == 1) {
+                File aligned = interaction.alignFrames(metadata.clone());
+                if (aligned == null) return new FitsFileInformation[0];
+                throw new RedirectImportException(aligned);
+            }
+            if (choice != 0) return new FitsFileInformation[0];
+        }
         if (inspection.hasWarning()) {
             if (interaction != null) {
-                boolean alignment = inspection.isMisaligned() && metadata.length >= 3
-                        && Arrays.stream(metadata).allMatch(FitsFileInformation::isMonochrome) && interaction.canAlignFrames(metadata);
+                boolean alignment = canAlign;
                 String[] options = alignment
                         ? new String[]{"Cancel Import (Recommended)", "Proceed Anyway", "Align with Siril"}
                         : new String[]{"Cancel Import (Recommended)", "Proceed Anyway"};
                 String message = inspection.warningDialogText();
+                if (inspection.alignmentUnchecked() && metadata.length >= 3) message = message.replace("</body>",
+                        "<p style='margin-top: 6px;'><b>Alignment could not be checked:</b> the stars of the sampled frames "
+                        + "could not be matched, and the frames have no sky solutions to compare.</p></body>");
                 if (alignment) message = message.replace("</body>",
                         "<p><b>Align with Siril</b> writes aligned copies to a new folder and imports them. "
                         + (BayerMosaic.firstOf(metadata) != null ? "It debayers the raw colour exposures first. " : "")

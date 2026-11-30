@@ -13,7 +13,9 @@ import java.util.concurrent.CancellationException;
 
 /**
  * Inspects sample frames of a sequence for calibration defects (uncalibrated sensor hot pixels)
- * and registration consistency (inter-frame star alignment shift).
+ * and registration consistency (inter-frame star alignment shift). The shift is measured from matched stars; when the
+ * stars give no evidence it is taken from the frames' own sky solutions, and when neither is available the result says
+ * that alignment could not be checked rather than reporting an aligned sequence.
  */
 public final class FrameCalibrationInspector {
 
@@ -22,13 +24,32 @@ public final class FrameCalibrationInspector {
     public static final int DEFAULT_HOT_PIXEL_MIN_COUNT = 30;
     public static final double DEFAULT_MISALIGNMENT_SHIFT_THRESHOLD = 2.5; // pixels
     public static final double DEFAULT_PEAK_SIGMA_MULTIPLIER = 10.0;
+    /** Brightest stars of one frame whose displacement is measured. */
+    private static final int REFERENCE_STARS = 32;
+    /**
+     * Stars kept per frame to find those references in: near saturation or in other seeing, the brightest stars of
+     * two frames of the same field are often different stars.
+     */
+    private static final int CANDIDATE_STARS = 128;
 
     /** Prevents construction of this stateless sample inspector. */
     private FrameCalibrationInspector() {
     }
 
+    /** What the alignment verdict rests on. */
+    public enum AlignmentEvidence {
+        /** Matched stars: each sampled frame with stars shares a coherent displacement with another sample. */
+        STARS,
+        /** As STARS, with the frames' own sky solutions (WCS) for at least one pair whose stars gave no evidence. */
+        SKY_SOLUTIONS,
+        /** A sampled frame with stars matched none of the others, or fewer than two samples: not checked. */
+        NONE
+    }
+
     /**
-     * Outcome of calibration and alignment inspection across sampled sequence frames.
+     * Outcome of calibration and alignment inspection across sampled sequence frames. An unchecked alignment
+     * ({@link AlignmentEvidence#NONE}) is not a warning: tiny, starless or clouded frames stay acceptable, and the
+     * import offers alignment for it separately.
      */
     public record InspectionResult(
             boolean isUncalibrated,
@@ -36,11 +57,26 @@ public final class FrameCalibrationInspector {
             double hotPixelsPerMegapixel,
             int hotPixelCount,
             double starShiftPixels,
+            AlignmentEvidence alignmentEvidence,
             String warningMessage
     ) {
         /** Reports that no sampled warning was found; this is not a calibration certificate. */
         public static InspectionResult clean() {
-            return new InspectionResult(false, false, 0.0, 0, 0.0, null);
+            return new InspectionResult(false, false, 0.0, 0, 0.0, AlignmentEvidence.NONE, null);
+        }
+
+        /** True when a sampled frame with stars matched none of the others and no misalignment was measured. */
+        public boolean alignmentUnchecked() {
+            return !isMisaligned && alignmentEvidence == AlignmentEvidence.NONE;
+        }
+
+        /** Explains an unchecked alignment for the import's question; empty when alignment was checked. */
+        public String alignmentUncheckedDialogText() {
+            if (!alignmentUnchecked()) return "";
+            return "<html><body style='width: 420px;'><p><b>Alignment could not be checked.</b></p>"
+                    + "<p style='margin-top: 6px;'>The stars of the sampled frames (first, middle and last) could not be "
+                    + "matched, and the frames have no sky solutions to compare. If the frames are not aligned on the "
+                    + "stars, detection finds star residuals instead of moving objects.</p></body></html>";
         }
 
         /** Whether a sampled calibration or alignment warning needs a caller decision. */
@@ -59,8 +95,9 @@ public final class FrameCalibrationInspector {
                         hotPixelsPerMegapixel, hotPixelCount));
             }
             if (isMisaligned) {
-                parts.add(String.format(Locale.ROOT, "Misaligned frame shift: %.1f px (threshold %.1f px)",
-                        starShiftPixels, DEFAULT_MISALIGNMENT_SHIFT_THRESHOLD));
+                parts.add(String.format(Locale.ROOT, "Misaligned frame shift: %.1f px (threshold %.1f px)%s",
+                        starShiftPixels, DEFAULT_MISALIGNMENT_SHIFT_THRESHOLD,
+                        alignmentEvidence == AlignmentEvidence.SKY_SOLUTIONS ? ", from the frames' sky solutions" : ""));
             }
             return String.join("; ", parts);
         }
@@ -80,7 +117,9 @@ public final class FrameCalibrationInspector {
                         .append("Without dark/bias subtraction or cosmetic correction, sensor defects will mimic moving objects and can generate hundreds of false detections as the telescope drifts.</p>");
             }
             if (isMisaligned) {
-                sb.append("<p style='margin-top: 6px;'><b>Frame Misalignment:</b> Star positions shift by ")
+                sb.append("<p style='margin-top: 6px;'><b>Frame Misalignment:</b> ")
+                        .append(alignmentEvidence == AlignmentEvidence.SKY_SOLUTIONS
+                                ? "The frames' sky solutions show the field shifting by " : "Star positions shift by ")
                         .append(String.format(Locale.ROOT, "%.1f", starShiftPixels))
                         .append(" pixels across frames (exceeding the ")
                         .append(String.format(Locale.ROOT, "%.1f", DEFAULT_MISALIGNMENT_SHIFT_THRESHOLD))
@@ -129,8 +168,9 @@ public final class FrameCalibrationInspector {
         try {
             int maxHotPixels = 0;
             double maxDensity = 0.0;
-            double maxStarShift = 0.0;
-            List<ReferenceStar> referenceStars = null;
+            List<List<ReferenceStar>> sampleStars = new ArrayList<>();
+            List<WcsCoordinateTransformer> sampleWcs = new ArrayList<>();
+            double[] centre = null;
 
             for (int i = 0; i < sampleIndices.length; i++) {
                 CancellationScope.check();
@@ -158,24 +198,53 @@ public final class FrameCalibrationInspector {
                     // Match a coherent star displacement, independently of the frames' brightness.
                     FrameStats stats = computeFrameStats(grid);
                     List<ReferenceStar> stars = findReferenceStars(grid, stats);
-                    if (i == 0) {
-                        referenceStars = stars;
-                    } else if (referenceStars != null) {
-                        maxStarShift = Math.max(maxStarShift, measureStarShift(referenceStars, stars));
-                    }
+                    sampleStars.add(stars);
+                    sampleWcs.add(skySolution(hdu.getHeader()));
+                    if (centre == null) centre = new double[]{w / 2.0, h / 2.0};
                 }
+            }
+
+            // Every pair of samples: stars first, the frames' sky solutions when the stars give no evidence. Alignment
+            // is checked when each sample that has stars (or a solution) takes part in a measured pair; a blank frame
+            // cannot be checked and is not required.
+            double maxStarShift = 0.0;
+            AlignmentEvidence maxShiftEvidence = AlignmentEvidence.STARS;
+            boolean skySolutions = false;
+            boolean[] measured = new boolean[sampleStars.size()];
+            for (int a = 0; a < sampleStars.size(); a++) {
+                for (int b = a + 1; b < sampleStars.size(); b++) {
+                    List<ReferenceStar> references = sampleStars.get(a);
+                    double shift = measureStarShift(references.subList(0, Math.min(REFERENCE_STARS, references.size())),
+                            sampleStars.get(b));
+                    AlignmentEvidence pairEvidence = AlignmentEvidence.STARS;
+                    if (Double.isNaN(shift) && sampleWcs.get(a) != null && sampleWcs.get(b) != null) {
+                        shift = skyShift(sampleWcs.get(a), sampleWcs.get(b), centre);
+                        pairEvidence = AlignmentEvidence.SKY_SOLUTIONS;
+                    }
+                    if (Double.isNaN(shift)) continue;
+                    measured[a] = measured[b] = true;
+                    if (pairEvidence == AlignmentEvidence.SKY_SOLUTIONS) skySolutions = true;
+                    if (shift > maxStarShift) { maxStarShift = shift; maxShiftEvidence = pairEvidence; }
+                }
+            }
+            boolean unchecked = sampleStars.size() < 2;
+            for (int k = 0; k < sampleStars.size(); k++) {
+                boolean checkable = sampleStars.get(k).size() >= 3 || sampleWcs.get(k) != null;
+                if (checkable && !measured[k]) unchecked = true;
             }
 
             boolean isUncalibrated = maxDensity >= DEFAULT_HOT_PIXEL_DENSITY_THRESHOLD && maxHotPixels >= DEFAULT_HOT_PIXEL_MIN_COUNT;
             boolean isMisaligned = maxStarShift > DEFAULT_MISALIGNMENT_SHIFT_THRESHOLD;
+            AlignmentEvidence evidence = isMisaligned ? maxShiftEvidence : unchecked ? AlignmentEvidence.NONE
+                    : skySolutions ? AlignmentEvidence.SKY_SOLUTIONS : AlignmentEvidence.STARS;
 
             if (isUncalibrated || isMisaligned) {
-                InspectionResult res = new InspectionResult(isUncalibrated, isMisaligned, maxDensity, maxHotPixels, maxStarShift, null);
+                InspectionResult res = new InspectionResult(isUncalibrated, isMisaligned, maxDensity, maxHotPixels, maxStarShift, evidence, null);
                 String warningMsg = res.summary();
-                return new InspectionResult(isUncalibrated, isMisaligned, maxDensity, maxHotPixels, maxStarShift, warningMsg);
+                return new InspectionResult(isUncalibrated, isMisaligned, maxDensity, maxHotPixels, maxStarShift, evidence, warningMsg);
             }
 
-            return new InspectionResult(false, false, maxDensity, maxHotPixels, maxStarShift, null);
+            return new InspectionResult(false, false, maxDensity, maxHotPixels, maxStarShift, evidence, null);
 
         } catch (CancellationException cancelled) {
             throw cancelled;
@@ -289,7 +358,10 @@ public final class FrameCalibrationInspector {
     /** A bright extended peak with a background-subtracted local centroid. */
     private record ReferenceStar(double x, double y, float peak) {}
 
-    /** Selects up to 32 spaced optical peaks; isolated sensor spikes cannot become alignment references. */
+    /**
+     * Selects up to {@value #CANDIDATE_STARS} spaced optical peaks, brightest first; isolated sensor spikes, bad
+     * columns and saturated cores cannot become alignment references.
+     */
     private static List<ReferenceStar> findReferenceStars(PixelGrid grid, FrameStats stats) {
         int h = grid.height();
         int w = grid.width();
@@ -339,7 +411,12 @@ public final class FrameCalibrationInspector {
                                 + (grid.get(cellMaxX, cellMaxY + 1) - stats.median)
                                 + (grid.get(cellMaxX - 1, cellMaxY) - stats.median)
                                 + (grid.get(cellMaxX + 1, cellMaxY) - stats.median);
-                        if (ortho / peak >= 0.4f) {
+                        float weakest = Math.min(Math.min(grid.get(cellMaxX, cellMaxY - 1), grid.get(cellMaxX, cellMaxY + 1)),
+                                Math.min(grid.get(cellMaxX - 1, cellMaxY), grid.get(cellMaxX + 1, cellMaxY))) - stats.median;
+                        // Light on all four sides: a bad column or a bleed-trail edge has it on two only. A flat core
+                        // is a saturated star or bleed trail, whose brightest pixel wanders between frames; its level
+                        // after scaling can lie far below the 16-bit limit.
+                        if (ortho / peak >= 0.4f && weakest >= 0.05f * peak && !flatCore(grid, cellMaxX, cellMaxY, stats.median, peak)) {
                             double weight = 0, weightedX = 0, weightedY = 0;
                             for (int dy = -1; dy <= 1; dy++) {
                                 for (int dx = -1; dx <= 1; dx++) {
@@ -369,7 +446,7 @@ public final class FrameCalibrationInspector {
             }
             if (!tooClose) {
                 chosen.add(star);
-                if (chosen.size() >= 32) {
+                if (chosen.size() >= CANDIDATE_STARS) {
                     break;
                 }
             }
@@ -377,8 +454,52 @@ public final class FrameCalibrationInspector {
         return chosen;
     }
 
-    /** Finds a displacement supported by at least three stars and half of the smaller reference set. */
+    /**
+     * True when at least 13 of the 25 pixels around the peak lie within 10 % of it: a saturated plateau. A star keeps
+     * fewer such pixels up to a width (FWHM) of about 10 pixels.
+     */
+    private static boolean flatCore(PixelGrid grid, int x, int y, float median, float peak) {
+        int near = 0;
+        for (int dy = -2; dy <= 2; dy++) {
+            for (int dx = -2; dx <= 2; dx++) {
+                int px = x + dx, py = y + dy;
+                if (px < 0 || py < 0 || px >= grid.width() || py >= grid.height()) continue;
+                if (grid.get(px, py) - median >= 0.9f * peak) near++;
+            }
+        }
+        return near >= 13;
+    }
+
+    /** The frame's own sky solution (TAN, TAN-SIP or TPV) from its image header, or null without one. */
+    private static WcsCoordinateTransformer skySolution(nom.tam.fits.Header header) {
+        try {
+            return WcsCoordinateTransformer.fromHeader(FitsInput.headerMap(header));
+        } catch (RuntimeException unusable) {
+            return null;
+        }
+    }
+
+    /**
+     * How far, in pixels of the current frame, the sky at the reference frame's centre lies from that centre: the
+     * field displacement both frames' solutions describe. NaN when either solution cannot map the point.
+     */
+    private static double skyShift(WcsCoordinateTransformer reference, WcsCoordinateTransformer current, double[] centre) {
+        try {
+            WcsCoordinateTransformer.SkyCoordinate sky = reference.pixelToSky(centre[0], centre[1]);
+            double[] pixel = current.skyToPixel(sky.getRaDegrees(), sky.getDecDegrees());
+            if (pixel == null || !Double.isFinite(pixel[0]) || !Double.isFinite(pixel[1])) return Double.NaN;
+            return Math.hypot(pixel[0] - centre[0], pixel[1] - centre[1]);
+        } catch (RuntimeException unusable) {
+            return Double.NaN;
+        }
+    }
+
+    /**
+     * Finds a displacement supported by at least three stars and half of the smaller reference set; NaN when no
+     * displacement has that support (no evidence, which is not a measured shift).
+     */
     private static double measureStarShift(List<ReferenceStar> reference, List<ReferenceStar> current) {
+        if (reference == null || current == null) return Double.NaN;
         int required = Math.max(3, (Math.min(reference.size(), current.size()) + 1) / 2);
         int bestCount = 0;
         double bestShift = 0;
@@ -415,8 +536,8 @@ public final class FrameCalibrationInspector {
                 }
             }
         }
-        // Missing stars provide insufficient alignment evidence; they are not a measured eight-pixel shift.
-        return bestCount >= required ? bestShift : 0;
+        // Missing stars provide insufficient alignment evidence; they are not a measured shift.
+        return bestCount >= required ? bestShift : Double.NaN;
     }
 
     /** Returns the median of a nonempty offset list in physical pixels. */
