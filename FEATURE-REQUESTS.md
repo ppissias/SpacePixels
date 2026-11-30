@@ -6,7 +6,7 @@ A request is a proposal until the maintainer decides on it. A settled choice is 
 
 | ID | Request | Status |
 |---|---|---|
-| [F04](#f04-mcp-agent-services) | MCP agent services over HTTP | Agreed: HTTP. The services table awaits agreement. |
+| [F04](#f04-command-line-for-asteroid-searches-by-ai-agents) | Command line for asteroid searches by AI agents | Requested 2026-11-30: command line, replacing the MCP-over-HTTP proposal; command table to finalise |
 | [F09](#f09-consolidated-super-report-for-iterative-runs) | Consolidated "super report" for iterative runs | Retained for future work; the matching policy is to be proposed. |
 | [F23](#f23-fixed-camera-and-all-sky-sequence-analysis) | Fixed-camera and all-sky sequence analysis | Analysed 2026-11-02: streaming design proposed; needs camera details and sample data |
 | [F24](#f24-calibrated-magnitudes-for-variable-stars) | Calibrated magnitudes for variable stars | Reviewed 2026-11-03; estimated-G scope proposed, implementation deferred |
@@ -14,6 +14,7 @@ A request is a proposal until the maintainer decides on it. A settled choice is 
 | [F33](#f33-mpc-observation-export-and-find_orb) | MPC observation export and Find_Orb | Decided 2026-11-14: Asteroids & Comets window, five stages; stage 1 done, stage 2 next |
 | [F34](#f34-moving-object-light-curves-and-rotation-periods) | Moving-object light curves and rotation periods | Decided 2026-11-14: part of F33, with JTransient MP-1 (stage 5) |
 | [F35](#f35-raw-colour-frames-in-the-viewers) | Raw colour frames in the viewers | Left for later (2026-11-24); the rest of the Bayer-metadata request is implemented |
+| [F37](#f37-data-quality-masks-and-a-session-exclusion-mask) | Data-quality masks and a session exclusion mask | Requested 2026-11-30; design to finalise |
 
 Registration quality is owned by JTransient: [registration quality](../JTransient/FEATURE-REQUESTS.md#pt-5-registration-quality-and-shared-jitter-tolerances). ST-7 is closed: the maintainer confirmed that the [existing single faint-streak retention](../JTransient/ALGORITHM.md#135-faint-streak-search), using the shared elongation/size and shape checks, meets the request; no separate threshold is needed. The requested [plain-English scientific photometry overview](../JTransient/ALGORITHM.md#photometry-in-plain-english) is now in the algorithm reference. Application settings, reports and callers must follow any agreed engine changes in the same work.
 
@@ -27,36 +28,60 @@ The engine's [XC-3 background proposal](../JTransient/FEATURE-REQUESTS.md#xc-3-l
 <a id="f15-report-themes-and-custom-css"></a>
 <a id="f29-preview-frame-and-blink-redesign"></a>
 
-## F04. MCP agent services
+## F04. Command line for asteroid searches by AI agents
 
-AI agents operate SpacePixels through an MCP server, beginning with what the [Java API](API.md) does. Use the headless application services, with the public API as the starting boundary; never drive `ApplicationWindow`.
+**Request (2026-11-30).** Give AI agents, and people writing scripts, the functions they need to search many datasets for new asteroids without writing their own tools: from preparing the frames to linking objects across nights and producing MPC observations. This replaces the earlier proposal of an MCP server over HTTP, because the focus has changed.
 
-**Decision (made):** "I propose to have an http interface. But first we should do a table with the services that we will provide and each service description. After we agree on the services we will proceed with an implementation."
+**Decision (made, 2026-11-30):** "Lets go with cli and a well documented interface." "We will finalise it before implementation."
 
-### Proposed services (for agreement)
+**Where the list comes from.** An agent searched 30 DECam datasets from one site (2026-11-29/30) with the current command line. It had to write its own program for every step in the table except detection: headless preparation, solving, re-identification, ITF checks, orbits, linking, targeted recovery, pictures and artefact filters. Each command below replaces one of those programs.
 
-The server is an MCP server on the Streamable HTTP transport, so an agent connects to one URL and calls these services as MCP tools. Report files are served over the same HTTP server, so a client on another machine can read them. Nothing below is implemented yet.
+### Proposed commands (for agreement)
 
-| Service | What it does | Main inputs | Returns | First version? |
+One launcher, `spacepixels-cli <command>` (name to decide), with subcommands. Each command calls the same service the window uses for that job (principle 5): the import and preparation, **Identify all**, **Check MPC ITF…**, multi-night linking, recovery planning and the MPC export. The existing `BatchDetectionCli` becomes the `detect` command. Nothing below is implemented yet.
+
+| Command | What it does | Main inputs | Returns | First version? |
 |---|---|---|---|---|
-| `server_info` | Describes the server: SpacePixels, JTransient and JPlateSolve versions, the folders it may read, the memory limit, and whether a job is running. | none | versions, allowed folders, limits, busy/idle | Yes |
-| `get_settings_schema` | Lists every detection setting an agent may change: field ID, title, unit, range, default, and basic or expert. It comes from the same definitions the settings panel uses, and hidden settings are not listed. | none | one entry per setting | Yes |
-| `get_default_profile` | Returns the default detection profile, as saved in a profile file. | none | profile JSON | Yes |
-| `inspect_dataset` | Checks a folder without processing it: frame count, size, mono or colour, FITS or XISF, timing, exposure groups, and whether it is ready or needs preparation. Same checks as the import. | folder | readiness, the problems found, and the exposure groups | Yes |
-| `start_analysis` | Starts a full analysis of a folder, the same as the Java API's `run`: optional preparation, optional Auto-Tune, detection, then the report. Only one analysis runs at a time; a second request is refused while one runs. | folder, profile or setting overrides, preparation mode, Auto-Tune profile, report on/off | job ID | Yes |
-| `start_auto_tune` | Runs only Auto-Tune on a folder and returns the tuned settings. Nothing is detected. | folder, profile, Auto-Tune profile, max candidate frames | job ID | Yes |
-| `get_job_status` | Reports a job's state (queued, running, finished, failed or cancelled), its stage and percentage, the last progress message, and the elapsed time. | job ID | status | Yes |
-| `cancel_job` | Asks a running job to stop. The job reports "cancelled" once the work has actually stopped. | job ID | accepted or not running | Yes |
-| `get_analysis_result` | Summarises a finished analysis: the effective settings, Auto-Tune choice, rejected frames, counts per category, and the findings from `report-data.json` (ID, category, position, sky position, frames, variable-star tier). | job ID | structured summary | Yes |
-| `list_artifacts` / artifact URLs | Lists a finished job's files (HTML report, `report-data.json`, CSVs, images) with an HTTP URL for each. The agent or the user opens the report from that URL. | job ID | file list with URLs | Yes |
-| `extract_frame_sources` | Runs source extraction on one frame with given sigma, grow sigma and minimum pixels (or a profile), and returns the detections and an annotated preview. This is extraction on that frame alone, before the stationary-star veto. | folder, frame, settings | detections, preview image URL | Later |
-| `inspect_frame_transients` | Returns the transients left on one frame after the whole dataset's frame selection, median reference, star mask and filtering, with an overlay. Same as Manual Transient Inspection. | folder, frame, settings | transients, overlay image URL | Later |
+| `inventory` | Lists the sessions under a folder without processing them: time span, frames, exposure, filter, detector, site, field centre and footprint. It also lists each session's preparation state and saved products with their provenance: plate solution, catalogue depth, plate correction, known-object predictions (depth, sources, date), excluded areas and detection reports. It shows which work is missing or stale, for example predictions shallower than the frames. | root folder | one entry per session | Yes |
+| `prepare` | Converts and aligns a session as the import does, with every question answered by an option: convert to 16-bit, **Align with Siril** (yes, no, or when the measured shift needs it), mixed exposures, quality warnings. It says what it measured (star shift, hot pixels) and what it did. A question without an answering option stops the command with a message naming the option. | session folder, options | prepared session folder, measurements, frames left out | Yes |
+| `solve` | Plate solves (Astrometry.net online or local, ASTAP), fetches the Gaia catalogue, fits the plate correction, and fetches known-object predictions to the frames' depth (JPL, SkyBoT) for the site. Each step can run alone and is skipped when its product exists, unless forced or stale. | session, solver, catalogue magnitude, prediction depth and sources, site | products written, with summaries | Yes |
+| `detect` | Detection with a profile and optional Auto-Tune, as `BatchDetectionCli` does today. It can run the point and the short-trail faint-mover searches in one call. When Auto-Tune cannot tune (for example fewer than four frames), it says so and runs the profile as given, marked in the output. Report or data only. | session, profile, Auto-Tune level, searches | report folders | Yes |
+| `objects` | Exports a report's objects: kind, known-object status and names, plate-corrected sky positions with times and uncertainties, magnitude, signal-to-noise, rate and direction. Faint movers get positions from sub-stacks along their path. Each object carries **artefact flags** computed by the application: on a satellite-trail line, at a saturated star's column, next to an excluded area, at the frame edge, nearly stationary, in a registration-flagged zone. | report folder | JSON (or CSV) | Yes |
+| `identify` | Compares a report's objects with the session's current known-object predictions again, without detecting again (for example after deeper predictions were fetched). | report, optionally fetch predictions again | updated statuses | Yes |
+| `itf` | Checks objects against the MPC Isolated Tracklet File (cached copy with its date), as **Check MPC ITF…** does. | report or objects | matching tracklets | Yes |
+| `orbit` | Fits an orbit to observations from one or more nights (built-in solver, Find_Orb optional), and predicts the position with its uncertainty ellipse and motion for given times and a site. | observations or object IDs; times, site | orbit, predictions | Yes |
+| `coverage` | Says which sessions and frames contain a predicted object, using each frame's own sky solution and the uncertainty ellipse. | orbit or predictions, root folder | sessions, frames, pixel positions | Yes |
+| `link` | Links objects across reports and nights (the multi-night linking of the Asteroids & Comets window), with documented gates. Groups get known, ITF or new tags. An optional chance-link control (positions mirrored about the field centre) estimates how many links chance alone gives. | report folders, gates, control on/off | links, groups with joint orbits, control count | Yes |
+| `recover` | Searches a session along a predicted path within its uncertainty ellipse with the engine's digital tracking. Reports the best detection's position, significance and offset, and the same search at a control place. Useful where too few frames or a shallow session gave no detection of its own. | session, orbit or predictions | detection or upper limit, control | Later |
+| `stamps` | Writes cut-outs and blink GIFs around given positions or objects, with a fixed, documented stretch. Agents can look at pictures, and these show whether a candidate is real. | session, positions or object IDs, size | image files | Yes |
+| `masks` | Suggests excluded areas (sensor defects, saturated-star columns, places where false detections pile up, the [F37](#f37-data-quality-masks-and-a-session-exclusion-mask) data-quality masks), and copies a session's areas to other sessions from the same detector. Suggestions are written for review, never applied silently. | session(s) | proposed `excluded_areas.json` | Later |
+| `export` | Writes MPC observations (ADES PSV, as [F33](#f33-mpc-observation-export-and-find_orb) does) for chosen objects, with the observatory code. | objects or links | ADES file | Later |
+| `batch` | Runs a list of steps over many sessions one after the other, resumable, with one log per session and a summary at the end. | plan file | progress and summary | Later |
 
-**Limits that apply to every service.** The server listens on localhost unless configured otherwise, and needs a token when it listens on a network address. It reads only inside configured root folders, and writes only report folders under the dataset (as the Java API does). Results and artifacts leave out observing-site coordinates and absolute paths. Settings files in the user's home folder are never changed.
+### Contract for every command
 
-**Still to decide after this table.** Whether the first version needs `start_auto_tune` as its own service (it could stay an option of `start_analysis`); how long finished jobs and their artifact URLs are kept; and how the server is started (its own launcher, or an option of the desktop application).
+- **No questions.** Every choice the window asks about is an option. A command never waits for input.
+- **Output.** One JSON document on standard output. It has a schema version, the command, its inputs, its results and any problems. Logs and progress go to standard error; `--progress json` makes the progress lines machine-readable too.
+- **Exit codes.** The same small set for every command: success, invalid input, needs an option, external service failed, cancelled or timed out, internal error.
+- **Repeatable.** Products are saved in the session folder, as today, with their provenance. A second run skips finished steps unless they are forced or stale, so an interrupted batch can simply be run again.
+- **Never hangs.** External tools and services have time limits, and the command reports which one stopped.
+- **Memory.** A heap limit can be passed in, and long-running commands say how much memory they expect.
+- **Settings.** Profile and site come from options, from a settings file or the application settings named by option, or from the defaults. Settings files in the user's home folder are never changed.
+- **One command at a time per session.** A lock file stops a second command from writing the same session folder.
 
-**Acceptance.** An agent submits a folder and a profile, follows the run, and retrieves the same findings and report as an equivalent Java API call. The single-frame services, when added, match Preview Frame and Manual Transient Inspection on the same frame and settings.
+### Documentation
+
+`CLI.md` documents every command: purpose, options with units and defaults, output schema with a real example, exit codes, and how the command relates to the window. `spacepixels-cli help <command>` prints the same text, and `spacepixels-cli schema <command>` prints the output schema. A test checks that every command and option is documented and that the examples match the schemas.
+
+### Still to decide
+
+- The launcher's name, and whether `BatchDetectionCli` stays as an alias.
+- The first version's commands (proposed: those marked Yes).
+- Whether a thin MCP server over these commands follows later.
+- How much of `link`, `orbit` and `recover` belongs in the public [Java API](API.md) and how much stays internal to the command line.
+- Whether results may contain the site's coordinates, or only its IAU code. They are needed for astrometry, but they are private.
+
+**Acceptance.** Using only `CLI.md`, an agent repeats the DECam search above without its own programs: inventory, prepare, solve, detect, objects, identify, itf, link, coverage and stamps. It finds the same known-object links and multi-night objects as the search's own programs.
 
 ## F09. Consolidated super report for iterative runs
 
@@ -277,3 +302,49 @@ A short trend may remain useful even when no period is supported. Do not force a
 - Whether **Align with Siril** should be offered in the raw colour question itself.
 - Whether the command line needs a way to accept a monochrome sequence that wrongly carries `BAYERPAT`. None is planned. SpacePixels' own monochrome copies of colour images no longer carry the card.
 - The S30, S50 and S50 Pro row order has not been checked on raw frames. Check it with the green-pair test in [preparation integrations](docs/features/preparation-integrations.md) when frames are available.
+
+## F37. Data-quality masks and a session exclusion mask
+
+**Request (2026-11-30).** "If we have that kind of input for each frame, I would actually like to have a process like now, where we have a mask that applies to the entire dataset. I think we can derive this probably from the per-frame masks. I mostly care about bad columns, bad sensor areas and where we have significant blooming (this causes false positives when the edge of the blooming star moves). We could support various data quality mask formats, starting with the DECam ones. If we have this information for each frame it should be taken into account and produce the master exclusion mask after alignment, or if the dataset is already aligned, it should do it at import and in both cases notify the user. We should have this also as part of the cli functionality, to take into account automatically the data quality mask for each frame if it exists."
+
+**Why.** On sensors with bad columns, blurred areas and heavy blooming, most false detections come from the same places in every frame. Today the user draws the excluded areas by hand for each session. Pipelines such as DECam's already flag those pixels in a mask for each frame.
+
+### Proposal (for agreement)
+
+1. **Reading the masks.** First format: the DECam Community Pipeline's data-quality mask, the `ood` product delivered beside each `ooi` image. The match is by file name: same exposure and same detector extension. The masks are found automatically next to the frames, or in a folder given by option. A frame without a mask is listed, never guessed. Further formats (other pipelines, plain FITS masks with documented values) can follow.
+2. **Which flags count.** Only flags for fixed sensor problems and blooming: bad pixels and columns, saturated pixels and bleed trails, and edge or bad-amplifier areas. Flags that mark things that change from exposure to exposure are never used: cosmic rays, transients or difference detections, streaks. They can mark the very objects the search is for. The values are taken from the pipeline's documentation and checked on real masks before they are relied on.
+3. **The session mask.** Each frame's mask moves with the same transformation as its frame. After **Align with Siril**, that is the registration of each frame. For a session that was already aligned at import, it is the shift between the frame's original and aligned positions, from the sky solutions or from the stars. Then:
+   - a sensor defect is excluded where it falls in any frame;
+   - saturated areas and bleed trails are joined over all frames and widened by a few pixels, because false detections come from their moving edges.
+   One mask then applies to the whole session, as the excluded areas do today.
+4. **Storing it.** Proposed: as excluded areas, marked as derived from the masks, so they show in **Preview → Excluded areas** and in Blink, can be edited, and are used by the window, the command line and the API alike. Bad columns and bleed trails are column runs, so rectangles describe them well. Areas the user drew are kept. Deriving the masks again replaces only the derived areas.
+5. **Telling the user.** After alignment, or at import of an aligned session, a message says how many frames had masks and how much of the frame is now excluded, by cause (bad columns, sensor areas, saturated stars). It also says how to review the areas. The command line reports the same in its output (see [F04](#f04-command-line-for-asteroid-searches-by-ai-agents)) and applies the masks automatically when they exist, unless turned off.
+
+### Getting the masks
+
+The `ood` masks are separate products of the same exposures in the NOIRLab archive (product type `dqmask`, processing `instcal`). They are downloaded like the images, the same detector extension for each frame (about 200 KB each). For the test datasets they are now in a `dq_masks` subfolder of each dataset, which import does not read as frames. Whether SpacePixels downloads them itself is a decision point; at first the user downloads them.
+
+**What the values hold (seen on the test datasets, to be checked against the pipeline's documentation).** 1: the chip edges, bad columns and single bad pixels, with the image at sky level there. 3: saturated pixels, including bleed trails up to 680 pixels long. 4: a rim a few pixels wide around 3. 5: interpolated regions 10 to 170 pixels across, many of them elongated, probably cosmic-ray tracks. 7: about a hundred small spots per frame. Values 1, 3 and 4 are the ones this request needs; 5 and 7 are not used. Under value 1 the image is already interpolated to the sky level.
+
+**Check on B1m (2026-11-30), with each frame's mask moved into the aligned frames through its own and the aligned set's plate solutions.** The mapping agrees with the aligned frames to 1 pixel, and the frames' no-data borders match the registration fill. The frames drift by up to 42 px in x and 220 px in y, so the edge bands grow with the alignment:
+
+| Edge | Mask edge band plus drift | Blur seen in star widths, plus drift | Drawn by the user |
+|---|---|---|---|
+| Left | 25 px | 32 px | 45 px |
+| Right | 50 px | 55 px | 49 px |
+| Bottom (y = 0) | 42 px | 42 px (no blur) | 57 px |
+| Top | 205 px | 205 px (no blur) | 216 px |
+
+Stars are about 20 % wider up to 22 px from the left and right chip edges, a few pixels beyond the flagged band (14 and 19 px). The two bleed trails' extents agree with the drawn rectangles to within 5–15 px. This changes three points of the proposal:
+- The edge band needs a margin beyond the flag, for the blur (measured here as 3–8 px).
+- Interior bad columns (value 1 away from the edge) sweep sideways with the drift and would add 100–150 px bands near both edges. The pipeline has interpolated them and the user's areas leave them out. Whether they are excluded is a decision point.
+- Fixed defects are joined over all frames, as proposed. Joining only defects flagged in half the frames would cut the top band from 205 to 93 px, too little: false detections come from every frame's edge.
+
+### Still to decide
+
+- Excluded areas (rectangles) or a per-pixel session mask. The engine already writes excluded areas as registration fill, so a pixel mask could use the same mechanism. Rectangles stay editable in the existing tools.
+- What share of the frames must flag a sensor pixel before it counts (proposed: any frame for fixed defects).
+- How much to widen saturated areas, from their size or from the star width.
+- The format for already-aligned sessions whose alignment SpacePixels did not do: whether a sky solution in every frame is required.
+
+**Acceptance.** On B1m, the derived areas cover the user's hand-drawn areas, apart from blurred regions that the mask does not flag. On sessions of the same detector without drawn areas, false detections at bad columns and blooming stars drop, and no known asteroid or confirmed faint mover is lost. The regression rules in [DEVELOPER.md](DEVELOPER.md#real-data-regression) apply.
