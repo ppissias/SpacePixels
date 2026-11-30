@@ -124,11 +124,16 @@ public final class Workspace {
         return config;
     }
 
-    /** The detection profile: the workspace's file, else the user's saved profile. */
-    SpacePixelsDetectionProfile profile() throws IOException {
-        File file = settings.profile == null || settings.profile.isBlank()
+    /** The detection profile's file: the workspace's, else the user's saved profile. */
+    File profileFile() {
+        return settings.profile == null || settings.profile.isBlank()
                 ? new File(System.getProperty("user.home"), SpacePixelsDetectionProfileIO.DEFAULT_FILENAME)
                 : new File(settings.profile);
+    }
+
+    /** The detection profile: the workspace's file, else the user's saved profile. */
+    SpacePixelsDetectionProfile profile() throws IOException {
+        File file = profileFile();
         if (!file.isFile()) throw new CliException(CliException.NEEDS_OPTION,
                 "No detection profile at " + file + ". Give one with 'init <folder> --profile <file>'.");
         try (Reader reader = Files.newBufferedReader(file.toPath(), StandardCharsets.UTF_8)) {

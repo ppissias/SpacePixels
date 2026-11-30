@@ -100,6 +100,38 @@ public class SpacePixelsCliTest {
         assertTrue(entry.get("reason").getAsString().contains("minimum of 6"));
     }
 
+    /**
+     * A search counts as done when the session has a report of it newer than the profile and the session's products;
+     * newer predictions make it out of date again.
+     */
+    @Test public void detectResumesFromUpToDateReports() throws Exception {
+        File root = workspace();
+        File profile = temporary.newFile("profile.json");
+        assertEquals(0, run("init", root.getPath(), "--site", "W84", "--profile", profile.getPath()).exitCode);
+        Workspace workspace = Workspace.find(root);
+        WorkspaceSession session = workspace.sessions(List.of("prepared")).getFirst();
+        File prepared = session.prepared();
+        long t = System.currentTimeMillis() - 60_000;
+        profile.setLastModified(t - 30_000);
+        File point = report(prepared, "detections_20261130_100000", false, t);
+        File trailed = report(prepared, "detections_20261130_100100", true, t + 1_000);
+        assertEquals(Map.of("point", point.getName(), "trailed", trailed.getName()), SessionSteps.upToDate(session, workspace));
+        File predictions = new File(prepared, "solar_system.json");
+        Files.writeString(predictions.toPath(), "{}");
+        predictions.setLastModified(t + 500);
+        assertEquals(Map.of("trailed", trailed.getName()), SessionSteps.upToDate(session, workspace));
+    }
+
+    private static File report(File prepared, String name, boolean trailed, long time) throws Exception {
+        File report = new File(prepared, name);
+        assertTrue(report.mkdir());
+        Files.writeString(report.toPath().resolve("detection_config.json"), "{\"enableTrailedFaintMoverSearch\": " + trailed + "}");
+        File data = new File(report, "report-data.json");
+        Files.writeString(data.toPath(), "{}");
+        assertTrue(data.setLastModified(time));
+        return report;
+    }
+
     /** A session too small to prepare is skipped by solve too, not failed, unless it is named. */
     @Test public void solveSkipsASessionTooSmallToPrepare() throws Exception {
         File root = temporary.newFolder("small_root");

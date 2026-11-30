@@ -148,10 +148,12 @@ For each prepared session: plate solves one frame, fetches the Gaia catalogue an
 
 ```
 spacepixels-cli detect [<session>...] [--search point|trailed|both] [--auto-tune low|medium|high|maximum|off]
-                       [--html] [--workspace <folder>]
+                       [--html] [--again] [--workspace <folder>]
 ```
 
 For each prepared session with at least the workspace's minimum of frames: derives the excluded areas from the data-quality masks (once), then runs detection with the workspace's profile, once for each search: the point faint-mover search, the short-trail one (faint movers that trail 2 to 6 star widths in an exposure), or both (default). Auto-Tune runs first (default: maximum); when it cannot tune, the profile is used as given and `autoTune` says so. Only `report-data.json` and `detection_config.json` are written, unless `--html` asks for the full HTML report.
+
+Each session's reports are saved as soon as its search finishes, so a stopped run loses only the search in progress. Running `detect` again resumes: a search is not run again when the session already has a report of it that is newer than everything detection reads (the profile file, and the session's excluded areas, sky catalogue, plate correction and known-object predictions). Such searches are listed in `upToDate` with their report, and a session with all its searches up to date has the status `already detected`. A report older than any of those inputs, for example after `solve` fetched deeper predictions or excluded areas were edited, is out of date, and the search runs again. Other options (`--auto-tune`, `--html`) are not compared; `--again` runs every search again.
 
 ```json
 {

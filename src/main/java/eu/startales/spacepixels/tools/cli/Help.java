@@ -36,11 +36,13 @@ final class Help {
                       the frame, for example --solver astap,astrometry-net.""";
             case "detect": return """
                     detect [<session>...] [--search point|trailed|both] [--auto-tune low|medium|high|maximum|off]
-                           [--html] [--workspace <folder>]
+                           [--html] [--again] [--workspace <folder>]
                       Applies the data-quality masks, then detects with the workspace's profile: the point faint-mover
                       search, the short-trail one, or both (default), auto-tuned (default maximum). If Auto-Tune cannot
                       tune, the profile is used as given and the output says so. Writes report data only unless
-                      --html. Sessions with fewer frames than the workspace's minimum are skipped.""";
+                      --html. Sessions with fewer frames than the workspace's minimum are skipped. A search whose
+                      latest report is newer than the profile, excluded areas, catalogue, plate correction and
+                      predictions is not run again (so a stopped run resumes), unless --again.""";
             case "objects": return """
                     objects [<session>...] [--report <detections folder>] [--ids <id,id,...>] [--measure-faint-movers]
                             [--workspace <folder>]

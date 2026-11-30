@@ -8,6 +8,7 @@ import eu.startales.spacepixels.config.DetectionRunOptions;
 import eu.startales.spacepixels.config.SpacePixelsDetectionProfile;
 import eu.startales.spacepixels.config.VisualizationSettings;
 import eu.startales.spacepixels.detection.DataQualityAreas;
+import eu.startales.spacepixels.detection.ExcludedAreas;
 import eu.startales.spacepixels.fits.FitsFileInformation;
 import eu.startales.spacepixels.fits.FitsImportService;
 import eu.startales.spacepixels.fits.MixedExposureException;
@@ -241,10 +242,11 @@ final class SessionSteps {
      * Applies the frames' data-quality masks, then runs detection with the workspace's profile for each search (point
      * faint movers, short-trail faint movers, or both), auto-tuned when asked. When Auto-Tune cannot tune, the run is
      * repeated with the profile as given and the output says so. Sessions below the workspace's frame minimum are
-     * skipped.
+     * skipped. Unless {@code again}, a search is not run again when the session has a report of it newer than
+     * everything detection reads (see {@link #upToDate}), so an interrupted run resumes where it stopped.
      */
     static Map<String, Object> detect(WorkspaceSession session, Workspace workspace, List<String> searches,
-                                      AutoTuneProfile autoTune, boolean fullReport, PrintStream log) {
+                                      AutoTuneProfile autoTune, boolean fullReport, boolean again, PrintStream log) {
         Map<String, Object> entry = new LinkedHashMap<>();
         entry.put("name", session.name());
         File prepared = session.prepared();
@@ -262,8 +264,17 @@ final class SessionSteps {
             if (masks != null) entry.put("dataQualityMasks", masks.message());
             SpacePixelsDetectionProfile profile = workspace.profile();
             AppConfig config = workspace.config();
+            Map<String, String> done = again ? Map.of() : upToDate(session, workspace);
+            Map<String, String> kept = new LinkedHashMap<>();
+            for (String search : searches) if (done.containsKey(search)) kept.put(search, done.get(search));
+            if (!kept.isEmpty()) entry.put("upToDate", kept);
+            if (kept.size() == searches.size()) {
+                entry.put("status", "already detected");
+                return entry;
+            }
             List<Map<String, Object>> runs = new java.util.ArrayList<>();
             for (String search : searches) {
+                if (kept.containsKey(search)) continue;
                 DetectionConfig detection = profile.getDetectionConfig().clone();
                 detection.enableTrailedFaintMoverSearch = "trailed".equals(search);
                 log.println(session.name() + ": detecting (" + search + ", Auto-Tune " + (autoTune == null ? "off" : autoTune) + ")");
@@ -289,6 +300,25 @@ final class SessionSteps {
         } catch (Exception failure) {
             return fail(entry, CliException.INTERNAL, "Detection failed: " + failure.getMessage());
         }
+    }
+
+    /**
+     * The searches ({@code point}, {@code trailed}) whose latest report is newer than everything detection reads: the
+     * detection profile, and the session's excluded areas, sky catalogue, plate correction and known-object
+     * predictions. Each maps to that report's folder name.
+     */
+    static Map<String, String> upToDate(WorkspaceSession session, Workspace workspace) {
+        File prepared = session.prepared();
+        long inputs = workspace.profileFile().lastModified();
+        for (String name : new String[]{ExcludedAreas.FILE_NAME, SkyCatalogue.FILE_NAME, PlateSolutionCorrection.FILE_NAME, SolarSystemObjects.FILE_NAME})
+            inputs = Math.max(inputs, new File(prepared, name).lastModified());
+        Map<String, String> done = new LinkedHashMap<>();
+        for (File report : session.reports()) {
+            if (new File(report, "report-data.json").lastModified() <= inputs) continue;
+            Object search = ReportSummary.of(report).get("search");
+            if (search != null) done.put(search.toString(), report.getName());   // oldest first: the latest wins
+        }
+        return done;
     }
 
     private static SpacePixelsPipelineResult runPipeline(File folder, DetectionConfig detection, SpacePixelsDetectionProfile profile,

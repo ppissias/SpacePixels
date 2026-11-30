@@ -29,7 +29,7 @@ public final class SpacePixelsCli {
     /** Version of the JSON output's layout. */
     static final int SCHEMA_VERSION = 1;
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().serializeNulls().create();
-    private static final Set<String> FLAGS = Set.of("html", "help", "measure-faint-movers", "refresh", "all-pairs", "all-observations");
+    private static final Set<String> FLAGS = Set.of("html", "again", "help", "measure-faint-movers", "refresh", "all-pairs", "all-observations");
 
     /** Not instantiated. */
     private SpacePixelsCli() { }
@@ -110,8 +110,8 @@ public final class SpacePixelsCli {
             case "detect": {
                 List<String> searches = searches(a.option("search"));
                 AutoTuneProfile tune = autoTune(a.option("auto-tune"));
-                boolean report = a.flag("html");
-                return each(workspace, a, document, s -> SessionSteps.detect(s, workspace, searches, tune, report, log));
+                boolean report = a.flag("html"), again = a.flag("again");
+                return each(workspace, a, document, s -> SessionSteps.detect(s, workspace, searches, tune, report, again, log));
             }
             case "objects": {
                 Set<String> ids = a.option("ids") == null ? Set.of() : Set.of(a.option("ids").split(","));
