@@ -72,6 +72,7 @@
 
 - **Asteroids & Comets follows a new plate correction.** The window kept the plate correction it was opened with. When the sky catalogue was fetched again while it was open, the correction fitted again was not used. **Identify all**, **Compare again**, **Check MPC ITF…** and the comparison stars now use the session's current correction, and the MPC export asks to reopen the window so its positions are reduced with the new one.
 - **Asteroids & Comets uses the plate correction.** **Identify all**, **Compare again**, **Check MPC ITF…** and the choice of light-curve comparison stars used the frames' header plate solution without the correction fitted to the Gaia stars, while the report, Preview and Blink use it. Where the header solution is several pixels off the stars, real identifications read 5–20″ away and stayed **Possible** instead of **Known**, and comparison-star apertures could miss their stars. They now use the corrected solution. The MPC export was not affected: it always applied the correction, frame by frame.
+- **Prepare Frames no longer waits after Siril on Windows.** When no D-Bus session was running, Siril started its helper `gdbus.exe`, which keeps running after Siril ends. Preparation waited for it too, up to its 24-hour time limit, after Siril had already finished. The helper is no longer treated as part of the preparation, so it is neither waited for nor stopped.
 
 ## 2026.11-05
 

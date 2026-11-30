@@ -134,6 +134,7 @@ public final class PreparationProcess {
      * Follows only verified direct edges. Windows can retain an old parent PID after that parent exits; when its PID
      * is reused, descendants() can include an unrelated older process and its newer children. Do not traverse that
      * branch or adopt children of an expired handle, including while cancelling an owned process tree.
+     * A GLib session-bus daemon is never adopted (see {@link #sessionBusDaemon}).
      */
     static void discoverChildren(Set<ProcessHandle> owned) {
         List<ProcessHandle> pending = new java.util.ArrayList<>(owned);
@@ -146,9 +147,22 @@ public final class PreparationProcess {
             if (!parent.isAlive()) continue;
             for (ProcessHandle child : children) {
                 var childBirth = child.info().startInstant();
-                if (childBirth.isPresent() && !childBirth.get().isBefore(birth.get()) && owned.add(child)) pending.add(child);
+                if (childBirth.isPresent() && !childBirth.get().isBefore(birth.get()) && !sessionBusDaemon(child)
+                        && owned.add(child)) pending.add(child);
             }
         }
+    }
+
+    /**
+     * True for GLib's D-Bus session daemon ({@code gdbus.exe _win32_run_session_bus}). On Windows, Siril starts it when
+     * no session bus is running and leaves it running for later GLib programs after Siril exits. It is a shared
+     * per-login service, not part of the job, and holds neither the log nor the working folder, so preparation neither
+     * waits for it (that waited for the 24-hour time limit) nor stops it on cancellation.
+     */
+    static boolean sessionBusDaemon(ProcessHandle process) {
+        String command = process.info().command().orElse("");
+        String name = command.substring(Math.max(command.lastIndexOf('/'), command.lastIndexOf('\\')) + 1);
+        return name.equalsIgnoreCase("gdbus.exe") || name.equals("gdbus");
     }
 
     /** Reads only the last 12 KiB, even when an external application produces a very large log. */

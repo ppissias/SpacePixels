@@ -33,11 +33,25 @@ public class PreparationProcessOwnershipTest {
         assertEquals(Set.of(root), handles); assertEquals(0, root.childQueries);
     }
 
+    /** Siril's leftover GLib session bus is not owned, so a finished Siril run is not held open by it (nor its children). */
+    @Test public void neverAdoptsTheGlibSessionBusDaemon() {
+        Handle root = new Handle(1, 1000), siril = new Handle(2, 1001), bus = new Handle(3, 1002), busChild = new Handle(4, 1003);
+        Handle unixBus = new Handle(5, 1004);
+        bus.command = "C:\\Program Files\\Siril\\bin\\GDBus.exe"; unixBus.command = "/usr/bin/gdbus";
+        siril.command = "C:\\Program Files\\Siril\\bin\\siril-cli.exe";
+        root.children = List.of(siril); siril.children = List.of(bus, unixBus); bus.children = List.of(busChild);
+        Set<ProcessHandle> handles = new LinkedHashSet<>(List.of(root));
+        PreparationProcess.discoverChildren(handles);
+        assertEquals(Set.of(root, siril), handles);
+        assertEquals(0, bus.childQueries);
+    }
+
     /** A minimal deterministic OS snapshot; recursive descendant enumeration is deliberately forbidden. */
     private static final class Handle implements ProcessHandle {
         private final long id, birth;
         private boolean alive = true;
         private int childQueries;
+        private String command;
         private List<ProcessHandle> children = List.of();
         /** Supplies PID and millisecond birth time independently to model PID reuse. */
         Handle(long id, long birth) { this.id = id; this.birth = birth; }
@@ -47,7 +61,7 @@ public class PreparationProcessOwnershipTest {
         @Override public Stream<ProcessHandle> descendants() { throw new AssertionError("Do not traverse unverified branches"); }
         @Override public Info info() {
             return new Info() {
-                @Override public Optional<String> command() { return Optional.empty(); }
+                @Override public Optional<String> command() { return Optional.ofNullable(command); }
                 @Override public Optional<String> commandLine() { return Optional.empty(); }
                 @Override public Optional<String[]> arguments() { return Optional.empty(); }
                 @Override public Optional<Instant> startInstant() { return Optional.of(Instant.ofEpochMilli(birth)); }
