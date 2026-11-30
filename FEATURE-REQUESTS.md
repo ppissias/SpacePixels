@@ -15,6 +15,7 @@ A request is a proposal until the maintainer decides on it. A settled choice is 
 | [F34](#f34-moving-object-light-curves-and-rotation-periods) | Moving-object light curves and rotation periods | Decided 2026-11-14: part of F33, with JTransient MP-1 (stage 5) |
 | [F35](#f35-raw-colour-frames-in-the-viewers) | Raw colour frames in the viewers | Left for later (2026-11-24); the rest of the Bayer-metadata request is implemented |
 | [F37](#f37-data-quality-masks-and-a-session-exclusion-mask) | Data-quality masks and a session exclusion mask | First version implemented 2026-11-30 (DECam masks); download and other formats remain |
+| [F38](#f38-agent-board-the-agent-shows-results-and-the-user-reviews-them) | Agent board: the agent shows results and the user reviews them | Decided 2026-11-30: step 1 (file-based board, blinks, review marks) to be built next |
 
 Registration quality is owned by JTransient: [registration quality](../JTransient/FEATURE-REQUESTS.md#pt-5-registration-quality-and-shared-jitter-tolerances). ST-7 is closed: the maintainer confirmed that the [existing single faint-streak retention](../JTransient/ALGORITHM.md#135-faint-streak-search), using the shared elongation/size and shape checks, meets the request; no separate threshold is needed. The requested [plain-English scientific photometry overview](../JTransient/ALGORITHM.md#photometry-in-plain-english) is now in the algorithm reference. Application settings, reports and callers must follow any agreed engine changes in the same work.
 
@@ -336,3 +337,40 @@ A short trend may remain useful even when no period is supported. Do not force a
 - Downloading the masks: at first the user downloads them; a download could come with the [F04](#f04-command-line-for-asteroid-searches-by-ai-agents) command line.
 - Other mask formats (other pipelines, plain FITS masks with documented values).
 - Re-deriving when masks are added or change: today the user removes all areas and imports again.
+
+## F38. Agent board: the agent shows results and the user reviews them
+
+**Request (2026-11-30).** "I want to have SpacePixels integrated with you (or any Agent in a way) ... what would be interesting is perhaps a way for you to share information back to the user through SpacePixels." "I was even thinking of a new screen where you can show images you generate, or even blink parts of images of a session or different sessions."
+
+**Decision (made, 2026-11-30):** no MCP server for now: "Do we really need an Mcp server? With the cli and it's description you seem to be able to operate just fine." The command line ([F04](#f04-command-line-for-asteroid-searches-by-ai-agents), [CLI.md](CLI.md)) stays the interface for agents. Step 1 below was recommended and agreed ("Agreed").
+
+**Why.** An agent searching many sessions produces candidates faster than a person can check them one picture at a time in a chat. The board lets the agent put its evidence in front of the user in SpacePixels, with real blinks, and the user's verdicts go back to the agent: the agent shows, the user judges, the agent reads the judgement and continues (settings, recovery, MPC export).
+
+### Step 1: a file-based board with blinks and review marks (agreed, next)
+
+- **Board file.** The agent writes `boards/<name>.board.json` in the workspace: a title and a list of panels. Each panel has an id, a title and the agent's note, and one of:
+  - **picture**: a PNG or JPEG the agent made (a plot, a sheet of stamps, an annotated frame);
+  - **blink**: a list of cut-outs, each a session, frame, centre (x, y) and size, with an optional label. SpacePixels cuts them from the frames itself, with one fixed, documented stretch, and blinks them. Placed where an orbit predicts the object (positions from `coverage` and `orbit`), the cut-outs give a blink that follows the object across sessions and nights: a real object stays in the centre while the stars move.
+- **Board window.** Opened from the menu; shows a board's panels as a list, a picture or blink per panel with its note; reloads when the file changes, so panels appear while the agent works.
+- **Review marks.** On each panel the user chooses real, artefact or unsure, and can add a comment. Marks are saved in a separate file beside the board (`<name>.review.json`), so the agent never overwrites the user's marks and the user never changes the agent's panels. The agent reads them back.
+- **Documentation.** The board and review formats are documented in [CLI.md](CLI.md), so any agent can write and read them.
+- **Acceptance.** The agent builds a board of the DECam candidates of 2026-11-30 (2022, 2024, 2025), the user reviews them in the window, and the agent reads the marks.
+
+### Later steps (proposed, not decided)
+
+- **Show from the agent.** A command (`spacepixels-cli show ...`) that brings the running SpacePixels to a board panel, a session or an object, through a small local connection.
+- **Blinks defined by an orbit.** A panel naming objects (`session/report#id`), from which SpacePixels predicts the positions itself, instead of the agent listing them.
+- **Agent notes on objects.** The agent's verdicts and reasons shown in Asteroids & Comets and as markers in Preview and Blink, with a review queue ordered by the agent's confidence; saved beside the report with their source, as later identifications are.
+- **An assistant inside SpacePixels.** A panel to ask an agent about the open session, using the command line. Only after the steps above show what is useful.
+
+### Principles
+
+- SpacePixels' own results stay the source of truth: the agent adds suggestions with their source and date, and changes nothing without the user.
+- Everything is plain files in the workspace: it works offline, can be reviewed, and nothing is hidden.
+- Privacy as elsewhere: no site coordinates or personal details leave the computer through the agent.
+
+### Still to decide
+
+- Where the Board window lives (its own window, or a tab of an existing one) and how a board is chosen when there are several.
+- The blink's stretch and size limits, and whether cut-outs from frames of different sizes or scales are resampled to one scale.
+- Whether a mark can be more than real, artefact or unsure (for example "follow up").
