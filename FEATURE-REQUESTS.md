@@ -6,7 +6,7 @@ A request is a proposal until the maintainer decides on it. A settled choice is 
 
 | ID | Request | Status |
 |---|---|---|
-| [F04](#f04-command-line-for-asteroid-searches-by-ai-agents) | Command line for asteroid searches by AI agents | Stages 1 and 2 and recover implemented 2026-11-30; identify, masks and batch remain |
+| [F04](#f04-command-line-for-asteroid-searches-by-ai-agents) | Command line for asteroid searches by AI agents | Stages 1 and 2 and recover implemented 2026-11-30; identify, masks and batch remain; stage 3 (general use) proposed |
 | [F09](#f09-consolidated-super-report-for-iterative-runs) | Consolidated "super report" for iterative runs | Retained for future work; the matching policy is to be proposed. |
 | [F23](#f23-fixed-camera-and-all-sky-sequence-analysis) | Fixed-camera and all-sky sequence analysis | Analysed 2026-11-02: streaming design proposed; needs camera details and sample data |
 | [F24](#f24-calibrated-magnitudes-for-variable-stars) | Calibrated magnitudes for variable stars | Reviewed 2026-11-03; estimated-G scope proposed, implementation deferred |
@@ -36,7 +36,7 @@ The engine's [XC-3 background proposal](../JTransient/FEATURE-REQUESTS.md#xc-3-l
 
 **Decision (made, 2026-11-30):** "I would actually like you to proceed with the cli implementation, to implement what you need to do all this work using the cli tool." "I would also start by pointing to a directory like the [DECam sessions folder] (this is the first command I think), which kind of sets the root processing folder for this asteroid batch detection work. and then make some assumptions, that each folder has the images (and maybe a folder with the masks) and then this is the input to SpacePixels. (we would obviously not supoport calibration, we expect calibratewd frames - but we would align them if they are not aligned)"
 
-**Implemented (2026-11-30):** the launcher `spacepixels-cli` with the workspace (`init`), `inventory`, `prepare`, `solve` and `detect` (stage 1), and `objects`, `itf`, `link`, `orbit`, `coverage`, `stamps` and `export` (stage 2); see [CLI.md](CLI.md). Also done: `recover`. Not yet: `identify` (identification against predictions fetched after detection), `masks` (suggesting excluded areas without data-quality masks) and `batch`.
+**Implemented (2026-11-30):** the launcher `spacepixels-cli` with the workspace (`init`), `inventory`, `prepare`, `solve` and `detect` (stage 1), and `objects`, `itf`, `link`, `orbit`, `coverage`, `stamps` and `export` (stage 2); see [CLI.md](CLI.md). Also done: `recover`, and `solve --solver` with several solvers tried in order. Not yet: `identify` (identification against predictions fetched after detection), `masks` (suggesting excluded areas without data-quality masks) and `batch`.
 
 **Where the list comes from.** An agent searched 30 DECam datasets from one site (2026-11-29/30) with the current command line. It had to write its own program for every step in the table except detection: headless preparation, solving, re-identification, ITF checks, orbits, linking, targeted recovery, pictures and artefact filters. Each command below replaces one of those programs.
 
@@ -62,6 +62,26 @@ One launcher, `spacepixels-cli <command>` (name to decide), with subcommands. Ea
 | `masks` | Suggests excluded areas (sensor defects, saturated-star columns, places where false detections pile up, the [F37](#f37-data-quality-masks-and-a-session-exclusion-mask) data-quality masks), and copies a session's areas to other sessions from the same detector. Suggestions are written for review, never applied silently. | session(s) | proposed `excluded_areas.json` | Later |
 | `export` | Writes MPC observations (ADES PSV, as [F33](#f33-mpc-observation-export-and-find_orb) does) for chosen objects, with the observatory code. | objects or links | ADES file | Done (stage 2) |
 | `batch` | Runs a list of steps over many sessions one after the other, resumable, with one log per session and a summary at the end. | plan file | progress and summary | Later |
+
+### Stage 3: commands for general use (proposed, for agreement)
+
+**Request (2026-11-30).** "I think we should enhance the cli commands to a few more use cases, not just for this one, this can be done after we complete the asteroids search." "I am thinking the general case where an agent wants to use the functions of SpacePixels." For example: "i) run auto-tune to get initial settings ii) detect objects." On the list below: "sounds good, lets add them."
+
+**Decision (made, 2026-11-30):** add these as stage 3, to be built after the DECam asteroid search is complete and finalised, like stages 1 and 2, before implementation.
+
+They let an agent use SpacePixels for more than asteroid searches: check whether data is usable, tune and adjust the detection settings, look at the results, and work with single frames, positions and brightness. Each follows the contract below and calls the service the window uses for the same job.
+
+| Command | What it does | Main inputs | Returns | Order |
+|---|---|---|---|---|
+| `quality` | The per-frame quality check on its own, without detecting: star size, background, star count, transparency, and which frames would be rejected and why. Answers "is this data usable?" before a long run. | session | per-frame measurements, rejected frames with reasons, a summary | 1 |
+| `tune` | Runs Auto-Tune on a session and returns the proposed settings, without detecting; optionally saves them as a profile for `detect`. | session, Auto-Tune level, optional profile file to write | proposed settings, what was measured, the profile file | 2 |
+| `profile` | Shows the detection settings, or changes named settings in a profile file, with each setting's meaning, unit, range and default; settings are named as on the settings panel. Saves agents from editing the JSON by hand. | profile file, `get` or `set <name> <value>` | the settings, or the changed settings | 3 |
+| `picture` | A PNG of a frame, a stack or a region, with optional markings: a report's objects, known objects, excluded areas, a predicted path. Agents that can see images can check results the way a person does in the viewer. `stamps` does part of this today. | session, frame or stack, region, markings, stretch | image file | 4 |
+| `sources` | The sources in one frame (or the session's median stack): position, sky position through the corrected sky solution, brightness, size, and the Gaia star it matches. | session, frame | source list | 5 |
+| `sky` | Pixel ↔ RA/Dec for a frame through the corrected sky solution, and what lies at a position: catalogue stars, known asteroids and comets at the frame's time, excluded areas. | session, frame, positions | converted positions and what is there | 6 |
+| `photometry` | Brightness of a position or star across the frames, with comparison stars, as the variable-star photometry measures it: a light curve. | session, positions or star, comparison stars | per-frame magnitudes with uncertainties | 7 |
+
+`identify` and `masks` (in the table above) and a thin MCP server over the same commands (under "Still to decide") also belong to general use.
 
 ### Contract for every command
 
