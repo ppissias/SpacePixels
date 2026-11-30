@@ -247,6 +247,23 @@ spacepixels-cli coverage <session/report#id>... [--sessions <name,name,...>] [--
 
 Fits one orbit to the named objects and says in which frames of the sessions (all, or those named) it falls: how many frames, and the pixel position at the first and last of them. Sessions it misses are not listed.
 
+### `recover`
+
+```
+spacepixels-cli recover <session/report#id>... --session <name> [--radius <arcsec>] [--workspace <folder>]
+```
+
+Looks for the named objects in one session along their joint orbit, for a session where they were not detected, for example a short visit of three frames. The object's path is predicted in every frame; each frame's own background and the static sky (the per-pixel median over the frames) are subtracted; stars (sources bright in every frame, beside their diffuse halos), the excluded areas and a 25 px border are masked; each frame is matched-filtered with a Gaussian of the star width (the frames' `FWHM`) and scaled by its noise. The frames are then combined along the path at every whole-pixel offset within the radius (the prediction's uncertainty plus 3″, between 5″ and 60″, unless `--radius` gives it): the median over the frames times the square root of their number, so a residual in one frame cannot make a detection. The same search runs at up to four control places 400 px away on the same frames.
+
+The output gives the signal-to-noise (`snr`), the controls' (`controlSnr`), the offset from the prediction, and the position found (pixel, sky position and time of the middle frame), which can be added to the object's observations. `verdict` is `found` at 5 or more and at least 2 above every control, `possible` at 4 or more and 1 above, else `not found`; the path must lie in at least three frames. On the 2022 DECam test data: T9's orbit from two nights found it on the third (signal-to-noise 57, controls up to 8, 1.3″ from the prediction), the known (2022 QJ95) was found on a 3-frame visit (370, controls up to 18, 0.6″), and T9 on another 3-frame visit (35, controls up to 7, 0.5″).
+
+```json
+{ "session": "2022-08-27_B1i_VR_S24", "framesOnPath": 3, "searchRadiusArcsec": 5.0, "uncertaintySemiMajorArcsec": 0.8517,
+  "starWidthPixels": 4.6187, "snr": 35.2702, "offsetArcsec": 0.526, "controlSnr": [7.2387, 4.8478, 5.3317], "verdict": "found",
+  "position": { "frame": "frame_000002.fit", "time": "2022-08-27T09:58:01.865Z", "x": 1006.7107, "y": 3936.8645,
+                "raDegrees": 356.518088, "decDegrees": -1.866604 } }
+```
+
 ### `stamps`
 
 ```

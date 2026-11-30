@@ -223,4 +223,81 @@ final class LinkSteps {
         out.put("sessions", found);
         return out;
     }
+
+    /**
+     * Searches one session for the named objects along their joint orbit (see {@link eu.startales.spacepixels.mpc.TargetedRecovery}):
+     * the signal-to-noise on the predicted path and at up to four control places 400 px away on the same frames, the
+     * offset from the prediction, and the position found, as an observation at the middle frame. The verdict:
+     * {@code found} at 5 or more and at least 2 above every control, {@code possible} at 4 or more and at least 1 above
+     * every control, else {@code not found}: a wide search reaches higher noise peaks, which the controls measure.
+     */
+    static Map<String, Object> recover(Workspace workspace, List<String> keys, WorkspaceSession session, Double radiusArcsec,
+                                       PrintStream log) throws Exception {
+        if (session.prepared() == null) throw new CliException(CliException.NEEDS_OPTION, session.name() + " is not prepared.");
+        var joint = observations(workspace, keys, log);
+        OrbitDetermination.Solution solution = OrbitDetermination.fitSited(joint);
+        ObservingSite site = joint.getFirst().site();
+        FitsFileInformation[] files;
+        try (FitsImportService importer = new FitsImportService(session.prepared(), null)) { files = importer.readFiles(); }
+        var resolved = WcsSolutionResolver.resolve(null, files, PlateSolutionCorrection.load(session.prepared()));
+        if (resolved == null) throw new CliException(CliException.NEEDS_OPTION, session.name() + " has no plate solution: run 'solve'.");
+        var wcs = resolved.getTransformer();
+        List<eu.startales.spacepixels.mpc.TargetedRecovery.Prediction> path = new ArrayList<>();
+        double semiMajor = 0;
+        for (int k = 0; k < files.length; k++) {
+            FitsFileInformation file = files[k];
+            Instant mid = Instant.ofEpochMilli(file.getObservationTimestamp() + file.getExposureDurationMillis() / 2);
+            RecoveryEphemeris.Point p = RecoveryEphemeris.predict(solution.orbit(), solution.recoverySamples(), mid, site);
+            if (p == null) continue;
+            double[] px = wcs.skyToPixel(p.direction().ra(), p.direction().dec());
+            if (px == null || px[0] < 0 || px[1] < 0 || px[0] >= file.getSizeWidth() || px[1] >= file.getSizeHeight()) continue;
+            if (p.ellipse() != null) semiMajor = Math.max(semiMajor, p.ellipse().semiMajorArcmin());
+            path.add(new eu.startales.spacepixels.mpc.TargetedRecovery.Prediction(k, px[0], px[1]));
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("objects", keys);
+        out.put("orbit", elements(solution.orbit()));
+        out.put("session", session.name());
+        out.put("framesOnPath", path.size());
+        if (path.size() < 3) {
+            out.put("verdict", "not searched: the path lies in " + path.size() + " frames, three are needed");
+            return out;
+        }
+        var centre = path.get(path.size() / 2);
+        var a = wcs.pixelToSky(centre.x(), centre.y());
+        var b = wcs.pixelToSky(centre.x() + 1, centre.y());
+        double scale = eu.startales.spacepixels.util.SkyMath.separationArcsec(a.getRaDegrees(), a.getDecDegrees(), b.getRaDegrees(), b.getDecDegrees());
+        double radius = radiusArcsec != null ? radiusArcsec : Math.max(5, Math.min(60, semiMajor * 60 + 3));
+        double fwhm = eu.startales.spacepixels.detection.DataQualityAreas.starWidth(files);
+        List<double[]> controls = new ArrayList<>();
+        int width = files[0].getSizeWidth(), height = files[0].getSizeHeight();
+        double reach = radius / scale + 3 * fwhm + 2;
+        for (double[] shift : new double[][]{{0, 400}, {0, -400}, {400, 0}, {-400, 0}}) {
+            boolean inside = path.stream().allMatch(q -> q.x() + shift[0] > reach && q.x() + shift[0] < width - reach
+                    && q.y() + shift[1] > reach && q.y() + shift[1] < height - reach);
+            if (inside) controls.add(shift);
+        }
+        log.println(session.name() + ": searching " + path.size() + " frames within " + Math.round(radius) + "\" of the prediction");
+        var areas = eu.startales.spacepixels.detection.ExcludedAreas.load(session.prepared());
+        List<int[]> excluded = areas == null ? List.of() : eu.startales.spacepixels.detection.ExcludedAreas.rectangles(areas.areas());
+        var result = eu.startales.spacepixels.mpc.TargetedRecovery.search(files, path, radius / scale, fwhm, controls, excluded, () -> false);
+        var probe = result.path();
+        out.put("searchRadiusArcsec", WorkspaceSession.round(radius));
+        out.put("uncertaintySemiMajorArcsec", WorkspaceSession.round(semiMajor * 60));
+        out.put("starWidthPixels", WorkspaceSession.round(fwhm));
+        if (probe == null) { out.put("verdict", "not searched: no usable pixels on the path"); return out; }
+        double controlMax = result.controlMax();
+        out.put("snr", WorkspaceSession.round(probe.snr()));
+        out.put("offsetArcsec", WorkspaceSession.round(Math.hypot(probe.dx(), probe.dy()) * scale));
+        out.put("controlSnr", result.controls().stream().map(c -> WorkspaceSession.round(c.snr())).toList());
+        double margin = Double.isNaN(controlMax) ? Double.POSITIVE_INFINITY : probe.snr() - controlMax;
+        out.put("verdict", probe.snr() >= 5 && margin >= 2 ? "found" : probe.snr() >= 4 && margin >= 1 ? "possible" : "not found");
+        FitsFileInformation middle = files[centre.frameIndex()];
+        var found = wcs.pixelToSky(centre.x() + probe.dx(), centre.y() + probe.dy());
+        out.put("position", Map.of("frame", middle.getFileName(),
+                "time", Instant.ofEpochMilli(middle.getObservationTimestamp() + middle.getExposureDurationMillis() / 2).toString(),
+                "x", WorkspaceSession.round(centre.x() + probe.dx()), "y", WorkspaceSession.round(centre.y() + probe.dy()),
+                "raDegrees", Math.round(found.getRaDegrees() * 1e6) / 1e6, "decDegrees", Math.round(found.getDecDegrees() * 1e6) / 1e6));
+        return out;
+    }
 }

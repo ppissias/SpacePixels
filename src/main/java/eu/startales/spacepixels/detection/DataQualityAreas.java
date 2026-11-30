@@ -217,8 +217,20 @@ public final class DataQualityAreas {
         return result;
     }
 
+    /** The frames' median FWHM header in pixels, or 4 when they have none. */
+    public static double starWidth(FitsFileInformation[] frames) {
+        double fwhm = medianFwhm(frames);
+        return Double.isNaN(fwhm) ? 4 : fwhm;
+    }
+
     /** Star width for widening saturated areas: the frames' median FWHM header, at least {@value #MIN_WIDENING}. */
     static int widening(FitsFileInformation[] frames) {
+        double fwhm = medianFwhm(frames);
+        return Double.isNaN(fwhm) ? MIN_WIDENING : Math.max(MIN_WIDENING, (int) Math.round(fwhm));
+    }
+
+    /** The median of the frames' plausible FWHM header values (0.5 to 30 px), or NaN without any. */
+    private static double medianFwhm(FitsFileInformation[] frames) {
         List<Double> values = new ArrayList<>();
         for (FitsFileInformation frame : frames) {
             try {
@@ -230,9 +242,9 @@ public final class DataQualityAreas {
                 // a FWHM card that is not a number gives no star width
             }
         }
-        if (values.isEmpty()) return MIN_WIDENING;
+        if (values.isEmpty()) return Double.NaN;
         values.sort(Double::compare);
-        return Math.max(MIN_WIDENING, (int) Math.round(values.get(values.size() / 2)));
+        return values.get(values.size() / 2);
     }
 
     /** Marks the aligned pixels of the mask's saturated pixels and their rim. */

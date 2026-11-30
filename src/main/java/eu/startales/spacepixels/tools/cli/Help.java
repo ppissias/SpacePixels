@@ -70,6 +70,13 @@ final class Help {
                     coverage <session/report#id>... [--sessions <name,name,...>] [--workspace <folder>]
                       Fits one orbit to the named objects and says which frames of the sessions (all unless named)
                       it falls in, with the pixel positions at the first and last of them.""";
+            case "recover": return """
+                    recover <session/report#id>... --session <name> [--radius <arcsec>] [--workspace <folder>]
+                      Looks for the named objects along their joint orbit in a session where they were not detected:
+                      the frames' star-free residuals are added along the predicted path at every offset within the
+                      radius (the prediction's uncertainty + 3", 5" to 60", unless given), and the same search runs at
+                      up to four control places 400 px away. Gives the signal-to-noise, the controls', the offset and
+                      the position found; found at 5 or more and 2 above every control, possible at 4 and 1 above.""";
             case "stamps": return """
                     stamps [<session>...] --ids <id,id,...> [--report <detections folder>] [--size <pixels>]
                            [--workspace <folder>]
@@ -98,6 +105,7 @@ final class Help {
                   link               follow objects across nights, with a chance-link control
                   orbit              fit an orbit to chosen objects and predict it
                   coverage           where an orbit falls in the sessions' frames
+                  recover            look for an object along its predicted path in a session
                   stamps             pictures of chosen objects
                   export             MPC ADES observations of chosen objects
                   help <command>     the options of a command

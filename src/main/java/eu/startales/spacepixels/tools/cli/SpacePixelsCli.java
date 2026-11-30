@@ -142,6 +142,13 @@ public final class SpacePixelsCli {
                 document.putAll(LinkSteps.coverage(workspace, a.positional, workspace.sessions(names), log));
                 return CliException.OK;
             }
+            case "recover": {
+                if (a.option("session") == null) throw new CliException(CliException.INVALID_INPUT, "recover needs --session <name>.");
+                WorkspaceSession target = workspace.sessions(List.of(a.option("session"))).getFirst();
+                Double radius = a.option("radius") == null ? null : Double.valueOf(a.option("radius"));
+                document.putAll(LinkSteps.recover(workspace, a.positional, target, radius, log));
+                return CliException.OK;
+            }
             case "stamps": {
                 Set<String> ids = a.option("ids") == null ? Set.of() : Set.of(a.option("ids").split(","));
                 int size = a.option("size") == null ? 64 : Integer.parseInt(a.option("size"));

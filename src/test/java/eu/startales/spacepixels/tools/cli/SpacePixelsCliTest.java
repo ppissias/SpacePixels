@@ -117,7 +117,7 @@ public class SpacePixelsCliTest {
     /** CLI.md documents every command and every option the help gives. */
     @Test public void everyCommandAndOptionIsDocumented() throws Exception {
         String manual = Files.readString(Path.of("CLI.md"), StandardCharsets.UTF_8);
-        for (String command : new String[]{"init", "inventory", "prepare", "solve", "detect", "objects", "itf", "link", "orbit", "coverage", "stamps", "export"}) {
+        for (String command : new String[]{"init", "inventory", "prepare", "solve", "detect", "objects", "itf", "link", "orbit", "coverage", "recover", "stamps", "export"}) {
             assertTrue("CLI.md has no section for " + command, manual.contains("### `" + command + "`"));
             var options = java.util.regex.Pattern.compile("--[a-z-]+").matcher(Help.text(command));
             while (options.find()) assertTrue(command + " option " + options.group() + " is not in CLI.md", manual.contains(options.group()));
