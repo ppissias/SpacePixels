@@ -124,16 +124,18 @@ Converts each session's frames to 16 bits when needed and aligns them with Siril
 ### `solve`
 
 ```
-spacepixels-cli solve [<session>...] [--solver astrometry-net|local|astap] [--workspace <folder>]
+spacepixels-cli solve [<session>...] [--solver <solver,solver,...>] [--workspace <folder>]
 ```
 
-For each prepared session: plate solves one frame (default: the online Astrometry.net service, with the key in your settings), fetches the Gaia catalogue and measures how deep the frames reach, fits the plate correction to the Gaia stars, and fetches the known asteroids and comets for the workspace's site to that depth. A step whose product exists is skipped, except predictions shallower than the frames reach, which are fetched again.
+For each prepared session: plate solves one frame, fetches the Gaia catalogue and measures how deep the frames reach, fits the plate correction to the Gaia stars, and fetches the known asteroids and comets for the workspace's site to that depth. A step whose product exists is skipped, except predictions shallower than the frames reach, which are fetched again.
+
+`--solver` names the plate solver: `astrometry-net` (the online service, with the key in your settings; the default), `local` (a server on your computer that offers the Astrometry.net API, at the address in your settings) or `astap` (ASTAP, at the path in your settings). Several, comma-separated, are tried in that order until one solves the frame: `--solver astap,astrometry-net` tries ASTAP first and the online service when ASTAP fails. When more than one was tried, `solverAttempts` lists each one's outcome, for example `"local: failed: could not connect to the solver"`, `"astap: failed: no solution found"`, `"astrometry-net: solved"`; when none solves it, the session fails with exit code 4 and `"plateSolution": "failed with local, astap"`.
 
 ```json
 {
   "name": "vk2",
   "steps": {
-    "plateSolution": "solved frame_000005.fit in 17 s",
+    "plateSolution": "solved frame_000005.fit with astrometry-net in 17 s",
     "skyCatalogue": "fetched: 41 stars · 0 deep-sky · 3 variables",
     "plateCorrection": "fitted, not needed: 0.40 → 0.09 px",
     "solarSystem": "fetched to V 24.0: 0 objects"

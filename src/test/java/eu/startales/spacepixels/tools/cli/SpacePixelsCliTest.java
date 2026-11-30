@@ -2,6 +2,7 @@ package eu.startales.spacepixels.tools.cli;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import eu.startales.spacepixels.platesolve.PlateSolveService;
 import eu.startales.spacepixels.testsupport.SyntheticDatasetFactory;
 import org.junit.Rule;
 import org.junit.Test;
@@ -14,6 +15,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
@@ -107,11 +109,19 @@ public class SpacePixelsCliTest {
         assertEquals(0, run("init", root.getPath(), "--site", "W84").exitCode);
         assertEquals(CliException.INVALID_INPUT, run("solve", "nosuch", "--workspace", root.getPath()).exitCode);
         assertEquals(CliException.INVALID_INPUT, run("solve", "--workspace", root.getPath(), "--solver", "bad").exitCode);
+        assertEquals(CliException.INVALID_INPUT, run("solve", "--workspace", root.getPath(), "--solver", "astap,bad").exitCode);
         assertEquals(CliException.INVALID_INPUT, run("frobnicate", "--workspace", root.getPath()).exitCode);
         assertEquals(CliException.INVALID_INPUT, run("detect", "--workspace").exitCode);
         Run help = run("help", "detect");
         assertEquals(0, help.exitCode);
         assertTrue(help.json == null);
+    }
+
+    /** --solver lists the solvers in the order to try them, once each; the default is the online service. */
+    @Test public void solversAreTriedInTheGivenOrder() {
+        assertEquals(List.of(PlateSolveService.Solver.ASTROMETRY_NET), SpacePixelsCli.solvers(null));
+        assertEquals(List.of(PlateSolveService.Solver.ASTAP, PlateSolveService.Solver.LOCAL_SOLVER, PlateSolveService.Solver.ASTROMETRY_NET),
+                SpacePixelsCli.solvers("astap, local,ASTROMETRY-NET,astap"));
     }
 
     /** CLI.md documents every command and every option the help gives. */

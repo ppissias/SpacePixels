@@ -27,10 +27,13 @@ final class Help {
                       import with 'Align with Siril' does; no calibration. Monochrome frames only. Sessions already
                       prepared are left as they are. All sessions when none is named.""";
             case "solve": return """
-                    solve [<session>...] [--solver astrometry-net|local|astap] [--workspace <folder>]
+                    solve [<session>...] [--solver <solver,solver,...>] [--workspace <folder>]
                       Plate solves one prepared frame, fetches the Gaia catalogue, fits the plate correction and fetches
                       the known asteroids and comets for the workspace's site, to the depth the frames reach. Steps
-                      already done are skipped; predictions shallower than the frames are fetched again.""";
+                      already done are skipped; predictions shallower than the frames are fetched again.
+                      --solver: astrometry-net (the online service, the default), local (a local server with the
+                      Astrometry.net API) or astap, or several comma-separated, tried in that order until one solves
+                      the frame, for example --solver astap,astrometry-net.""";
             case "detect": return """
                     detect [<session>...] [--search point|trailed|both] [--auto-tune low|medium|high|maximum|off]
                            [--html] [--workspace <folder>]

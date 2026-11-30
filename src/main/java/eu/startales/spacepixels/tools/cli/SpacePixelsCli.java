@@ -100,9 +100,9 @@ public final class SpacePixelsCli {
                         : SessionSteps.prepare(s, executable, log));
             }
             case "solve": {
-                PlateSolveService.Solver solver = solver(a.option("solver"));
+                List<PlateSolveService.Solver> solvers = solvers(a.option("solver"));
                 var config = workspace.config();
-                return each(workspace, a, document, s -> SessionSteps.solve(s, config, solver, log));
+                return each(workspace, a, document, s -> SessionSteps.solve(s, config, solvers, log));
             }
             case "detect": {
                 List<String> searches = searches(a.option("search"));
@@ -198,11 +198,21 @@ public final class SpacePixelsCli {
         return failed == sessions.size() ? first : CliException.PARTIAL;
     }
 
-    private static PlateSolveService.Solver solver(String name) {
-        if (name == null || name.equalsIgnoreCase("astrometry-net")) return PlateSolveService.Solver.ASTROMETRY_NET;
-        if (name.equalsIgnoreCase("local")) return PlateSolveService.Solver.LOCAL_SOLVER;
-        if (name.equalsIgnoreCase("astap")) return PlateSolveService.Solver.ASTAP;
-        throw new CliException(CliException.INVALID_INPUT, "--solver is astrometry-net, local or astap, not " + name + ".");
+    /** The solvers of {@code --solver}, in the order to try them (default: the online Astrometry.net service). */
+    static List<PlateSolveService.Solver> solvers(String names) {
+        if (names == null) return List.of(PlateSolveService.Solver.ASTROMETRY_NET);
+        List<PlateSolveService.Solver> solvers = new ArrayList<>();
+        for (String name : names.split(",")) {
+            PlateSolveService.Solver solver = switch (name.trim().toLowerCase(Locale.ROOT)) {
+                case "astrometry-net" -> PlateSolveService.Solver.ASTROMETRY_NET;
+                case "local" -> PlateSolveService.Solver.LOCAL_SOLVER;
+                case "astap" -> PlateSolveService.Solver.ASTAP;
+                default -> throw new CliException(CliException.INVALID_INPUT,
+                        "--solver takes astrometry-net, local and astap, comma-separated in the order to try them, not " + name.trim() + ".");
+            };
+            if (!solvers.contains(solver)) solvers.add(solver);
+        }
+        return solvers;
     }
 
     private static List<String> searches(String value) {

@@ -33,6 +33,7 @@ import io.github.ppissias.jtransient.engine.AutoTuneProfile;
 import java.io.File;
 import java.io.PrintStream;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -100,13 +101,30 @@ final class SessionSteps {
         }
     }
 
+    /** A failure's message, with its type when the message alone would not say what happened. */
+    private static String describe(Object cause) {
+        if (!(cause instanceof Throwable t)) return cause == null ? "no solution found" : cause.toString();
+        for (Throwable c = t; c != null; c = c.getCause())
+            if (c instanceof java.net.ConnectException) return "could not connect to the solver" + (c.getMessage() == null ? "" : " (" + c.getMessage() + ")");
+        return t.getMessage() == null || t.getMessage().isBlank() ? t.getClass().getSimpleName() : t.getMessage();
+    }
+
+    /** The solver's name as {@code --solver} spells it. */
+    static String solverName(PlateSolveService.Solver solver) {
+        return switch (solver) {
+            case ASTAP -> "astap";
+            case ASTROMETRY_NET -> "astrometry-net";
+            case LOCAL_SOLVER -> "local";
+        };
+    }
+
     /**
-     * Plate solves the prepared frames (one frame, with the chosen solver), fetches the Gaia catalogue with the
+     * Plate solves the prepared frames (one frame; the solvers are tried in the given order until one solves it), fetches the Gaia catalogue with the
      * photometry check, fits the plate correction, and fetches the known asteroids and comets to the frames' depth for
      * the workspace's site. A step whose product exists is skipped; predictions shallower than the frames reach are
      * fetched again.
      */
-    static Map<String, Object> solve(WorkspaceSession session, AppConfig config, PlateSolveService.Solver solver, PrintStream log) {
+    static Map<String, Object> solve(WorkspaceSession session, AppConfig config, List<PlateSolveService.Solver> solvers, PrintStream log) {
         Map<String, Object> entry = new LinkedHashMap<>();
         entry.put("name", session.name());
         File prepared = session.prepared();
@@ -117,24 +135,45 @@ final class SessionSteps {
             FitsFileInformation[] files = read(prepared);
             if (WcsSolutionResolver.resolveUncorrected(null, files) == null) {
                 FitsFileInformation target = files[files.length / 2];
-                log.println(session.name() + ": plate solving " + target.getFileName() + " (" + solver + ")");
-                try (PlateSolveService service = new PlateSolveService(config)) {
+                List<String> attempts = new ArrayList<>();
+                String solved = null;
+                for (PlateSolveService.Solver solver : solvers) {
+                    log.println(session.name() + ": plate solving " + target.getFileName() + " with " + solverName(solver));
                     long start = System.currentTimeMillis();
-                    PlateSolveOperation operation = service.startSolve(target.getFilePath(), solver, p -> {
-                        if (p != null && p.message() != null) log.println("  " + p.message());
-                    });
-                    PlateSolveOperation.Outcome outcome = operation.completion().toCompletableFuture().get();
-                    if (outcome.result() == null || !outcome.result().isSuccess()) {
-                        steps.put("plateSolution", "failed: " + (outcome.result() == null ? outcome.cause() : outcome.result().getFailureReason()));
-                        return fail(entry, CliException.EXTERNAL, "Plate solving failed.");
+                    try (PlateSolveService service = new PlateSolveService(config)) {
+                        PlateSolveOperation operation = service.startSolve(target.getFilePath(), solver, p -> {
+                            if (p != null && p.message() != null) log.println("  " + p.message());
+                        });
+                        PlateSolveOperation.Outcome outcome = operation.completion().toCompletableFuture().get();
+                        if (outcome.result() == null || !outcome.result().isSuccess()) {
+                            String reason = outcome.result() == null ? describe(outcome.cause())
+                                    : outcome.result().getFailureReason() != null ? outcome.result().getFailureReason()
+                                    : outcome.result().getWarning() != null ? "no solution found (" + outcome.result().getWarning() + ")"
+                                    : "no solution found";
+                            attempts.add(solverName(solver) + ": failed: " + reason);
+                            log.println(session.name() + ": " + solverName(solver) + " failed: " + reason);
+                            continue;
+                        }
+                        try {
+                            service.updateFitsHeaderWithWCS(target.getFilePath(), outcome.result().getSolveInformation());
+                        } finally {
+                            service.cleanupSolveArtifacts(target.getFilePath(), outcome.result());
+                        }
+                        solved = "solved " + target.getFileName() + " with " + solverName(solver) + " in " + (System.currentTimeMillis() - start) / 1000 + " s";
+                        attempts.add(solverName(solver) + ": solved");
+                        break;
+                    } catch (Exception failure) {
+                        String reason = describe(failure.getCause() != null ? failure.getCause() : failure);
+                        attempts.add(solverName(solver) + ": failed: " + reason);
+                        log.println(session.name() + ": " + solverName(solver) + " failed: " + reason);
                     }
-                    try {
-                        service.updateFitsHeaderWithWCS(target.getFilePath(), outcome.result().getSolveInformation());
-                    } finally {
-                        service.cleanupSolveArtifacts(target.getFilePath(), outcome.result());
-                    }
-                    steps.put("plateSolution", "solved " + target.getFileName() + " in " + (System.currentTimeMillis() - start) / 1000 + " s");
                 }
+                if (attempts.size() > 1) steps.put("solverAttempts", attempts);
+                if (solved == null) {
+                    steps.put("plateSolution", "failed with " + String.join(", ", solvers.stream().map(SessionSteps::solverName).toList()));
+                    return fail(entry, CliException.EXTERNAL, "Plate solving failed.");
+                }
+                steps.put("plateSolution", solved);
                 files = read(prepared);
             } else {
                 steps.put("plateSolution", "existing");
