@@ -208,12 +208,21 @@ final class SessionSteps {
 
             SolarSystemQuery query = SolarSystemDepth.choose(SolarSystemQuery.of(files, config), files, catalogue).query();
             SolarSystemObjects saved = SolarSystemStore.load(prepared);
-            if (saved == null || saved.magnitudeLimit < query.magnitudeLimit() - 0.05) {
+            // An empty source marks a fetch whose field search failed (saved by earlier versions): fetch it again.
+            boolean savedFailed = saved != null && "".equals(saved.source);
+            if (saved == null || savedFailed || saved.magnitudeLimit < query.magnitudeLimit() - 0.05) {
                 log.println(String.format(Locale.US, "%s: known asteroids and comets to V %.1f", session.name(), query.magnitudeLimit()));
                 SolarSystemObjects objects = new SolarSystemClient().fetch(query, text -> log.println("  " + text));
+                if (objects.source == null || objects.source.isEmpty()) {
+                    // As the window does: without the field search the list is incomplete, so the saved one is kept.
+                    steps.put("solarSystem", "failed: " + (objects.problems.isEmpty() ? "JPL did not answer." : String.join(" ", objects.problems))
+                            + (saved == null || savedFailed ? "" : String.format(Locale.US, " (predictions to V %.1f kept)", saved.magnitudeLimit)));
+                    return fail(entry, CliException.EXTERNAL, "The known asteroids and comets could not be fetched; run solve again later.");
+                }
                 SolarSystemStore.save(prepared, objects);
+                if (!objects.problems.isEmpty()) steps.put("solarSystemProblems", objects.problems);
                 steps.put("solarSystem", String.format(Locale.US, "fetched to V %.1f: %d objects%s", objects.magnitudeLimit,
-                        objects.bodies == null ? 0 : objects.bodies.size(), saved == null ? ""
+                        objects.bodies == null ? 0 : objects.bodies.size(), saved == null ? "" : savedFailed ? " (replacing a failed fetch)"
                                 : String.format(Locale.US, " (replacing predictions to V %.1f)", saved.magnitudeLimit)));
             } else {
                 steps.put("solarSystem", String.format(Locale.US, "existing, to V %.1f", saved.magnitudeLimit));
