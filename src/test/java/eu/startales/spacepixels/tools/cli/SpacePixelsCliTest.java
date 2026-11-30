@@ -100,6 +100,24 @@ public class SpacePixelsCliTest {
         assertTrue(entry.get("reason").getAsString().contains("minimum of 6"));
     }
 
+    /** A session too small to prepare is skipped by solve too, not failed, unless it is named. */
+    @Test public void solveSkipsASessionTooSmallToPrepare() throws Exception {
+        File root = temporary.newFolder("small_root");
+        Path folder = Files.createDirectories(root.toPath().resolve("small"));
+        SyntheticDatasetFactory.createMono16FitsSequence(root.toPath(), "frames", 3);
+        try (var frames = Files.list(root.toPath().resolve("frames"))) {
+            for (Path frame : frames.toList()) Files.move(frame, folder.resolve("img_" + frame.getFileName().toString().substring(6)));
+        }
+        Files.delete(root.toPath().resolve("frames"));
+        assertEquals(0, run("init", root.getPath(), "--site", "W84", "--min-frames", "6").exitCode);
+        Run solve = run("solve", "--workspace", root.getPath());
+        assertEquals(solve.json.toString(), 0, solve.exitCode);
+        JsonObject entry = solve.json.getAsJsonArray("sessions").get(0).getAsJsonObject();
+        assertEquals("skipped", entry.get("status").getAsString());
+        Run named = run("solve", "small", "--workspace", root.getPath());
+        assertEquals(CliException.NEEDS_OPTION, named.exitCode);
+    }
+
     /** Wrong input and missing setup end with their exit codes and a JSON problem; help needs no workspace. */
     @Test public void errorsHaveTheirExitCodes() throws Exception {
         File root = workspace();

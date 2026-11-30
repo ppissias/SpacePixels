@@ -94,15 +94,18 @@ public final class SpacePixelsCli {
                 Path executable = siril == null || siril.isBlank() ? null : Path.of(siril);
                 int minimum = workspace.settings().minimumFrames;
                 boolean named = !a.positional.isEmpty();
-                return each(workspace, a, document, s -> !named && s.prepared() == null && WorkspaceSession.imageFiles(s.source()).length < minimum
-                        ? new LinkedHashMap<>(Map.of("name", s.name(), "status", "skipped", "reason",
-                                "fewer than " + minimum + " images; name the session to prepare it anyway"))
+                return each(workspace, a, document, s -> !named && tooSmall(s, minimum)
+                        ? skipped(s, "fewer than " + minimum + " images; name the session to prepare it anyway")
                         : SessionSteps.prepare(s, executable, log));
             }
             case "solve": {
                 List<PlateSolveService.Solver> solvers = solvers(a.option("solver"));
                 var config = workspace.config();
-                return each(workspace, a, document, s -> SessionSteps.solve(s, config, solvers, log));
+                int minimum = workspace.settings().minimumFrames;
+                boolean named = !a.positional.isEmpty();
+                return each(workspace, a, document, s -> !named && tooSmall(s, minimum)
+                        ? skipped(s, "fewer than " + minimum + " images and not prepared; name the session to solve it anyway")
+                        : SessionSteps.solve(s, config, solvers, log));
             }
             case "detect": {
                 List<String> searches = searches(a.option("search"));
@@ -175,6 +178,15 @@ public final class SpacePixelsCli {
     }
 
     /** Runs a step for each named session (all when none is named) and sums the exit codes. */
+    /** A session that was not prepared and has fewer images than the workspace's minimum: left out unless named. */
+    private static boolean tooSmall(WorkspaceSession session, int minimum) {
+        return session.prepared() == null && WorkspaceSession.imageFiles(session.source()).length < minimum;
+    }
+
+    private static Map<String, Object> skipped(WorkspaceSession session, String reason) {
+        return new LinkedHashMap<>(Map.of("name", session.name(), "status", "skipped", "reason", reason));
+    }
+
     private static int each(Workspace workspace, Arguments a, Map<String, Object> document,
                             java.util.function.Function<WorkspaceSession, Map<String, Object>> step) {
         document.put("workspace", workspace.root().getPath());
