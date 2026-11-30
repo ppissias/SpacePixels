@@ -163,6 +163,34 @@ public class KnownSolarSystemReportTest {
     }
 
     /** Supplies one compared object without assuming that its name proves identity. */
+    /** A track along the test prediction, one frame a minute, with the frames in {@code off} moved {@code dy} px across it. */
+    private static List<ReportTrackMotion.Point> track(int frames, double dy, int... off) {
+        var output = new ArrayList<ReportTrackMotion.Point>();
+        for (int i = 0; i < frames; i++) {
+            boolean moved = false;
+            for (int k : off) moved |= k == i;
+            output.add(new ReportTrackMotion.Point(i, START + i * 60_000L, 50 + .5 * i, 50 + (moved ? dy : 0)));
+        }
+        return output;
+    }
+
+    /**
+     * A long track keeps its identification with up to a tenth of its frames outside the tolerance (here 0.52 px: the
+     * 0.5 px floor with the prediction's uncertainty), none beyond twice it; a short track stays strict.
+     */
+    @Test public void aFewStrayFramesDoNotBreakALongTracksIdentification() {
+        double diagonal = Math.hypot(100, 100);
+        var two = KnownSolarSystemReport.compare("T1", track(20, .8, 5, 12), body("first"), wcs(), .5, diagonal);
+        assertNotNull(two);
+        assertTrue("2 of 20 frames 0.8 px off", two.positionAgreement());
+        var three = KnownSolarSystemReport.compare("T1", track(20, .8, 3, 9, 15), body("first"), wcs(), .5, diagonal);
+        assertTrue("3 of 20 frames off is too many", three == null || !three.positionAgreement());
+        var far = KnownSolarSystemReport.compare("T1", track(20, 1.2, 9), body("first"), wcs(), .5, diagonal);
+        assertTrue("one frame beyond twice the tolerance", far == null || !far.positionAgreement());
+        var shortTrack = KnownSolarSystemReport.compare("T1", track(5, .8, 2), body("first"), wcs(), .5, diagonal);
+        assertTrue("a 5-frame track allows no stray frame", shortTrack == null || !shortTrack.positionAgreement());
+    }
+
     private static KnownSolarSystemReport.Body row(String name, KnownSolarSystemReport.Comparison match) {
         return new KnownSolarSystemReport.Body(name, false, "synthetic", 18.0, 18.0, 4, 4, 4, 0, List.of(match), List.of(), null, null, false);
     }

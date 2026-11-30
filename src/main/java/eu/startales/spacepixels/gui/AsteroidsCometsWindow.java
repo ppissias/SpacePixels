@@ -3154,7 +3154,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                 + "• Known objects: the field search finds every known object near the findings, without a magnitude "
                 + "limit, and JPL Horizons gives each its positions over the session for the observing site, as the main "
                 + "window's fetch does. Each finding is then matched as the report and Compare again match it: Known "
-                + "when it follows one prediction in every frame within the ephemeris uncertainty. The objects found are "
+                + "when it follows one prediction within the ephemeris uncertainty (a long track may have a tenth of its frames a little off). The objects found are "
                 + "added to the session's predictions.\n"
                 + "• Finding position & motion: a track's measured pixel positions are fitted with a straight line "
                 + "against frame midpoint times (a faint mover uses its fitted shift-and-stack motion), evaluated at "

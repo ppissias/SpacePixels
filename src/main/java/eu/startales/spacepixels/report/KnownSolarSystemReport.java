@@ -177,7 +177,7 @@ final class KnownSolarSystemReport {
             else { shiftOnly.add(entry.getValue()); shiftNames.add(entry.getKey()); }
         }
         if (agreeing.size() == 1) {
-            return new Verdict(KNOWN, List.copyOf(agreeing), "Position and motion agree with the prediction in every measured frame.", known);
+            return new Verdict(KNOWN, List.copyOf(agreeing), "Position and motion agree with the prediction in the measured frames.", known);
         }
         if (agreeing.size() > 1) {
             return new Verdict(CHECK, List.copyOf(agreeing), "Agrees with " + agreeing.size() + " known objects: the identification is ambiguous.", null);
@@ -328,11 +328,7 @@ final class KnownSolarSystemReport {
         double motionDifference = Math.hypot(observedFit.vx() - predictedFit.vx(), observedFit.vy() - predictedFit.vy());
         double motionTolerance = 2 * tolerance / minutes;
         if (motionDifference > motionTolerance) return null;
-        boolean agrees = true;
-        for (var r : residuals) {
-            double limit = r.ephemerisThreeSigmaPixels() == null ? reviewFloor : Math.hypot(reviewFloor, r.ephemerisThreeSigmaPixels());
-            agrees &= r.distancePixels() <= limit;
-        }
+        boolean agrees = agrees(residuals, reviewFloor);
         Double offset = null, timeTolerance = null;
         Double shiftedRms = null, shiftedMaximum = null;
         List<Residual> shiftedResiduals = List.of();
@@ -368,11 +364,11 @@ final class KnownSolarSystemReport {
                 shiftedErrorsAvailable &= uncertainty != null;
                 double limit = uncertainty == null ? reviewFloor : Math.hypot(reviewFloor, uncertainty);
                 shiftedTolerance = Math.max(shiftedTolerance, limit);
-                shiftedAgreement &= distance <= limit;
                 shiftedSquares += distance * distance; shiftedMax = Math.max(shiftedMax, distance);
                 checked.add(new Residual(p.frameIndex() + 1, p.midpointMillis(), predictionTime,
                         p.x(), p.y(), q[0], q[1], distance, uncertainty));
             }
+            shiftedAgreement &= agrees(checked, reviewFloor);
             if (shiftedAgreement && shiftedFrames >= 3 && shiftedFrames * 2 >= points.size()) {
                 offset = proposed;
                 timeTolerance = 60 * shiftedTolerance / Math.sqrt(speedSquared);
@@ -385,6 +381,31 @@ final class KnownSolarSystemReport {
         return new Comparison(id, points.size(), Math.sqrt(squares / points.size()), maximum, motionDifference,
                 motionTolerance, tolerance, errorsAvailable, agrees, offset, timeTolerance, shiftedFrames,
                 shiftedRms, shiftedMaximum, List.copyOf(residuals), shiftedResiduals);
+    }
+
+    /** Share of a track's frames that may lie outside their tolerance when the rest agree (see {@link #agrees}). */
+    static final double OUTLIER_FRACTION = 0.10;
+
+    /**
+     * Whether a track's frames agree with a prediction: each frame's limit is the review floor combined with the
+     * prediction's 3σ uncertainty there. At most {@value #OUTLIER_FRACTION} of the frames (rounded down, so none for
+     * tracks under ten frames) may lie outside their limit, none beyond twice it, and the RMS of the distances must be
+     * within the largest limit. One stray centroid, for example where the track passes a star, no longer breaks the
+     * identification of a long track: on a DECam session a known asteroid with 62 frames was rejected by two frames
+     * 3.4 and 3.6 px off against a limit of 3.1 px, with an RMS of 1.0 px.
+     */
+    static boolean agrees(List<Residual> residuals, double reviewFloor) {
+        if (residuals.isEmpty()) return false;
+        int outside = 0;
+        double squares = 0, largest = 0;
+        for (var r : residuals) {
+            double limit = r.ephemerisThreeSigmaPixels() == null ? reviewFloor : Math.hypot(reviewFloor, r.ephemerisThreeSigmaPixels());
+            largest = Math.max(largest, limit);
+            squares += r.distancePixels() * r.distancePixels();
+            if (r.distancePixels() > 2 * limit) return false;
+            if (r.distancePixels() > limit) outside++;
+        }
+        return outside <= (int) Math.floor(OUTLIER_FRACTION * residuals.size()) && Math.sqrt(squares / residuals.size()) <= largest;
     }
 
     /** Uses formal plane-of-sky RA/Dec 3-sigma RSS, scaled locally; this is not a covariance model or total astrometric error. */
