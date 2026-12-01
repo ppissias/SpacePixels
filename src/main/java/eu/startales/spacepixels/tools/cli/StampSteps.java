@@ -1,15 +1,14 @@
 package eu.startales.spacepixels.tools.cli;
 
+import eu.startales.spacepixels.board.Cutouts;
 import eu.startales.spacepixels.fits.FitsFileInformation;
 import eu.startales.spacepixels.fits.FitsImportService;
-import eu.startales.spacepixels.fits.FitsInput;
 import eu.startales.spacepixels.mpc.AdesPsv;
 import eu.startales.spacepixels.mpc.FaintMoverSubStacks;
 import eu.startales.spacepixels.mpc.MpcExport;
 import eu.startales.spacepixels.mpc.MpcObservation;
 import eu.startales.spacepixels.mpc.NightLinks;
 import eu.startales.spacepixels.mpc.ReportedObjects;
-import nom.tam.fits.Fits;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
@@ -18,7 +17,6 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -35,8 +33,8 @@ final class StampSteps {
     /**
      * Writes one PNG per object into the prepared session's {@code stamps} folder: cut-outs of {@code size} pixels from
      * the first, middle and last frames of its path, and the mean of all its frames shifted along the path (which
-     * shows a faint mover). Each tile is stretched from 2σ below to 8σ above its median and drawn with the frames'
-     * first row at the bottom, as FITS stores it (the sky's orientation is the frames').
+     * shows a faint mover). Each tile has the fixed stretch of {@link Cutouts} (2σ below to 8σ above its median, the
+     * frames' first row at the bottom, as FITS stores it; the sky's orientation is the frames').
      */
     static Map<String, Object> stamps(WorkspaceSession session, String report, Set<String> ids, int size, PrintStream log) {
         Map<String, Object> entry = new LinkedHashMap<>();
@@ -72,60 +70,19 @@ final class StampSteps {
 
     private static BufferedImage picture(ReportedObjects.ReportedObject o, FitsFileInformation[] files, int size) throws Exception {
         List<ReportedObjects.Position> path = o.positions();
-        int half = size / 2;
-        float[][] stack = new float[size][size];
-        float[][][] tiles = new float[3][][];
+        List<File> frames = new ArrayList<>();
+        List<int[]> centres = new ArrayList<>();
+        for (ReportedObjects.Position p : path) {
+            frames.add(new File(files[p.frameNumber() - 1].getFilePath()));
+            centres.add(new int[]{(int) Math.round(p.x()), (int) Math.round(p.y())});
+        }
+        float[][][] tiles = new float[4][][];
         int[] picks = {0, path.size() / 2, path.size() - 1};
-        for (int k = 0; k < path.size(); k++) {
-            ReportedObjects.Position p = path.get(k);
-            float[][] cut = cut(files[p.frameNumber() - 1], (int) Math.round(p.x()), (int) Math.round(p.y()), half, size);
-            float median = median(cut);
-            for (int y = 0; y < size; y++) for (int x = 0; x < size; x++) stack[y][x] += (cut[y][x] - median) / path.size();
-            for (int t = 0; t < 3; t++) if (picks[t] == k) tiles[t] = cut;
-        }
+        for (int t = 0; t < 3; t++) tiles[t] = Cutouts.cut(frames.get(picks[t]), centres.get(picks[t])[0], centres.get(picks[t])[1], size);
+        tiles[3] = Cutouts.stack(frames, centres, size);
         BufferedImage image = new BufferedImage(4 * size + 3 * 4, size, BufferedImage.TYPE_BYTE_GRAY);
-        for (int t = 0; t < 4; t++) draw(image, t == 3 ? stack : tiles[t], t * (size + 4));
+        for (int t = 0; t < 4; t++) Cutouts.draw(image, tiles[t], t * (size + 4));
         return image;
-    }
-
-    /** A size×size cut-out centred on (cx, cy) in unsigned 16-bit values; outside the frame is NaN. */
-    private static float[][] cut(FitsFileInformation file, int cx, int cy, int half, int size) throws Exception {
-        float[][] out = new float[size][size];
-        for (float[] row : out) Arrays.fill(row, Float.NaN);
-        try (Fits fits = new Fits(new File(file.getFilePath()))) {
-            Object kernel = FitsInput.getImageHDU(fits).getKernel();
-            if (!(kernel instanceof short[][] pixels)) return out;
-            for (int y = 0; y < size; y++) for (int x = 0; x < size; x++) {
-                int fx = cx - half + x, fy = cy - half + y;
-                if (fy >= 0 && fy < pixels.length && fx >= 0 && fx < pixels[fy].length) out[y][x] = pixels[fy][fx] + 32768;
-            }
-        }
-        return out;
-    }
-
-    /** The median of a tile's values that are inside the frame. */
-    private static float median(float[][] tile) {
-        List<Float> list = new ArrayList<>();
-        for (float[] row : tile) for (float v : row) if (!Float.isNaN(v)) list.add(v);
-        if (list.isEmpty()) return 0;
-        list.sort(Float::compare);
-        return list.get(list.size() / 2);
-    }
-
-    /** Draws a tile at column {@code x0}, stretched from 2σ below to 8σ above its median, with the first row at the bottom. */
-    private static void draw(BufferedImage image, float[][] tile, int x0) {
-        if (tile == null) return;
-        float median = median(tile);
-        List<Float> deviations = new ArrayList<>();
-        for (float[] row : tile) for (float v : row) if (!Float.isNaN(v)) deviations.add(Math.abs(v - median));
-        deviations.sort(Float::compare);
-        float sigma = deviations.isEmpty() ? 1 : Math.max(1e-3f, 1.4826f * deviations.get(deviations.size() / 2));
-        int size = tile.length;
-        for (int y = 0; y < size; y++) for (int x = 0; x < size; x++) {
-            float v = tile[y][x];
-            int grey = Float.isNaN(v) ? 0 : (int) Math.max(0, Math.min(255, Math.round((v - median + 2 * sigma) / (10 * sigma) * 255)));
-            image.getRaster().setSample(x0 + x, size - 1 - y, 0, grey);
-        }
     }
 
     /**

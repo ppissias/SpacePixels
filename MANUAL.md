@@ -999,6 +999,8 @@ On Linux and macOS use `bin/batchDetect`. The profile can be `low`, `medium`, `h
 
 **Many sessions at once.** `spacepixels-cli` (`bin\spacepixels-cli.bat`) works on a whole folder of sessions, for batch searches of survey data: `init <folder>` makes the folder a workspace whose subfolders are sessions of calibrated frames, then `prepare` converts and aligns them with Siril, `solve` plate solves them and fetches the Gaia catalogue, the plate correction and the known asteroids and comets, and `detect` applies the data-quality masks and runs the searches. Every command prints a JSON document and skips what is already done. See [CLI.md](CLI.md).
 
+**Boards from an AI agent.** An agent that searches your sessions with `spacepixels-cli` can put its candidates in front of you as a board: pictures and blinks with its notes. Open it with **Agent ▾ → Open board…** at the top right of the main window; no session needs to be open, and recent boards are listed in the same menu. Each blink follows the object, detected or predicted, so a real object stays at the ticks in the middle while the stars move; **Side by side** shows every cut-out at once. Mark each panel **Real** (1), **Artefact** (2) or **Unsure** (3), add a comment, and press N for the next unmarked panel. The marks are saved beside the board at once; tell the agent when you are done, and it reads them. See [Agent boards](CLI.md#agent-boards).
+
 ---
 
 ## 8. Detection settings in brief

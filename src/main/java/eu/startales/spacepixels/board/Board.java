@@ -1,0 +1,195 @@
+package eu.startales.spacepixels.board;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonParseException;
+import eu.startales.spacepixels.util.StagedFile;
+
+import java.io.File;
+import java.io.IOException;
+import java.io.Reader;
+import java.io.Writer;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.zip.CRC32;
+
+/**
+ * An agent board ({@code <name>.board.json}): what an agent shows the user for review, as a title and a list of
+ * panels. Each panel is a picture the agent made, or a blink of cut-outs that SpacePixels cuts from session frames
+ * itself. The agent writes the board; the user's marks go to a separate review file ({@link BoardReview}), so neither
+ * overwrites the other. The format is documented in CLI.md (Agent boards).
+ */
+public final class Board {
+    /** The board file's name ending. */
+    public static final String SUFFIX = ".board.json";
+    /** The smallest and largest cut-out, and the default, in pixels. */
+    public static final int MIN_SIZE = 16, MAX_SIZE = 512, DEFAULT_SIZE = 64;
+    /** The default time each cut-out of a blink is shown, in milliseconds. */
+    public static final int DEFAULT_FRAME_MILLIS = 500;
+
+    static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
+
+    /** The format's version; 1. */
+    public int version = 1;
+    /** The board's title. */
+    public String title;
+    /**
+     * The folder session names are relative to (absolute, or relative to the board's folder); when absent, the nearest
+     * folder above the board holding a workspace file ({@code spacepixels_workspace.json}), else the board's folder.
+     */
+    public String workspace;
+    /** The panels, in the order the user reviews them. */
+    public List<Panel> panels = new ArrayList<>();
+
+    /** One thing to review: a picture or a blink, with the agent's title and note. */
+    public static final class Panel {
+        /** Unique within the board; marks refer to it. */
+        public String id;
+        public String title;
+        /** The agent's explanation: what to look at, and why. */
+        public String note;
+        /** A PNG or JPEG file, absolute or relative to the board's folder. */
+        public String picture;
+        /** A blink of cut-outs. */
+        public Blink blink;
+    }
+
+    /** Cut-outs shown one after another. */
+    public static final class Blink {
+        /** The cut-outs' size in pixels when a cut-out does not give its own ({@value #DEFAULT_SIZE}). */
+        public Integer size;
+        /** How long each cut-out is shown, in milliseconds ({@value #DEFAULT_FRAME_MILLIS}). */
+        public Integer frameMillis;
+        public List<Cutout> cutouts = new ArrayList<>();
+    }
+
+    /** A square cut from one frame of a session, centred where the object is (or is predicted to be). */
+    public static final class Cutout {
+        /** A session folder: a name in the workspace, or a path (absolute, or relative to the board's folder). */
+        public String session;
+        /** The frame: its number (1 is the first {@code frame_*.fit} in name order) or its file name. */
+        public String frame;
+        /** The centre in the frame's pixels, as reports and the command line give positions. */
+        public double x, y;
+        /** This cut-out's size in pixels; the blink's when absent. */
+        public Integer size;
+        /** Shown with the cut-out, for example the night and what is expected there. */
+        public String label;
+        /**
+         * Optional: the cut-out is the mean of these frames of the same session, each cut centred on its own position
+         * (for example along an orbit), which shows an object too faint for one frame; {@link #frame}, {@link #x} and
+         * {@link #y} then give the reference the centre ticks follow.
+         */
+        public List<StackFrame> stack;
+    }
+
+    /** One frame of a stacked cut-out, with the object's position in it. */
+    public static final class StackFrame {
+        public String frame;
+        public double x, y;
+
+        public StackFrame() { }
+
+        public StackFrame(String frame, double x, double y) {
+            this.frame = frame;
+            this.x = x;
+            this.y = y;
+        }
+    }
+
+    /** Reads a board, checking its structure. */
+    public static Board read(File file) throws IOException {
+        Board board;
+        try (Reader reader = Files.newBufferedReader(file.toPath(), StandardCharsets.UTF_8)) {
+            board = GSON.fromJson(reader, Board.class);
+        } catch (JsonParseException bad) {
+            throw new IOException("Not a readable board: " + bad.getMessage(), bad);
+        }
+        if (board == null) throw new IOException("The board file is empty.");
+        List<String> problems = board.problems();
+        if (!problems.isEmpty()) throw new IOException(String.join(" ", problems));
+        return board;
+    }
+
+    /** Writes the board, replacing the file only once complete (a window reloading it never sees half a board). */
+    public void write(File file) throws IOException {
+        try (StagedFile staged = new StagedFile(file)) {
+            try (Writer writer = staged.newWriter()) { GSON.toJson(this, writer); }
+            staged.publish();
+        }
+    }
+
+    /** What is wrong with the board's structure; empty when nothing is. */
+    public List<String> problems() {
+        List<String> problems = new ArrayList<>();
+        if (version != 1) problems.add("Board format version " + version + " is not known (1 is).");
+        if (panels == null) { problems.add("The board has no panels list."); return problems; }
+        Set<String> ids = new HashSet<>();
+        for (int i = 0; i < panels.size(); i++) {
+            Panel p = panels.get(i);
+            String name = p == null || blank(p.id) ? "Panel " + (i + 1) : "Panel " + p.id;
+            if (p == null) { problems.add(name + " is empty."); continue; }
+            if (blank(p.id)) problems.add(name + " has no id.");
+            else if (!ids.add(p.id)) problems.add(name + ": the id is used twice.");
+            if ((p.picture == null) == (p.blink == null)) problems.add(name + " needs either a picture or a blink.");
+            if (p.blink != null) {
+                if (p.blink.cutouts == null || p.blink.cutouts.isEmpty()) problems.add(name + ": the blink has no cut-outs.");
+                else for (int k = 0; k < p.blink.cutouts.size(); k++) {
+                    Cutout c = p.blink.cutouts.get(k);
+                    String where = name + ", cut-out " + (k + 1);
+                    if (c == null) { problems.add(where + " is empty."); continue; }
+                    if (blank(c.session)) problems.add(where + " names no session.");
+                    if (blank(c.frame)) problems.add(where + " names no frame.");
+                    if (!Double.isFinite(c.x) || !Double.isFinite(c.y)) problems.add(where + ": x and y must be numbers.");
+                    if (c.stack != null) for (int j = 0; j < c.stack.size(); j++) {
+                        StackFrame f = c.stack.get(j);
+                        if (f == null || blank(f.frame) || !Double.isFinite(f.x) || !Double.isFinite(f.y)) {
+                            problems.add(where + ", stack frame " + (j + 1) + " needs a frame, x and y.");
+                        }
+                    }
+                    int size = size(p.blink, c);
+                    if (size < MIN_SIZE || size > MAX_SIZE) problems.add(where + ": the size must be " + MIN_SIZE + " to " + MAX_SIZE + " pixels.");
+                }
+                if (p.blink.frameMillis != null && (p.blink.frameMillis < 50 || p.blink.frameMillis > 10_000)) {
+                    problems.add(name + ": frameMillis must be 50 to 10000.");
+                }
+            }
+        }
+        return problems;
+    }
+
+    /** The panel with this id, or null. */
+    public Panel panel(String id) {
+        for (Panel p : panels) if (p.id.equals(id)) return p;
+        return null;
+    }
+
+    /** A cut-out's size: its own, else the blink's, else {@value #DEFAULT_SIZE}. */
+    public static int size(Blink blink, Cutout cutout) {
+        return cutout.size != null ? cutout.size : blink.size != null ? blink.size : DEFAULT_SIZE;
+    }
+
+    /**
+     * A fingerprint of a panel's content (CRC-32 of its JSON, in hex). A mark records it, so a panel the agent changed
+     * after the user marked it can be shown as changed.
+     */
+    public static String fingerprint(Panel panel) {
+        CRC32 crc = new CRC32();
+        crc.update(GSON.toJson(panel).getBytes(StandardCharsets.UTF_8));
+        return String.format("%08x", crc.getValue());
+    }
+
+    /** The review file beside a board: {@code <name>.review.json}. */
+    public static File reviewFile(File boardFile) {
+        String name = boardFile.getName();
+        String base = name.endsWith(SUFFIX) ? name.substring(0, name.length() - SUFFIX.length())
+                : name.endsWith(".json") ? name.substring(0, name.length() - 5) : name;
+        return new File(boardFile.getAbsoluteFile().getParentFile(), base + BoardReview.SUFFIX);
+    }
+
+    static boolean blank(String s) { return s == null || s.isBlank(); }
+}

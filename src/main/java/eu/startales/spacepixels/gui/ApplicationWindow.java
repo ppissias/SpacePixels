@@ -61,6 +61,7 @@ public class ApplicationWindow {
 
     private static final String RELEASES_PAGE_URL = "https://github.com/ppissias/SpacePixels/releases";
     static final String MANUAL_URL = "https://github.com/ppissias/SpacePixels/blob/master/MANUAL.md";
+    static final String CLI_BOARDS_URL = "https://github.com/ppissias/SpacePixels/blob/master/CLI.md#agent-boards";
     private static final String LATEST_RELEASE_API_URL = "https://api.github.com/repos/ppissias/SpacePixels/releases/latest";
     private static final int RELEASE_CHECK_TIMEOUT_MS = 4000;
 
@@ -811,6 +812,7 @@ public class ApplicationWindow {
         JPanel links = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
         links.setOpaque(false);
         links.add(updateNoticeLabel);
+        links.add(agentMenuButton());
         links.add(help);
         JPanel trailing = new JPanel(new GridBagLayout());
         trailing.setOpaque(false);
@@ -819,6 +821,53 @@ public class ApplicationWindow {
         right.anchor = GridBagConstraints.EAST;
         trailing.add(links, right);
         tabbedPane.putClientProperty("JTabbedPane.trailingComponent", trailing);
+    }
+
+    /**
+     * The Agent menu beside Help: open a board an AI agent wrote for review (F38), the recent boards, and how agents
+     * write them. No session needs to be open.
+     */
+    private JButton agentMenuButton() {
+        JButton agent = new JButton("Agent ▾");
+        agent.setName("agentMenu");
+        agent.putClientProperty("JButton.buttonType", "borderless");
+        agent.setForeground(UiStyle.linkColor());
+        agent.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        agent.setBorder(BorderFactory.createEmptyBorder(0, 10, 0, 10));
+        agent.setToolTipText("Boards an AI agent prepared for you to review, through the SpacePixels command line.");
+        agent.getAccessibleContext().setAccessibleName("Agent menu");
+        agent.addActionListener(event -> {
+            JPopupMenu menu = new JPopupMenu();
+            menu.add(helpItem("Open board…", "Open a board (.board.json) to review the agent's pictures and blinks and mark them.",
+                    this::chooseBoard));
+            List<File> recent = BoardWindow.recentBoards();
+            if (!recent.isEmpty()) {
+                menu.addSeparator();
+                for (File board : recent) {
+                    menu.add(helpItem(BoardWindow.describe(board), board.getPath(), () -> BoardWindow.open(frmIpodImage, board)));
+                }
+                menu.add(helpItem("Clear recent boards", "Forget the recently opened boards; the files stay.", BoardWindow::clearRecent));
+            }
+            menu.addSeparator();
+            menu.add(helpItem("How agents make boards", "The board and review file formats, in the command line's documentation.",
+                    () -> openInBrowser(CLI_BOARDS_URL)));
+            menu.show(agent, agent.getWidth() - menu.getPreferredSize().width, agent.getHeight());
+        });
+        return agent;
+    }
+
+    /** Asks for a board file, starting in the folder of the latest board, and opens it. */
+    private void chooseBoard() {
+        List<File> recent = BoardWindow.recentBoards();
+        javax.swing.JFileChooser chooser = new javax.swing.JFileChooser(recent.isEmpty() ? null : recent.getFirst().getParentFile());
+        chooser.setDialogTitle("Open board");
+        chooser.setFileFilter(new javax.swing.filechooser.FileFilter() {
+            @Override public boolean accept(File f) { return f.isDirectory() || f.getName().endsWith(eu.startales.spacepixels.board.Board.SUFFIX); }
+            @Override public String getDescription() { return "Agent boards (*.board.json)"; }
+        });
+        if (chooser.showOpenDialog(frmIpodImage) == javax.swing.JFileChooser.APPROVE_OPTION) {
+            BoardWindow.open(frmIpodImage, chooser.getSelectedFile());
+        }
     }
 
     private static JMenuItem helpItem(String text, String tooltip, Runnable action) {

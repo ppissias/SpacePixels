@@ -29,7 +29,7 @@ public final class SpacePixelsCli {
     /** Version of the JSON output's layout. */
     static final int SCHEMA_VERSION = 1;
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().serializeNulls().create();
-    private static final Set<String> FLAGS = Set.of("html", "again", "help", "measure-faint-movers", "refresh", "all-pairs", "all-observations");
+    private static final Set<String> FLAGS = Set.of("html", "again", "help", "measure-faint-movers", "refresh", "all-pairs", "all-observations", "no-stack");
 
     /** Not instantiated. */
     private SpacePixelsCli() { }
@@ -167,6 +167,35 @@ public final class SpacePixelsCli {
                 if (a.option("out") == null) throw new CliException(CliException.INVALID_INPUT, "export needs --out <file.psv>.");
                 document.putAll(StampSteps.export(workspace, a.positional, new File(a.option("out")), a.flag("all-observations"), log));
                 return CliException.OK;
+            }
+            case "board": {
+                if (a.positional.isEmpty()) throw new CliException(CliException.INVALID_INPUT, "board needs the board's name or file.");
+                File file = BoardSteps.file(workspace, a.positional.getFirst());
+                List<String> keys = a.positional.subList(1, a.positional.size());
+                document.put("workspace", workspace.root().getPath());
+                if (!keys.isEmpty() || a.option("picture") != null) {
+                    String id = a.option("panel");
+                    if (id == null || id.isBlank()) throw new CliException(CliException.INVALID_INPUT, "Name the panel with --panel <id>.");
+                    if (a.option("picture") != null) {
+                        document.putAll(BoardSteps.picture(workspace, file, id, new File(a.option("picture")), a.option("title"), a.option("note")));
+                    } else {
+                        List<String> names = a.option("sessions") == null ? List.of() : List.of(a.option("sessions").split(","));
+                        int frames = a.option("frames") == null ? 3 : Integer.parseInt(a.option("frames"));
+                        if (frames < 1 || frames > 20) throw new CliException(CliException.INVALID_INPUT, "--frames is 1 to 20.");
+                        Integer size = a.option("size") == null ? null : Integer.valueOf(a.option("size"));
+                        if (size != null && (size < eu.startales.spacepixels.board.Board.MIN_SIZE || size > eu.startales.spacepixels.board.Board.MAX_SIZE)) {
+                            throw new CliException(CliException.INVALID_INPUT, "--size is 16 to 512 pixels.");
+                        }
+                        document.putAll(BoardSteps.follow(workspace, file, id, keys, workspace.sessions(names), frames, size,
+                                !a.flag("no-stack"), a.option("title"), a.option("note"), log));
+                    }
+                    return CliException.OK;
+                }
+                Map<String, Object> read = a.option("remove") != null || a.option("title") != null
+                        ? BoardSteps.change(workspace, file, a.option("remove"), a.option("title"))
+                        : BoardSteps.read(workspace, file);
+                document.putAll(read);
+                return ((List<?>) read.get("problems")).isEmpty() ? CliException.OK : CliException.INVALID_INPUT;
             }
             default:
                 throw new CliException(CliException.INVALID_INPUT, "Unknown command '" + a.command + "'. 'help' lists the commands.");

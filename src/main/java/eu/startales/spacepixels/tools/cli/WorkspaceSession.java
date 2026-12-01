@@ -6,6 +6,7 @@ import eu.startales.spacepixels.detection.DataQualityAreas;
 import eu.startales.spacepixels.detection.ExcludedAreas;
 import eu.startales.spacepixels.fits.FitsInput;
 import eu.startales.spacepixels.fits.WcsCoordinateTransformer;
+import eu.startales.spacepixels.preparation.PreparedFolders;
 import nom.tam.fits.BasicHDU;
 import nom.tam.fits.Fits;
 
@@ -83,36 +84,12 @@ final class WorkspaceSession {
 
     /** The detection-ready folder, or null before preparation. */
     File prepared() {
-        File[] own = source.listFiles((dir, name) -> name.startsWith("frame_") && name.endsWith(".fit"));
-        if (own != null && own.length > 0) return source;
-        File converted = new File(source, "_16bit_converted");
-        File[] runs = converted.listFiles(f -> f.isDirectory() && f.getName().startsWith("spacepixels_prepared_"));
-        if (runs == null) return null;
-        Arrays.sort(runs);
-        for (int i = runs.length - 1; i >= 0; i--) {
-            File aligned = new File(runs[i], "aligned");
-            if (aligned.isDirectory() && "COMPLETED".equals(outcome(new File(runs[i], "preparation.json")))) return aligned;
-        }
-        return null;
-    }
-
-    private static String outcome(File manifest) {
-        try {
-            JsonObject root = JsonParser.parseString(Files.readString(manifest.toPath(), StandardCharsets.UTF_8)).getAsJsonObject();
-            return root.has("outcome") ? root.get("outcome").getAsString() : null;
-        } catch (Exception unreadable) {
-            return null;
-        }
+        return PreparedFolders.latest(source);
     }
 
     /** The prepared frames ({@code frame_*.fit}) in order; empty before preparation. */
     File[] preparedFrames() {
-        File prepared = prepared();
-        if (prepared == null) return new File[0];
-        File[] frames = prepared.listFiles((dir, name) -> name.startsWith("frame_") && name.endsWith(".fit"));
-        if (frames == null) return new File[0];
-        Arrays.sort(frames);
-        return frames;
+        return PreparedFolders.frames(prepared());
     }
 
     /** Detection report folders of the prepared session, oldest first. */

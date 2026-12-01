@@ -1,0 +1,723 @@
+package eu.startales.spacepixels.gui;
+
+import eu.startales.spacepixels.board.Board;
+import eu.startales.spacepixels.board.BoardFrames;
+import eu.startales.spacepixels.board.BoardReview;
+
+import javax.imageio.ImageIO;
+import javax.swing.AbstractAction;
+import javax.swing.BorderFactory;
+import javax.swing.Box;
+import javax.swing.BoxLayout;
+import javax.swing.ButtonGroup;
+import javax.swing.DefaultListCellRenderer;
+import javax.swing.DefaultListModel;
+import javax.swing.JButton;
+import javax.swing.JCheckBox;
+import javax.swing.JComboBox;
+import javax.swing.JComponent;
+import javax.swing.JFrame;
+import javax.swing.JLabel;
+import javax.swing.JList;
+import javax.swing.JPanel;
+import javax.swing.JScrollPane;
+import javax.swing.JSplitPane;
+import javax.swing.JTextArea;
+import javax.swing.JTextField;
+import javax.swing.JToggleButton;
+import javax.swing.KeyStroke;
+import javax.swing.ListSelectionModel;
+import javax.swing.SwingWorker;
+import javax.swing.Timer;
+import javax.swing.UIManager;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
+import javax.swing.text.JTextComponent;
+import java.awt.BasicStroke;
+import java.awt.BorderLayout;
+import java.awt.Color;
+import java.awt.Component;
+import java.awt.Dimension;
+import java.awt.FlowLayout;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
+import java.awt.GraphicsEnvironment;
+import java.awt.KeyboardFocusManager;
+import java.awt.Rectangle;
+import java.awt.RenderingHints;
+import java.awt.event.ActionEvent;
+import java.awt.event.KeyEvent;
+import java.awt.image.BufferedImage;
+import java.io.File;
+import java.io.IOException;
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.prefs.Preferences;
+
+/**
+ * The Board window (F38): shows an agent board's panels, a picture or a blink each with the agent's note, and saves
+ * the user's marks (real, artefact, unsure) and comments to the review file beside the board. The board is read
+ * again when its file changes, so panels appear while the agent works; the review file is only ever written here.
+ * Keys: 1 real, 2 artefact, 3 unsure, 0 clear, N next unmarked, Up/Down panels, Left/Right cut-outs, Space play.
+ * Opened from the Agent menu with no session needed.
+ */
+final class BoardWindow extends JFrame {
+    private static final String RECENT_KEY = "agent.recentBoards";
+    private static final int RECENT_LIMIT = 8;
+    private static final Map<File, BoardWindow> OPEN = new HashMap<>();
+    /** Mark colours, lighter on a dark theme so they stay readable. */
+    private static final Color REAL = shade(0x2e7d32, 0x81c784), ARTEFACT = shade(0xc62828, 0xef9a9a), UNSURE = shade(0xb26a00, 0xffcc80);
+    private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("HH:mm:ss");
+
+    private final File file;
+    private final File reviewFile;
+    private Board board;
+    private BoardReview review = new BoardReview();
+    private long seenModified = -1, seenLength = -1;
+
+    private final JLabel heading = new JLabel();
+    private final JLabel status = new JLabel();
+    private final JLabel counts = new JLabel();
+    private final DefaultListModel<Board.Panel> panels = new DefaultListModel<>();
+    private final JList<Board.Panel> list = new JList<>(panels);
+    private final JLabel panelTitle = new JLabel();
+    private final JTextArea note = new JTextArea();
+    private final Viewer viewer = new Viewer();
+    private final JLabel caption = new JLabel(" ");
+    private final JButton previous = new JButton("◀");
+    private final JToggleButton play = new JToggleButton("Pause");
+    private final JButton next = new JButton("▶");
+    private final JComboBox<String> speed = new JComboBox<>(new String[]{"Board speed", "0.25 s", "0.5 s", "1 s", "2 s"});
+    private final JCheckBox sideBySide = new JCheckBox("Side by side");
+    private final JCheckBox centreMarks = new JCheckBox("Centre marks", true);
+    private final JToggleButton realButton = new JToggleButton("Real (1)");
+    private final JToggleButton artefactButton = new JToggleButton("Artefact (2)");
+    private final JToggleButton unsureButton = new JToggleButton("Unsure (3)");
+    private final ButtonGroup markGroup = new ButtonGroup();
+    private final JTextField comment = new JTextField();
+    private final JLabel saved = new JLabel(" ");
+    private final JLabel outOfDate = new JLabel(" ");
+
+    /** Cut-outs and pictures already made, by panel fingerprint. */
+    private final Map<String, List<Shot>> shots = new HashMap<>();
+    private final Timer blinkTimer = new Timer(Board.DEFAULT_FRAME_MILLIS, e -> step(1));
+    private final Timer watchTimer = new Timer(1000, e -> reloadIfChanged());
+    private final Timer commentTimer = new Timer(700, e -> saveComment());
+    private Board.Panel current;
+    private int shown;
+    private boolean updatingControls;
+    private SwingWorker<List<Shot>, Void> loading;
+
+    /** One image of a panel: a cut-out or the picture, its caption and the centre to mark (NaN for none), or a problem. */
+    private record Shot(BufferedImage image, String caption, double centreX, double centreY, String problem) { }
+
+    /** Opens a board (or brings its open window to the front) and remembers it among the recent boards. */
+    static void open(Component parent, File file) {
+        File key = file.getAbsoluteFile();
+        BoardWindow window = OPEN.get(key);
+        if (window == null) {
+            window = new BoardWindow(key);
+            OPEN.put(key, window);
+            window.setLocationRelativeTo(parent);
+            window.setVisible(true);
+        } else {
+            window.setState(NORMAL);
+            window.toFront();
+        }
+        remember(key);
+    }
+
+    private BoardWindow(File file) {
+        super("Board");
+        this.file = file;
+        this.reviewFile = Board.reviewFile(file);
+        AppIcon.apply(this);
+        setDefaultCloseOperation(DISPOSE_ON_CLOSE);
+        build();
+        Rectangle usable = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
+        setSize(Math.min(usable.width, UiStyle.space(1180)), Math.min(usable.height, UiStyle.space(820)));
+        try {
+            review = BoardReview.read(reviewFile);
+        } catch (IOException unreadable) {
+            saved.setText("Your marks file could not be read (" + unreadable.getMessage() + "); new marks will replace it.");
+            saved.setForeground(ARTEFACT);
+        }
+        reloadIfChanged();
+        if (!panels.isEmpty()) list.setSelectedIndex(firstUnmarked(-1) >= 0 ? firstUnmarked(-1) : 0);
+        watchTimer.start();
+        addWindowListener(new java.awt.event.WindowAdapter() {
+            @Override public void windowClosed(java.awt.event.WindowEvent e) {
+                saveComment();
+                watchTimer.stop();
+                blinkTimer.stop();
+                commentTimer.stop();
+                OPEN.remove(BoardWindow.this.file);
+            }
+        });
+    }
+
+    private void build() {
+        JPanel root = new JPanel(new BorderLayout(UiStyle.space(8), UiStyle.space(8)));
+        root.setBorder(BorderFactory.createEmptyBorder(UiStyle.space(10), UiStyle.space(12), UiStyle.space(10), UiStyle.space(12)));
+        setContentPane(root);
+
+        JPanel top = new JPanel();
+        top.setLayout(new BoxLayout(top, BoxLayout.Y_AXIS));
+        heading.setFont(UiStyle.sectionFont().deriveFont(UiStyle.sectionFont().getSize2D() * 1.2f));
+        status.setForeground(UiStyle.helpColor());
+        top.add(heading);
+        top.add(status);
+        root.add(top, BorderLayout.NORTH);
+
+        list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        list.setName("boardPanels");
+        list.getAccessibleContext().setAccessibleName("Board panels");
+        list.setCellRenderer(new DefaultListCellRenderer() {
+            @Override
+            public Component getListCellRendererComponent(JList<?> l, Object value, int index, boolean selected, boolean focus) {
+                JLabel label = (JLabel) super.getListCellRendererComponent(l, value, index, selected, focus);
+                Board.Panel p = (Board.Panel) value;
+                BoardReview.Mark m = review.marks.get(p.id);
+                String mark = m == null || m.mark == null ? "" : m.mark;
+                String badge = switch (mark) {
+                    case BoardReview.REAL -> "✓ ";
+                    case BoardReview.ARTEFACT -> "✗ ";
+                    case BoardReview.UNSURE -> "? ";
+                    default -> "• ";
+                };
+                String changed = BoardReview.outOfDate(m, p) ? " (changed)" : "";
+                label.setText(badge + (p.title == null || p.title.isBlank() ? p.id : p.title) + changed);
+                label.setToolTipText(p.id);
+                if (!selected) label.setForeground(color(mark, label.getForeground()));
+                label.setBorder(BorderFactory.createEmptyBorder(UiStyle.space(3), UiStyle.space(6), UiStyle.space(3), UiStyle.space(6)));
+                return label;
+            }
+        });
+        list.addListSelectionListener(e -> { if (!e.getValueIsAdjusting()) select(list.getSelectedValue()); });
+        JPanel left = new JPanel(new BorderLayout(0, UiStyle.space(4)));
+        counts.setForeground(UiStyle.helpColor());
+        left.add(counts, BorderLayout.NORTH);
+        left.add(new JScrollPane(list), BorderLayout.CENTER);
+        JButton nextUnmarked = new JButton("Next unmarked (N)");
+        nextUnmarked.addActionListener(e -> nextUnmarked());
+        left.add(nextUnmarked, BorderLayout.SOUTH);
+        left.setMinimumSize(new Dimension(UiStyle.space(220), UiStyle.space(200)));
+
+        JPanel centre = new JPanel(new BorderLayout(0, UiStyle.space(6)));
+        JPanel words = new JPanel(new BorderLayout(0, UiStyle.space(4)));
+        panelTitle.setFont(UiStyle.sectionFont());
+        note.setEditable(false);
+        note.setLineWrap(true);
+        note.setWrapStyleWord(true);
+        note.setOpaque(false);
+        note.setFont(UiStyle.bodyFont());
+        note.setRows(3);
+        note.getAccessibleContext().setAccessibleName("Agent's note");
+        words.add(panelTitle, BorderLayout.NORTH);
+        words.add(note, BorderLayout.CENTER);
+        centre.add(words, BorderLayout.NORTH);
+        centre.add(viewer, BorderLayout.CENTER);
+
+        JPanel playback = new JPanel(new FlowLayout(FlowLayout.LEFT, UiStyle.space(6), 0));
+        previous.setToolTipText("Previous cut-out (Left)");
+        next.setToolTipText("Next cut-out (Right)");
+        play.setToolTipText("Play or pause the blink (Space)");
+        speed.setToolTipText("How long each cut-out is shown; the board's own speed unless chosen.");
+        sideBySide.setToolTipText("Show every cut-out of the blink at once.");
+        centreMarks.setToolTipText("Ticks pointing at where the object is, or is predicted to be, leaving the centre clear.");
+        previous.addActionListener(e -> { pause(); step(-1); });
+        next.addActionListener(e -> { pause(); step(1); });
+        play.addActionListener(e -> { if (!updatingControls) applyPlayback(); });
+        speed.addActionListener(e -> applyPlayback());
+        sideBySide.addActionListener(e -> { applyPlayback(); viewer.repaint(); });
+        centreMarks.addActionListener(e -> viewer.repaint());
+        playback.add(previous);
+        playback.add(play);
+        playback.add(next);
+        playback.add(speed);
+        playback.add(sideBySide);
+        playback.add(centreMarks);
+        JPanel below = new JPanel(new BorderLayout());
+        below.add(caption, BorderLayout.NORTH);
+        below.add(playback, BorderLayout.CENTER);
+        centre.add(below, BorderLayout.SOUTH);
+
+        JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, left, centre);
+        split.setDividerLocation(UiStyle.space(300));
+        split.setBorder(null);
+        root.add(split, BorderLayout.CENTER);
+
+        JPanel marks = new JPanel();
+        marks.setLayout(new BoxLayout(marks, BoxLayout.Y_AXIS));
+        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEFT, UiStyle.space(6), 0));
+        buttons.add(new JLabel("Your verdict:"));
+        for (JToggleButton b : List.of(realButton, artefactButton, unsureButton)) { markGroup.add(b); buttons.add(b); }
+        realButton.setForeground(REAL);
+        artefactButton.setForeground(ARTEFACT);
+        unsureButton.setForeground(UNSURE);
+        realButton.addActionListener(e -> mark(BoardReview.REAL));
+        artefactButton.addActionListener(e -> mark(BoardReview.ARTEFACT));
+        unsureButton.addActionListener(e -> mark(BoardReview.UNSURE));
+        JButton clear = new JButton("Clear (0)");
+        clear.addActionListener(e -> mark(null));
+        buttons.add(clear);
+        buttons.add(Box.createHorizontalStrut(UiStyle.space(12)));
+        buttons.add(new JLabel("Comment:"));
+        comment.setColumns(40);
+        comment.getAccessibleContext().setAccessibleName("Comment");
+        comment.setToolTipText("Saved as you type. Enter or Esc returns to the panels.");
+        comment.getDocument().addDocumentListener(new DocumentListener() {
+            @Override public void insertUpdate(DocumentEvent e) { commentChanged(); }
+            @Override public void removeUpdate(DocumentEvent e) { commentChanged(); }
+            @Override public void changedUpdate(DocumentEvent e) { commentChanged(); }
+        });
+        comment.addActionListener(e -> { saveComment(); list.requestFocusInWindow(); });
+        comment.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "leave");
+        comment.getActionMap().put("leave", action(() -> { saveComment(); list.requestFocusInWindow(); }));
+        buttons.add(comment);
+        marks.add(buttons);
+        JPanel notes = new JPanel(new FlowLayout(FlowLayout.LEFT, UiStyle.space(6), 0));
+        saved.setForeground(UiStyle.helpColor());
+        outOfDate.setForeground(UNSURE);
+        notes.add(saved);
+        notes.add(outOfDate);
+        marks.add(notes);
+        commentTimer.setRepeats(false);
+        root.add(marks, BorderLayout.SOUTH);
+
+        key("1", () -> mark(BoardReview.REAL));
+        key("2", () -> mark(BoardReview.ARTEFACT));
+        key("3", () -> mark(BoardReview.UNSURE));
+        key("0", () -> mark(null));
+        key("N", this::nextUnmarked);
+        key("SPACE", () -> { play.setSelected(!play.isSelected()); applyPlayback(); });
+        key("LEFT", () -> { pause(); step(-1); });
+        key("RIGHT", () -> { pause(); step(1); });
+        key("UP", () -> move(-1));
+        key("DOWN", () -> move(1));
+    }
+
+    /** A window key that does nothing while a text field has the focus. */
+    private void key(String stroke, Runnable run) {
+        String name = "board." + stroke;
+        getRootPane().getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(KeyStroke.getKeyStroke(stroke), name);
+        getRootPane().getActionMap().put(name, action(() -> {
+            Component owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+            if (!(owner instanceof JTextComponent text) || !text.isEditable()) run.run();
+        }));
+    }
+
+    private static AbstractAction action(Runnable run) {
+        return new AbstractAction() {
+            @Override public void actionPerformed(ActionEvent e) { run.run(); }
+        };
+    }
+
+    // ---------------------------------------------------------------- the board file
+
+    /** Reads the board again when its file changed; a board that cannot be read leaves the last one shown. */
+    private void reloadIfChanged() {
+        long modified = file.lastModified(), length = file.length();
+        if (modified == seenModified && length == seenLength) return;
+        seenModified = modified;
+        seenLength = length;
+        if (!file.isFile()) {
+            status.setText(file.getPath() + " · the board file is missing; waiting for it.");
+            status.setForeground(ARTEFACT);
+            return;
+        }
+        Board read;
+        try {
+            read = Board.read(file);
+        } catch (IOException bad) {
+            status.setText(file.getPath() + " · the board could not be read (" + bad.getMessage() + ")"
+                    + (board == null ? "" : "; showing the last good version") + ".");
+            status.setForeground(ARTEFACT);
+            return;
+        }
+        board = read;
+        String keep = current == null ? null : current.id;
+        updatingControls = true;
+        panels.clear();
+        for (Board.Panel p : board.panels) panels.addElement(p);
+        updatingControls = false;
+        String title = board.title == null || board.title.isBlank() ? file.getName() : board.title;
+        setTitle("Board · " + title);
+        heading.setText(title);
+        status.setText(file.getPath() + " · read at " + LocalTime.now().format(CLOCK) + ", read again when it changes");
+        status.setForeground(UiStyle.helpColor());
+        int index = -1;
+        for (int i = 0; keep != null && i < panels.size(); i++) if (panels.get(i).id.equals(keep)) index = i;
+        if (index >= 0) list.setSelectedIndex(index);
+        else if (!panels.isEmpty() && keep != null) list.setSelectedIndex(0);
+        else if (panels.isEmpty()) select(null);
+        updateCounts();
+    }
+
+    private void updateCounts() {
+        int marked = 0;
+        for (int i = 0; i < panels.size(); i++) {
+            BoardReview.Mark m = review.marks.get(panels.get(i).id);
+            if (m != null && m.mark != null) marked++;
+        }
+        counts.setText(panels.size() + " panels · " + marked + " marked");
+        list.repaint();
+    }
+
+    // ---------------------------------------------------------------- a panel
+
+    private void select(Board.Panel panel) {
+        if (current != null && panel != null && current.id.equals(panel.id) && Board.fingerprint(current).equals(Board.fingerprint(panel))) {
+            current = panel;
+            return;
+        }
+        saveComment();
+        current = panel;
+        shown = 0;
+        updatingControls = true;
+        panelTitle.setText(panel == null ? " " : panel.title == null || panel.title.isBlank() ? panel.id : panel.title);
+        note.setText(panel == null || panel.note == null ? "" : panel.note);
+        note.setCaretPosition(0);
+        BoardReview.Mark m = panel == null ? null : review.marks.get(panel.id);
+        showMark(m == null ? null : m.mark);
+        comment.setText(m == null || m.comment == null ? "" : m.comment);
+        comment.setEnabled(panel != null);
+        outOfDate.setText(panel != null && BoardReview.outOfDate(m, panel)
+                ? "The agent changed this panel after you marked it." : " ");
+        boolean blink = panel != null && panel.blink != null;
+        play.setSelected(blink && panel.blink.cutouts.size() > 1);
+        for (JComponent c : List.of(previous, play, next, speed, sideBySide)) c.setEnabled(blink);
+        updatingControls = false;
+        load(panel);
+    }
+
+    private void showMark(String mark) {
+        markGroup.clearSelection();
+        if (BoardReview.REAL.equals(mark)) realButton.setSelected(true);
+        if (BoardReview.ARTEFACT.equals(mark)) artefactButton.setSelected(true);
+        if (BoardReview.UNSURE.equals(mark)) unsureButton.setSelected(true);
+    }
+
+    /** Makes the panel's images off the event thread (cut-outs read their frames), then shows them. */
+    private void load(Board.Panel panel) {
+        blinkTimer.stop();
+        if (loading != null) loading.cancel(true);
+        if (panel == null) { viewer.show(List.of(), "No panels yet."); caption.setText(" "); return; }
+        String key = Board.fingerprint(panel);
+        List<Shot> ready = shots.get(key);
+        if (ready != null) { showShots(ready); return; }
+        viewer.show(List.of(), panel.blink != null ? "Cutting " + panel.blink.cutouts.size() + " cut-outs from their frames…" : "Reading the picture…");
+        caption.setText(" ");
+        Board snapshot = board;
+        loading = new SwingWorker<>() {
+            @Override protected List<Shot> doInBackground() {
+                return make(snapshot, panel);
+            }
+
+            @Override protected void done() {
+                if (isCancelled()) return;
+                try {
+                    List<Shot> made = get();
+                    shots.put(key, made);
+                    if (current == panel) showShots(made);
+                } catch (Exception failure) {
+                    viewer.show(List.of(), "The panel could not be shown: " + failure.getMessage());
+                }
+            }
+        };
+        loading.execute();
+    }
+
+    private List<Shot> make(Board snapshot, Board.Panel panel) {
+        List<Shot> made = new ArrayList<>();
+        if (panel.picture != null) {
+            File picture = new File(panel.picture);
+            if (!picture.isAbsolute()) picture = new File(file.getParentFile(), panel.picture);
+            try {
+                BufferedImage image = ImageIO.read(picture);
+                made.add(image == null ? new Shot(null, picture.getName(), Double.NaN, Double.NaN, picture.getName() + " is not a PNG or JPEG picture.")
+                        : new Shot(image, picture.getName(), Double.NaN, Double.NaN, null));
+            } catch (IOException unreadable) {
+                made.add(new Shot(null, picture.getName(), Double.NaN, Double.NaN, "No picture " + picture + "."));
+            }
+            return made;
+        }
+        File base = BoardFrames.base(file, snapshot);
+        for (Board.Cutout c : panel.blink.cutouts) {
+            String label = c.label == null || c.label.isBlank() ? c.session + " · frame " + c.frame : c.label;
+            try {
+                BoardFrames.Shown s = BoardFrames.show(base, panel.blink, c);
+                made.add(new Shot(s.image(), label, s.centreX(), s.centreY(), null));
+            } catch (Exception failure) {
+                made.add(new Shot(null, label, Double.NaN, Double.NaN, failure.getMessage()));
+            }
+            if (Thread.currentThread().isInterrupted()) break;
+        }
+        return made;
+    }
+
+    private void showShots(List<Shot> made) {
+        shown = Math.min(shown, Math.max(0, made.size() - 1));
+        viewer.show(made, null);
+        updateCaption();
+        applyPlayback();
+    }
+
+    private void updateCaption() {
+        List<Shot> s = viewer.shots;
+        if (s.isEmpty()) { caption.setText(" "); return; }
+        Shot shot = s.get(shown);
+        caption.setText((s.size() > 1 ? (shown + 1) + " / " + s.size() + " · " : "") + shot.caption()
+                + (shot.problem() == null ? "" : " · " + shot.problem()));
+    }
+
+    private void step(int by) {
+        int n = viewer.shots.size();
+        if (n == 0) return;
+        shown = Math.floorMod(shown + by, n);
+        updateCaption();
+        viewer.repaint();
+    }
+
+    private void pause() {
+        updatingControls = true;
+        play.setSelected(false);
+        updatingControls = false;
+        applyPlayback();
+    }
+
+    private void applyPlayback() {
+        play.setText(play.isSelected() ? "Pause" : "Play");
+        boolean blinking = current != null && current.blink != null && play.isSelected() && !sideBySide.isSelected() && viewer.shots.size() > 1;
+        int millis = switch (speed.getSelectedIndex()) {
+            case 1 -> 250;
+            case 2 -> 500;
+            case 3 -> 1000;
+            case 4 -> 2000;
+            default -> current != null && current.blink != null && current.blink.frameMillis != null ? current.blink.frameMillis : Board.DEFAULT_FRAME_MILLIS;
+        };
+        blinkTimer.setDelay(millis);
+        if (blinking && !blinkTimer.isRunning()) blinkTimer.start();
+        if (!blinking) blinkTimer.stop();
+    }
+
+    private void move(int by) {
+        if (panels.isEmpty()) return;
+        int index = Math.max(0, Math.min(panels.size() - 1, list.getSelectedIndex() + by));
+        list.setSelectedIndex(index);
+        list.ensureIndexIsVisible(index);
+    }
+
+    private int firstUnmarked(int after) {
+        for (int k = 1; k <= panels.size(); k++) {
+            int i = Math.floorMod(after + k, panels.size());
+            BoardReview.Mark m = review.marks.get(panels.get(i).id);
+            if (m == null || m.mark == null) return i;
+        }
+        return -1;
+    }
+
+    private void nextUnmarked() {
+        int i = firstUnmarked(list.getSelectedIndex());
+        if (i < 0) { saved.setText("Every panel is marked."); return; }
+        list.setSelectedIndex(i);
+        list.ensureIndexIsVisible(i);
+    }
+
+    // ---------------------------------------------------------------- marks
+
+    private void mark(String mark) {
+        if (current == null) return;
+        commentTimer.stop();
+        review.set(current, mark, comment.getText());
+        showMark(mark);
+        outOfDate.setText(" ");
+        write();
+    }
+
+    private void commentChanged() {
+        if (!updatingControls && current != null) commentTimer.restart();
+    }
+
+    private void saveComment() {
+        commentTimer.stop();
+        if (current == null) return;
+        BoardReview.Mark m = review.marks.get(current.id);
+        String before = m == null || m.comment == null ? "" : m.comment;
+        if (before.equals(comment.getText().strip())) return;
+        review.set(current, m == null ? null : m.mark, comment.getText());
+        write();
+    }
+
+    private void write() {
+        review.board = file.getName();
+        try {
+            review.write(reviewFile);
+            saved.setText("Saved to " + reviewFile.getName() + " at " + LocalTime.now().format(CLOCK) + ".");
+            saved.setForeground(UiStyle.helpColor());
+        } catch (IOException failure) {
+            saved.setText("Your mark could not be saved: " + failure.getMessage());
+            saved.setForeground(ARTEFACT);
+        }
+        updateCounts();
+    }
+
+    private static Color shade(int light, int dark) {
+        Color background = UIManager.getColor("Panel.background");
+        boolean darkTheme = background != null && (background.getRed() * 299 + background.getGreen() * 587 + background.getBlue() * 114) / 1000 < 128;
+        return new Color(darkTheme ? dark : light);
+    }
+
+    private static Color color(String mark, Color otherwise) {
+        return switch (mark == null ? "" : mark) {
+            case BoardReview.REAL -> REAL;
+            case BoardReview.ARTEFACT -> ARTEFACT;
+            case BoardReview.UNSURE -> UNSURE;
+            default -> otherwise;
+        };
+    }
+
+    // ---------------------------------------------------------------- the image
+
+    /** Draws the current cut-out enlarged by a whole factor (pixels stay square and sharp), or all side by side. */
+    private final class Viewer extends JPanel {
+        List<Shot> shots = List.of();
+        private String message;
+
+        Viewer() {
+            setPreferredSize(new Dimension(UiStyle.space(520), UiStyle.space(420)));
+            getAccessibleContext().setAccessibleName("Board picture or blink");
+        }
+
+        void show(List<Shot> shots, String message) {
+            this.shots = shots;
+            this.message = message;
+            repaint();
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setColor(UIManager.getColor("Panel.background").darker());
+            g2.fillRect(0, 0, getWidth(), getHeight());
+            g2.setColor(UiStyle.imageTextColor());
+            if (shots.isEmpty()) {
+                if (message != null) g2.drawString(message, UiStyle.space(12), UiStyle.space(24));
+                g2.dispose();
+                return;
+            }
+            if (sideBySide.isSelected() && shots.size() > 1) {
+                int n = shots.size();
+                int columns = (int) Math.ceil(Math.sqrt(n * (double) getWidth() / Math.max(1, getHeight())));
+                columns = Math.max(1, Math.min(n, columns));
+                int rows = (int) Math.ceil(n / (double) columns);
+                int cellW = getWidth() / columns, cellH = getHeight() / rows;
+                for (int i = 0; i < n; i++) {
+                    Rectangle cell = new Rectangle((i % columns) * cellW, (i / columns) * cellH, cellW, cellH);
+                    paintShot(g2, shots.get(i), cell, i == shown);
+                }
+            } else {
+                paintShot(g2, shots.get(Math.min(shown, shots.size() - 1)), new Rectangle(0, 0, getWidth(), getHeight()), false);
+            }
+            g2.dispose();
+        }
+
+        private void paintShot(Graphics2D g2, Shot shot, Rectangle cell, boolean highlighted) {
+            int pad = UiStyle.space(6);
+            if (shot.image() == null) {
+                g2.setColor(ARTEFACT);
+                g2.drawString(shot.problem() == null ? "Not available" : shot.problem(), cell.x + pad, cell.y + pad + UiStyle.space(14));
+                return;
+            }
+            BufferedImage image = shot.image();
+            boolean captioned = sideBySide.isSelected() && shots.size() > 1;
+            int captionSpace = captioned ? g2.getFontMetrics().getHeight() + 2 : 0;
+            double fit = Math.min((cell.width - 2.0 * pad) / image.getWidth(), (cell.height - 2.0 * pad - captionSpace) / image.getHeight());
+            // Enlarged by a whole factor with sharp pixels (cut-outs stay square), reduced smoothly to fit.
+            boolean cutout = !Double.isNaN(shot.centreX());
+            double scale = fit >= 1 ? Math.floor(fit) : fit;
+            int w = (int) Math.round(image.getWidth() * scale), h = (int) Math.round(image.getHeight() * scale);
+            int x = cell.x + (cell.width - w) / 2, y = cell.y + (cell.height - captionSpace - h) / 2;
+            g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, scale >= 1
+                    ? RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR : RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            g2.drawImage(image, x, y, w, h, null);
+            if (highlighted) {
+                g2.setColor(UIManager.getColor("Component.focusColor") == null ? Color.ORANGE : UIManager.getColor("Component.focusColor"));
+                g2.setStroke(new BasicStroke(2));
+                g2.drawRect(x - 2, y - 2, w + 3, h + 3);
+            }
+            if (cutout && centreMarks.isSelected()) {
+                double cx = x + shot.centreX() * scale, cy = y + shot.centreY() * scale;
+                int gap = (int) Math.max(UiStyle.space(8), 3 * scale), len = UiStyle.space(10);
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g2.setColor(new Color(0x4fc3f7));
+                g2.setStroke(new BasicStroke(Math.max(1.5f, UiStyle.space(2))));
+                g2.drawLine((int) (cx - gap - len), (int) cy, (int) (cx - gap), (int) cy);
+                g2.drawLine((int) cx, (int) (cy - gap - len), (int) cx, (int) (cy - gap));
+            }
+            if (captioned) {
+                // The caption's start (session and time) fits under its own cut-out.
+                g2.setColor(UiStyle.imageTextColor());
+                var metrics = g2.getFontMetrics();
+                String text = shot.caption();
+                int room = cell.width - 2 * pad;
+                if (metrics.stringWidth(text) > room) {
+                    while (!text.isEmpty() && metrics.stringWidth(text + "…") > room) text = text.substring(0, text.length() - 1);
+                    text = text + "…";
+                }
+                g2.drawString(text, cell.x + pad, y + h + metrics.getAscent() + 2);
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- recent boards
+
+    private static Preferences preferences() {
+        return Preferences.userNodeForPackage(BoardWindow.class);
+    }
+
+    /** The recently opened boards that still exist, newest first. */
+    static List<File> recentBoards() {
+        List<File> out = new ArrayList<>();
+        String saved = preferences().get(RECENT_KEY, "");
+        for (String line : saved.split("\n")) {
+            if (line.isBlank()) continue;
+            File f = new File(line);
+            if (f.isFile()) out.add(f);
+        }
+        return out;
+    }
+
+    private static void remember(File file) {
+        LinkedHashMap<String, Boolean> order = new LinkedHashMap<>();
+        order.put(file.getAbsolutePath(), true);
+        for (File f : recentBoards()) order.putIfAbsent(f.getAbsolutePath(), true);
+        preferences().put(RECENT_KEY, String.join("\n", order.keySet().stream().limit(RECENT_LIMIT).toList()));
+    }
+
+    /** Forgets the recent boards. */
+    static void clearRecent() {
+        preferences().remove(RECENT_KEY);
+    }
+
+    /** A board's name for menus: its title, else its file name, with its folder. */
+    static String describe(File file) {
+        String name = file.getName().endsWith(Board.SUFFIX) ? file.getName().substring(0, file.getName().length() - Board.SUFFIX.length()) : file.getName();
+        try {
+            Board b = Board.read(file);
+            if (b.title != null && !b.title.isBlank()) name = b.title;
+        } catch (IOException unreadable) {
+            // the file name is enough
+        }
+        File folder = file.getAbsoluteFile().getParentFile();
+        File above = folder == null ? null : folder.getParentFile();
+        String where = folder == null ? "" : (above != null && folder.getName().equals("boards") ? above.getName() + "/boards" : folder.getName());
+        return name + " — " + where;
+    }
+
+}

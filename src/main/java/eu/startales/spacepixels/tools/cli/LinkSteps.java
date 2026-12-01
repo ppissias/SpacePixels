@@ -3,6 +3,7 @@ package eu.startales.spacepixels.tools.cli;
 import eu.startales.spacepixels.fits.FitsFileInformation;
 import eu.startales.spacepixels.fits.FitsImportService;
 import eu.startales.spacepixels.fits.ObservingSite;
+import eu.startales.spacepixels.fits.WcsCoordinateTransformer;
 import eu.startales.spacepixels.fits.WcsSolutionResolver;
 import eu.startales.spacepixels.mpc.FindOrb;
 import eu.startales.spacepixels.mpc.MpcObservation;
@@ -189,39 +190,60 @@ final class LinkSteps {
         out.put("orbit", elements(solution.orbit()));
         List<Map<String, Object>> found = new ArrayList<>();
         for (WorkspaceSession session : sessions) {
-            if (session.duplicateOf() != null || session.prepared() == null) continue;
-            FitsFileInformation[] files;
-            try (FitsImportService importer = new FitsImportService(session.prepared(), null)) { files = importer.readFiles(); }
-            var resolved = WcsSolutionResolver.resolve(null, files, PlateSolutionCorrection.load(session.prepared()));
-            if (resolved == null) continue;
-            var wcs = resolved.getTransformer();
-            List<Map<String, Object>> inside = new ArrayList<>();
-            for (FitsFileInformation file : files) {
-                Instant mid = Instant.ofEpochMilli(file.getObservationTimestamp() + file.getExposureDurationMillis() / 2);
-                RecoveryEphemeris.Point p = RecoveryEphemeris.predict(solution.orbit(), solution.recoverySamples(), mid, site);
-                if (p == null) continue;
-                double[] px = wcs.skyToPixel(p.direction().ra(), p.direction().dec());
-                if (px == null) continue;
-                if (px[0] < 0 || px[1] < 0 || px[0] >= file.getSizeWidth() || px[1] >= file.getSizeHeight()) continue;
-                Map<String, Object> f = new LinkedHashMap<>();
-                f.put("frame", file.getFileName());
-                f.put("time", mid.toString());
-                f.put("x", WorkspaceSession.round(px[0]));
-                f.put("y", WorkspaceSession.round(px[1]));
-                if (p.ellipse() != null) f.put("uncertaintySemiMajorArcmin", WorkspaceSession.round(p.ellipse().semiMajorArcmin()));
-                inside.add(f);
-            }
-            if (inside.isEmpty()) continue;
+            if (session.duplicateOf() != null) continue;
+            SessionPath path = path(solution, site, session);
+            if (path == null || path.frames().isEmpty()) continue;
             Map<String, Object> s = new LinkedHashMap<>();
             s.put("session", session.name());
-            s.put("framesInside", inside.size());
-            s.put("frames", files.length);
-            s.put("first", inside.getFirst());
-            s.put("last", inside.getLast());
+            s.put("framesInside", path.frames().size());
+            s.put("frames", path.files().length);
+            s.put("first", frame(path.frames().getFirst()));
+            s.put("last", frame(path.frames().getLast()));
             found.add(s);
         }
         out.put("sessions", found);
         return out;
+    }
+
+    /** One frame where an orbit falls: the frame, its middle time, the pixel position, and the uncertainty (or null). */
+    record PathFrame(FitsFileInformation file, int number, Instant time, double x, double y, Double semiMajorArcmin) { }
+
+    /** Where an orbit falls in a session: the frames it lies inside, in order, the session's frames and its plate solution. */
+    record SessionPath(List<PathFrame> frames, FitsFileInformation[] files, WcsCoordinateTransformer wcs) { }
+
+    /**
+     * Where an orbit falls in a prepared session's frames (through the session's plate solution with its correction),
+     * for {@code coverage}, {@code recover} and the board's blinks; null for an unprepared or unsolved session.
+     */
+    static SessionPath path(OrbitDetermination.Solution solution, ObservingSite site, WorkspaceSession session) throws Exception {
+        if (session.prepared() == null) return null;
+        FitsFileInformation[] files;
+        try (FitsImportService importer = new FitsImportService(session.prepared(), null)) { files = importer.readFiles(); }
+        var resolved = WcsSolutionResolver.resolve(null, files, PlateSolutionCorrection.load(session.prepared()));
+        if (resolved == null) return null;
+        var wcs = resolved.getTransformer();
+        List<PathFrame> inside = new ArrayList<>();
+        for (int k = 0; k < files.length; k++) {
+            FitsFileInformation file = files[k];
+            Instant mid = Instant.ofEpochMilli(file.getObservationTimestamp() + file.getExposureDurationMillis() / 2);
+            RecoveryEphemeris.Point p = RecoveryEphemeris.predict(solution.orbit(), solution.recoverySamples(), mid, site);
+            if (p == null) continue;
+            double[] px = wcs.skyToPixel(p.direction().ra(), p.direction().dec());
+            if (px == null) continue;
+            if (px[0] < 0 || px[1] < 0 || px[0] >= file.getSizeWidth() || px[1] >= file.getSizeHeight()) continue;
+            inside.add(new PathFrame(file, k + 1, mid, px[0], px[1], p.ellipse() == null ? null : p.ellipse().semiMajorArcmin()));
+        }
+        return new SessionPath(inside, files, wcs);
+    }
+
+    private static Map<String, Object> frame(PathFrame p) {
+        Map<String, Object> f = new LinkedHashMap<>();
+        f.put("frame", p.file().getFileName());
+        f.put("time", p.time().toString());
+        f.put("x", WorkspaceSession.round(p.x()));
+        f.put("y", WorkspaceSession.round(p.y()));
+        if (p.semiMajorArcmin() != null) f.put("uncertaintySemiMajorArcmin", WorkspaceSession.round(p.semiMajorArcmin()));
+        return f;
     }
 
     /**
@@ -237,22 +259,15 @@ final class LinkSteps {
         var joint = observations(workspace, keys, log);
         OrbitDetermination.Solution solution = OrbitDetermination.fitSited(joint);
         ObservingSite site = joint.getFirst().site();
-        FitsFileInformation[] files;
-        try (FitsImportService importer = new FitsImportService(session.prepared(), null)) { files = importer.readFiles(); }
-        var resolved = WcsSolutionResolver.resolve(null, files, PlateSolutionCorrection.load(session.prepared()));
-        if (resolved == null) throw new CliException(CliException.NEEDS_OPTION, session.name() + " has no plate solution: run 'solve'.");
-        var wcs = resolved.getTransformer();
+        SessionPath onPath = path(solution, site, session);
+        if (onPath == null) throw new CliException(CliException.NEEDS_OPTION, session.name() + " has no plate solution: run 'solve'.");
+        FitsFileInformation[] files = onPath.files();
+        var wcs = onPath.wcs();
         List<eu.startales.spacepixels.mpc.TargetedRecovery.Prediction> path = new ArrayList<>();
         double semiMajor = 0;
-        for (int k = 0; k < files.length; k++) {
-            FitsFileInformation file = files[k];
-            Instant mid = Instant.ofEpochMilli(file.getObservationTimestamp() + file.getExposureDurationMillis() / 2);
-            RecoveryEphemeris.Point p = RecoveryEphemeris.predict(solution.orbit(), solution.recoverySamples(), mid, site);
-            if (p == null) continue;
-            double[] px = wcs.skyToPixel(p.direction().ra(), p.direction().dec());
-            if (px == null || px[0] < 0 || px[1] < 0 || px[0] >= file.getSizeWidth() || px[1] >= file.getSizeHeight()) continue;
-            if (p.ellipse() != null) semiMajor = Math.max(semiMajor, p.ellipse().semiMajorArcmin());
-            path.add(new eu.startales.spacepixels.mpc.TargetedRecovery.Prediction(k, px[0], px[1]));
+        for (PathFrame p : onPath.frames()) {
+            if (p.semiMajorArcmin() != null) semiMajor = Math.max(semiMajor, p.semiMajorArcmin());
+            path.add(new eu.startales.spacepixels.mpc.TargetedRecovery.Prediction(p.number() - 1, p.x(), p.y()));
         }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("objects", keys);

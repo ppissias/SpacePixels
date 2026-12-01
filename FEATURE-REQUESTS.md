@@ -15,7 +15,7 @@ A request is a proposal until the maintainer decides on it. A settled choice is 
 | [F34](#f34-moving-object-light-curves-and-rotation-periods) | Moving-object light curves and rotation periods | Decided 2026-11-14: part of F33, with JTransient MP-1 (stage 5) |
 | [F35](#f35-raw-colour-frames-in-the-viewers) | Raw colour frames in the viewers | Left for later (2026-11-24); the rest of the Bayer-metadata request is implemented |
 | [F37](#f37-data-quality-masks-and-a-session-exclusion-mask) | Data-quality masks and a session exclusion mask | First version implemented 2026-11-30 (DECam masks); download and other formats remain |
-| [F38](#f38-agent-board-the-agent-shows-results-and-the-user-reviews-them) | Agent board: the agent shows results and the user reviews them | Decided 2026-11-30: step 1 (file-based board, blinks, review marks), opened from the menu without a session; to be built after the DECam identify run |
+| [F38](#f38-agent-board-the-agent-shows-results-and-the-user-reviews-them) | Agent board: the agent shows results and the user reviews them | Step 1 implemented 2026-12-01: board and review files, Board window (Agent ▾), `spacepixels-cli board` with orbit-following blinks; later steps proposed |
 
 Registration quality is owned by JTransient: [registration quality](../JTransient/FEATURE-REQUESTS.md#pt-5-registration-quality-and-shared-jitter-tolerances). ST-7 is closed: the maintainer confirmed that the [existing single faint-streak retention](../JTransient/ALGORITHM.md#135-faint-streak-search), using the shared elongation/size and shape checks, meets the request; no separate threshold is needed. The requested [plain-English scientific photometry overview](../JTransient/ALGORITHM.md#photometry-in-plain-english) is now in the algorithm reference. Application settings, reports and callers must follow any agreed engine changes in the same work.
 
@@ -346,7 +346,7 @@ A short trend may remain useful even when no period is supported. Do not force a
 
 **Why.** An agent searching many sessions produces candidates faster than a person can check them one picture at a time in a chat. The board lets the agent put its evidence in front of the user in SpacePixels, with real blinks, and the user's verdicts go back to the agent: the agent shows, the user judges, the agent reads the judgement and continues (settings, recovery, MPC export).
 
-### Step 1: a file-based board with blinks and review marks (agreed, next)
+### Step 1: a file-based board with blinks and review marks (implemented 2026-12-01)
 
 - **Board file.** The agent writes `boards/<name>.board.json` in the workspace: a title and a list of panels. Each panel has an id, a title and the agent's note, and one of:
   - **picture**: a PNG or JPEG the agent made (a plot, a sheet of stamps, an annotated frame);
@@ -380,8 +380,16 @@ A board is a file, so it can also sit in any folder, for example beside a sessio
 - Everything is plain files in the workspace: it works offline, can be reviewed, and nothing is hidden.
 - Privacy as elsewhere: no site coordinates or personal details leave the computer through the agent.
 
-### Still to decide
+**Implemented (2026-12-01).** The maintainer asked for step 1 once identify was finished, with "any additional functionality if you think it is useful / necessary now". Built as specified, with these choices for the questions that were open:
 
-- Where the Board window lives (its own window, or a tab of an existing one).
-- The blink's stretch and size limits, and whether cut-outs from frames of different sizes or scales are resampled to one scale.
-- Whether a mark can be more than real, artefact or unsure (for example "follow up").
+- **Where the Board window lives.** Its own window, opened from **Agent ▾** beside **Help ▾** at the right of the main window's tab bar, with the recent boards (Java preference `gui/agent.recentBoards`). A board already open is brought to the front.
+- **Stretch, sizes, scales.** One fixed stretch per cut-out, from 2σ below to 8σ above its median, shared with `stamps` (`board.Cutouts`). Cut-outs are 16 to 512 px, 64 by default, and enlarged by whole factors on screen. Nothing is resampled: frames of different scales show different sky areas.
+- **Marks.** Real, artefact or unsure, plus a comment ("follow up" goes in the comment). A mark records the panel's title and fingerprint, so a panel the agent changed afterwards shows its mark as out of date. A mark stays when its panel is removed.
+
+Added because they make the review practical:
+
+- **`spacepixels-cli board`.** It adds a blink that follows objects along their joint orbit, through every session the orbit crosses, detected or not. It uses the same per-frame prediction as `coverage` and `recover`. An uncertain prediction gets a larger cut-out of its own. `board` also adds picture panels, and it reads the board back with the marks and with what cannot be shown.
+- **Keys for a long review.** 1, 2 and 3 mark, 0 clears, N goes to the next unmarked panel, Up and Down change panel, Left and Right step, and Space plays.
+- **Side by side.** Shows every cut-out of a blink at once. Centre ticks point at the prediction and leave the object itself clear.
+
+Formats: [CLI.md, Agent boards](CLI.md#agent-boards). Tests: `BoardTest`, `SpacePixelsCliTest.boardPanelsAndMarksAreReadBack`, `BoardMechanicsTest`.

@@ -167,6 +167,60 @@ public class SpacePixelsCliTest {
         assertTrue(help.json == null);
     }
 
+    /**
+     * board writes panels into the workspace's boards folder and reads them back with the user's marks: a picture
+     * panel, a blink of a prepared session's frame, what cannot be shown, and the mark of a removed panel.
+     */
+    @Test public void boardPanelsAndMarksAreReadBack() throws Exception {
+        File root = workspace();
+        assertEquals(0, run("init", root.getPath(), "--site", "W84").exitCode);
+        File png = temporary.newFile("plot.png");
+        javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(20, 10, java.awt.image.BufferedImage.TYPE_BYTE_GRAY), "png", png);
+        Run picture = run("board", "review", "--panel", "plot", "--picture", png.getPath(), "--note", "the light curve", "--workspace", root.getPath());
+        assertEquals(picture.json.toString(), 0, picture.exitCode);
+        File file = new File(root, "boards/review" + eu.startales.spacepixels.board.Board.SUFFIX);
+        assertTrue(file.isFile());
+
+        var board = eu.startales.spacepixels.board.Board.read(file);
+        assertEquals("review", board.title);
+        assertEquals("the light curve", board.panel("plot").note);
+        var blink = new eu.startales.spacepixels.board.Board.Panel();
+        blink.id = "T9";
+        blink.blink = new eu.startales.spacepixels.board.Board.Blink();
+        for (String[] place : new String[][]{{"prepared", "1", "10"}, {"prepared", "9", "10"}, {"nosuch", "1", "10"}, {"prepared", "2", "100000"}}) {
+            var c = new eu.startales.spacepixels.board.Board.Cutout();
+            c.session = place[0];
+            c.frame = place[1];
+            c.x = Double.parseDouble(place[2]);
+            c.y = 10;
+            blink.blink.cutouts.add(c);
+        }
+        board.panels.add(blink);
+        board.write(file);
+        var review = new eu.startales.spacepixels.board.BoardReview();
+        review.set(board.panel("plot"), eu.startales.spacepixels.board.BoardReview.ARTEFACT, "a satellite");
+        review.write(eu.startales.spacepixels.board.Board.reviewFile(file));
+
+        Run read = run("board", "review", "--workspace", root.getPath());
+        assertEquals(read.json.toString(), CliException.INVALID_INPUT, read.exitCode);
+        assertEquals(1, read.json.get("marked").getAsInt());
+        JsonObject plot = read.json.getAsJsonArray("panels").get(0).getAsJsonObject();
+        assertEquals("artefact", plot.get("mark").getAsString());
+        assertEquals("a satellite", plot.get("comment").getAsString());
+        assertFalse(plot.get("changedSinceMarked").getAsBoolean());
+        String problems = read.json.getAsJsonArray("problems").toString();
+        assertEquals(problems, 3, read.json.getAsJsonArray("problems").size());
+        assertTrue(problems, problems.contains("T9: cut-out 2: Frame 9 is not among the 5 frames"));
+        assertTrue(problems, problems.contains("T9: cut-out 3: No session folder nosuch"));
+        assertTrue(problems, problems.contains("T9: cut-out 4: the centre is outside the frame"));
+
+        Run removed = run("board", "review", "--remove", "plot", "--workspace", root.getPath());
+        assertEquals(1, removed.json.getAsJsonArray("panels").size());
+        assertEquals("artefact", removed.json.getAsJsonArray("marksOfRemovedPanels").get(0).getAsJsonObject().get("mark").getAsString());
+        assertEquals(CliException.INVALID_INPUT, run("board", "review", "--panel", "x", "--picture", "missing.png", "--workspace", root.getPath()).exitCode);
+        assertEquals(CliException.INVALID_INPUT, run("board", "nosuch", "--workspace", root.getPath()).exitCode);
+    }
+
     /** --solver lists the solvers in the order to try them, once each; the default is the online service. */
     @Test public void solversAreTriedInTheGivenOrder() {
         assertEquals(List.of(PlateSolveService.Solver.ASTROMETRY_NET), SpacePixelsCli.solvers(null));
@@ -177,7 +231,7 @@ public class SpacePixelsCliTest {
     /** CLI.md documents every command and every option the help gives. */
     @Test public void everyCommandAndOptionIsDocumented() throws Exception {
         String manual = Files.readString(Path.of("CLI.md"), StandardCharsets.UTF_8);
-        for (String command : new String[]{"init", "inventory", "prepare", "solve", "detect", "objects", "identify", "itf", "link", "orbit", "coverage", "recover", "stamps", "export"}) {
+        for (String command : new String[]{"init", "inventory", "prepare", "solve", "detect", "objects", "identify", "itf", "link", "orbit", "coverage", "recover", "stamps", "export", "board"}) {
             assertTrue("CLI.md has no section for " + command, manual.contains("### `" + command + "`"));
             var options = java.util.regex.Pattern.compile("--[a-z-]+").matcher(Help.text(command));
             while (options.find()) assertTrue(command + " option " + options.group() + " is not in CLI.md", manual.contains(options.group()));

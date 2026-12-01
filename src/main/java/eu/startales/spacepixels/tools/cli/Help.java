@@ -99,6 +99,18 @@ final class Help {
                       Writes the objects' observations as an MPC ADES PSV file (six spread observations each unless
                       --all-observations), with the submission details of your SpacePixels settings, and lists what
                       the MPC's checks would object to. Faint movers are measured in sub-stacks when needed.""";
+            case "board": return """
+                    board <name> [--title <text>] [--remove <panel>] [--workspace <folder>]
+                    board <name> <session/report#id>... --panel <id> [--sessions <name,name,...>] [--frames <n>]
+                          [--size <pixels>] [--no-stack] [--title <text>] [--note <text>] [--workspace <folder>]
+                    board <name> --panel <id> --picture <png or jpeg> [--title <text>] [--note <text>] [--workspace <folder>]
+                      An agent board for the user to review in SpacePixels (Agent > Open board): boards/<name>.board.json
+                      in the workspace, or the file given. With objects, adds or replaces a blink panel that follows
+                      them along their joint orbit: <n> cut-outs (3) in every session (all unless named) where the
+                      orbit falls in the frames, centred on the prediction, sized to its uncertainty unless --size,
+                      and per session the frames stacked along the orbit (up to 40), unless --no-stack.
+                      With --picture, a picture panel. Without either, lists the panels with the user's marks (real,
+                      artefact, unsure), comments and what cannot be shown; --remove and --title change the board.""";
             default: break;
         }
         return """
@@ -121,6 +133,7 @@ final class Help {
                   recover            look for an object along its predicted path in a session
                   stamps             pictures of chosen objects
                   export             MPC ADES observations of chosen objects
+                  board              a board for the user to review in SpacePixels, and the user's marks
                   help <command>     the options of a command
 
                 The commands after init find the workspace in the current folder or one above it, or use --workspace.""";

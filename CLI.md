@@ -297,6 +297,83 @@ spacepixels-cli export <session/report#id>... --out <file.psv> [--all-observatio
 
 Writes the objects' observations as an MPC ADES PSV file: six observations spread over each object's arc, as the Asteroids & Comets window chooses them, or all with `--all-observations`. Faint movers are measured in sub-stacks when the window has not measured them. A known numbered or provisionally designated object is named so; any other gets a tracklet ID unique within its night. The submitter, observers, measurers and telescope come from your SpacePixels settings; `problems` lists what the MPC's checks would reject (for example a missing submitter), and the file is written as it is.
 
+### `board`
+
+```
+spacepixels-cli board <name> [--title <text>] [--remove <panel>] [--workspace <folder>]
+spacepixels-cli board <name> <session/report#id>... --panel <id> [--sessions <name,name,...>] [--frames <n>]
+                      [--size <pixels>] [--no-stack] [--title <text>] [--note <text>] [--workspace <folder>]
+spacepixels-cli board <name> --panel <id> --picture <png or jpeg> [--title <text>] [--note <text>] [--workspace <folder>]
+```
+
+Writes and reads an [agent board](#agent-boards): `boards/<name>.board.json` in the workspace, or the file given (a path, or a name ending in `.board.json`).
+
+- **With objects**, adds a blink panel, or replaces the panel with the same `--panel` id, that follows the objects along their joint orbit. The orbit is the one `coverage` fits. In every session where it falls in the frames (all sessions, or those in `--sessions`), `--frames` cut-outs (3) are spread over those frames and centred on the prediction. Sessions are ordered by time, and the labels say where the object was detected and where it is predicted, with the uncertainty. After each session's cut-outs comes a stacked one: up to 40 of the session's frames on the path, averaged along the orbit, where a faint mover too faint for one frame shows. `--no-stack` leaves the stacks out. The size is 64 px, or larger when the prediction is uncertain, unless `--size` gives it. The panel's note gives the orbit, unless `--note` gives one.
+- **With `--picture`**, adds a picture panel (PNG or JPEG), for example a plot or a sheet of `stamps`.
+- **Otherwise**, lists the board's panels with the user's marks and comments, whether a panel changed after it was marked, the marks of removed panels, and what cannot be shown (a missing session, frame or picture, a centre outside its frame). The exit code is 2 when something cannot be shown. `--remove` takes a panel off, and its mark stays in the review file; `--title` sets the board's title.
+
+```json
+{ "board": ".../boards/candidates-2026-12-01.board.json", "title": "DECam candidates", "marked": 1, "unmarked": 1,
+  "panels": [ { "id": "2022-T9", "title": "T9 over four nights", "kind": "blink", "cutouts": 12, "mark": "real",
+                "comment": "stays centred on all four nights", "markedAtUtc": "2026-12-01T14:02:31Z", "changedSinceMarked": false },
+              { "id": "2024-FM19", "title": "FM19 + FM16", "kind": "blink", "cutouts": 9 } ],
+  "marksOfRemovedPanels": [], "problems": [] }
+```
+
+## Agent boards
+
+A board is how an agent shows its results to the user in SpacePixels, and how the user's verdicts get back to the agent ([feature request F38](FEATURE-REQUESTS.md#f38-agent-board-the-agent-shows-results-and-the-user-reviews-them)). The agent writes the board file, with `board` or directly. The user opens it from **Agent ▾ → Open board…** in the main window, with no session open, and marks each panel. The marks are saved in a separate review file, so the agent never overwrites the user's marks and the user never changes the agent's panels. The window reads the board again whenever its file changes, so panels appear while the agent works.
+
+### The board file
+
+`<name>.board.json`, UTF-8 JSON:
+
+```json
+{
+  "version": 1,
+  "title": "DECam candidates, 2026-12-01",
+  "workspace": null,
+  "panels": [
+    { "id": "2022-T9", "title": "T9 over four nights", "note": "Linked on 23, 24 and 28 Aug; found again on 27 Aug at SNR 35.",
+      "blink": { "size": 64, "frameMillis": 500,
+                 "cutouts": [ { "session": "2022-08-23_B1m_VR_S29", "frame": "frame_000004.fit", "x": 1021.4, "y": 3502.7,
+                                "label": "23 Aug · detected as T2" },
+                              { "session": "2022-08-27_B1i_VR_S24", "frame": 2, "x": 1006.7, "y": 3936.9, "size": 96 } ] } },
+    { "id": "lightcurve", "title": "T9 brightness", "picture": "t9_lightcurve.png" }
+  ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `version` | 1. |
+| `title` | The board's title. |
+| `workspace` | Optional: the folder session names are relative to (absolute, or relative to the board's folder). When absent: the nearest folder above the board with `spacepixels_workspace.json`, else the board's folder. |
+| `panels` | In the order the user reviews them. Each has a unique `id` (marks refer to it), a `title`, the agent's `note`, and either `picture` or `blink`. |
+| `picture` | A PNG or JPEG file, absolute or relative to the board's folder. |
+| `blink.cutouts` | Squares cut from frames, shown one after another. `session` is a session folder name in the workspace or a path; its frames are the session's prepared frames (`frame_*.fit`), as `prepare` writes them. `frame` is a number (1 is the first frame in name order, as reports number them) or a file name. `x`, `y` are the centre in that frame's pixels, as reports, `coverage` and `recover` give positions. `size` is in pixels (16 to 512). `label` is shown with the cut-out. |
+| `cutouts[].stack` | Optional: a list of `{ "frame", "x", "y" }` in the same session. The cut-out is then the mean of those frames, each cut centred on its own position after subtracting its median, so an object moving along those positions adds up while the stars smear out. `frame`, `x` and `y` of the cut-out give the reference the centre ticks follow. |
+| `blink.size`, `blink.frameMillis` | The cut-outs' size when they give none (64), and how long each is shown (500 ms, 50 to 10000). |
+
+Every cut-out, single or stacked, has the same fixed stretch, from 2σ below to 8σ above its own median (σ from the median absolute deviation), with the frame's first row at the bottom, as FITS stores it; `stamps` uses the same. Nothing is resampled: cut-outs of frames with different pixel scales show different sky areas. Cut-outs are enlarged by whole factors, so pixels stay square. The window marks the centre with two ticks that leave it clear, and can show every cut-out side by side.
+
+### The review file
+
+`<name>.review.json` beside the board, written only by the Board window:
+
+```json
+{
+  "version": 1,
+  "board": "candidates-2026-12-01.board.json",
+  "marks": {
+    "2022-T9": { "mark": "real", "comment": "stays centred on all four nights", "markedAtUtc": "2026-12-01T14:02:31.120Z",
+                 "panelTitle": "T9 over four nights", "panelFingerprint": "5d41a0c2" }
+  }
+}
+```
+
+`mark` is `real`, `artefact`, `unsure`, or null when the user only commented. `panelFingerprint` is the CRC-32 of the panel's JSON when it was marked. If the agent changes the panel later, the mark is shown as out of date, and `board` reports `changedSinceMarked`. A mark stays when its panel is removed. In the window, the keys 1, 2 and 3 mark a panel, 0 clears the mark, N goes to the next unmarked panel, Up and Down move between panels, Left and Right step through the cut-outs, and Space plays or pauses.
+
 ## Output and exit codes
 
 Every document has `schemaVersion` (1), `command`, `version`, and `exitCode`; commands on sessions add `workspace`, `site` and one entry per session in `sessions`, with `status` and, when a session failed, `problem` and its own `exitCode`. A failure before any session is worked on gives `problem` at the top.
@@ -323,9 +400,11 @@ spacepixels-cli itf --workspace survey
 spacepixels-cli objects <session> --ids <id,...> --measure-faint-movers --workspace survey
 spacepixels-cli coverage <session/report#id>... --workspace survey
 spacepixels-cli stamps <session> --ids <id,...> --workspace survey
+spacepixels-cli board candidates <session/report#id>... --panel <id> --workspace survey
+spacepixels-cli board candidates --workspace survey
 spacepixels-cli export <session/report#id>... --out candidates.psv --workspace survey
 ```
 
-`link` finds the objects seen on several nights; `itf` says which of them the MPC already has as unidentified tracklets, and the status says which are known asteroids; `coverage` shows where a linked object's orbit falls in other sessions, for example a short visit where it was too faint to be detected on its own; `stamps` gives pictures to judge a candidate by eye; `export` writes the observations to report.
+`link` finds the objects seen on several nights; `itf` says which of them the MPC already has as unidentified tracklets, and the status says which are known asteroids; `coverage` shows where a linked object's orbit falls in other sessions, for example a short visit where it was too faint to be detected on its own; `stamps` gives pictures to judge a candidate by eye; `board` puts the candidates in front of the user as blinks that follow each orbit, and reads back the user's verdicts; `export` writes the observations to report.
 
 Run one command at a time per workspace: detection uses a lot of memory, and two commands writing the same session would compete. The launcher's memory limit is set like the batch detection launcher's.

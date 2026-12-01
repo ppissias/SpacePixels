@@ -6,6 +6,7 @@
 - [2026.12-01](#202612-01)
   - [Identify all and the asteroid filter](#identify-all-and-the-asteroid-filter)
   - [Command line for batch searches](#command-line-for-batch-searches)
+  - [Agent boards](#agent-boards)
   - [Excluded areas from data-quality masks](#excluded-areas-from-data-quality-masks)
   - [Fixes](#fixes)
 - [2026.11-05](#202611-05)
@@ -75,6 +76,12 @@
 ### Command line for batch searches
 
 - **`spacepixels-cli`** works on a whole folder of sessions: `init <folder>` makes it a workspace (each subfolder one session of calibrated frames), `inventory` says what each session has and needs, `prepare` converts and aligns with Siril, `solve` plate solves and fetches the Gaia catalogue, the plate correction and the known asteroids and comets for your site, and `detect` applies the data-quality masks and runs the point and short-trail searches, auto-tuned. Every command prints one JSON document, asks nothing and skips what is done. After detection, `objects` lists each report's objects with Gaia-reduced observations (faint movers measured in sub-stacks on request) and artefact flags, `itf` looks them all up in the MPC Isolated Tracklet File in one scan, `link` follows objects across nights all against all with a chance-link control, `solve --solver astap,astrometry-net` tries plate solvers in order until one solves the frame, `identify` runs Identify all (every known object near the unidentified objects, without a magnitude limit) and saves the changes beside the report, `orbit` and `coverage` fit an orbit to chosen objects and say where it falls in other sessions, `recover` looks for an object along its predicted path in a session where it was not detected (with control places to judge the signal), `stamps` writes pictures, and `export` writes the MPC ADES file. See [CLI.md](CLI.md).
+- **A field search that does not answer in time is asked once more.** Before, a JPL field search that gave nothing for five minutes failed the session's fetch at once.
+
+### Agent boards
+
+- **An AI agent can show you its results in SpacePixels, and read your verdicts.** An agent working through `spacepixels-cli` writes a board, a list of panels with its notes: pictures it made, and blinks that SpacePixels cuts from the session frames itself. **Agent ▾ → Open board…** in the main window opens it, with no session open; recent boards are listed there. The Board window reads the board again when the agent changes it. Mark each panel **Real**, **Artefact** or **Unsure** and add a comment; the keys 1, 2, 3 and N (next unmarked) make a long review quick. Your marks go to a separate file beside the board, which the agent reads back with `spacepixels-cli board <name>`.
+- **Blinks that follow an orbit.** `spacepixels-cli board <name> <objects>... --panel <id>` adds a blink of cut-outs centred where the objects' joint orbit puts them, in every session it crosses, detected or not: a real object stays in the middle while the stars move. Each session also gets its frames stacked along the orbit, where a faint mover shows. Formats and keys: [CLI.md](CLI.md#agent-boards).
 
 ### Excluded areas from data-quality masks
 
