@@ -574,17 +574,26 @@ public final class SolarSystemClient {
                 Double.isFinite(query.magnitudeLimit()) ? query.magnitudeLimit() : null, group);
     }
 
-    /** The objects of one SB-Ident request. A missing address is the same failure as a search that cannot be formed. */
+    /**
+     * The objects of one SB-Ident request. A missing address is the same failure as a search that cannot be formed.
+     * An error answer is asked again after each of the waits; a search that did not answer in time is asked once more
+     * at once (the wait was in the timeout), so a stalled service costs at most two timeouts.
+     */
     private Search loadField(String url, long epochMillis) throws IOException, InterruptedException {
         if (url == null) {
             throw new IOException("the search could not be formed from the field, time and observer.");
         }
+        boolean timedOutOnce = false;
         for (int attempt = 0; ; attempt++) {
             try {
                 return parseFieldSearch(http.get(URI.create(url), SB_IDENT_TIMEOUT), epochMillis);
             } catch (IOException problem) {
-                boolean errorAnswer = problem.getMessage() != null && problem.getMessage().contains("answered HTTP");
-                if (!errorAnswer || attempt >= retryWaits.length) throw problem;
+                String message = problem.getMessage() == null ? "" : problem.getMessage();
+                if (message.contains("did not answer within") && !timedOutOnce) {
+                    timedOutOnce = true;
+                    continue;
+                }
+                if (!message.contains("answered HTTP") || attempt >= retryWaits.length) throw problem;
                 Thread.sleep(retryWaits[attempt].toMillis());
             }
         }

@@ -597,10 +597,11 @@ public class SolarSystemClientTest {
 
     /**
      * JPL sometimes fails a field search it answers moments later: an error answer is asked again (three times), so
-     * two failures and a success make a successful search; four failures fail it.
+     * two failures and a success make a successful search; four failures fail it. A search that did not answer in
+     * time is asked once more.
      */
     @Test
-    public void aFieldSearchErrorIsAskedAgain() throws Exception {
+    public void aFieldSearchErrorOrTimeoutIsAskedAgain() throws Exception {
         int[] fieldCalls = {0};
         SolarSystemObjects result = new SolarSystemClient(emptySkybot((uri, timeout) -> {
             String url = URLDecoder.decode(uri.toString(), StandardCharsets.UTF_8);
@@ -622,6 +623,26 @@ public class SolarSystemClientTest {
         })).fetch(query(), text -> { });
         assertEquals("asked four times, then given up", 4, failing[0]);
         assertEquals("", failed.source);
+
+        // A search that does not answer in time is asked once more, not four times.
+        int[] stalled = {0};
+        SolarSystemObjects late = new SolarSystemClient(emptySkybot((uri, timeout) -> {
+            String url = URLDecoder.decode(uri.toString(), StandardCharsets.UTF_8);
+            if (url.contains("sb_ident.api") && !url.contains("sb-group=neo") && ++stalled[0] == 1) {
+                throw new IOException("JPL did not answer within 300 s.");
+            }
+            if (url.contains("sb_ident.api")) return fieldAnswer(List.of());
+            throw new AssertionError(url);
+        })).fetch(query(), text -> { });
+        assertEquals(2, stalled[0]);
+        assertFalse(late.source.isEmpty());
+        int[] dead = {0};
+        SolarSystemObjects gone = new SolarSystemClient(emptySkybot((uri, timeout) -> {
+            dead[0]++;
+            throw new IOException("JPL did not answer within 300 s.");
+        })).fetch(query(), text -> { });
+        assertEquals("a second timeout gives up", 2, dead[0]);
+        assertEquals("", gone.source);
     }
 
     /** An empty field is a successful count of zero, and Horizons is not asked. */
