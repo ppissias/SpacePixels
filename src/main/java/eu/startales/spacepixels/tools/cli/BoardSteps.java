@@ -136,7 +136,7 @@ final class BoardSteps {
                     var f = all.get(take == 1 ? n / 2 : (int) Math.round(i * (n - 1.0) / (take - 1)));
                     c.stack.add(new Board.StackFrame(f.file().getFileName(), WorkspaceSession.round(f.x()), WorkspaceSession.round(f.y())));
                 }
-                c.label = c.label.replace(" UTC · ", " UTC · stack of " + take + " frames along the orbit · ");
+                c.label = "Stack of " + take + " frames along the orbit · " + c.label;
                 panel.blink.cutouts.add(c);
             }
         }
