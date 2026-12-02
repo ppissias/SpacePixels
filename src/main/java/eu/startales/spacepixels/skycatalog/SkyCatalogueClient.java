@@ -740,28 +740,38 @@ public final class SkyCatalogueClient {
         boolean stop = false;
         int asked = remaining.size();
         List<double[]> still = new ArrayList<>();
-        for (int i = 0; i < remaining.size(); i++) {
-            double[] patch = remaining.get(i);
-            if (stop) {
-                still.add(patch);
-                continue;
-            }
-            String adql = vizier ? depthQuery(patch[0], patch[1], patch[2]) : depthArchiveQuery(patch[0], patch[1], patch[2]);
-            if (queries.length() > 0) {
-                queries.append("\n\n");
-            }
-            queries.append(adql);
-            try {
-                TapPage page = tapPage(endpoint, adql, MAX_STARS, STAR_TIMEOUT);
-                answered.add(depthSample(patch[0], patch[1], patch[2], page.table, vizier));
-                truncated = truncated || page.truncated;
-            } catch (IOException problem) {
-                last = problem;
-                still.add(patch);
-                if (attempt.remember(endpoint, problem)) {
-                    stop = true;
+        try {
+            for (int i = 0; i < remaining.size(); i++) {
+                double[] patch = remaining.get(i);
+                if (stop) {
+                    still.add(patch);
+                    continue;
+                }
+                String adql = vizier ? depthQuery(patch[0], patch[1], patch[2]) : depthArchiveQuery(patch[0], patch[1], patch[2]);
+                if (queries.length() > 0) {
+                    queries.append("\n\n");
+                }
+                queries.append(adql);
+                try {
+                    TapPage page = tapPage(endpoint, adql, MAX_STARS, STAR_TIMEOUT);
+                    SkyCatalogue.DepthSample sample = depthSample(patch[0], patch[1], patch[2], page.table, vizier);
+                    if (!vizier && attempt.catalogue.field != null && attempt.catalogue.field.cornerRa != null
+                            && attempt.catalogue.field.cornerRa.length >= 3) {
+                        sample.stars = sample.stars.stream()
+                                .filter(s -> attempt.catalogue.field.containsSky(s.ra, s.dec)).toList();
+                    }
+                    answered.add(sample);
+                    truncated = truncated || page.truncated;
+                } catch (IOException problem) {
+                    last = problem;
+                    still.add(patch);
+                    if (attempt.remember(endpoint, problem)) {
+                        stop = true;
+                    }
                 }
             }
+        } finally {
+            // keep remaining updated below
         }
         remaining.clear();
         remaining.addAll(still);
@@ -802,12 +812,7 @@ public final class SkyCatalogueClient {
             try {
                 TapPage page = conePage(url, QUICK_TIMEOUT);
                 SkyCatalogue.DepthSample sample = depthSample(patch[0], patch[1], patch[2], page.table, true);
-                double halfDec = patch[2] / 2.0;
-                double halfRa = halfDec / Math.max(0.05, Math.cos(Math.toRadians(patch[1])));
-                sample.stars = sample.stars.stream().filter(s -> {
-                    double dRa = ((s.ra - patch[0] + 540.0) % 360.0) - 180.0;
-                    return Math.abs(dRa) <= halfRa && Math.abs(s.dec - patch[1]) <= halfDec;
-                }).toList();
+                sample.stars = starsInBox(sample.stars, patch[0], patch[1], patch[2]);
                 answered.add(sample);
                 truncated = truncated || page.truncated;
             } catch (IOException problem) {
@@ -900,16 +905,24 @@ public final class SkyCatalogueClient {
                 + String.format(Locale.US, "AND Gmag <= %.2f", DEPTH_MAGNITUDE);
     }
 
-    /** The same faint patch, in the column names used by the ESA archive and ARI Heidelberg. */
-    private static String depthArchiveQuery(double centerRa, double centerDec, double sideDeg) {
-        double halfDec = sideDeg / 2;
+    /** Keeps only stars lying inside the square patch of side {@code sideDeg} around ({@code centerRa}, {@code centerDec}). */
+    private static List<SkyCatalogue.Star> starsInBox(List<SkyCatalogue.Star> stars, double centerRa, double centerDec, double sideDeg) {
+        double halfDec = sideDeg / 2.0;
         double halfRa = halfDec / Math.max(0.05, Math.cos(Math.toRadians(centerDec)));
-        String box = String.format(Locale.US, "POLYGON('ICRS', %.6f, %.6f, %.6f, %.6f, %.6f, %.6f, %.6f, %.6f)",
-                centerRa - halfRa, centerDec - halfDec, centerRa + halfRa, centerDec - halfDec,
-                centerRa + halfRa, centerDec + halfDec, centerRa - halfRa, centerDec + halfDec);
-        return "SELECT ra, dec, pmra, pmdec, phot_g_mean_mag, bp_rp FROM gaiadr3.gaia_source "
-                + "WHERE 1=CONTAINS(POINT('ICRS', ra, dec), " + box + ") "
-                + String.format(Locale.US, "AND phot_g_mean_mag <= %.2f", DEPTH_MAGNITUDE);
+        return stars.stream().filter(s -> {
+            double dRa = ((s.ra - centerRa + 540.0) % 360.0) - 180.0;
+            return Math.abs(dRa) <= halfRa && Math.abs(s.dec - centerDec) <= halfDec;
+        }).toList();
+    }
+
+    /** The same faint patch, using CIRCLE (equal-area radius) so ESA Gaia and ARI Heidelberg use their spatial index. */
+    private static String depthArchiveQuery(double centerRa, double centerDec, double sideDeg) {
+        double radiusDeg = sideDeg * 0.56419;
+        return String.format(Locale.US,
+                "SELECT ra, dec, pmra, pmdec, phot_g_mean_mag, bp_rp FROM gaiadr3.gaia_source "
+                        + "WHERE 1=CONTAINS(POINT('ICRS', ra, dec), CIRCLE('ICRS', %.6f, %.6f, %.6f)) "
+                        + "AND phot_g_mean_mag <= %.2f",
+                centerRa, centerDec, radiusDeg, DEPTH_MAGNITUDE);
     }
 
     /** The Gaia DR3 stars of the field to this G magnitude, from VizieR, ESA, ARI Heidelberg, then VizieR Harvard and IDIA. */
@@ -935,7 +948,7 @@ public final class SkyCatalogueClient {
         String esaMessage;
         if (esaGaiaAuthenticated) {
             esaMessage = skippedOrFailedStars(attempt, "Gaia via the ESA archive", "Gaia DR3 via the ESA Gaia archive",
-                    ESA_GAIA_TAP, gaiaQuery, false, source);
+                    ESA_GAIA_TAP, gaiaQuery, false, field, source);
             if (esaMessage == null && source[0] != null) {
                 return lastStars;
             }
@@ -944,13 +957,13 @@ public final class SkyCatalogueClient {
             }
             fallingBackToVizier.run();
             vizierMessage = skippedOrFailedStars(attempt, "Gaia via VizieR", "Gaia DR3 via VizieR (CDS)",
-                    VIZIER_TAP, vizierQuery, true, source);
+                    VIZIER_TAP, vizierQuery, true, field, source);
             if (vizierMessage == null && source[0] != null) {
                 return lastStars;
             }
         } else {
             vizierMessage = skippedOrFailedStars(attempt, "Gaia via VizieR", "Gaia DR3 via VizieR (CDS)",
-                    VIZIER_TAP, vizierQuery, true, source);
+                    VIZIER_TAP, vizierQuery, true, field, source);
             if (vizierMessage == null && source[0] != null) {
                 return lastStars;
             }
@@ -959,7 +972,7 @@ public final class SkyCatalogueClient {
             }
             fallingBackToEsa.run();
             esaMessage = skippedOrFailedStars(attempt, "Gaia via the ESA archive", "Gaia DR3 via the ESA Gaia archive",
-                    ESA_GAIA_TAP, gaiaQuery, false, source);
+                    ESA_GAIA_TAP, gaiaQuery, false, field, source);
             if (esaMessage == null && source[0] != null) {
                 return lastStars;
             }
@@ -969,7 +982,7 @@ public final class SkyCatalogueClient {
         }
         fallingBackToHeidelberg.run();
         String heidelbergMessage = skippedOrFailedStars(attempt, "Gaia via ARI Heidelberg", "Gaia DR3 via ARI Heidelberg",
-                ARI_GAIA_TAP, gaiaQuery, false, source);
+                ARI_GAIA_TAP, gaiaQuery, false, field, source);
         if (heidelbergMessage == null && source[0] != null) {
             return lastStars;
         }
@@ -1046,7 +1059,7 @@ public final class SkyCatalogueClient {
      * returns the skip sentence. {@code source[0]} is set when the copy answered.
      */
     private String skippedOrFailedStars(Attempt attempt, String service, String sourceName, String endpoint, String query,
-            boolean vizier, String[] source) throws InterruptedException {
+            boolean vizier, SkyField field, String[] source) throws InterruptedException {
         if (attempt != null && attempt.alreadyDown(endpoint)) {
             attempt.notAsked(service, "Stars", "", SKIPPED);
             return SKIPPED;
@@ -1056,6 +1069,9 @@ public final class SkyCatalogueClient {
             List<SkyCatalogue.Star> stars = vizier
                     ? parseStars(page.table, "RA_ICRS", "DE_ICRS", "pmRA", "pmDE", "Gmag", "BP-RP")
                     : parseStars(page.table, "ra", "dec", "pmra", "pmdec", "phot_g_mean_mag", "bp_rp");
+            if (!vizier && field != null && field.cornerRa != null && field.cornerRa.length >= 3) {
+                stars = stars.stream().filter(s -> field.containsSky(s.ra, s.dec)).toList();
+            }
             lastStars = stars;
             source[0] = sourceName;
             if (attempt == null) {
@@ -1147,11 +1163,16 @@ public final class SkyCatalogueClient {
                 + String.format(Locale.US, "AND Gmag <= %.2f", magnitudeLimit);
     }
 
-    /** The {@code gaiadr3.gaia_source} query sent to the ESA archive and, if that fails, to ARI Heidelberg. */
+    /**
+     * The {@code gaiadr3.gaia_source} query sent to the ESA archive and ARI Heidelberg, using {@code CIRCLE} so the
+     * archive's spatial index is used (caller filters returned stars to the exact field polygon).
+     */
     static String esaStarQuery(SkyField field, double magnitudeLimit) {
-        return "SELECT source_id, ra, dec, pmra, pmdec, phot_g_mean_mag, bp_rp FROM gaiadr3.gaia_source "
-                + "WHERE 1=CONTAINS(POINT('ICRS', ra, dec), " + field.adqlPolygon() + ") "
-                + String.format(Locale.US, "AND phot_g_mean_mag <= %.2f", magnitudeLimit);
+        return String.format(Locale.US,
+                "SELECT source_id, ra, dec, pmra, pmdec, phot_g_mean_mag, bp_rp FROM gaiadr3.gaia_source "
+                        + "WHERE 1=CONTAINS(POINT('ICRS', ra, dec), CIRCLE('ICRS', %.6f, %.6f, %.6f)) "
+                        + "AND phot_g_mean_mag <= %.2f",
+                field.centerRa, field.centerDec, field.coveringRadiusDeg(), magnitudeLimit);
     }
 
     /** Runs an ADQL query on a TAP service and returns its CSV answer. */
