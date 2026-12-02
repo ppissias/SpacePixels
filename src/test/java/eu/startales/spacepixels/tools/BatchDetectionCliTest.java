@@ -45,6 +45,55 @@ public class BatchDetectionCliTest {
         assertEquals(result.stdout, 1, result.stdout.trim().split("\\R").length);
     }
 
+    /** --report none --json: no report, a JSON summary with each stage's outcome. */
+    @Test
+    public void reportNoneWithJsonSummary() throws Exception {
+        Path tempRoot = Files.createTempDirectory("spacepixels-cli-none");
+        Path sequenceDirectory = SyntheticDatasetFactory.createMono16FitsSequence(tempRoot, "mono16", FRAME_COUNT);
+        Path configFile = SyntheticDatasetFactory.writeDetectionProfile(tempRoot, "profile.json",
+                SyntheticDatasetFactory.createSyntheticDetectionConfig());
+
+        ExecutionResult result = executeCli(sequenceDirectory, configFile, "--report", "none", "--json");
+
+        assertEquals(result.stderr, 0, result.exitCode);
+        var json = com.google.gson.JsonParser.parseString(result.stdout.trim()).getAsJsonObject();
+        assertEquals("none", json.get("report").getAsString());
+        assertTrue(json.get("reportFile").isJsonNull());
+        var stages = json.getAsJsonArray("stages");
+        assertEquals(6, stages.size());
+        assertEquals("report", stages.get(5).getAsJsonObject().get("stage").getAsString());
+        assertEquals("skipped", stages.get(5).getAsJsonObject().get("status").getAsString());
+        assertEquals(0, sequenceDirectory.toFile().listFiles(f -> f.getName().startsWith("detections_")).length);
+    }
+
+    /** Strict by default; --input-preparation convert converts a float folder and detects on the copy. */
+    @Test
+    public void convertOptionPreparesAFloatFolder() throws Exception {
+        Path tempRoot = Files.createTempDirectory("spacepixels-cli-convert");
+        Path sequenceDirectory = SyntheticDatasetFactory.createMono32FloatFitsSequence(tempRoot, "float32mono", FRAME_COUNT);
+        Path configFile = SyntheticDatasetFactory.writeDetectionProfile(tempRoot, "profile.json",
+                SyntheticDatasetFactory.createSyntheticDetectionConfig());
+
+        ExecutionResult result = executeCli(sequenceDirectory, configFile, "--input-preparation", "convert",
+                "--outliers", "clip", "--report", "data", "--json");
+
+        assertEquals(result.stderr, 0, result.exitCode);
+        var json = com.google.gson.JsonParser.parseString(result.stdout.trim()).getAsJsonObject();
+        assertTrue(json.get("inputWasPrepared").getAsBoolean());
+        assertTrue(json.get("reportFile").getAsString().endsWith("report-data.json"));
+    }
+
+    /** A wrong option or value is refused before any work, with exit code 2. */
+    @Test
+    public void unknownOptionsAndValuesAreRefused() throws Exception {
+        Path tempRoot = Files.createTempDirectory("spacepixels-cli-refuse");
+        Path configFile = SyntheticDatasetFactory.writeDetectionProfile(tempRoot, "profile.json", new DetectionConfig());
+        assertEquals(2, executeCli(tempRoot, configFile, "--reprot", "none").exitCode);
+        assertEquals(2, executeCli(tempRoot, configFile, "--report", "pdf").exitCode);
+        assertEquals(2, executeCli(tempRoot, configFile, "--outliers", "drop").exitCode);
+        assertEquals(2, executeCli(tempRoot, configFile, "--report", "html", "--data-only").exitCode);
+    }
+
     @Test
     public void executeReturnsOneForUnsupportedFloatFitsInStrictMode() throws Exception {
         Path tempRoot = Files.createTempDirectory("spacepixels-cli-float32");
@@ -109,11 +158,11 @@ public class BatchDetectionCliTest {
 
         ExecutionResult result = executeCli(sequenceDirectory, configFile, "--max-category-items", "-1");
         assertEquals(2, result.exitCode);
-        assertTrue(result.stderr, result.stderr.contains("Argument error: Maximum category items must be non-negative"));
+        assertTrue(result.stderr, result.stderr.contains("Argument error: --max-category-items must be 0 or more"));
 
         ExecutionResult resultAlpha = executeCli(sequenceDirectory, configFile, "--max-category-items=abc");
         assertEquals(2, resultAlpha.exitCode);
-        assertTrue(resultAlpha.stderr, resultAlpha.stderr.contains("Argument error: Invalid maximum category items 'abc'"));
+        assertTrue(resultAlpha.stderr, resultAlpha.stderr.contains("Argument error: --max-category-items is a whole number, not abc"));
     }
 
     private static ExecutionResult executeCli(Path inputDirectory, Path configFile, String... extraArgs) throws Exception {

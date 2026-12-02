@@ -31,7 +31,7 @@ public class BatchDetectionCliGpuTest {
                 new PrintStream(err, true, StandardCharsets.UTF_8));
         assertEquals(2, exit);
         String errText = err.toString(StandardCharsets.UTF_8);
-        assertTrue(errText, errText.contains("Unknown GPU mode"));
+        assertTrue(errText, errText.contains("--gpu is auto, gpu or cpu, not tpu"));
         assertTrue(out.toString(StandardCharsets.UTF_8).contains("--gpu"));
     }
 }

@@ -42,28 +42,34 @@ public class BatchDetectionCli {
         private final File inputDir;
         private final File configFile;
         private final AutoTuneProfile autoTuneProfile;
-        private final int maxCategoryItems;
+        /** The explicit value options ({@link RunArguments#NAMES} and the conversion options), by name. */
+        final java.util.Map<String, String> options;
+        /** The GPU mode given ({@code AUTO}, {@code GPU}, {@code CPU}), or null for the saved preference. */
         final String gpuMode;
+        final RunArguments.Report report;
         final boolean dataOnly;
+        final boolean json;
         final DetectionPolicies policies;
         private final boolean showHelp;
 
-        private CliArguments(File inputDir,
-                             File configFile,
-                             AutoTuneProfile autoTuneProfile,
-                             int maxCategoryItems,
-                             String gpuMode,
-                             boolean dataOnly,
-                             DetectionPolicies policies,
-                             boolean showHelp) {
+        private CliArguments(File inputDir, File configFile, AutoTuneProfile autoTuneProfile,
+                             java.util.Map<String, String> options, RunArguments.Report report, boolean json,
+                             DetectionPolicies policies, boolean showHelp) {
             this.inputDir = inputDir;
             this.configFile = configFile;
             this.autoTuneProfile = autoTuneProfile;
-            this.maxCategoryItems = maxCategoryItems;
-            this.gpuMode = gpuMode;
-            this.dataOnly = dataOnly;
+            this.options = options;
+            this.gpuMode = options.get("gpu") == null ? null : RunArguments.gpuMode(options.get("gpu"));
+            this.report = report;
+            this.dataOnly = report == RunArguments.Report.DATA;
+            this.json = json;
             this.policies = policies;
             this.showHelp = showHelp;
+        }
+
+        static CliArguments help() {
+            return new CliArguments(null, null, null, java.util.Map.of(), RunArguments.Report.HTML, false,
+                    DetectionPolicies.defaults(), true);
         }
     }
 
@@ -115,12 +121,13 @@ public class BatchDetectionCli {
         SpacePixelsDetectionProfile detectionProfile = loadDetectionConfig(cliArguments.configFile);
         DetectionConfig baseConfig = detectionProfile.getDetectionConfig();
         var appConfig = ApplicationSettings.loadDefault().getConfig().copy();
-        if (cliArguments.gpuMode != null) {
-            appConfig.gpuMode = cliArguments.gpuMode;
-        }
-        var options = DetectionRunOptions.capture(
-                appConfig, detectionProfile.getAutoTuneMaxCandidateFrames())
-                .withVisualization(loadVisualizationPreferences(err).withVariableStarReportOptions(detectionProfile.getVariableStarReportOptions()));
+        java.util.function.Function<String, String> option = cliArguments.options::get;
+        // Saved visualization preferences, or the --visualization file over the built-in settings.
+        VisualizationSettings visualization = cliArguments.options.containsKey("visualization")
+                ? RunArguments.visualization(option, VisualizationSettings.defaults())
+                : loadVisualizationPreferences(err);
+        var options = RunArguments.apply(DetectionRunOptions.capture(appConfig, detectionProfile.getAutoTuneMaxCandidateFrames())
+                .withVisualization(visualization.withVariableStarReportOptions(detectionProfile.getVariableStarReportOptions())), option);
         SpacePixelsPipelineApi pipelineApi = new DefaultSpacePixelsPipelineApi();
         SpacePixelsPipelineRequest request = SpacePixelsPipelineRequest.builder(cliArguments.inputDir)
                 .detectionConfig(baseConfig)
@@ -128,20 +135,24 @@ public class BatchDetectionCli {
                 .autoTuneProfile(cliArguments.autoTuneProfile)
                 .autoTuneMaxCandidateFrames(detectionProfile.getAutoTuneMaxCandidateFrames())
                 .variableStarReportOptions(detectionProfile.getVariableStarReportOptions())
-                .maxCategoryItems(cliArguments.maxCategoryItems)
-                .inputPreparationMode(InputPreparationMode.FAIL_IF_NOT_READY)
-                .generateReport(true)
-                .reportDataOnly(cliArguments.dataOnly)
+                .inputPreparationMode(ConversionArguments.inputPreparation(cliArguments.options.get("input-preparation")))
+                .negativeValueHandling(ConversionArguments.negativeValues(cliArguments.options.get("negative-values")))
+                .outlierHandling(ConversionArguments.outliers(cliArguments.options.get("outliers")))
+                .generateReport(cliArguments.report != RunArguments.Report.NONE)
+                .reportDataOnly(cliArguments.report == RunArguments.Report.DATA)
                 .policies(cliArguments.policies)
                 .progressListener(DebugOutput.isEnabled() ? createConsoleProgressListener("Pipeline", out) : null)
                 .build();
 
         SpacePixelsPipelineResult pipelineResult = pipelineApi.run(request);
         File reportFile = pipelineResult.getReportFile();
-        if (reportFile == null) {
+        if (cliArguments.report != RunArguments.Report.NONE && reportFile == null) {
             throw new IOException("Pipeline completed without producing an export report.");
         }
-
+        if (cliArguments.json) {
+            out.println(summary(pipelineResult, cliArguments.report));
+            return;
+        }
         if (pipelineResult.hasCalibrationWarning()) {
             out.println("Warning: " + pipelineResult.getCalibrationWarning());
         }
@@ -151,8 +162,35 @@ public class BatchDetectionCli {
                 out.println("Warning: " + stage.stage() + " failed (" + stage.message() + "); detected with the profile as given.");
             }
         }
+        if (reportFile != null) {
+            out.println((cliArguments.report == RunArguments.Report.DATA ? "Report data: " : "Report file: ") + reportFile.getAbsolutePath());
+        } else {
+            out.println("Detection finished; no report was asked for (--report none).");
+        }
+    }
 
-        out.println((cliArguments.dataOnly ? "Report data: " : "Report file: ") + reportFile.getAbsolutePath());
+    /**
+     * The run as JSON, for scripts: the folders, the report (null without one), the warning, and each stage's outcome.
+     */
+    static String summary(SpacePixelsPipelineResult result, RunArguments.Report report) {
+        java.util.Map<String, Object> s = new java.util.LinkedHashMap<>();
+        s.put("inputDirectory", String.valueOf(result.getOriginalInputDirectory()));
+        s.put("preparedDirectory", String.valueOf(result.getPreparedInputDirectory()));
+        s.put("inputWasPrepared", result.isInputWasPrepared());
+        s.put("report", report.name().toLowerCase(Locale.ROOT));
+        s.put("reportFile", result.getReportFile() == null ? null : result.getReportFile().getAbsolutePath());
+        s.put("autoTuneApplied", result.isAutoTuneApplied());
+        s.put("warning", result.getCalibrationWarning());
+        java.util.List<java.util.Map<String, Object>> stages = new java.util.ArrayList<>();
+        for (var stage : result.getStageOutcomes()) {
+            java.util.Map<String, Object> item = new java.util.LinkedHashMap<>();
+            item.put("stage", stage.stage());
+            item.put("status", stage.status());
+            if (stage.message() != null) item.put("message", stage.message());
+            stages.add(item);
+        }
+        s.put("stages", stages);
+        return new com.google.gson.GsonBuilder().setPrettyPrinting().disableHtmlEscaping().serializeNulls().create().toJson(s);
     }
 
     private static SpacePixelsDetectionProfile loadDetectionConfig(File configFile) throws IOException {
@@ -176,129 +214,72 @@ public class BatchDetectionCli {
         }
     }
 
+    /** The value options besides the policies: {@link RunArguments#NAMES} and the conversion options. */
+    private static final java.util.Set<String> VALUE_OPTIONS = java.util.stream.Stream.concat(RunArguments.NAMES.stream(),
+            ConversionArguments.NAMES.stream()).collect(java.util.stream.Collectors.toUnmodifiableSet());
+
     static CliArguments parseArguments(String[] args) {
         if (args.length == 0) {
-            return new CliArguments(null, null, null, 0, null, false, DetectionPolicies.defaults(), true);
+            return CliArguments.help();
         }
 
         List<String> positionalArgs = new ArrayList<>();
         AutoTuneProfile autoTuneProfile = null;
-        int maxCategoryItems = 0;
-        String gpuMode = null;
-        boolean dataOnly = false;
+        java.util.Map<String, String> options = new java.util.HashMap<>();
+        RunArguments.Report legacyReport = null;
+        boolean json = false;
         DetectionPolicies policies = DetectionPolicies.defaults();
 
         for (int i = 0; i < args.length; i++) {
             String arg = args[i];
-            String policyOption = policyOption(arg);
-            if (policyOption != null) {
-                String value;
-                if (arg.contains("=")) {
-                    value = arg.substring(arg.indexOf('=') + 1);
-                } else {
-                    if (i + 1 >= args.length) throw new IllegalArgumentException("Missing value after " + arg + ".");
+            if ("--help".equalsIgnoreCase(arg) || "-h".equalsIgnoreCase(arg)) {
+                return CliArguments.help();
+            }
+            if ("--data-only".equalsIgnoreCase(arg)) {
+                legacyReport = RunArguments.Report.DATA;
+                continue;
+            }
+            if ("--json".equalsIgnoreCase(arg)) {
+                json = true;
+                continue;
+            }
+            if ("-a".equals(arg)) arg = "--auto-tune";
+            if (arg.startsWith("--")) {
+                String name = arg.substring(2);
+                String value = null;
+                int eq = name.indexOf('=');
+                if (eq > 0) {
+                    value = name.substring(eq + 1);
+                    name = name.substring(0, eq);
+                }
+                name = name.toLowerCase(Locale.ROOT);
+                boolean known = name.equals("auto-tune") || PolicyOptions.NAMES.contains(name) || VALUE_OPTIONS.contains(name);
+                if (!known) throw new IllegalArgumentException("Unknown option --" + name + ".");
+                if (value == null) {
+                    if (i + 1 >= args.length) throw new IllegalArgumentException("Missing value after --" + name + ".");
                     value = args[++i];
                 }
-                policies = PolicyOptions.apply(policies, policyOption, value);
+                if (name.equals("auto-tune")) autoTuneProfile = parseAutoTuneProfile(value);
+                else if (PolicyOptions.NAMES.contains(name)) policies = PolicyOptions.apply(policies, name, value);
+                else options.put(name, value);
                 continue;
             }
-            if ("--help".equalsIgnoreCase(arg) || "-h".equalsIgnoreCase(arg)) {
-                return new CliArguments(null, null, null, 0, null, false, DetectionPolicies.defaults(), true);
-            }
-
-            if (arg.startsWith("--auto-tune=")) {
-                autoTuneProfile = parseAutoTuneProfile(arg.substring("--auto-tune=".length()));
-                continue;
-            }
-
-            if ("--auto-tune".equalsIgnoreCase(arg) || "-a".equalsIgnoreCase(arg)) {
-                if (i + 1 >= args.length) {
-                    throw new IllegalArgumentException("Missing auto-tune profile after " + arg + ".");
-                }
-                autoTuneProfile = parseAutoTuneProfile(args[++i]);
-                continue;
-            }
-
-            if (arg.startsWith("--max-category-items=")) {
-                maxCategoryItems = parseMaxCategoryItems(arg.substring("--max-category-items=".length()));
-                continue;
-            }
-
-            if ("--max-category-items".equalsIgnoreCase(arg)) {
-                if (i + 1 >= args.length) {
-                    throw new IllegalArgumentException("Missing number after " + arg + ".");
-                }
-                maxCategoryItems = parseMaxCategoryItems(args[++i]);
-                continue;
-            }
-
-            if (arg.startsWith("--gpu=")) {
-                gpuMode = parseGpuMode(arg.substring("--gpu=".length()));
-                continue;
-            }
-
-            if ("--gpu".equalsIgnoreCase(arg)) {
-                if (i + 1 >= args.length) {
-                    throw new IllegalArgumentException("Missing GPU mode after " + arg + ".");
-                }
-                gpuMode = parseGpuMode(args[++i]);
-                continue;
-            }
-
-            if ("--data-only".equalsIgnoreCase(arg)) {
-                dataOnly = true;
-                continue;
-            }
-
             positionalArgs.add(arg);
         }
 
         if (positionalArgs.size() != 2) {
             throw new IllegalArgumentException("Expected exactly 2 positional arguments: <fits_directory> <detection_config.json>.");
         }
+        // Checked now, so a wrong value fails before any work.
+        if (options.get("gpu") != null) RunArguments.gpuMode(options.get("gpu"));
+        if (options.get("max-category-items") != null) RunArguments.maxCategoryItems(options.get("max-category-items"));
+        ConversionArguments.inputPreparation(options.get("input-preparation"));
+        ConversionArguments.negativeValues(options.get("negative-values"));
+        ConversionArguments.outliers(options.get("outliers"));
+        RunArguments.Report report = RunArguments.report(options.get("report"), legacyReport, RunArguments.Report.HTML);
 
-        return new CliArguments(
-                new File(positionalArgs.get(0)),
-                new File(positionalArgs.get(1)),
-                autoTuneProfile,
-                maxCategoryItems,
-                gpuMode,
-                dataOnly,
-                policies,
-                false);
-    }
-
-    /** The policy option {@code arg} names ({@link PolicyOptions#NAMES}), or null. */
-    private static String policyOption(String arg) {
-        for (String name : PolicyOptions.NAMES) {
-            String option = "--" + name;
-            if (arg.equalsIgnoreCase(option) || arg.toLowerCase(Locale.ROOT).startsWith(option + "=")) return option;
-        }
-        return null;
-    }
-
-    private static String parseGpuMode(String value) {
-        if (value == null) {
-            throw new IllegalArgumentException("Missing GPU mode. Expected auto, gpu or cpu.");
-        }
-        return switch (value.trim().toLowerCase(Locale.ROOT)) {
-            case "auto" -> "AUTO";
-            case "gpu" -> "GPU";
-            case "cpu" -> "CPU";
-            default -> throw new IllegalArgumentException("Unknown GPU mode '" + value + "'. Expected auto, gpu or cpu.");
-        };
-    }
-
-    private static int parseMaxCategoryItems(String value) {
-        try {
-            int max = Integer.parseInt(value.trim());
-            if (max < 0) {
-                throw new IllegalArgumentException("Maximum category items must be non-negative: " + value);
-            }
-            return max;
-        } catch (NumberFormatException e) {
-            throw new IllegalArgumentException("Invalid maximum category items '" + value + "'. Expected an integer.");
-        }
+        return new CliArguments(new File(positionalArgs.get(0)), new File(positionalArgs.get(1)), autoTuneProfile,
+                java.util.Map.copyOf(options), report, json, policies, false);
     }
 
     private static AutoTuneProfile parseAutoTuneProfile(String value) {
@@ -331,18 +312,31 @@ public class BatchDetectionCli {
         out.println("  SpacePixels - Batch Detection CLI");
         out.println("==================================================================");
         out.println("Usage:");
-        out.println("  java eu.startales.spacepixels.tools.BatchDetectionCli <fits_directory> <detection_config.json> [--auto-tune <low|medium|high|maximum>] [--max-category-items <number>] [--gpu <auto|gpu|cpu>] [--data-only] [--on-quality-warning <warn|stop>] [--on-mask-error <warn|stop>] [--on-auto-tune-error <stop|use-profile>]");
+        out.println("  java eu.startales.spacepixels.tools.BatchDetectionCli <fits_directory> <detection_config.json> [options]");
+        out.println();
+        out.println("Options:");
+        out.println("  --auto-tune <low|medium|high|maximum>   Tune the profile on the frames first (default: off).");
+        out.println("  --report <html|data|none>               What to write (default: html). --data-only is --report data.");
+        out.println("  --json                                  Print a JSON summary (folders, report, warning, each stage's outcome).");
+        out.println("  --on-quality-warning <warn|stop>        A sampled calibration or alignment warning (default: warn).");
+        out.println("  --on-mask-error <warn|stop>             A data-quality mask that cannot be read (default: warn).");
+        out.println("  --on-auto-tune-error <stop|use-profile> A failed Auto-Tune (default: stop).");
+        out.println("  --input-preparation <strict|convert>    Convert an aligned folder to 16-bit mono first (default: strict).");
+        out.println("  --negative-values <offset|clip>         Converted values below zero (default: offset).");
+        out.println("  --outliers <stop|clip|preserve>         Converted values outside the headroom (default: stop).");
+        out.println("  --gpu <auto|gpu|cpu>, --gpu-device <id> Compute for this run (default: your settings).");
+        out.println("  --max-category-items <number>           Most cards per finding category in the report (0: all).");
+        out.println("  --visualization <file>                  Rendering choices from this file instead of your saved ones.");
+        out.println("  --site <IAU code>, --latitude <deg>, --longitude <deg>, --altitude <m>");
+        out.println("                                          The observing site when the frames do not say (default: your settings).");
         out.println();
         out.println("Notes:");
         out.println("  - The input directory must contain only uncompressed unsigned 16-bit (BZERO 32768) monochrome FITS files with identical dimensions.");
         out.println("  - The configuration JSON should be a SpacePixels detection profile (flat DetectionConfig fields, autoTuneMaxCandidateFrames and variable-star report presentation).");
         out.println("  - Packaged distributions include config/default_detection_profile.json as a starting point.");
         out.println("  - When Auto-Tune is enabled, the tuned configuration is used for the pipeline run and exported with the report.");
-        out.println("  - When --max-category-items is specified (> 0), each finding category exports at most that many detailed cards and visualizations in the report.");
-        out.println("  - --data-only writes only report-data.json and detection_config.json (no HTML page, pictures, animations or CSV files), for measuring detection changes quickly.");
-        out.println("  - --on-quality-warning stop ends the run before tuning and detection when the sampled frames look uncalibrated or misaligned (default: warn and go on).");
-        out.println("  - --on-mask-error stop ends the run when a data-quality mask cannot be read (default: warn and detect without its areas).");
-        out.println("  - --on-auto-tune-error use-profile detects with the profile as given when Auto-Tune fails (default: stop).");
+        out.println("  - --report data writes only report-data.json and detection_config.json (no HTML page, pictures, animations or CSV files), for measuring detection changes quickly.");
+        out.println("  - The same options in spacepixels-cli detect behave the same; nothing asks during the run.");
         out.println("  - Only the report path and problems are printed; add -D" + DebugOutput.PROPERTY + "=true to the JVM options for progress and diagnostics.");
         out.println();
         out.println("Packaged launcher example:");

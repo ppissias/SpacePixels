@@ -117,9 +117,11 @@ public final class SpacePixelsCli {
             case "detect": {
                 List<String> searches = searches(a.option("search"));
                 AutoTuneProfile tune = autoTune(a.option("auto-tune"));
-                boolean report = a.flag("html"), again = a.flag("again");
+                boolean again = a.flag("again");
                 eu.startales.spacepixels.config.DetectionPolicies policies = detectionPolicies(a);
-                return each(workspace, a, document, s -> SessionSteps.detect(s, workspace, searches, tune, report, again, policies, log));
+                eu.startales.spacepixels.tools.RunArguments.Report report = reportChoice(a);
+                return each(workspace, a, document, s -> SessionSteps.detect(s, workspace, searches, tune, report, a::option,
+                        again, policies, log));
             }
             case "objects": {
                 Set<String> ids = a.option("ids") == null ? Set.of() : Set.of(a.option("ids").split(","));
@@ -293,6 +295,25 @@ public final class SpacePixelsCli {
             }
         }
         return policies;
+    }
+
+    /**
+     * The report {@code detect} writes: {@code --report html|data|none}, or {@code --html}, else report data only; the
+     * per-run options' values are checked here, before any session runs.
+     */
+    private static eu.startales.spacepixels.tools.RunArguments.Report reportChoice(Arguments a) {
+        try {
+            var report = eu.startales.spacepixels.tools.RunArguments.report(a.option("report"),
+                    a.flag("html") ? eu.startales.spacepixels.tools.RunArguments.Report.HTML : null,
+                    eu.startales.spacepixels.tools.RunArguments.Report.DATA);
+            eu.startales.spacepixels.tools.RunArguments.apply(eu.startales.spacepixels.config.DetectionRunOptions.defaults(), a::option);
+            if (a.option("visualization") != null && !new File(a.option("visualization")).isFile()) {
+                throw new IllegalArgumentException("--visualization: no file " + a.option("visualization") + ".");
+            }
+            return report;
+        } catch (IllegalArgumentException invalid) {
+            throw new CliException(CliException.INVALID_INPUT, invalid.getMessage());
+        }
     }
 
     private static AutoTuneProfile autoTune(String value) {

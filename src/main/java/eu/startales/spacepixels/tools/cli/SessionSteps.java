@@ -248,7 +248,8 @@ final class SessionSteps {
      * everything detection reads (see {@link #upToDate}), so an interrupted run resumes where it stopped.
      */
     static Map<String, Object> detect(WorkspaceSession session, Workspace workspace, List<String> searches,
-                                      AutoTuneProfile autoTune, boolean fullReport, boolean again,
+                                      AutoTuneProfile autoTune, eu.startales.spacepixels.tools.RunArguments.Report report,
+                                      java.util.function.Function<String, String> runOptions, boolean again,
                                       eu.startales.spacepixels.config.DetectionPolicies policies, PrintStream log) {
         Map<String, Object> entry = new LinkedHashMap<>();
         entry.put("name", session.name());
@@ -280,7 +281,7 @@ final class SessionSteps {
                 log.println(session.name() + ": detecting (" + search + ", Auto-Tune " + (autoTune == null ? "off" : autoTune) + ")");
                 Map<String, Object> run = new LinkedHashMap<>();
                 run.put("search", search);
-                SpacePixelsPipelineResult result = runPipeline(prepared, detection, profile, config, autoTune, fullReport, policies);
+                SpacePixelsPipelineResult result = runPipeline(prepared, detection, profile, config, autoTune, report, runOptions, policies);
                 var tuneOutcome = result.getStageOutcome("auto-tune");
                 if (tuneOutcome != null && tuneOutcome.status().equals("fallback")) {
                     log.println("  Auto-Tune failed (" + tuneOutcome.message() + "); detected with the profile as given");
@@ -302,7 +303,8 @@ final class SessionSteps {
                     stages.add(item);
                 }
                 run.put("stages", stages);
-                run.putAll(ReportSummary.of(result.getExportDirectory()));
+                if (result.getExportDirectory() != null) run.putAll(ReportSummary.of(result.getExportDirectory()));
+                else run.put("report", null);
                 runs.add(run);
             }
             entry.put("status", "detected");
@@ -356,10 +358,14 @@ final class SessionSteps {
     }
 
     private static SpacePixelsPipelineResult runPipeline(File folder, DetectionConfig detection, SpacePixelsDetectionProfile profile,
-                                                         AppConfig config, AutoTuneProfile autoTune, boolean fullReport,
+                                                         AppConfig config, AutoTuneProfile autoTune,
+                                                         eu.startales.spacepixels.tools.RunArguments.Report report,
+                                                         java.util.function.Function<String, String> runOptions,
                                                          eu.startales.spacepixels.config.DetectionPolicies policies) throws Exception {
-        var options = DetectionRunOptions.capture(config, profile.getAutoTuneMaxCandidateFrames())
-                .withVisualization(VisualizationSettings.defaults().withVariableStarReportOptions(profile.getVariableStarReportOptions()));
+        // Built-in rendering choices, or the --visualization file over them; then the explicit GPU, card and site options.
+        VisualizationSettings visualization = eu.startales.spacepixels.tools.RunArguments.visualization(runOptions, VisualizationSettings.defaults());
+        var options = eu.startales.spacepixels.tools.RunArguments.apply(DetectionRunOptions.capture(config, profile.getAutoTuneMaxCandidateFrames())
+                .withVisualization(visualization.withVariableStarReportOptions(profile.getVariableStarReportOptions())), runOptions);
         SpacePixelsPipelineRequest request = SpacePixelsPipelineRequest.builder(folder)
                 .detectionConfig(detection)
                 .runOptions(options)
@@ -367,8 +373,8 @@ final class SessionSteps {
                 .autoTuneMaxCandidateFrames(profile.getAutoTuneMaxCandidateFrames())
                 .variableStarReportOptions(profile.getVariableStarReportOptions())
                 .inputPreparationMode(eu.startales.spacepixels.api.InputPreparationMode.FAIL_IF_NOT_READY)
-                .generateReport(true)
-                .reportDataOnly(!fullReport)
+                .generateReport(report != eu.startales.spacepixels.tools.RunArguments.Report.NONE)
+                .reportDataOnly(report == eu.startales.spacepixels.tools.RunArguments.Report.DATA)
                 .policies(policies)
                 .build();
         return new DefaultSpacePixelsPipelineApi().run(request);

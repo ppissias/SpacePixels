@@ -148,11 +148,15 @@ For each prepared session: plate solves one frame, fetches the Gaia catalogue an
 
 ```
 spacepixels-cli detect [<session>...] [--search point|trailed|both] [--auto-tune low|medium|high|maximum|off]
-                       [--html] [--again] [--on-quality-warning warn|stop] [--on-mask-error warn|stop]
-                       [--on-auto-tune-error use-profile|stop] [--workspace <folder>]
+                       [--report html|data|none] [--html] [--again] [--on-quality-warning warn|stop]
+                       [--on-mask-error warn|stop] [--on-auto-tune-error use-profile|stop] [--gpu auto|gpu|cpu]
+                       [--gpu-device <id>] [--max-category-items <n>] [--visualization <file>] [--site <IAU code>]
+                       [--latitude <deg>] [--longitude <deg>] [--altitude <m>] [--workspace <folder>]
 ```
 
-For each prepared session with at least the workspace's minimum of frames, runs detection with the workspace's profile, once for each search: the point faint-mover search, the short-trail one (faint movers that trail 2 to 6 star widths in an exposure), or both (default). Each run is the same detection the window and the Java API run: it derives the excluded areas from the data-quality masks, checks a sample of the frames for calibration and alignment, runs Auto-Tune (default: maximum), detects and writes the report. Only `report-data.json` and `detection_config.json` are written, unless `--html` asks for the full HTML report.
+For each prepared session with at least the workspace's minimum of frames, runs detection with the workspace's profile, once for each search: the point faint-mover search, the short-trail one (faint movers that trail 2 to 6 star widths in an exposure), or both (default). Each run is the same detection the window and the Java API run: it derives the excluded areas from the data-quality masks, checks a sample of the frames for calibration and alignment, runs Auto-Tune (default: maximum), detects and writes the report. Only `report-data.json` and `detection_config.json` are written, unless `--report html` (or `--html`) asks for the full HTML report; `--report none` writes no report (the run's `report` is null, and nothing is left for `objects` and the other commands to read).
+
+Options for this run only, over your SpacePixels settings and the workspace's site, as `batchDetect` takes them: `--gpu auto|gpu|cpu` and `--gpu-device <id>` choose the compute for the faint-mover search, `--max-category-items <n>` limits the cards per finding category in an HTML report (0: all), `--visualization <file>` reads the rendering choices from a saved visualization file (`spacepixels_visualization.json`: stretch, animation speed, crop padding, report style sheet, enhanced stack), and `--site`, `--latitude`, `--longitude` and `--altitude` give the observing site where the frames do not.
 
 Three options say in advance what happens where a run could stop; nothing asks during the run:
 

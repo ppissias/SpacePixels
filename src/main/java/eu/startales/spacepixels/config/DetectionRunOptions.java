@@ -82,6 +82,16 @@ public record DetectionRunOptions(String observatoryCode, String siteLatitude, S
                 autoTuneMaxCandidateFrames, gpuMode, deviceId);
     }
 
+    /**
+     * Replaces the observing site; a null part keeps the current one. Valid site metadata in the frames still comes
+     * first; this is the fallback.
+     */
+    public DetectionRunOptions withSite(String code, String latitude, String longitude, String altitude) {
+        return new DetectionRunOptions(code != null ? code : observatoryCode, latitude != null ? latitude : siteLatitude,
+                longitude != null ? longitude : siteLongitude, altitude != null ? altitude : siteAltitude, visualization,
+                autoTuneMaxCandidateFrames, gpuMode, gpuDeviceId);
+    }
+
     /** Replaces presentation-only variable-star choices without changing any detection setting. */
     public DetectionRunOptions withVariableStarReportOptions(VariableStarReportOptions options) {
         return withVisualization(visualization.withVariableStarReportOptions(options));
