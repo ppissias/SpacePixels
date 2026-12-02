@@ -7,6 +7,7 @@
  */
 package eu.startales.spacepixels.tools;
 
+import eu.startales.spacepixels.config.DetectionPolicies;
 import eu.startales.spacepixels.config.DetectionRunOptions;
 import eu.startales.spacepixels.config.ApplicationSettings;
 import eu.startales.spacepixels.config.VisualizationSettings;
@@ -44,6 +45,7 @@ public class BatchDetectionCli {
         private final int maxCategoryItems;
         final String gpuMode;
         final boolean dataOnly;
+        final DetectionPolicies policies;
         private final boolean showHelp;
 
         private CliArguments(File inputDir,
@@ -52,6 +54,7 @@ public class BatchDetectionCli {
                              int maxCategoryItems,
                              String gpuMode,
                              boolean dataOnly,
+                             DetectionPolicies policies,
                              boolean showHelp) {
             this.inputDir = inputDir;
             this.configFile = configFile;
@@ -59,6 +62,7 @@ public class BatchDetectionCli {
             this.maxCategoryItems = maxCategoryItems;
             this.gpuMode = gpuMode;
             this.dataOnly = dataOnly;
+            this.policies = policies;
             this.showHelp = showHelp;
         }
     }
@@ -128,6 +132,7 @@ public class BatchDetectionCli {
                 .inputPreparationMode(InputPreparationMode.FAIL_IF_NOT_READY)
                 .generateReport(true)
                 .reportDataOnly(cliArguments.dataOnly)
+                .policies(cliArguments.policies)
                 .progressListener(DebugOutput.isEnabled() ? createConsoleProgressListener("Pipeline", out) : null)
                 .build();
 
@@ -139,6 +144,12 @@ public class BatchDetectionCli {
 
         if (pipelineResult.hasCalibrationWarning()) {
             out.println("Warning: " + pipelineResult.getCalibrationWarning());
+        }
+        for (var stage : pipelineResult.getStageOutcomes()) {
+            if (stage.stage().equals("masks") && stage.status().equals("warned")) out.println("Warning: " + stage.message());
+            if (stage.status().equals("fallback")) {
+                out.println("Warning: " + stage.stage() + " failed (" + stage.message() + "); detected with the profile as given.");
+            }
         }
 
         out.println((cliArguments.dataOnly ? "Report data: " : "Report file: ") + reportFile.getAbsolutePath());
@@ -167,7 +178,7 @@ public class BatchDetectionCli {
 
     static CliArguments parseArguments(String[] args) {
         if (args.length == 0) {
-            return new CliArguments(null, null, null, 0, null, false, true);
+            return new CliArguments(null, null, null, 0, null, false, DetectionPolicies.defaults(), true);
         }
 
         List<String> positionalArgs = new ArrayList<>();
@@ -175,11 +186,24 @@ public class BatchDetectionCli {
         int maxCategoryItems = 0;
         String gpuMode = null;
         boolean dataOnly = false;
+        DetectionPolicies policies = DetectionPolicies.defaults();
 
         for (int i = 0; i < args.length; i++) {
             String arg = args[i];
+            String policyOption = policyOption(arg);
+            if (policyOption != null) {
+                String value;
+                if (arg.contains("=")) {
+                    value = arg.substring(arg.indexOf('=') + 1);
+                } else {
+                    if (i + 1 >= args.length) throw new IllegalArgumentException("Missing value after " + arg + ".");
+                    value = args[++i];
+                }
+                policies = PolicyOptions.apply(policies, policyOption, value);
+                continue;
+            }
             if ("--help".equalsIgnoreCase(arg) || "-h".equalsIgnoreCase(arg)) {
-                return new CliArguments(null, null, null, 0, null, false, true);
+                return new CliArguments(null, null, null, 0, null, false, DetectionPolicies.defaults(), true);
             }
 
             if (arg.startsWith("--auto-tune=")) {
@@ -240,7 +264,17 @@ public class BatchDetectionCli {
                 maxCategoryItems,
                 gpuMode,
                 dataOnly,
+                policies,
                 false);
+    }
+
+    /** The policy option {@code arg} names ({@link PolicyOptions#NAMES}), or null. */
+    private static String policyOption(String arg) {
+        for (String name : PolicyOptions.NAMES) {
+            String option = "--" + name;
+            if (arg.equalsIgnoreCase(option) || arg.toLowerCase(Locale.ROOT).startsWith(option + "=")) return option;
+        }
+        return null;
     }
 
     private static String parseGpuMode(String value) {
@@ -297,7 +331,7 @@ public class BatchDetectionCli {
         out.println("  SpacePixels - Batch Detection CLI");
         out.println("==================================================================");
         out.println("Usage:");
-        out.println("  java eu.startales.spacepixels.tools.BatchDetectionCli <fits_directory> <detection_config.json> [--auto-tune <low|medium|high|maximum>] [--max-category-items <number>] [--gpu <auto|gpu|cpu>] [--data-only]");
+        out.println("  java eu.startales.spacepixels.tools.BatchDetectionCli <fits_directory> <detection_config.json> [--auto-tune <low|medium|high|maximum>] [--max-category-items <number>] [--gpu <auto|gpu|cpu>] [--data-only] [--on-quality-warning <warn|stop>] [--on-mask-error <warn|stop>] [--on-auto-tune-error <stop|use-profile>]");
         out.println();
         out.println("Notes:");
         out.println("  - The input directory must contain only uncompressed unsigned 16-bit (BZERO 32768) monochrome FITS files with identical dimensions.");
@@ -306,6 +340,9 @@ public class BatchDetectionCli {
         out.println("  - When Auto-Tune is enabled, the tuned configuration is used for the pipeline run and exported with the report.");
         out.println("  - When --max-category-items is specified (> 0), each finding category exports at most that many detailed cards and visualizations in the report.");
         out.println("  - --data-only writes only report-data.json and detection_config.json (no HTML page, pictures, animations or CSV files), for measuring detection changes quickly.");
+        out.println("  - --on-quality-warning stop ends the run before tuning and detection when the sampled frames look uncalibrated or misaligned (default: warn and go on).");
+        out.println("  - --on-mask-error stop ends the run when a data-quality mask cannot be read (default: warn and detect without its areas).");
+        out.println("  - --on-auto-tune-error use-profile detects with the profile as given when Auto-Tune fails (default: stop).");
         out.println("  - Only the report path and problems are printed; add -D" + DebugOutput.PROPERTY + "=true to the JVM options for progress and diagnostics.");
         out.println();
         out.println("Packaged launcher example:");

@@ -216,13 +216,27 @@ In either mode, raw colour exposures are refused with `SpacePixelsPipelineExcept
 
 ## Data-quality masks
 
-When the frames have data-quality masks (DECam Community Pipeline `ood` files in a `dq_masks` folder next to the frames or up to three folders above them), `run` derives the session's excluded areas from them before detection, as the desktop import does, and logs what was excluded. It does nothing when the session already has derived areas. See the [manual](MANUAL.md#excluded-areas).
+When the frames have data-quality masks (DECam Community Pipeline `ood` files in a `dq_masks` folder next to the frames or up to three folders above them), `run` derives the session's excluded areas from them before detection, as the desktop import does, and logs what was excluded. It does nothing when the session already has derived areas. A mask that cannot be read is recorded as a `warned` `masks` stage and the run detects without its areas; `DetectionPolicies.OnMaskError.STOP` makes it fail the run instead (see [Run policies](#run-policies)). See the [manual](MANUAL.md#excluded-areas).
+
+## Run policies
+
+`SpacePixelsPipelineRequest.Builder.policies(DetectionPolicies)` says in advance what the run does where it could stop or choose. The API never asks; the window asks some of these questions with dialogs instead, and the command lines take them as options (`--on-quality-warning`, `--on-mask-error`, `--on-auto-tune-error`).
+
+| Policy | Values (default first) | What it decides |
+|---|---|---|
+| `onQualityWarning` | `WARN`, `STOP` | A sampled calibration or alignment warning: record it and go on, or fail before Auto-Tune and detection. `.failIfUncalibratedOrMisaligned(true)` sets `STOP`. |
+| `onMaskError` | `WARN`, `STOP` | A data-quality mask that cannot be read: record it and detect without its areas, or fail. |
+| `onAutoTuneError` | `STOP`, `USE_PROFILE` | A failed Auto-Tune: fail the run, or detect once with the configuration as given and record the fallback with its reason. Any other failure always fails the run. The workspace command line defaults to `USE_PROFILE`. |
+
+A run stopped by a policy throws `SpacePixelsPipelineException` with the policy's reason as its message.
+
+The API, the batch command, the workspace command line and the window all run the same detection operation; only how they give these choices differs ([DEVELOPER.md](DEVELOPER.md#entry-points-to-the-engine)).
 
 ## Sampled calibration and alignment warnings
 
 The prepared sequence is checked for sharp sensor defects and coherent star displacement before Auto-Tune or detection. The default request policy keeps processing and records any warning in `SpacePixelsPipelineResult.getCalibrationWarning()` (`null` when none was found); `hasCalibrationWarning()` tests its presence. The batch command prints this warning as well as the report location.
 
-Use `.failIfUncalibratedOrMisaligned(true)` on the request builder to reject a flagged sequence with `SpacePixelsPipelineException` before tuning, detection or report export. The default is `false`. An unreadable sample fails inspection; cancellation remains cancellation. No desktop dialog is created by the API.
+Use `.failIfUncalibratedOrMisaligned(true)` on the request builder, or the `STOP` [quality policy](#run-policies), to reject a flagged sequence with `SpacePixelsPipelineException` before tuning, detection or report export. The default is to warn. An unreadable sample fails inspection; cancellation remains cancellation. No desktop dialog is created by the API.
 
 The inspector samples the first, middle and last frames and compares every pair. It requires a coherent displacement of at least three optical stars (and half of the reference stars) before reporting a registration shift; dimming or missing stars alone are not a measured displacement. Bad columns and the flat cores of saturated stars are not used as stars. When the stars of a pair cannot be matched and both frames carry a plate solution, the shift is taken from the two solutions. When a sampled frame that has stars matches none of the others, alignment could not be checked: this is not a calibration warning and does not fail `.failIfUncalibratedOrMisaligned(true)`; the desktop import asks whether to align with Siril. A clean result means no sampled warning was found, not that every frame is certified calibrated and aligned. The check does not edit input pixels, engine settings or findings.
 
@@ -304,6 +318,7 @@ Profiles: `LOW`, `MEDIUM`, `HIGH` and `MAXIMUM` (as sensitive as possible; on la
 - `getReportFile()`
 - `getCalibrationWarning()`
 - `hasCalibrationWarning()`
+- `getStageOutcomes()` and `getStageOutcome(stage)`: what each stage did, in order, as `PipelineStageOutcome` (`stage`: `preparation`, `masks`, `quality-warning`, `auto-tune`, `detection`, `report`; `status`: `completed`, `skipped`, `warned`, `fallback` or `declined`; `message`: the reason or summary, null for a plain completion). An Auto-Tune that failed under `USE_PROFILE` is a `fallback` with its reason.
 
 The raw result's `slowMoverAnalysis.candidates` entries include `diagnostics.motionEvidence`: copied supported centroid positions, original sequence identities/capture times, descriptive timed drift/RMS/correlation and explicit availability. These do not confirm motion or change candidate selection. `SlowMoverTrackMatcher.match(candidate.object, candidate.diagnostics.motionEvidence, track)` measures a possible post-tracking correspondence using spatial screening and actual common frames; it neither merges findings nor establishes identity. See [JTransient's API contract](../JTransient/PIPELINE.md#jtransientenginerunpipeline) and [algorithm reference](../JTransient/ALGORITHM.md#temporal-review-and-track-correspondence). Generated slow-mover cards link their original-frame position CSVs; report finding identities remain unchanged.
 
@@ -400,7 +415,7 @@ In high-density or noisy sessions with many candidate detections, exporting deta
 
 The default is `0` (unlimited). When a category contains more findings than the limit, only the first `maxCategoryItems` cards and visualizations are exported, along with an explanatory note in the category section. All findings remain recorded in `report-data.json`, CSV exports, overview metrics, diagnostics tables and full-field maps.
 
-The batch CLI supports limiting category items via `--max-category-items <number>`, selecting OpenCL compute policy via `--gpu=auto|gpu|cpu` (or `--gpu <mode>`), and writing only the data files via `--data-only` (see `reportDataOnly` above):
+The batch CLI supports limiting category items via `--max-category-items <number>`, selecting OpenCL compute policy via `--gpu=auto|gpu|cpu` (or `--gpu <mode>`), writing only the data files via `--data-only` (see `reportDataOnly` above), and the [run policies](#run-policies) via `--on-quality-warning warn|stop`, `--on-mask-error warn|stop` and `--on-auto-tune-error stop|use-profile` (defaults: warn, warn, stop). It prints a warning for an unreadable mask and for an Auto-Tune fallback:
 
 ```
 batchDetect.bat "C:\astro\sequence" "config\default_detection_profile.json" --max-category-items 50 --gpu=auto

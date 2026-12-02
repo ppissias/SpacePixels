@@ -35,6 +35,7 @@ public final class SpacePixelsPipelineResult {
     private final File exportDirectory;
     private final File reportFile;
     private final String calibrationWarning;
+    private final java.util.List<PipelineStageOutcome> stageOutcomes;
 
     /** Captures a result with independent metadata/configuration containers and optional sampled quality evidence. */
     public SpacePixelsPipelineResult(File originalInputDirectory,
@@ -81,6 +82,45 @@ public final class SpacePixelsPipelineResult {
         this.exportDirectory = exportDirectory;
         this.reportFile = reportFile;
         this.calibrationWarning = calibrationWarning;
+        this.stageOutcomes = java.util.List.of();
+    }
+
+    /** As the other constructor, with each stage's outcome. */
+    public SpacePixelsPipelineResult(File originalInputDirectory, File preparedInputDirectory, boolean inputWasPrepared,
+                                     FitsFileInformation[] filesInformation, DetectionConfig baseConfig,
+                                     DetectionConfig effectiveConfig, boolean autoTuneApplied,
+                                     AutoTuneProfile autoTuneProfileUsed, String autoTuneTelemetryReport,
+                                     PipelineResult pipelineResult, File exportDirectory, File reportFile,
+                                     String calibrationWarning, java.util.List<PipelineStageOutcome> stageOutcomes) {
+        this.originalInputDirectory = originalInputDirectory;
+        this.preparedInputDirectory = preparedInputDirectory;
+        this.inputWasPrepared = inputWasPrepared;
+        this.filesInformation = filesInformation == null ? new FitsFileInformation[0] : filesInformation.clone();
+        this.baseConfig = baseConfig == null ? null : baseConfig.clone();
+        this.effectiveConfig = effectiveConfig == null ? null : effectiveConfig.clone();
+        this.autoTuneApplied = autoTuneApplied;
+        this.autoTuneProfileUsed = autoTuneProfileUsed;
+        this.autoTuneTelemetryReport = autoTuneTelemetryReport;
+        this.pipelineResult = pipelineResult;
+        this.exportDirectory = exportDirectory;
+        this.reportFile = reportFile;
+        this.calibrationWarning = calibrationWarning;
+        this.stageOutcomes = stageOutcomes == null ? java.util.List.of() : java.util.List.copyOf(stageOutcomes);
+    }
+
+    /**
+     * Returns what each stage of the run did, in order: preparation, masks, quality warning, Auto-Tune, detection and
+     * report. An Auto-Tune that failed under the {@code USE_PROFILE} policy is a {@code fallback} with its reason.
+     *
+     * @return the stages' outcomes; empty for a result built without them
+     */
+    public java.util.List<PipelineStageOutcome> getStageOutcomes() {
+        return stageOutcomes;
+    }
+
+    /** The outcome of one stage ({@link PipelineStageOutcome#stage()}), or null. */
+    public PipelineStageOutcome getStageOutcome(String stage) {
+        return stageOutcomes.stream().filter(o -> o.stage().equals(stage)).findFirst().orElse(null);
     }
 
     /**

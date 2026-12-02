@@ -9,8 +9,6 @@ package eu.startales.spacepixels.detection;
 
 import eu.startales.spacepixels.config.DetectionRunOptions;
 import eu.startales.spacepixels.report.ReportRunContext;
-import eu.startales.spacepixels.report.ReportExporter;
-import eu.startales.spacepixels.report.ReportRequest;
 import io.github.ppissias.jtransient.config.DetectionConfig;
 import io.github.ppissias.jtransient.engine.ImageFrame;
 import io.github.ppissias.jtransient.engine.JTransientEngine;
@@ -26,9 +24,7 @@ import java.util.List;
 import java.util.function.Consumer;
 import eu.startales.spacepixels.fits.FitsFileInformation;
 import eu.startales.spacepixels.fits.FitsInput;
-import eu.startales.spacepixels.report.ReportInclusion;
 import eu.startales.spacepixels.skycatalog.SkySnapshot;
-import eu.startales.spacepixels.util.Cancellation;
 import eu.startales.spacepixels.util.DebugOutput;
 
 /**
@@ -44,59 +40,23 @@ public final class StandardDetectionPipelineService {
     public record RunResult(File report, DetectionSummary summary) {}
 
     /**
-     * Executes load/detect/export using one options snapshot for the entire run. As soon as the detection finishes,
-     * before the report decision and export, the run's overlays go to {@code detected} (null: nobody wants them), on
-     * the calling thread; they survive a declined report and a failed or cancelled export.
+     * Detects on the session's frames and writes the full report: {@link DetectionOperation} with the window's report
+     * decision ({@code safetyPrompt}, null writes everything). As soon as the detection finishes, before the report
+     * decision and export, the run's overlays go to {@code detected} (null: nobody wants them), on the calling thread;
+     * they survive a declined report and a failed or cancelled export.
      */
     public RunResult run(DetectionConfig config, FitsFileInformation[] cachedFileInfo,
                          DetectionSafetyPrompt safetyPrompt, TransientEngineProgressListener progressListener,
                          File outputDirectory, DetectionRunOptions options, SkySnapshot sky,
                          Consumer<DetectionOverlays> detected) throws Exception {
-        // Detection takes 0-90% of the bar; exporting the report the rest.
-        PipelineExecutionData executionData = runDetectionPipeline(config, cachedFileInfo,
-                progressListener == null ? null : (percent, message) -> progressListener.onProgressUpdate((int) (percent * 0.9), message), options, sky);
-        if (detected != null) {
-            detected.accept(DetectionOverlays.of(executionData));
-        }
-
-        ReportInclusion reportInclusion = ReportInclusion.all();
-        DetectionSummary detectionSummary = DetectionPipelineSupport.summarizeDetections(executionData.getPipelineResult());
-        if (safetyPrompt != null) {
-            if (!safetyPrompt.shouldProceed(detectionSummary)) {
-                DebugOutput.println("Report generation aborted by UI callback. Detection count: " + detectionSummary.totalDetections);
-                return new RunResult(null, detectionSummary);
-            }
-            reportInclusion = detectionSummary.reportInclusion();
-        }
-
-        DebugOutput.println("\n--- PHASE 5: Exporting Visualizations ---");
-        if (progressListener != null) {
-            progressListener.onProgressUpdate(90, "Exporting tracks and generating HTML report...");
-        }
-
-        // Null means only that the user declined the report; a failed export says so with its reason.
-        File reportFile;
-        try {
-            // Writing the report takes 90-99%.
-            reportFile = ReportExporter.export(new ReportRequest(executionData.getPipelineResult(),
-                    executionData.getRawFramesForExport(), executionData.getFilesInformation(), outputDirectory,
-                    executionData.getEffectiveConfig(), executionData.getReportContext(), reportInclusion,
-                    progressListener == null ? null
-                            : (percent, message) -> progressListener.onProgressUpdate(90 + percent / 10, message)));
-        } catch (IOException | RuntimeException e) {
-            if (Cancellation.isCancellation(e)) {
-                throw e;
-            }
-            throw new IOException("The detection finished, but the report could not be written: "
-                    + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()), e);
-        }
-        if (reportFile == null) {
-            throw new IOException("The detection finished, but there were no frames to write a report for.");
-        }
-        if (progressListener != null) {
-            progressListener.onProgressUpdate(100, "Finished!");
-        }
-        return new RunResult(reportFile, detectionSummary);
+        DetectionOperation.Result result = DetectionOperation.run(DetectionOperation.Request.forSession(cachedFileInfo, sky)
+                .config(config == null ? new DetectionConfig() : config)
+                .options(options)
+                .reportDecider(safetyPrompt)
+                .export(DetectionOperation.Export.HTML, outputDirectory)
+                .progress(progressListener)
+                .overlays(detected));
+        return new RunResult(result.reportFile(), result.summary());
     }
 
     /**

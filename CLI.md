@@ -148,14 +148,23 @@ For each prepared session: plate solves one frame, fetches the Gaia catalogue an
 
 ```
 spacepixels-cli detect [<session>...] [--search point|trailed|both] [--auto-tune low|medium|high|maximum|off]
-                       [--html] [--again] [--workspace <folder>]
+                       [--html] [--again] [--on-quality-warning warn|stop] [--on-mask-error warn|stop]
+                       [--on-auto-tune-error use-profile|stop] [--workspace <folder>]
 ```
 
-For each prepared session with at least the workspace's minimum of frames: derives the excluded areas from the data-quality masks (once), then runs detection with the workspace's profile, once for each search: the point faint-mover search, the short-trail one (faint movers that trail 2 to 6 star widths in an exposure), or both (default). Auto-Tune runs first (default: maximum); when it cannot tune, the profile is used as given and `autoTune` says so. Only `report-data.json` and `detection_config.json` are written, unless `--html` asks for the full HTML report.
+For each prepared session with at least the workspace's minimum of frames, runs detection with the workspace's profile, once for each search: the point faint-mover search, the short-trail one (faint movers that trail 2 to 6 star widths in an exposure), or both (default). Each run is the same detection the window and the Java API run: it derives the excluded areas from the data-quality masks, checks a sample of the frames for calibration and alignment, runs Auto-Tune (default: maximum), detects and writes the report. Only `report-data.json` and `detection_config.json` are written, unless `--html` asks for the full HTML report.
+
+Three options say in advance what happens where a run could stop; nothing asks during the run:
+
+- `--on-quality-warning`: `warn` (default) records a sampled calibration or alignment warning in `warning` and goes on; `stop` ends the session's run before Auto-Tune and detection.
+- `--on-mask-error`: `warn` (default) records a data-quality mask that cannot be read and detects without its areas; `stop` ends the session's run. A session without masks is no error.
+- `--on-auto-tune-error`: `use-profile` (default) detects once with the profile as given when Auto-Tune fails, and `autoTune` says so with the reason; `stop` fails the session. Any other failure is reported as itself and never retried.
+
+Each run lists its `stages` in order (`preparation`, `masks`, `quality-warning`, `auto-tune`, `detection`, `report`), each with a `status` (`completed`, `skipped`, `warned`, `fallback`) and, except for a plain completion, a `message`. A session that a policy stopped has the status `stopped`, the `stage` that stopped it and its `problem`, with exit code 2.
 
 When quality control finds frames that lost more than 1 mag of starlight against the session's clearest frames (clouds or haze), the run has a `transparencyWarning`; the frames are kept (see [the report's Transparency Check](MANUAL.md#transparency-check)).
 
-Each session's reports are saved as soon as its search finishes, so a stopped run loses only the search in progress. Running `detect` again resumes: a search is not run again when the session already has a report of it that is newer than everything detection reads (the profile file, and the session's excluded areas, sky catalogue, plate correction and known-object predictions; for the predictions, when they were fetched, so objects that `identify` adds do not count). Such searches are listed in `upToDate` with their report, and a session with all its searches up to date has the status `already detected`. A report older than any of those inputs, for example after `solve` fetched deeper predictions or excluded areas were edited, is out of date, and the search runs again. Other options (`--auto-tune`, `--html`) are not compared; `--again` runs every search again.
+Each session's reports are saved as soon as its search finishes, so a stopped run loses only the search in progress. Running `detect` again resumes: a search is not run again when the session already has a report of it that is newer than everything detection reads (the profile file, and the session's excluded areas, sky catalogue, plate correction and known-object predictions; for the predictions, when they were fetched, so objects that `identify` adds do not count). Such searches are listed in `upToDate` with their report, and a session with all its searches up to date has the status `already detected`. A report older than any of those inputs, for example after `solve` fetched deeper predictions or excluded areas were edited, is out of date, and the search runs again. Other options (`--auto-tune`, `--html`, the policies) are not compared; `--again` runs every search again.
 
 ```json
 {
@@ -168,7 +177,15 @@ Each session's reports are saved as soon as its search finishes, so a stopped ru
       "autoTune": "maximum",
       "report": "detections_20261130_112949",
       "counts": { "inputFrames": 8, "rejectedFrames": 2, "excludedAreas": 11, "findings": 35, "faintMovers": 0 },
-      "findingsByCategory": { "Single-frame streak": 7, "Single-frame anomaly": 28 }
+      "findingsByCategory": { "Single-frame streak": 7, "Single-frame anomaly": 28 },
+      "stages": [
+        { "stage": "preparation", "status": "completed" },
+        { "stage": "masks", "status": "completed", "message": "Data-quality masks were found for 8 of 8 frames ..." },
+        { "stage": "quality-warning", "status": "completed" },
+        { "stage": "auto-tune", "status": "completed" },
+        { "stage": "detection", "status": "completed" },
+        { "stage": "report", "status": "completed" }
+      ]
     }
   ]
 }

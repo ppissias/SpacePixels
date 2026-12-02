@@ -205,4 +205,55 @@ public class DefaultSpacePixelsPipelineApiTest {
         assertEquals(0, sequenceDirectory.toFile().listFiles(file -> file.isDirectory()
                 && file.getName().startsWith("detections_")).length);
     }
+
+    private static SpacePixelsPipelineRequest.Builder request(Path directory) {
+        return SpacePixelsPipelineRequest.builder(directory.toFile())
+                .detectionConfig(SyntheticDatasetFactory.createSyntheticDetectionConfig())
+                .inputPreparationMode(InputPreparationMode.FAIL_IF_NOT_READY)
+                .generateReport(false);
+    }
+
+    /** Every stage reports its outcome, in order; stages that do not apply say so. */
+    @Test
+    public void stageOutcomesListEveryStageInOrder() throws Exception {
+        Path sequence = SyntheticDatasetFactory.createMono16FitsSequence(Files.createTempDirectory("spacepixels-api-stages"), "stages", FRAME_COUNT);
+        SpacePixelsPipelineResult result = new DefaultSpacePixelsPipelineApi().run(request(sequence).build());
+        assertEquals(java.util.List.of("preparation", "masks", "quality-warning", "auto-tune", "detection", "report"),
+                result.getStageOutcomes().stream().map(PipelineStageOutcome::stage).toList());
+        assertEquals("skipped", result.getStageOutcome("masks").status());
+        assertEquals("skipped", result.getStageOutcome("auto-tune").status());
+        assertEquals("completed", result.getStageOutcome("detection").status());
+        assertEquals("skipped", result.getStageOutcome("report").status());
+    }
+
+    /** A failed Auto-Tune stops the run by default; with USE_PROFILE the run detects once with the settings as given. */
+    @Test
+    public void autoTuneFailureStopsOrFallsBackByPolicy() throws Exception {
+        // Too few frames for Auto-Tune (it needs four), enough for detection.
+        Path sequence = SyntheticDatasetFactory.createMono16FitsSequence(Files.createTempDirectory("spacepixels-api-tune"), "tune", 3);
+        var stop = org.junit.Assert.assertThrows(SpacePixelsPipelineException.class, () -> new DefaultSpacePixelsPipelineApi().run(
+                request(sequence).autoTuneProfile(io.github.ppissias.jtransient.engine.AutoTuneProfile.HIGH).build()));
+        assertTrue(stop.getMessage(), stop.getMessage().contains("Auto-Tune requires at least"));
+
+        SpacePixelsPipelineResult result = new DefaultSpacePixelsPipelineApi().run(request(sequence)
+                .autoTuneProfile(io.github.ppissias.jtransient.engine.AutoTuneProfile.HIGH)
+                .policies(eu.startales.spacepixels.config.DetectionPolicies.defaults()
+                        .withOnAutoTuneError(eu.startales.spacepixels.config.DetectionPolicies.OnAutoTuneError.USE_PROFILE))
+                .build());
+        PipelineStageOutcome tune = result.getStageOutcome("auto-tune");
+        assertEquals("fallback", tune.status());
+        assertTrue(tune.message(), tune.message().contains("Auto-Tune requires at least"));
+        assertFalse(result.isAutoTuneApplied());
+        assertNotNull(result.getPipelineResult());
+    }
+
+    /** failIfUncalibratedOrMisaligned is the quality policy. */
+    @Test
+    public void failFastIsTheQualityPolicy() {
+        SpacePixelsPipelineRequest strict = SpacePixelsPipelineRequest.builder(new java.io.File(".")).failIfUncalibratedOrMisaligned(true).build();
+        assertTrue(strict.isFailIfUncalibratedOrMisaligned());
+        assertEquals(eu.startales.spacepixels.config.DetectionPolicies.OnQualityWarning.STOP, strict.getPolicies().onQualityWarning());
+        SpacePixelsPipelineRequest plain = SpacePixelsPipelineRequest.builder(new java.io.File(".")).build();
+        assertEquals(eu.startales.spacepixels.config.DetectionPolicies.defaults(), plain.getPolicies());
+    }
 }

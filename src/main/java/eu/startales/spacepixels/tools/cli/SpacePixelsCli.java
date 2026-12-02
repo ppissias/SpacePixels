@@ -111,7 +111,8 @@ public final class SpacePixelsCli {
                 List<String> searches = searches(a.option("search"));
                 AutoTuneProfile tune = autoTune(a.option("auto-tune"));
                 boolean report = a.flag("html"), again = a.flag("again");
-                return each(workspace, a, document, s -> SessionSteps.detect(s, workspace, searches, tune, report, again, log));
+                eu.startales.spacepixels.config.DetectionPolicies policies = detectionPolicies(a);
+                return each(workspace, a, document, s -> SessionSteps.detect(s, workspace, searches, tune, report, again, policies, log));
             }
             case "objects": {
                 Set<String> ids = a.option("ids") == null ? Set.of() : Set.of(a.option("ids").split(","));
@@ -266,6 +267,25 @@ public final class SpacePixelsCli {
         if (value == null || value.equalsIgnoreCase("both")) return List.of("point", "trailed");
         if (value.equalsIgnoreCase("point") || value.equalsIgnoreCase("trailed")) return List.of(value.toLowerCase(Locale.ROOT));
         throw new CliException(CliException.INVALID_INPUT, "--search is point, trailed or both, not " + value + ".");
+    }
+
+    /**
+     * The policies {@code detect} runs with: warn about quality and masks, and detect with the profile as given when
+     * Auto-Tune fails (the workspace's documented exception to the API's stop), changed by the policy options.
+     */
+    private static eu.startales.spacepixels.config.DetectionPolicies detectionPolicies(Arguments a) {
+        var policies = eu.startales.spacepixels.config.DetectionPolicies.defaults()
+                .withOnAutoTuneError(eu.startales.spacepixels.config.DetectionPolicies.OnAutoTuneError.USE_PROFILE);
+        for (String name : eu.startales.spacepixels.tools.PolicyOptions.NAMES) {
+            String value = a.option(name);
+            if (value == null) continue;
+            try {
+                policies = eu.startales.spacepixels.tools.PolicyOptions.apply(policies, name, value);
+            } catch (IllegalArgumentException invalid) {
+                throw new CliException(CliException.INVALID_INPUT, invalid.getMessage());
+            }
+        }
+        return policies;
     }
 
     private static AutoTuneProfile autoTune(String value) {

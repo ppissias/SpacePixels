@@ -7,6 +7,7 @@
  */
 package eu.startales.spacepixels.api;
 
+import eu.startales.spacepixels.config.DetectionPolicies;
 import eu.startales.spacepixels.config.DetectionRunOptions;
 import eu.startales.spacepixels.config.SpacePixelsDetectionProfile;
 import eu.startales.spacepixels.config.VariableStarReportOptions;
@@ -35,7 +36,7 @@ public final class SpacePixelsPipelineRequest {
     private final eu.startales.spacepixels.fits.ImageScaling.OutlierHandling outlierHandling;
     private final boolean generateReport;
     private final boolean reportDataOnly;
-    private final boolean failIfUncalibratedOrMisaligned;
+    private final DetectionPolicies policies;
     private final int maxCategoryItems;
     private final VariableStarReportOptions variableStarReportOptions;
     private final SpacePixelsProgressListener progressListener;
@@ -52,7 +53,7 @@ public final class SpacePixelsPipelineRequest {
         this.outlierHandling = builder.outlierHandling;
         this.generateReport = builder.generateReport;
         this.reportDataOnly = builder.reportDataOnly;
-        this.failIfUncalibratedOrMisaligned = builder.failIfUncalibratedOrMisaligned;
+        this.policies = builder.policies;
         this.maxCategoryItems = builder.maxCategoryItems;
         this.variableStarReportOptions = builder.variableStarReportOptions;
         this.progressListener = builder.progressListener;
@@ -172,8 +173,16 @@ public final class SpacePixelsPipelineRequest {
         return maxCategoryItems;
     }
 
-    /** Whether detection should fail fast if the sequence appears uncalibrated or misaligned. */
-    public boolean isFailIfUncalibratedOrMisaligned() { return failIfUncalibratedOrMisaligned; }
+    /** Whether detection should fail fast if the sequence appears uncalibrated or misaligned (the quality policy is STOP). */
+    public boolean isFailIfUncalibratedOrMisaligned() {
+        return policies.onQualityWarning() == DetectionPolicies.OnQualityWarning.STOP;
+    }
+
+    /**
+     * What the run does at the points where it can stop or choose: a quality warning, a data-quality mask that cannot be
+     * read, a failed Auto-Tune. Defaults: warn, warn, stop.
+     */
+    public DetectionPolicies getPolicies() { return policies; }
 
     /**
      * Returns the optional progress listener.
@@ -208,7 +217,7 @@ public final class SpacePixelsPipelineRequest {
         private NegativeValueHandling negativeValueHandling = NegativeValueHandling.ADD_OFFSET;
         private boolean generateReport = true;
         private boolean reportDataOnly = false;
-        private boolean failIfUncalibratedOrMisaligned = false;
+        private DetectionPolicies policies = DetectionPolicies.defaults();
         private int maxCategoryItems = 0;
         private VariableStarReportOptions variableStarReportOptions = VariableStarReportOptions.DEFAULT;
         private SpacePixelsProgressListener progressListener;
@@ -333,7 +342,20 @@ public final class SpacePixelsPipelineRequest {
          * @return this builder
          */
         public Builder failIfUncalibratedOrMisaligned(boolean fail) {
-            this.failIfUncalibratedOrMisaligned = fail;
+            this.policies = policies.withOnQualityWarning(fail ? DetectionPolicies.OnQualityWarning.STOP
+                    : DetectionPolicies.OnQualityWarning.WARN);
+            return this;
+        }
+
+        /**
+         * Sets what the run does at the points where it can stop or choose ({@link DetectionPolicies}); replaces the
+         * quality policy that {@link #failIfUncalibratedOrMisaligned(boolean)} set.
+         *
+         * @param policies the policies
+         * @return this builder
+         */
+        public Builder policies(DetectionPolicies policies) {
+            this.policies = Objects.requireNonNull(policies, "policies");
             return this;
         }
 

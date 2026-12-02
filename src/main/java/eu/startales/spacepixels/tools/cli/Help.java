@@ -36,10 +36,13 @@ final class Help {
                       the frame, for example --solver astap,astrometry-net.""";
             case "detect": return """
                     detect [<session>...] [--search point|trailed|both] [--auto-tune low|medium|high|maximum|off]
-                           [--html] [--again] [--workspace <folder>]
-                      Applies the data-quality masks, then detects with the workspace's profile: the point faint-mover
-                      search, the short-trail one, or both (default), auto-tuned (default maximum). If Auto-Tune cannot
-                      tune, the profile is used as given and the output says so. Writes report data only unless
+                           [--html] [--again] [--on-quality-warning warn|stop] [--on-mask-error warn|stop]
+                           [--on-auto-tune-error use-profile|stop] [--workspace <folder>]
+                      Detects with the workspace's profile, as the window and the Java API do (data-quality masks,
+                      quality check, Auto-Tune, detection, report): the point faint-mover search, the short-trail one,
+                      or both (default), auto-tuned (default maximum). The policies say in advance what a quality
+                      warning, an unreadable mask or a failed Auto-Tune does (defaults: warn, warn, use the profile as
+                      given); each run lists its stages' outcomes. Writes report data only unless
                       --html. Sessions with fewer frames than the workspace's minimum are skipped. A search whose
                       latest report is newer than the profile, excluded areas, catalogue, plate correction and
                       predictions is not run again (so a stopped run resumes), unless --again.""";

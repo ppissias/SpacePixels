@@ -19,12 +19,11 @@ import eu.startales.spacepixels.jobs.JobOutcome;
 import eu.startales.spacepixels.detection.DetectionOverlays;
 import eu.startales.spacepixels.detection.DetectionSafetyPrompt;
 import eu.startales.spacepixels.detection.PreFlightSafetyPrompt;
-import eu.startales.spacepixels.fits.FrameCalibrationInspector;
 import eu.startales.spacepixels.fits.FitsFileInformation;
 import eu.startales.spacepixels.detection.RunPreviewScope;
 import eu.startales.spacepixels.detection.RunPreviewSink;
 import eu.startales.spacepixels.skycatalog.SkySnapshot;
-import eu.startales.spacepixels.detection.StandardDetectionPipelineService;
+import eu.startales.spacepixels.detection.DetectionOperation;
 import io.github.ppissias.jtransient.config.DetectionConfig;
 
 import java.io.File;
@@ -106,14 +105,20 @@ public class DetectionTask implements Job<File> {
     }
 
     private JobOutcome<File> runCancellable(JobContext context) throws Exception {
-        if (files != null && files.length > 0) {
-            FrameCalibrationInspector.InspectionResult inspection = FrameCalibrationInspector.inspect(files);
-            if (inspection.hasWarning() && preFlightPrompt != null && !preFlightPrompt.shouldProceed(inspection)) {
-                return JobOutcome.declined("Detection cancelled by user: " + inspection.summary());
-            }
+        DetectionOperation.Result result = DetectionOperation.run(
+                DetectionOperation.Request.forSession(Objects.requireNonNull(files, "frames"), sky)
+                        .config(config)
+                        .options(options)
+                        .qualityDecider(preFlightPrompt)
+                        .reportDecider(safetyPrompt)
+                        .export(DetectionOperation.Export.HTML, null)
+                        .progress(context::progress)
+                        .overlays(overlays -> detected = overlays));
+        var quality = result.outcome(DetectionOperation.Stage.QUALITY_WARNING);
+        if (quality != null && quality.status() == DetectionOperation.Status.DECLINED) {
+            return JobOutcome.declined("Detection cancelled by user: " + quality.message());
         }
-        File exportDir = new StandardDetectionPipelineService().run(config, Objects.requireNonNull(files, "frames"), safetyPrompt,
-                context::progress, null, options, sky, overlays -> detected = overlays).report();
+        File exportDir = result.reportFile();
         if (exportDir == null) {
             return JobOutcome.declined("Report generation aborted by user due to high track count. Try raising your thresholds.");
         }

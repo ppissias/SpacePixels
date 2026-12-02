@@ -239,14 +239,17 @@ final class SessionSteps {
     }
 
     /**
-     * Applies the frames' data-quality masks, then runs detection with the workspace's profile for each search (point
-     * faint movers, short-trail faint movers, or both), auto-tuned when asked. When Auto-Tune cannot tune, the run is
-     * repeated with the profile as given and the output says so. Sessions below the workspace's frame minimum are
-     * skipped. Unless {@code again}, a search is not run again when the session has a report of it newer than
+     * Runs detection with the workspace's profile for each search (point faint movers, short-trail faint movers, or
+     * both), auto-tuned when asked, through the Java API and so the shared detection operation: it applies the frames'
+     * data-quality masks, the quality check and Auto-Tune under {@code policies}, and each run's {@code stages} list
+     * what every stage did (an Auto-Tune that failed under {@code USE_PROFILE} is a fallback with its reason). A run
+     * that a policy stops fails the session with status {@code stopped}. Sessions below the workspace's frame minimum
+     * are skipped. Unless {@code again}, a search is not run again when the session has a report of it newer than
      * everything detection reads (see {@link #upToDate}), so an interrupted run resumes where it stopped.
      */
     static Map<String, Object> detect(WorkspaceSession session, Workspace workspace, List<String> searches,
-                                      AutoTuneProfile autoTune, boolean fullReport, boolean again, PrintStream log) {
+                                      AutoTuneProfile autoTune, boolean fullReport, boolean again,
+                                      eu.startales.spacepixels.config.DetectionPolicies policies, PrintStream log) {
         Map<String, Object> entry = new LinkedHashMap<>();
         entry.put("name", session.name());
         File prepared = session.prepared();
@@ -259,9 +262,6 @@ final class SessionSteps {
             return entry;
         }
         try {
-            FitsFileInformation[] files = read(prepared);
-            var masks = DataQualityAreas.apply(prepared, files);
-            if (masks != null) entry.put("dataQualityMasks", masks.message());
             SpacePixelsDetectionProfile profile = workspace.profile();
             AppConfig config = workspace.config();
             Map<String, String> done = again ? Map.of() : upToDate(session, workspace);
@@ -280,17 +280,28 @@ final class SessionSteps {
                 log.println(session.name() + ": detecting (" + search + ", Auto-Tune " + (autoTune == null ? "off" : autoTune) + ")");
                 Map<String, Object> run = new LinkedHashMap<>();
                 run.put("search", search);
-                SpacePixelsPipelineResult result;
-                try {
-                    result = runPipeline(prepared, detection, profile, config, autoTune, fullReport);
+                SpacePixelsPipelineResult result = runPipeline(prepared, detection, profile, config, autoTune, fullReport, policies);
+                var tuneOutcome = result.getStageOutcome("auto-tune");
+                if (tuneOutcome != null && tuneOutcome.status().equals("fallback")) {
+                    log.println("  Auto-Tune failed (" + tuneOutcome.message() + "); detected with the profile as given");
+                    run.put("autoTune", "failed, ran with the profile as given: " + tuneOutcome.message());
+                } else {
                     run.put("autoTune", autoTune == null ? "off" : autoTune.name().toLowerCase(Locale.ROOT));
-                } catch (Exception tuneFailure) {
-                    if (autoTune == null) throw tuneFailure;
-                    log.println("  Auto-Tune failed (" + tuneFailure.getMessage() + "); running the profile as given");
-                    result = runPipeline(prepared, detection, profile, config, null, fullReport);
-                    run.put("autoTune", "failed, ran with the profile as given: " + tuneFailure.getMessage());
+                }
+                var masks = result.getStageOutcome("masks");
+                if (masks != null && masks.message() != null && !masks.status().equals("skipped")) {
+                    entry.put("dataQualityMasks", masks.message());
                 }
                 if (result.hasCalibrationWarning()) run.put("warning", result.getCalibrationWarning());
+                List<Map<String, Object>> stages = new java.util.ArrayList<>();
+                for (var stage : result.getStageOutcomes()) {
+                    Map<String, Object> item = new LinkedHashMap<>();
+                    item.put("stage", stage.stage());
+                    item.put("status", stage.status());
+                    if (stage.message() != null) item.put("message", stage.message());
+                    stages.add(item);
+                }
+                run.put("stages", stages);
                 run.putAll(ReportSummary.of(result.getExportDirectory()));
                 runs.add(run);
             }
@@ -298,6 +309,12 @@ final class SessionSteps {
             entry.put("runs", runs);
             return entry;
         } catch (Exception failure) {
+            if (failure.getCause() instanceof eu.startales.spacepixels.detection.DetectionOperation.StoppedException stopped) {
+                fail(entry, CliException.INVALID_INPUT, stopped.getMessage());
+                entry.put("status", "stopped");
+                entry.put("stage", stopped.stage().name().toLowerCase(Locale.ROOT).replace('_', '-'));
+                return entry;
+            }
             return fail(entry, CliException.INTERNAL, "Detection failed: " + failure.getMessage());
         }
     }
@@ -339,7 +356,8 @@ final class SessionSteps {
     }
 
     private static SpacePixelsPipelineResult runPipeline(File folder, DetectionConfig detection, SpacePixelsDetectionProfile profile,
-                                                         AppConfig config, AutoTuneProfile autoTune, boolean fullReport) throws Exception {
+                                                         AppConfig config, AutoTuneProfile autoTune, boolean fullReport,
+                                                         eu.startales.spacepixels.config.DetectionPolicies policies) throws Exception {
         var options = DetectionRunOptions.capture(config, profile.getAutoTuneMaxCandidateFrames())
                 .withVisualization(VisualizationSettings.defaults().withVariableStarReportOptions(profile.getVariableStarReportOptions()));
         SpacePixelsPipelineRequest request = SpacePixelsPipelineRequest.builder(folder)
@@ -351,6 +369,7 @@ final class SessionSteps {
                 .inputPreparationMode(eu.startales.spacepixels.api.InputPreparationMode.FAIL_IF_NOT_READY)
                 .generateReport(true)
                 .reportDataOnly(!fullReport)
+                .policies(policies)
                 .build();
         return new DefaultSpacePixelsPipelineApi().run(request);
     }
