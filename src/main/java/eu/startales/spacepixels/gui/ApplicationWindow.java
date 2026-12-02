@@ -480,7 +480,6 @@ public class ApplicationWindow {
                 if (dataQuality != null) EventQueue.invokeLater(() -> JOptionPane.showMessageDialog(frmIpodImage,
                         "<html><body style='width: 420px;'>" + dataQuality.replace("&", "&amp;").replace("<", "&lt;")
                                 + "</body></html>", "Data-Quality Masks", JOptionPane.INFORMATION_MESSAGE));
-                EventQueue.invokeLater(() -> offerMonochromeConversion(imported));
             }
             return;
         }
@@ -495,20 +494,6 @@ public class ApplicationWindow {
             FailureDialog.show(frmIpodImage, "Import Error", "Error loading files: " + failed.reason(), failed.cause());
         }
         // The session is unchanged, and the end of the lock opened the session tabs only if there is one.
-    }
-
-    /** Offers a separate conversion job after successful colour import; stale imports and shutdown cannot start follow-up work. EDT only. */
-    private void offerMonochromeConversion(ProcessingSession imported) {
-        if (closing || !sessions.isCurrent(imported) || jobCoordinator.current() != null) return;
-        boolean colour = java.util.Arrays.stream(imported.getFiles()).anyMatch(file -> !file.isMonochrome());
-        if (!colour) return;
-        int choice = JOptionPane.showConfirmDialog(frmIpodImage,
-                "This dataset contains colour frames. Detection requires monochrome frames.\n\n"
-                        + "Convert the dataset to linear monochrome copies now?\n"
-                        + "The source files remain unchanged. After conversion, you can choose whether to import the mono dataset.",
-                "Colour dataset imported", JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE);
-        if (choice == JOptionPane.YES_OPTION && !closing && sessions.isCurrent(imported)
-                && jobCoordinator.current() == null) mainApplicationPanel.convertToMono();
     }
 
     /**

@@ -2220,20 +2220,13 @@ public class DetectionConfigurationPanel extends JPanel {
             overviewPanel.setSession(sessions.current(), null, 0, 0, 0, false, null, new ArrayList<>());
             return;
         }
-        boolean existsColor = false;
-        for (FitsFileInformation fitsFile : filesInfo) {
-            if (!fitsFile.isMonochrome()) {
-                existsColor = true;
-                break;
-            }
-        }
         File firstFile = new File(filesInfo[0].getFilePath());
         String sessionName = ViewerSupport.sessionName(firstFile);
         List<String> fileNames = new ArrayList<>();
         for (FitsFileInformation file : filesInfo) {
             fileNames.add(new File(file.getFilePath()).getName());
         }
-        boolean readyForTuning = !existsColor && filesInfo.length >= SpacePixelsDetectionProfile.MIN_AUTO_TUNE_MAX_CANDIDATE_FRAMES;
+        boolean readyForTuning = filesInfo.length >= SpacePixelsDetectionProfile.MIN_AUTO_TUNE_MAX_CANDIDATE_FRAMES;
         overviewPanel.setSession(sessions.current(), sessionName, filesInfo.length, filesInfo[0].getSizeWidth(), filesInfo[0].getSizeHeight(),
                 readyForTuning, firstFile.getParentFile(), fileNames);
     }

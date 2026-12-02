@@ -22,25 +22,13 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
-/** Convert to Mono and Batch Stretch run as jobs and write their new folders. */
+/** Batch Stretch runs as a job and writes its new folder. */
 public class BatchJobsTest {
 
     private static final int FRAME_COUNT = 3;
 
     @Rule
     public TemporaryFolder folder = new TemporaryFolder();
-
-    @Test
-    public void convertToMonoReturnsTheFolderOfTheMonoFrames() throws Exception {
-        Path sequence = SyntheticDatasetFactory.createColor16FitsSequence(folder.getRoot().toPath(), "color16", FRAME_COUNT);
-        FitsBatchService batch = new FitsBatchService(sequence.toFile(), new FitsVisualizationRenderer());
-        JobOutcome<File> outcome = outcomeOf(new BatchConvertMonoTask(batch));
-        File mono = ((JobOutcome.Completed<File>) outcome).result();
-        assertNotNull(mono);
-        assertEquals(FRAME_COUNT, mono.listFiles().length);
-        assertFalse(sequence.resolve("_mono_stretched").toFile().exists());
-        assertFalse(sequence.resolve("_stretched").toFile().exists());
-    }
 
     @Test
     public void batchStretchWritesAStretchedCopyOfEveryFrame() throws Exception {

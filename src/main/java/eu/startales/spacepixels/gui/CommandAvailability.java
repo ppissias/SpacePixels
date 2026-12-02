@@ -21,7 +21,7 @@ final class CommandAvailability {
 
     /** The application workflow commands, including the stretch editor and stretched-copy export. */
     enum Command {
-        PREPARE_FRAMES, IMPORT, CONVERT_TO_MONO, IMAGE_STRETCH, BATCH_STRETCH, PLATE_SOLVE, SKY_CATALOGUE, SOLAR_SYSTEM, BLINK, PREVIEW, INSPECTION,
+        PREPARE_FRAMES, IMPORT, IMAGE_STRETCH, BATCH_STRETCH, PLATE_SOLVE, SKY_CATALOGUE, SOLAR_SYSTEM, BLINK, PREVIEW, INSPECTION,
         AUTO_TUNE, DETECT, DETECT_ITERATIVELY, QUALITY_CONTROL
     }
 
@@ -29,7 +29,6 @@ final class CommandAvailability {
      * What the rules read.
      *
      * @param frames         the frames of the session, 0 without one
-     * @param monochrome     whether every frame is monochrome
      * @param selectedFrames how many frames are selected in the table
      * @param selectedSolved whether the selected frame (the first of a selection) has a plate solution
      * @param solvedFrames   how many frames have a plate solution in their header
@@ -38,7 +37,7 @@ final class CommandAvailability {
      * @param skyFetching    whether the sky catalogue is being fetched (its command then cancels it)
      * @param solarSystemFetching whether the asteroids and comets are being fetched (their command then cancels it)
      */
-    record Facts(int frames, boolean monochrome, int selectedFrames, boolean selectedSolved, int solvedFrames,
+    record Facts(int frames, int selectedFrames, boolean selectedSolved, int solvedFrames,
                  boolean busy, boolean blinking, boolean skyFetching, boolean solarSystemFetching) {
     }
 
@@ -55,21 +54,18 @@ final class CommandAvailability {
 
     /** The one next step the main window highlights. */
     enum Emphasis {
-        CHOOSE_FOLDER, CONVERT_TO_MONO, DETECT, OPEN_REPORT
+        CHOOSE_FOLDER, DETECT, OPEN_REPORT
     }
 
     /**
-     * The next step of a session: frames first, then monochrome ones, then a detection, then its report. An older
-     * report, or one made with other settings, leaves the highlight on Detect.
+     * The next step of a session: frames first, then a detection, then its report. An older report, or one made with
+     * other settings, leaves the highlight on Detect.
      *
      * @param currentReport whether a report of a run of this session, with the settings still in use, can be opened
      */
     static Emphasis emphasis(Facts facts, boolean currentReport) {
         if (facts.frames() == 0) {
             return Emphasis.CHOOSE_FOLDER;
-        }
-        if (!facts.monochrome()) {
-            return Emphasis.CONVERT_TO_MONO;
         }
         return currentReport ? Emphasis.OPEN_REPORT : Emphasis.DETECT;
     }
@@ -103,9 +99,6 @@ final class CommandAvailability {
             return Availability.unavailable("import frames first (Import Aligned Frames…, or drop a folder on the window).");
         }
         switch (command) {
-            case CONVERT_TO_MONO:
-                return facts.monochrome() ? Availability.unavailable("all frames are already monochrome.")
-                        : Availability.AVAILABLE;
             case IMAGE_STRETCH:
             case BATCH_STRETCH:
                 return Availability.AVAILABLE;
@@ -125,9 +118,6 @@ final class CommandAvailability {
                         : Availability.AVAILABLE;
             default:
                 break;
-        }
-        if (!facts.monochrome()) {
-            return Availability.unavailable("convert the frames to monochrome first (1 Prepare).");
         }
         if (command == Command.AUTO_TUNE && facts.frames() < SpacePixelsDetectionProfile.MIN_AUTO_TUNE_MAX_CANDIDATE_FRAMES) {
             return Availability.unavailable("Auto-Tune needs at least " + SpacePixelsDetectionProfile.MIN_AUTO_TUNE_MAX_CANDIDATE_FRAMES + " frames.");

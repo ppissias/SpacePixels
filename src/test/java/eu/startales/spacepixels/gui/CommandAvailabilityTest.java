@@ -12,22 +12,19 @@ import static org.junit.Assert.assertTrue;
 /** The rules the workflow commands are enabled by: the same as the buttons had, now in one place. */
 public class CommandAvailabilityTest {
 
-    /** QC measures every monochrome input even with no selection or fewer than three frames. */
-    @Test public void qualityControlNeedsOnlyAnIdleMonochromeImport() {
+    /** QC measures every imported frame even with no selection or fewer than three frames. */
+    @Test public void qualityControlNeedsOnlyAnIdleImport() {
         assertTrue(enabled(Command.QUALITY_CONTROL, session().frames(1).selected(0).build()));
-        assertFalse(enabled(Command.QUALITY_CONTROL, session().colour().build()));
         assertFalse(enabled(Command.QUALITY_CONTROL, session().busy().build()));
         assertFalse(enabled(Command.QUALITY_CONTROL, session().frames(0).build()));
     }
 
     private static final int ENOUGH = SpacePixelsDetectionProfile.MIN_AUTO_TUNE_MAX_CANDIDATE_FRAMES;
 
-    /** One next step: frames, then monochrome ones, then a detection, then its report while its settings are in use. */
+    /** One next step: frames, then a detection, then its report while its settings are in use. */
     @Test public void theHighlightIsOnTheNextStep() {
         assertEquals(CommandAvailability.Emphasis.CHOOSE_FOLDER, CommandAvailability.emphasis(session().frames(0).build(), false));
         assertEquals(CommandAvailability.Emphasis.CHOOSE_FOLDER, CommandAvailability.emphasis(session().frames(0).build(), true));
-        assertEquals(CommandAvailability.Emphasis.CONVERT_TO_MONO, CommandAvailability.emphasis(session().colour().build(), false));
-        assertEquals(CommandAvailability.Emphasis.CONVERT_TO_MONO, CommandAvailability.emphasis(session().colour().build(), true));
         assertEquals(CommandAvailability.Emphasis.DETECT, CommandAvailability.emphasis(session().build(), false));
         assertEquals(CommandAvailability.Emphasis.OPEN_REPORT, CommandAvailability.emphasis(session().build(), true));
     }
@@ -46,35 +43,19 @@ public class CommandAvailabilityTest {
     }
 
     @Test
-    public void aMonochromeSessionCanBeDetectedPreviewedInspectedAndTuned() {
+    public void aSessionCanBeDetectedPreviewedInspectedAndTuned() {
         Facts mono = session().build();
         for (Command command : new Command[]{Command.DETECT, Command.DETECT_ITERATIVELY, Command.PREVIEW,
                 Command.INSPECTION, Command.AUTO_TUNE, Command.IMPORT}) {
             assertTrue(command.name(), enabled(command, mono));
         }
-        assertEquals("all frames are already monochrome.", CommandAvailability.of(Command.CONVERT_TO_MONO, mono).reason());
         assertEquals("Auto-Tune needs at least " + ENOUGH + " frames.",
                 CommandAvailability.of(Command.AUTO_TUNE, session().frames(ENOUGH - 1).build()).reason());
     }
 
     @Test
-    public void colourFramesAreConvertedFirstButCanBeBlinkedAndSolved() {
-        Facts colour = session().colour().selected(3).build();
-        for (Command command : new Command[]{Command.DETECT, Command.PREVIEW,
-                Command.INSPECTION, Command.AUTO_TUNE}) {
-            assertEquals(command.name(), "convert the frames to monochrome first (1 Prepare).",
-                    CommandAvailability.of(command, colour).reason());
-        }
-        assertTrue(enabled(Command.CONVERT_TO_MONO, colour));
-        assertTrue(enabled(Command.DETECT_ITERATIVELY, colour));
-        assertTrue(enabled(Command.BLINK, colour));
-        assertTrue(enabled(Command.PLATE_SOLVE, colour));
-    }
-
-    @Test
-    public void batchStretchNeedsAnImportedIdleDatasetRegardlessOfSelectionOrColour() {
+    public void batchStretchNeedsAnImportedIdleDatasetRegardlessOfSelection() {
         assertTrue(enabled(Command.BATCH_STRETCH, session().build()));
-        assertTrue(enabled(Command.BATCH_STRETCH, session().colour().build()));
         assertFalse(enabled(Command.BATCH_STRETCH, session().frames(0).build()));
         assertFalse(enabled(Command.BATCH_STRETCH, session().busy().build()));
     }
@@ -94,7 +75,6 @@ public class CommandAvailabilityTest {
         assertEquals("plate solve at least one frame first, and write the solution to its FITS header.",
                 CommandAvailability.of(Command.SOLAR_SYSTEM, session().build()).reason());
         assertTrue(enabled(Command.SOLAR_SYSTEM, session().solved(1).build()));
-        assertTrue("colour frames have sky positions too", enabled(Command.SOLAR_SYSTEM, session().colour().solved(1).build()));
         assertTrue("cancel", enabled(Command.SOLAR_SYSTEM, session().fetchingSolarSystem().build()));
         // The catalogue fetch running beside it does not turn this command into a cancel, nor the other way round.
         assertFalse(enabled(Command.SOLAR_SYSTEM, session().fetching().build()));
@@ -144,14 +124,13 @@ public class CommandAvailabilityTest {
         return availability.enabled();
     }
 
-    /** A monochrome session of enough frames, nothing selected or solved; each call changes one fact. */
+    /** A session of enough frames, nothing selected or solved; each call changes one fact. */
     private static FactsBuilder session() {
         return new FactsBuilder();
     }
 
     private static final class FactsBuilder {
         private int frames = ENOUGH;
-        private boolean monochrome = true;
         private int selected;
         private boolean selectedSolved;
         private int solved;
@@ -162,11 +141,6 @@ public class CommandAvailabilityTest {
 
         FactsBuilder frames(int frames) {
             this.frames = frames;
-            return this;
-        }
-
-        FactsBuilder colour() {
-            monochrome = false;
             return this;
         }
 
@@ -206,7 +180,7 @@ public class CommandAvailabilityTest {
         }
 
         Facts build() {
-            return new Facts(frames, monochrome, selected, selectedSolved, solved, busy, blinking, fetching, fetchingSolarSystem);
+            return new Facts(frames, selected, selectedSolved, solved, busy, blinking, fetching, fetchingSolarSystem);
         }
     }
 }

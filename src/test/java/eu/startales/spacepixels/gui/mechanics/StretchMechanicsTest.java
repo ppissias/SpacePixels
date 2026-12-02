@@ -162,22 +162,6 @@ public class StretchMechanicsTest extends MechanicsTestCase {
         waitFor("the open Preview follows", () -> preview.label(VisibleText.labelContaining("Frame 3 of")).target().getText().contains("frame_03.fit"));
     }
 
-    /** Colour frames, which the detection cannot read, show in Preview in colour without raw detections. */
-    @Test(timeout = 180_000)
-    public void showInPreviewShowsColourFramesWithoutRawDetections() throws Exception {
-        Path sequence = SyntheticDatasetFactory.createColor16FitsSequence(folder.newFolder("colour-preview").toPath(), "session", 5);
-        GuiActionRunner.execute(() -> application().importFolder(sequence.toFile()));
-        var offered = JOptionPaneFinder.findOptionPane().withTimeout(30_000).using(robot());
-        offered.noButton().click();
-        openEditor();
-        waitFor("the colour frame renders", () -> frameCaption().contains("Frame 1 of") && !frameCaption().contains("rendering"));
-        GuiActionRunner.execute(() -> editor().button(VisibleText.button("Show in Preview")).target().doClick());
-        FrameFixture preview = viewer("Preview Frame");
-        waitFor("Preview says what it shows", () -> preview.label(VisibleText.labelContaining("colour · no raw detections on this frame")).target().isShowing());
-        preview.button(VisibleText.button("▶")).click();
-        waitFor("Preview steps through the colour frames", () -> preview.label(VisibleText.labelContaining("Frame 2 of")).target().getText().contains("no raw detections"));
-    }
-
     /** Blink can open the editor on its displayed frame while its existing export/job lock remains in force. */
     @Test(timeout = 180_000)
     public void blinkOpensStretchEditorWithExportDisabled() throws Exception {
@@ -208,52 +192,35 @@ public class StretchMechanicsTest extends MechanicsTestCase {
         }).withTimeout(20_000).using(robot());
     }
 
-    /** Conversion remains linear even after selecting an aggressive display stretch in the same application. */
+    /**
+     * 16-bit RGB colour FITS are never loaded as a colour session: declining conversion leaves no session loaded,
+     * and accepting converts linearly to 16-bit monochrome in _16bit_mono and imports it when confirmed.
+     */
     @Test(timeout = 180_000)
-    public void convertToMonoDoesNotCreateStretchedCopies() throws Exception {
-        Path sequence = SyntheticDatasetFactory.createColor16FitsSequence(folder.newFolder("colour").toPath(), "session", 5);
-        GuiActionRunner.execute(() -> application().importFolder(sequence.toFile()));
-        waitFor("colour dataset imported", () -> GuiActionRunner.execute(() -> application().getSession() != null
-                && application().getSession().getFiles().length == 5));
-        var offered = JOptionPaneFinder.findOptionPane().withTimeout(15_000).using(robot());
-        assertTrue(String.valueOf(GuiActionRunner.execute(() -> offered.target().getMessage()))
-                .contains("Convert the dataset to linear monochrome copies now?"));
-        offered.noButton().click();
-        openEditor();
-        editor().checkBox(VisibleText.checkBox("Stretch display")).check();
-        for (JSlider slider : VisibleText.showingSliders(editor().target())) {
-            new JSliderFixture(robot(), slider).slideTo(slider.getMaximum());
-        }
-        closeEditor();
-        window().tabbedPane().selectTab("Main");
-        window().button(VisibleText.button("Convert to Mono")).click();
-        var done = JOptionPaneFinder.findOptionPane().withTimeout(60_000).using(robot());
-        assertTrue(String.valueOf(GuiActionRunner.execute(() -> done.target().getMessage()))
-                .contains("Batch conversion to mono completed successfully"));
-        done.noButton().click();
-        assertEquals(5, sequence.resolve("_mono").toFile().listFiles(File::isFile).length);
-        assertFalse(sequence.resolve("_mono_stretched").toFile().exists());
-        assertFalse(sequence.resolve("_stretched").toFile().exists());
-        assertFalse(sequence.resolve("_mono/_stretched").toFile().exists());
-    }
-
-    /** Accepting the colour-import offer chains conversion and the existing optional mono-import question. */
-    @Test(timeout = 180_000)
-    public void colourImportOffersConversionAndThenImportsTheMonoDatasetWhenAccepted() throws Exception {
+    public void colourImportRequiresMonochromeConversionAndImportsConvertedMono() throws Exception {
         Path sequence = SyntheticDatasetFactory.createColor16FitsSequence(folder.newFolder("auto-colour").toPath(), "session", 5);
+        // Declining conversion leaves no session loaded and creates no output directory.
+        GuiActionRunner.execute(() -> application().importFolder(sequence.toFile()));
+        var declined = JOptionPaneFinder.findOptionPane().withTimeout(30_000).using(robot());
+        assertTrue(String.valueOf(GuiActionRunner.execute(() -> declined.target().getMessage()))
+                .contains("convert this sequence to 16-bit monochrome"));
+        declined.noButton().click();
+        waitFor("import declined leaves no session", () -> GuiActionRunner.execute(() -> application().getSession() == null));
+        assertFalse(sequence.resolve("_16bit_mono").toFile().exists());
+
+        // Accepting converts to _16bit_mono (no _16bit_color, no _stretched) and loads the mono frames.
         GuiActionRunner.execute(() -> application().importFolder(sequence.toFile()));
         var offered = JOptionPaneFinder.findOptionPane().withTimeout(30_000).using(robot());
-        assertTrue(String.valueOf(GuiActionRunner.execute(() -> offered.target().getMessage()))
-                .contains("Convert the dataset to linear monochrome copies now?"));
         offered.yesButton().click();
         var converted = JOptionPaneFinder.findOptionPane().withTimeout(60_000).using(robot());
         assertTrue(String.valueOf(GuiActionRunner.execute(() -> converted.target().getMessage()))
-                .contains("Import the newly created mono directory now?"));
+                .contains("automatically load the newly created 16-bit monochrome directory"));
         converted.yesButton().click();
         waitFor("the converted mono dataset is imported", () -> GuiActionRunner.execute(() -> application().getSession() != null
+                && application().getSession().getFiles().length == 5
                 && java.util.Arrays.stream(application().getSession().getFiles()).allMatch(file -> file.isMonochrome()
-                && Path.of(file.getFilePath()).getParent().equals(sequence.resolve("_mono")))));
-        assertFalse(sequence.resolve("_mono_stretched").toFile().exists());
+                && Path.of(file.getFilePath()).getParent().equals(sequence.resolve("_16bit_mono")))));
+        assertFalse(sequence.resolve("_16bit_color").toFile().exists());
         assertFalse(sequence.resolve("_stretched").toFile().exists());
     }
 

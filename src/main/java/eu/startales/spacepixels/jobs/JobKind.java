@@ -21,7 +21,6 @@ public enum JobKind {
     TRANSIENT_INSPECTION("Manual Transient Inspection", true),
     QUALITY_CONTROL("Quality control", true),
     STAR_MASK_STACK("Test Star Mask", true),
-    CONVERT_TO_MONO("Convert to Mono", true),
     BATCH_STRETCH("Batch Stretch", true),
     PLATE_SOLVE("Plate Solve", true),
     AUTO_TUNE("Auto-Tune", true),

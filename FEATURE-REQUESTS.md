@@ -252,6 +252,8 @@ The saved Gaia star model contains source identity when available, position, pro
 
 The workspace CLI review reproduced the exclusion loss on an aligned 32-bit FITS session. See [F43](#f43-detection-alignment-follow-up) for the reproduction and proposed handling.
 
+**Closed (2026-12-02).** SpacePixels now works strictly on unsigned 16-bit monochrome FITS sessions in both the GUI and CLI workspaces: the GUI no longer opens 16-bit RGB colour sessions (offering linear conversion to unsigned 16-bit monochrome at import just like 32-bit/compressed/XISF inputs, removing `Convert to Mono` and colour-only session state), and workspace sessions prepare into `<session>/prepared_<timestamp>/` first so exclusions, catalogues, plate corrections, and reports are always created and read in the single unsigned 16-bit monochrome working directory.
+
 ## F33. MPC observation export and Find_Orb
 
 **Request (2026-11-14).** For a reviewed moving-object track (T) or faint mover (FM), generate astrometric observations for the Minor Planet Center (MPC), use Find_Orb to check them with an orbit, and present the observations and orbit in the application and the report. Support known objects and unmatched candidates; a catalogue match is not a confirmed identity. The maintainer's mockups of the window and the report section were reviewed on 2026-11-14.

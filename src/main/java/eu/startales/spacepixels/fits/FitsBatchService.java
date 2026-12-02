@@ -25,47 +25,7 @@ public final class FitsBatchService {
         this.renderer = renderer;
     }
 
-    /**
-     * Converts all color images in the folder to linear monochrome copies and returns their directory for optional
-     * import. Stretching is a separate operation and never runs as part of conversion.
-     */
-    public File batchConvertToMono(TransientEngineProgressListener progressListener) throws IOException, FitsException {
-        File[] fitsFileInformation = FitsInput.list(directory);
-        File generatedMonoDirectory = null;
-
-        int total = fitsFileInformation.length;
-        for (int fileIndex = 0; fileIndex < total; fileIndex++) {
-            File fileInfo = fitsFileInformation[fileIndex];
-            if (progressListener != null) {
-                int percent = (int) (((float) fileIndex / total) * 100);
-                progressListener.onProgressUpdate(percent, "Converting " + fileInfo.getName() + "...");
-            }
-
-            try (Fits originalFits = new Fits(fileInfo)) {
-                BasicHDU<?> imageHDU = FitsInput.getImageHDU(originalFits);
-
-                // Check if it's already mono to save time
-                int naxis = imageHDU.getHeader().getIntValue("NAXIS");
-                if (naxis == 3) { // It's a color image
-                    LOGGER.info("Converting color image to mono: " + fileInfo.getName());
-                    Fits monochromeFits = convertToMono(originalFits);
-
-                    // Save standard mono
-                    String monoFilename = addDirectory(fileInfo, "_mono");
-                    if (generatedMonoDirectory == null) {
-                        generatedMonoDirectory = new File(monoFilename).getParentFile();
-                    }
-                    writeFitsWithSuffix(monochromeFits, monoFilename, "_mono");
-
-                } else {
-                    LOGGER.info("Skipping mono conversion (already mono): " + fileInfo.getName());
-                }
-            }
-        }
-        return generatedMonoDirectory;
-    }
-
-    /** Writes stretched copies of all images in the folder, color or mono. */
+    /** Writes stretched copies of all images in the folder. */
     public void batchStretch(int stretchFactor, int iterations, StretchAlgorithm algo, TransientEngineProgressListener progressListener) throws IOException, FitsException {
         File[] fitsFileInformation = FitsInput.list(directory);
 
@@ -90,13 +50,6 @@ public final class FitsBatchService {
 
             }
         }
-    }
-
-    private Fits convertToMono(Fits colorFITSImage) throws FitsException, IOException {
-        BasicHDU<?> originalHDU = FitsInput.getImageHDU(colorFITSImage);
-        Object monoKernelData = FitsPixelConverter.extractLuminance(
-                FitsPixelConverter.standardizeTo16BitColor(originalHDU.getKernel(), originalHDU.getHeader()));
-        return FitsPixelConverter.createFitsFromData(monoKernelData, originalHDU.getHeader());
     }
 
     private void writeFitsWithSuffix(Fits fitsImage, String fitsFilename, String suffix) throws IOException, FitsException {
@@ -146,27 +99,21 @@ public final class FitsBatchService {
         return batchStandardizeTo16Bit(files, isColor, ImageScaling.fixedPedestal(scan, addedOffset), progress);
     }
 
-    /** Uses one already-approved scaling plan for every mono output and colour companion. */
+    /** Uses one already-approved scaling plan to write unsigned 16-bit monochrome copies. */
     File batchStandardizeTo16Bit(File[] files, boolean isColor, ImageScaling.Plan scaling, TransientEngineProgressListener progress) throws Exception {
         if (files.length == 0) return null;
         File parent = files[0].getAbsoluteFile().getParentFile();
         File monoDirectory = newConversionDirectory(parent, isColor ? "_16bit_mono" : "_16bit_converted");
-        File colorDirectory = isColor ? newConversionDirectory(parent, "_16bit_color") : null;
         for (int fileIndex = 0; fileIndex < files.length; fileIndex++) {
             File file = files[fileIndex];
             int percent = (int) (((float) fileIndex / files.length) * 100);
             if (progress != null) progress.onProgressUpdate(percent, "Converting " + file.getName() + "...");
-            LOGGER.info("Converting file to standard 16-bit: " + file.getName());
+            LOGGER.info("Converting file to standard 16-bit monochrome: " + file.getName());
             printFitsDebugInfo("ORIGINAL", file);
 
             File monoOutput = new File(monoDirectory,
                     FitsPreparation.preparedFilename(file, isColor ? "_16bit_mono" : "_16bit"));
-            File colorOutput = null;
-            if (isColor) {
-                colorOutput = new File(colorDirectory, FitsPreparation.preparedFilename(file, "_16bit_color"));
-            }
-            FitsPreparation.standardizeFile(file, scaling, monoOutput, colorOutput);
-            if (colorOutput != null) printFitsDebugInfo("CONVERTED 16-BIT COLOR", colorOutput);
+            FitsPreparation.standardizeFile(file, scaling, monoOutput, null);
             printFitsDebugInfo(isColor ? "CONVERTED 16-BIT LUMINANCE" : "CONVERTED 16-BIT MONO", monoOutput);
         }
         return monoDirectory;

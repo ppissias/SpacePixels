@@ -96,7 +96,6 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
     private java.util.function.Consumer<java.nio.file.Path> showPreparation = ignored -> { };
     private Consumer<Boolean> preparationLock = busy -> { };
     private final JButton importButton = new JButton("Import Aligned Frames…");
-    private final JButton convertMonoButton = new JButton("Convert to Mono");
     private static final String BLINK_SELECTED = "Blink Selected";
     private final SteadyWidthButton blinkButton = new SteadyWidthButton();
     private final SteadyWidthButton solveButton = new SteadyWidthButton();
@@ -170,11 +169,8 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
             CommandAvailability.Command.PREPARE_FRAMES, this::commandFacts, () -> showPreparation.accept(null));
     private final CommandAction importAction = new CommandAction("Import Aligned Frames…",
             "Choose a folder of aligned FITS or XISF frames to import (or drop the folder onto the window). "
-                    + "Compressed, 32-bit and XISF data are converted to a working folder first.",
+                    + "Compressed, 32-bit, colour and XISF data are converted to unsigned 16-bit monochrome first.",
             CommandAvailability.Command.IMPORT, this::commandFacts, this::chooseAndImportFolder);
-    private final CommandAction convertMonoAction = new CommandAction("Convert to Mono",
-            "Extract luminance and convert all loaded FITS files to linear 16-bit monochrome copies in _mono.",
-            CommandAvailability.Command.CONVERT_TO_MONO, this::commandFacts, this::convertToMono);
     private final CommandAction stretchAction = new CommandAction("Export stretched copies…",
             "Batch stretch the entire dataset with the selected algorithm and sliders, independently of Stretch display. "
                     + "Save new copies in _stretched; the source files remain unchanged.",
@@ -209,7 +205,7 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
     private final CommandAction prepareRawAction = new CommandAction("Prepare Raw Frames…",
             "For exposures that still need calibration or alignment: prepare the session with Siril in a separate window.",
             CommandAvailability.Command.PREPARE_FRAMES, this::commandFacts, () -> showPreparation.accept(null));
-    private final List<CommandAction> commandActions = List.of(prepareFramesAction, importAction, convertMonoAction, stretchAction, imageStretchAction, solveAction,
+    private final List<CommandAction> commandActions = List.of(prepareFramesAction, importAction, stretchAction, imageStretchAction, solveAction,
             skyCatalogueAction, solarSystemAction, blinkAction, previewAction, inspectionAction, autoTuneAction, detectAction,
             iterativeAction, qualityControlAction, chooseFolderAction, prepareRawAction);
     private final JRadioButton astapSolveRadio = new JRadioButton("ASTAP");
@@ -218,9 +214,6 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
 
     // Workflow-strip status lines, built only from what is already known (headers, selection, solved flags)
     private final JLabel prepareStatus = new JLabel();
-    private final JLabel colourNotice = new JLabel("<html><b>Colour dataset · limited analysis</b><br>"
-            + "Blink and stretch in colour; convert to mono<br>for Preview, Auto-Tune and detection.</html>",
-            UIManager.getIcon("OptionPane.informationIcon"), SwingConstants.LEFT);
     private final JLabel astrometryStatus = new JLabel();
     /** Opens the fetch summary. The status line itself stays text: it also reports the plate solution. */
     private final JButton fetchSummaryButton = fetchSummaryButton();
@@ -259,8 +252,6 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
     private boolean hasSolvedFrame;
 
     private final JLabel statusLabel = new JLabel(" Ready");
-
-    private volatile boolean containsColorImages = true;
 
     /** Set to stop the frames of the current blink from loading. */
     private AtomicBoolean blinkStop = new AtomicBoolean();
@@ -387,7 +378,6 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
         // Every workflow button takes its caption, tooltip and enabled state from its command (see commandFacts).
         prepareFramesButton.setAction(prepareFramesAction);
         importButton.setAction(importAction);
-        convertMonoButton.setAction(convertMonoAction);
         skyCatalogueButton.setAction(skyCatalogueAction);
         solarSystemButton.setAction(solarSystemAction);
         manualTransientInspectionButton.setAction(inspectionAction);
@@ -416,8 +406,7 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
 
         JPanel prepareGroup = new WorkflowStep(workflowSteps, 1, "Prepare", false, prepareStatus,
                 buttonRow(prepareFramesButton),
-                buttonRow(importButton),
-                buttonRow(convertMonoButton));
+                buttonRow(importButton));
         JPanel astrometryGroup = new WorkflowStep(workflowSteps, 2, "Astrometry", true, correctionStatusRow(),
                 buttonRow(new JLabel("Solver:"), astapSolveRadio, astrometryNetSolveRadio, localSolverSolveRadio),
                 buttonRow(solveButton),
@@ -482,11 +471,6 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
         workflowStrip.add(astrometryGroup);
         workflowStrip.add(inspectGroup);
         workflowStrip.add(detectGroup);
-        colourNotice.setBorder(BorderFactory.createEmptyBorder(2, 12, 8, 12));
-        colourNotice.setVisible(false);
-        colourNotice.setToolTipText("<html>Colour frames support Blink Selected, the Image Stretch editor, stretched-copy export, and Convert to Mono."
-                + "<br>Astrometry remains available. Preview Frame, Manual Transient Inspection, Auto-Tune and all detection"
-                + "<br>(including variable-star photometry) need monochrome frames. Import the converted mono folder to use them.</html>");
         JPanel topArea = new WidthTrackingPanel();
         topArea.add(workflowStrip, BorderLayout.CENTER);
         JPanel notices = new JPanel();
@@ -494,7 +478,6 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
         analysisScope.setBorder(BorderFactory.createEmptyBorder(0, UiStyle.space(12), UiStyle.space(6), UiStyle.space(12)));
         analysisScope.getAccessibleContext().setAccessibleName("Analysis plan and frame scope");
         notices.add(analysisScope);
-        notices.add(colourNotice);
         topArea.add(notices, BorderLayout.SOUTH);
         JScrollPane workflowScroll = new JScrollPane(topArea) {
             /** Reserves table space when scaled workflow cards need more than one screen. */
@@ -603,7 +586,7 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
         JobCoordinator coordinator = jobs;
         JobHandle running = coordinator == null ? null : coordinator.current();
         boolean blinking = blinkPlaying || (running != null && running.kind() == JobKind.BLINK);
-        return new CommandAvailability.Facts(frames, !containsColorImages,
+        return new CommandAvailability.Facts(frames,
                 table == null ? 0 : table.getSelectedRowCount(), selectedRow >= 0 && isSolvedRow(selectedRow), solved,
                 uiLocked, blinking, skyController != null && skyController.isRunning(),
                 solarController != null && solarController.isRunning());
@@ -655,7 +638,6 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
         boolean currentReport = currentReportSettings != null && lastReportButton.isVisible()
                 && currentReportSettings.equals(activeQualitySettingsKey);
         CommandAvailability.Emphasis emphasis = CommandAvailability.emphasis(commandFacts(), currentReport);
-        convertMonoButton.putClientProperty("FlatLaf.style", emphasis == CommandAvailability.Emphasis.CONVERT_TO_MONO ? ACCENT_BUTTON_STYLE : null);
         detectBatchButton.putClientProperty("FlatLaf.style", emphasis == CommandAvailability.Emphasis.DETECT ? PRIMARY_BUTTON_STYLE : LARGE_BUTTON_STYLE);
         boolean reportNext = emphasis == CommandAvailability.Emphasis.OPEN_REPORT;
         lastReportButton.putClientProperty("JButton.buttonType", reportNext ? null : "borderless");
@@ -919,19 +901,10 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
         folderImport.choose();
     }
 
-    /** Converts every colour frame to linear 16-bit monochrome in a new folder, independently of display settings. */
-    void convertToMono() {
-        ProcessingSession owner = sessions.current();
-        if (owner == null || preparesRawColourInstead(owner, "Convert to Mono")) return;
-        startJob(JobKind.CONVERT_TO_MONO, owner,
-                new BatchConvertMonoTask(owner.getBatchService()),
-                this::showConversionOutcome);
-    }
-
     /**
-     * Raw colour exposures, imported as monochrome, would be skipped by Convert to Mono and stretched as mosaics by
-     * Batch Stretch. Names them and offers the preparation window instead. Returns true when {@code command} must not
-     * run. Reads only the session's header cards; EDT only.
+     * Raw colour exposures, imported as monochrome, would be stretched as mosaics by Batch Stretch.
+     * Names them and offers the preparation window instead. Returns true when {@code command} must not run.
+     * Reads only the session's header cards; EDT only.
      */
     private boolean preparesRawColourInstead(ProcessingSession owner, String command) {
         BayerMosaic mosaic = BayerMosaic.firstOf(owner.getFiles());
@@ -1122,7 +1095,6 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
         table.clearSelection();
         configureTableRenderers();
         resizeTableColumns(table);
-        containsColorImages = false;
         FitsFileTableModel model = (FitsFileTableModel) tableModel;
         ProcessingSession owner = sessions.current();
         if (subscribedExcludedAreas != null) subscribedExcludedAreas.removeExcludedAreasListener(excludedAreasChanged);
@@ -1140,24 +1112,12 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
             return;
         }
 
-        for (int i = 0; i < model.getRowCount(); i++) {
-            FitsFileInformation fileInfo = model.getFitsFileAt(i);
-
-            if (fileInfo != null && !fileInfo.isMonochrome()) {
-                containsColorImages = true;
-                break;
-            }
-        }
-
-        // The commands follow: Convert to Mono for colour frames, the detection commands for monochrome ones.
-        LOGGER.info(containsColorImages ? "Color images detected." : "All images are Monochrome.");
         // Plate solving updates the table; keep the solved count current.
         model.addTableModelListener(e -> refreshWorkflowStatus());
         refreshWorkflowStatus();
     }
 
     private void clearLoadedControls() {
-        containsColorImages = false;
         refreshWorkflowStatus();
     }
 
@@ -1219,7 +1179,6 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
         fetchSettings.showSettings(applicationSettings.getConfig(), current == null ? new FitsFileInformation[0] : current.getFiles(),
                 skyCatalogue().get(), skyCatalogue().getSolarSystem());
         int frames = table == null || table.getModel() == null ? 0 : table.getRowCount();
-        colourNotice.setVisible(frames > 0 && containsColorImages);
         refreshFrameList(frames);
         if (frames == 0) {
             prepareStatus.setText("No frames imported");
@@ -1229,7 +1188,7 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
             inspectStatus.setText(" ");
             setDetectStatus("Import aligned frames to start");
         } else {
-            prepareStatus.setText(containsColorImages ? "Colour frames: convert first" : "✓ Monochrome, " + frames + " frames");
+            prepareStatus.setText("✓ Monochrome, " + frames + " frames");
             int solved = 0;
             for (int row = 0; row < frames; row++) {
                 if (isSolvedRow(row)) {
@@ -1249,8 +1208,7 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
                         + "and " + FETCH_SOLAR_SYSTEM + " ask JPL for the asteroids and comets that cross it.</html>");
             }
             inspectStatus.setText(qualityStatusText());
-            setDetectStatus(containsColorImages ? "Convert to monochrome first"
-                    : AnalysisScopeText.settingsNote(detectionSettingsSummary(), savedAutoTuneLine()));
+            setDetectStatus(AnalysisScopeText.settingsNote(detectionSettingsSummary(), savedAutoTuneLine()));
         }
         PlateSolutionCorrection correction = skyCatalogue().getCorrection();
         boolean usefulCorrection = frames > 0 && hasSolvedFrame && correction != null && correction.isNeeded();
@@ -2516,34 +2474,6 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
         return width;
     }
 
-    /** The end of Convert to Mono: offers to import the new mono folder, or says what went wrong. */
-    private void showConversionOutcome(JobHandle handle, JobOutcome<File> outcome) {
-        if (outcome instanceof JobOutcome.Completed<File> completed) {
-            File generatedMonoDirectory = completed.result();
-            if (generatedMonoDirectory != null) {
-                int choice = JOptionPane.showConfirmDialog(
-                        this,
-                        "Batch conversion to mono completed successfully.\n\n" +
-                                "Import the newly created mono directory now?\n" +
-                                generatedMonoDirectory.getAbsolutePath(),
-                        "Conversion Complete",
-                        JOptionPane.YES_NO_OPTION,
-                        JOptionPane.QUESTION_MESSAGE);
-                if (choice == JOptionPane.YES_OPTION) {
-                    statusLabel.setText("Importing converted mono directory");
-                    folderImport.importFolder(generatedMonoDirectory);
-                }
-            } else {
-                JOptionPane.showMessageDialog(this,
-                        "Batch conversion to mono completed successfully.",
-                        "Conversion Complete",
-                        JOptionPane.INFORMATION_MESSAGE);
-            }
-        } else if (outcome instanceof JobOutcome.Failed<File> failed) {
-            FailureDialog.show(this, "Error", "Cannot convert images: " + failed.reason(), failed.cause());
-        }
-    }
-
     /** The end of Batch Stretch: says where the stretched copies are, or what went wrong. */
     private void showStretchOutcome(JobHandle handle, JobOutcome<Void> outcome) {
         if (outcome instanceof JobOutcome.Completed<Void>) {
@@ -2568,7 +2498,6 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
                 case IMPORT -> new JobTexts("Importing FITS/XISF sequence...", "Loading FITS/XISF sequence in the background...", true, "Import finished");
                 case FRAME_PREPARATION -> new JobTexts("Preparing observing session...", "Preparing private input copies...", true, "Frame preparation finished");
                 case WRITE_WCS -> new JobTexts("Writing the WCS solution into the FITS header...", "Writing the WCS solution into the FITS header...", true, "FITS header write finished");
-                case CONVERT_TO_MONO -> new JobTexts("Batch conversion started", "Initializing batch conversion...", false, "Batch conversion finished");
                 case BATCH_STRETCH -> new JobTexts("Batch stretch started", "Initializing batch stretch...", false, "Batch stretch finished");
                 case PLATE_SOLVE -> new JobTexts("Plate solving image...", "Plate solving selected image...", true, "Plate solve finished");
                 case AUTO_TUNE -> new JobTexts("Auto-Tuning mathematical sequence...", "Initializing Auto-Tuner...", false, "Auto-Tune finished");

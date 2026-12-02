@@ -259,28 +259,38 @@ public class FitsServiceTest {
     }
 
     @Test
-    public void colorConversionKeepsBothColorAndLuminanceDerivatives() throws Exception {
-        File input = SyntheticDatasetFactory.createColor32FloatFitsSequence(folder.getRoot().toPath(), "color", 2).toFile();
-        Interaction interaction = new Interaction();
-        try (FitsImportService importer = importer(input, interaction)) {
-            var redirect = assertThrows(RedirectImportException.class, importer::readFiles);
-            assertEquals("_16bit_mono", redirect.getNewDirectory().getName());
-        }
-        for (File original : FitsInput.list(input)) {
-            String stem = original.getName().replace(".fit", "");
-            try (Fits source = new Fits(original);
-                 Fits color = new Fits(new File(input, "_16bit_color/" + stem + "_16bit_color.fit"));
-                 Fits mono = new Fits(new File(input, "_16bit_mono/" + stem + "_16bit_mono.fit"))) {
-                BasicHDU<?> image = FitsInput.getImageHDU(source);
-                short[][][] expected = FitsPixelConverter.standardizeTo16BitColor(image.getKernel(), image.getHeader(), 0);
-                short[][][] actual = (short[][][]) FitsInput.getImageHDU(color).getKernel();
-                for (int channel = 0; channel < expected.length; channel++) assertRows(expected[channel], actual[channel]);
-                short[][] colorMean = FitsPixelConverter.extractLuminance(expected);
-                short[][] monoPixels = (short[][]) FitsInput.getImageHDU(mono).getKernel();
-                for (int y = 0; y < colorMean.length; y++) for (int x = 0; x < colorMean[y].length; x++)
-                    assertEquals(colorMean[y][x], monoPixels[y][x], 1); // Mono averages physical samples before quantization.
+    public void colorConversionProduces16BitMonochromeOnly() throws Exception {
+        for (File input : new File[]{
+                SyntheticDatasetFactory.createColor32FloatFitsSequence(folder.getRoot().toPath(), "color32", 2).toFile(),
+                SyntheticDatasetFactory.createColor16FitsSequence(folder.getRoot().toPath(), "color16", 2).toFile()}) {
+            Interaction interaction = new Interaction();
+            try (FitsImportService importer = importer(input, interaction)) {
+                var redirect = assertThrows(RedirectImportException.class, importer::readFiles);
+                assertEquals("_16bit_mono", redirect.getNewDirectory().getName());
+            }
+            assertFalse("no dual 16-bit colour copy is written", new File(input, "_16bit_color").exists());
+            for (File original : FitsInput.list(input)) {
+                String stem = original.getName().replace(".fit", "");
+                try (Fits source = new Fits(original);
+                     Fits mono = new Fits(new File(input, "_16bit_mono/" + stem + "_16bit_mono.fit"))) {
+                    BasicHDU<?> image = FitsInput.getImageHDU(source);
+                    short[][][] expectedColor = FitsPixelConverter.standardizeTo16BitColor(image.getKernel(), image.getHeader(), 0);
+                    short[][] colorMean = FitsPixelConverter.extractLuminance(expectedColor);
+                    short[][] monoPixels = (short[][]) FitsInput.getImageHDU(mono).getKernel();
+                    for (int y = 0; y < colorMean.length; y++) for (int x = 0; x < colorMean[y].length; x++)
+                        assertEquals(colorMean[y][x], monoPixels[y][x], 1); // Mono averages physical samples before quantization.
+                }
             }
         }
+        // Declining 16-bit colour conversion refuses import without loading colour frames or writing derivatives.
+        File declined = SyntheticDatasetFactory.createColor16FitsSequence(folder.getRoot().toPath(), "color16-declined", 2).toFile();
+        Interaction decline = new Interaction();
+        decline.confirmAnswer = 1;
+        try (FitsImportService importer = importer(declined, decline)) {
+            assertEquals(0, importer.readFiles().length);
+        }
+        assertFalse(new File(declined, "_16bit_mono").exists());
+        assertEquals(List.of("Color Format Conversion Required"), decline.questions);
     }
 
     @Test
@@ -310,33 +320,22 @@ public class FitsServiceTest {
     }
 
     @Test
-    public void monoConversionIsLinearAndStretchingRequiresASeparateOperation() throws Exception {
-        File input = SyntheticDatasetFactory.createColor16FitsSequence(folder.getRoot().toPath(), "batch", 2).toFile();
+    public void batchStretchWritesStretchedCopiesWithoutModifyingOriginals() throws Exception {
+        File input = SyntheticDatasetFactory.createMono16FitsSequence(folder.getRoot().toPath(), "batch", 2).toFile();
         File original = FitsInput.list(input)[0];
         byte[] untouched = Files.readAllBytes(original.toPath());
         FitsBatchService batch = new FitsBatchService(input, new FitsVisualizationRenderer());
-        File generated = batch.batchConvertToMono(null);
-        assertEquals("_mono", generated.getName());
-        assertFalse(new File(input, "_mono_stretched").exists());
-        assertFalse(new File(input, "_stretched").exists());
-        FitsBatchService monoBatch = new FitsBatchService(generated, new FitsVisualizationRenderer());
-        monoBatch.batchStretch(10, 2, StretchAlgorithm.ASINH, null);
+        batch.batchStretch(10, 2, StretchAlgorithm.ASINH, null);
         String stem = original.getName().replace(".fit", "");
         try (Fits source = new Fits(original);
-             Fits mono = new Fits(new File(input, "_mono/" + stem + "_mono.fit"));
-             Fits stretched = new Fits(new File(generated, "_stretched/" + stem + "_mono_stretch.fit"))) {
+             Fits stretched = new Fits(new File(input, "_stretched/" + stem + "_stretch.fit"))) {
             BasicHDU<?> image = FitsInput.getImageHDU(source);
-            short[][] expected = FitsPixelConverter.extractLuminance(
-                    FitsPixelConverter.standardizeTo16BitColor(image.getKernel(), image.getHeader()));
-            assertRows(expected, (short[][]) FitsInput.getImageHDU(mono).getKernel());
-            try (Fits expectedFits = FitsPixelConverter.createFitsFromData(expected, image.getHeader())) {
+            try (Fits expectedFits = FitsPixelConverter.createFitsFromData(image.getKernel(), image.getHeader())) {
                 new FitsVisualizationRenderer().stretchFitsImage(expectedFits, 10, 2, StretchAlgorithm.ASINH);
                 assertRows((short[][]) FitsInput.getImageHDU(expectedFits).getKernel(),
                         (short[][]) FitsInput.getImageHDU(stretched).getKernel());
             }
         }
-        batch.batchStretch(10, 2, StretchAlgorithm.ASINH, null);
-        assertTrue(new File(input, "_stretched/" + stem + "_stretch.fit").isFile());
         assertArrayEquals(untouched, Files.readAllBytes(original.toPath()));
     }
 
@@ -369,9 +368,10 @@ public class FitsServiceTest {
 
     private static class Interaction implements FitsImportInteraction {
         private final List<String> questions = new ArrayList<>();
+        private int confirmAnswer = YES;
         private int negativeChoice;
         private int openProgress;
-        @Override public int confirm(String message, String title) { questions.add(title); return YES; }
+        @Override public int confirm(String message, String title) { questions.add(title); return confirmAnswer; }
         @Override public int choose(String message, String title, String[] options) { questions.add(title); return negativeChoice; }
         @Override public void error(String message, String title) { throw new AssertionError(title + ": " + message); }
         @Override public Progress progress(String title) {

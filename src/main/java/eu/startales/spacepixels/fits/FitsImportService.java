@@ -57,16 +57,15 @@ public final class FitsImportService implements AutoCloseable {
         FitsInput.Input reference = inputs[0];
         if (reference.compressed()) {
             FitsInput.FitsFormat compressedFormat = reference.format();
-            boolean conversionRequired = Math.abs(reference.bitpix()) == 32
+            boolean color = reference.axes().length == 3;
+            boolean conversionRequired = color || Math.abs(reference.bitpix()) == 32
                     || (reference.bitpix() == 16 && !reference.unsigned16Bit());
             if (conversionRequired && compressedFormat != FitsInput.FitsFormat.UNSUPPORTED) {
-                boolean color = reference.axes().length == 3;
                 int choice = interaction.confirm(
-                        "These compressed images also need conversion to standard unsigned 16-bit pixels.\n\n"
+                        "These compressed images also need conversion to standard unsigned 16-bit monochrome pixels.\n\n"
                                 + "Would you like to decompress and convert this sequence in one operation?\n"
-                                + (color ? "Both 16-bit luminance and color copies will be saved."
-                                         : "Uncompressed 16-bit Mono copies will be saved.")
-                                + "\nThe original compressed files will be kept.",
+                                + "Uncompressed 16-bit monochrome copies will be saved.\n"
+                                + "The original compressed files will be kept.",
                         "Combined FITS Preparation");
                 if (choice == FitsImportInteraction.YES) {
                     return standardizeAndOfferToLoad(files, color);
@@ -94,21 +93,33 @@ public final class FitsImportService implements AutoCloseable {
         // --- THE GATEKEEPER: Check the format of the first file ---
         FitsInput.FitsFormat format = reference.format();
 
-        if ((format == FitsInput.FitsFormat.MONO_16BIT || format == FitsInput.FitsFormat.COLOR_16BIT)
-                && !reference.unsigned16Bit()) {
-            boolean color = format == FitsInput.FitsFormat.COLOR_16BIT;
+        if (format == FitsInput.FitsFormat.COLOR_16BIT) {
+            int choice = interaction.confirm(
+                    "These images are 16-bit Color.\nSpacePixels requires unsigned 16-bit monochrome FITS files.\n\n"
+                            + "Would you like to convert this sequence to 16-bit monochrome in a new folder?\n"
+                            + "The original files will be kept.",
+                    "Color Format Conversion Required");
+
+            if (choice == FitsImportInteraction.YES) {
+                LOGGER.info("Starting 16-bit Color to 16-bit Mono conversion...");
+                return standardizeAndOfferToLoad(files, true);
+            }
+
+            LOGGER.info("User declined 16-bit color to monochrome conversion. Clearing the active import.");
+            return new FitsFileInformation[0];
+
+        } else if (format == FitsInput.FitsFormat.MONO_16BIT && !reference.unsigned16Bit()) {
             int choice = interaction.confirm(
                     dialogParagraphs("These 16-bit images store their pixels with BZERO " + headerNumber(reference.bzero())
                                     + " and BSCALE " + headerNumber(reference.bscale()) + ". "
                                     + "SpacePixels reads 16-bit images as unsigned values (BZERO 32768, BSCALE 1), so it would read these "
                                     + "at the wrong brightness level, which breaks the saturation, padding and void checks.",
-                            color ? "Would you like to extract the Luminance (16-bit Mono) and save a standard 16-bit Color version?"
-                                  : "Would you like to convert this sequence to standard 16-bit images in a new folder?"),
+                            "Would you like to convert this sequence to standard 16-bit images in a new folder?"),
                     "Format Conversion Required");
 
             if (choice == FitsImportInteraction.YES) {
                 LOGGER.info("Starting signed/scaled 16-bit to standard 16-bit conversion...");
-                return standardizeAndOfferToLoad(files, color);
+                return standardizeAndOfferToLoad(files, false);
             }
 
             LOGGER.info("User declined 16-bit standardization. Clearing the active import.");
@@ -130,12 +141,13 @@ public final class FitsImportService implements AutoCloseable {
 
         } else if (format == FitsInput.FitsFormat.COLOR_32BIT_FLOAT || format == FitsInput.FitsFormat.COLOR_32BIT_INT) {
             int choice = interaction.confirm(
-                    "These images are 32-bit Color.\nSpacePixels' transient detection engine requires 16-bit monochrome files.\n\n" +
-                            "Would you like to extract the Luminance (16-bit Mono) and save a 16-bit Color version?",
+                    "These images are 32-bit Color.\nSpacePixels requires unsigned 16-bit monochrome FITS files.\n\n"
+                            + "Would you like to convert this sequence to 16-bit monochrome in a new folder?\n"
+                            + "The original files will be kept.",
                     "Color Format Conversion Required");
 
             if (choice == FitsImportInteraction.YES) {
-                LOGGER.info("Starting 32-bit Color to 16-bit Mono/Color conversion...");
+                LOGGER.info("Starting 32-bit Color to 16-bit Mono conversion...");
                 return standardizeAndOfferToLoad(files, true);
             }
 
@@ -220,7 +232,7 @@ public final class FitsImportService implements AutoCloseable {
         return value == Math.rint(value) && Math.abs(value) < 1e15 ? Long.toString((long) value) : Double.toString(value);
     }
 
-    /** Writes final mono/color copies directly from either compressed or plain images, then offers import. */
+    /** Writes 16-bit monochrome copies directly from either compressed or plain images, then offers import. */
     private FitsFileInformation[] standardizeAndOfferToLoad(File[] files, boolean isColor) throws Exception {
         ImageScaling.Summary scan;
         try (FitsImportInteraction.Progress progress = interaction.progress("Checking pixel values...")) {
@@ -238,13 +250,12 @@ public final class FitsImportService implements AutoCloseable {
         try { scaling = ImageScaling.plan(scan, keepNegative, ImageScaling.interactive(interaction)); }
         catch (ImageScaling.DecisionCancelledException declined) { return new FitsFileInformation[0]; }
         File newDir;
-        try (FitsImportInteraction.Progress progress = interaction.progress("Converting to standard 16-bit...")) {
+        try (FitsImportInteraction.Progress progress = interaction.progress("Converting to standard 16-bit monochrome...")) {
             newDir = batch.batchStandardizeTo16Bit(files, isColor, scaling, progress);
         }
 
         int loadChoice = interaction.confirm(
-                isColor ? "Conversion Complete!\n\nWould you like to automatically load the newly created 16-bit Mono directory to run detections?"
-                        : "Conversion Complete!\n\nWould you like to automatically load the newly created 16-bit directory?",
+                "Conversion Complete!\n\nWould you like to automatically load the newly created 16-bit monochrome directory?",
                 "Success");
         if (loadChoice == FitsImportInteraction.YES && newDir != null) {
             throw new RedirectImportException(newDir);

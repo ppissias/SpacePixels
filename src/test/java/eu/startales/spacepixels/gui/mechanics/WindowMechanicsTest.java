@@ -30,7 +30,6 @@ public class WindowMechanicsTest extends MechanicsTestCase {
     public void workflowButtonsArePresentAndIdleBeforeImport() {
         requireButton("Prepare Frames…", true);
         requireButton("Import Aligned Frames…", true);
-        requireButton("Convert to Mono", false);
         requireButton("Blink Selected", false);
         requireButton("Plate Solve Selected", false);
         requireButton("Fetch Sky Catalogue", false);
@@ -70,7 +69,8 @@ public class WindowMechanicsTest extends MechanicsTestCase {
         requireButton("Image Stretch…", true);
         assertTrue(tabEnabled("Detection Settings"));
         requireButton("Detect Moving Targets", true);
-        requireButton("Convert to Mono", false);
+        assertFalse("Convert to Mono button is removed", GuiActionRunner.execute(() ->
+                window().robot().finder().findAll(window().target(), VisibleText.button("Convert to Mono")).size() > 0));
         assertFalse("the drop zone gives way to the table", GuiActionRunner.execute(() ->
                 window().robot().finder().findAll(window().target(), VisibleText.button("Choose Folder…")).size() > 0));
         assertTrue(GuiActionRunner.execute(() -> window().table().target().isShowing()));

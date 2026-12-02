@@ -103,8 +103,7 @@ public class FitsPreparationParityTest {
                     String filename = color ? "frame_16bit_mono.fit" : "frame_16bit.fit";
                     assertSamePreparedImage(new File(previous, filename), new File(direct, filename));
                     if (color) {
-                        assertSamePreparedImage(new File(plain, "_16bit_color/frame_16bit_color.fit"),
-                                new File(input, "_16bit_color/frame_16bit_color.fit"));
+                        assertFalse(new File(input, "_16bit_color").exists());
                     }
                 }
             }
