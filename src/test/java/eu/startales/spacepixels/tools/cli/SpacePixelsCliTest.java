@@ -62,6 +62,49 @@ public class SpacePixelsCliTest {
         return root;
     }
 
+    /** A mistyped option is refused, not ignored; the command's own options and --workspace are accepted. */
+    @Test public void unknownOptionsAreRefused() throws Exception {
+        File root = workspace();
+        assertEquals(0, run("init", root.getPath(), "--site", "W84").exitCode());
+        Run typo = run("detect", "--on-quality-warnng", "stop", "--workspace", root.getPath());
+        assertEquals(CliException.INVALID_INPUT, typo.exitCode());
+        assertTrue(typo.log(), typo.log().contains("Unknown option --on-quality-warnng for 'detect'"));
+        Run other = run("inventory", "--html", "--workspace", root.getPath());
+        assertEquals(CliException.INVALID_INPUT, other.exitCode());
+        assertEquals(0, run("inventory", "--workspace", root.getPath()).exitCode());
+        Run badValue = run("detect", "--on-mask-error", "ignore", "--workspace", root.getPath());
+        assertEquals(CliException.INVALID_INPUT, badValue.exitCode());
+    }
+
+    /**
+     * Every option a command reads is in its help, so the check that refuses unknown options never refuses a real one.
+     * Reads the dispatcher's source: each {@code case "command":} block's {@code a.option("x")} and {@code a.flag("x")}.
+     */
+    @Test public void everyOptionACommandReadsIsInItsHelp() throws Exception {
+        String source = Files.readString(Path.of("src/main/java/eu/startales/spacepixels/tools/cli/SpacePixelsCli.java"));
+        int from = source.indexOf("private static int run(");
+        int to = source.indexOf("\n    private static", from + 1);
+        String run = source.substring(from, to < 0 ? source.length() : to);
+        java.util.regex.Matcher cases = java.util.regex.Pattern.compile("(?:case|equals\\()\\s*\"([a-z]+)\"").matcher(run);
+        java.util.List<int[]> starts = new java.util.ArrayList<>();
+        java.util.List<String> names = new java.util.ArrayList<>();
+        while (cases.find()) { starts.add(new int[]{cases.start()}); names.add(cases.group(1)); }
+        int checked = 0;
+        for (int i = 0; i < names.size(); i++) {
+            int end = i + 1 < names.size() ? starts.get(i + 1)[0] : run.length();
+            String block = run.substring(starts.get(i)[0], end);
+            java.util.regex.Matcher reads = java.util.regex.Pattern.compile("a\\.(?:option|flag)\\(\"([a-z-]+)\"\\)").matcher(block);
+            String help = Help.text(names.get(i));
+            while (reads.find()) {
+                String option = reads.group(1);
+                if (option.equals("workspace") || option.equals("help")) continue;
+                assertTrue(names.get(i) + " reads --" + option + " but its help does not list it", help.contains("--" + option));
+                checked++;
+            }
+        }
+        assertTrue("checked " + checked, checked > 20);
+    }
+
     /** init saves the workspace's settings and lists the sessions; the site is shown by its code only. */
     @Test public void initFindsTheSessionsAndMarksDuplicates() throws Exception {
         File root = workspace();

@@ -58,6 +58,13 @@ public final class SpacePixelsCli {
             out.println(Help.text(a.command == null || a.command.equals("help") ? (a.positional.isEmpty() ? null : a.positional.get(0)) : a.command));
             return CliException.OK;
         }
+        try {
+            a.requireKnownOptions();
+        } catch (CliException wrong) {
+            log.println(wrong.getMessage());
+            log.println(Help.text(a.command));
+            return wrong.exitCode();
+        }
         Map<String, Object> document = new LinkedHashMap<>();
         document.put("schemaVersion", SCHEMA_VERSION);
         document.put("command", a.command);
@@ -324,6 +331,23 @@ public final class SpacePixelsCli {
             }
             // Trimmed: keys and names are often pasted from earlier output, with stray line ends.
             return new Arguments(command, options, positional.stream().map(String::strip).filter(p -> !p.isEmpty()).toList());
+        }
+
+        /**
+         * Refuses an option the command does not have: the options its help lists, and {@code --workspace} and
+         * {@code --help}. A mistyped option would otherwise be ignored and the run go on with its default.
+         */
+        void requireKnownOptions() {
+            String help = Help.text(command);
+            Set<String> known = new java.util.HashSet<>(Set.of("workspace", "help"));
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("--([a-z][a-z0-9-]*)").matcher(help);
+            while (m.find()) known.add(m.group(1));
+            for (String name : options.keySet()) {
+                if (!known.contains(name)) {
+                    throw new CliException(CliException.INVALID_INPUT, "Unknown option --" + name + " for '" + command
+                            + "'; see 'spacepixels-cli help " + command + "'.");
+                }
+            }
         }
 
         String option(String name) { return options.get(name); }
