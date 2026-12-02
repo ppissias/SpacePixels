@@ -224,61 +224,35 @@ public final class DetectionOperation {
         int detectStart = (folderInput ? 15 : 0) + (tuning ? 20 : 0);
         int detectEnd = exporting ? 90 : 100;
 
-        // Preparation
+        // Preparation and masks
         File inputDirectory;
         File prepared;
         boolean wasPrepared = false;
         FitsFileInformation[] files;
         if (folderInput) {
-            BayerMosaic rawColour = BayerMosaic.firstIn(request.folder);
-            if (rawColour != null) {
-                throw new IOException(rawColour.rawColourExplanation() + " Prepare them first, for example with Prepare"
-                        + " Observing Session in the SpacePixels window, and run on the prepared folder.");
-            }
-            DetectionInputPreparation.PreparedDirectory preparation = DetectionInputPreparation.prepareInputDirectory(
-                    request.folder, request.autoPrepare, request.keepNegativeValues,
-                    (percent, message) -> emit(progress, scale(percent, 0, 15), message), request.scalingDecision);
+            Folder folder = prepareFolder(request.folder, request.autoPrepare, request.keepNegativeValues,
+                    request.scalingDecision, request.policies.onMaskError(), progress == null ? null
+                            : (percent, message) -> emit(progress, scale(percent, 0, 15), message));
             inputDirectory = request.folder;
-            prepared = preparation.getPreparedInputDirectory();
-            wasPrepared = preparation.isInputWasPrepared();
-            emit(progress, 15, "Validating FITS metadata for pipeline execution...");
-            try (FitsImportService importer = new FitsImportService(prepared, null)) {
-                files = importer.readFiles();
-            }
-            outcomes.add(new Outcome(Stage.PREPARATION, Status.COMPLETED,
-                    wasPrepared ? "converted to 16-bit monochrome in " + prepared.getName() : null));
+            prepared = folder.prepared();
+            wasPrepared = folder.wasPrepared();
+            files = folder.files();
+            outcomes.addAll(folder.outcomes());
         } else {
             files = request.files;
             prepared = files.length == 0 ? null : new File(files[0].getFilePath()).getParentFile();
             inputDirectory = prepared;
             outcomes.add(new Outcome(Stage.PREPARATION, Status.SKIPPED, "the session's frames"));
-        }
-
-        // Masks
-        if (folderInput) {
-            outcomes.add(masks(prepared, files, request.policies.onMaskError()));
-        } else {
             outcomes.add(new Outcome(Stage.MASKS, Status.SKIPPED, "applied when the session was imported"));
         }
 
         // Quality warning
-        String calibrationWarning = null;
-        FrameCalibrationInspector.InspectionResult inspection = files.length == 0 ? null : FrameCalibrationInspector.inspect(files);
-        if (inspection != null && inspection.hasWarning()) {
-            calibrationWarning = inspection.summary();
-            if (request.qualityDecider != null) {
-                if (!request.qualityDecider.shouldProceed(inspection)) {
-                    outcomes.add(new Outcome(Stage.QUALITY_WARNING, Status.DECLINED, calibrationWarning));
-                    return new Result(inputDirectory, prepared, wasPrepared, files, baseConfig, null, null, null, null,
-                            null, calibrationWarning, List.copyOf(outcomes), true);
-                }
-            } else if (request.policies.onQualityWarning() == DetectionPolicies.OnQualityWarning.STOP) {
-                throw new StoppedException(Stage.QUALITY_WARNING, "Pipeline rejected dataset: " + calibrationWarning, null);
-            }
-            DebugOutput.println("Pipeline dataset warning: " + calibrationWarning);
-            outcomes.add(new Outcome(Stage.QUALITY_WARNING, Status.WARNED, calibrationWarning));
-        } else {
-            outcomes.add(new Outcome(Stage.QUALITY_WARNING, Status.COMPLETED, null));
+        Outcome quality = checkQuality(files, request.qualityDecider, request.policies.onQualityWarning());
+        outcomes.add(quality);
+        String calibrationWarning = quality.status() == Status.COMPLETED ? null : quality.message();
+        if (quality.status() == Status.DECLINED) {
+            return new Result(inputDirectory, prepared, wasPrepared, files, baseConfig, null, null, null, null,
+                    null, calibrationWarning, List.copyOf(outcomes), true);
         }
 
         if (folderInput && exporting && request.logReportPathWarning) {
@@ -345,6 +319,68 @@ public final class DetectionOperation {
                 calibrationWarning, List.copyOf(outcomes), declined);
     }
 
+    /**
+     * A folder's frames, as the preparation and mask stages left them.
+     *
+     * @param prepared    the folder detected on (the converted copy when the input was prepared)
+     * @param wasPrepared whether a converted copy was made
+     * @param created     the folder this preparation created (to remove if the run is cancelled), or null
+     * @param files       its frames' metadata
+     * @param outcomes    the preparation and mask stages' outcomes
+     */
+    public record Folder(File prepared, boolean wasPrepared, File created, FitsFileInformation[] files, List<Outcome> outcomes) { }
+
+    /**
+     * The preparation and mask stages for a folder, shared with iterative detection: refuses raw colour frames,
+     * converts the folder to mono16 when asked, reads the frames' metadata, and derives the excluded areas from the
+     * frames' data-quality masks under the mask policy. Progress 0-100.
+     */
+    public static Folder prepareFolder(File folder, boolean autoPrepare, boolean keepNegativeValues,
+                                       ImageScaling.Decision scalingDecision, DetectionPolicies.OnMaskError maskPolicy,
+                                       TransientEngineProgressListener progress) throws Exception {
+        BayerMosaic rawColour = BayerMosaic.firstIn(folder);
+        if (rawColour != null) {
+            throw new IOException(rawColour.rawColourExplanation() + " Prepare them first, for example with Prepare"
+                    + " Observing Session in the SpacePixels window, and run on the prepared folder.");
+        }
+        DetectionInputPreparation.PreparedDirectory preparation = DetectionInputPreparation.prepareInputDirectory(
+                folder, autoPrepare, keepNegativeValues,
+                progress == null ? null : (percent, message) -> emit(progress, percent * 9 / 10, message), scalingDecision);
+        File prepared = preparation.getPreparedInputDirectory();
+        boolean wasPrepared = preparation.isInputWasPrepared();
+        emit(progress, 95, "Validating FITS metadata for pipeline execution...");
+        FitsFileInformation[] files;
+        try (FitsImportService importer = new FitsImportService(prepared, null)) {
+            files = importer.readFiles();
+        }
+        List<Outcome> outcomes = new ArrayList<>();
+        outcomes.add(new Outcome(Stage.PREPARATION, Status.COMPLETED,
+                wasPrepared ? "converted to 16-bit monochrome in " + prepared.getName() : null));
+        outcomes.add(masks(prepared, files, maskPolicy));
+        emit(progress, 100, "Frames ready.");
+        return new Folder(prepared, wasPrepared, preparation.getCreatedDirectory(), files, List.copyOf(outcomes));
+    }
+
+    /**
+     * The sampled calibration and alignment check, shared with iterative detection: {@code decider} (asked instead of
+     * the policy, when given) may decline the run; otherwise {@code policy} warns or stops.
+     *
+     * @return the stage's outcome: completed, warned or declined, with the warning as its message
+     */
+    public static Outcome checkQuality(FitsFileInformation[] files, PreFlightSafetyPrompt decider,
+                                       DetectionPolicies.OnQualityWarning policy) throws Exception {
+        FrameCalibrationInspector.InspectionResult inspection = files.length == 0 ? null : FrameCalibrationInspector.inspect(files);
+        if (inspection == null || !inspection.hasWarning()) return new Outcome(Stage.QUALITY_WARNING, Status.COMPLETED, null);
+        String warning = inspection.summary();
+        if (decider != null) {
+            if (!decider.shouldProceed(inspection)) return new Outcome(Stage.QUALITY_WARNING, Status.DECLINED, warning);
+        } else if (policy == DetectionPolicies.OnQualityWarning.STOP) {
+            throw new StoppedException(Stage.QUALITY_WARNING, "Pipeline rejected dataset: " + warning, null);
+        }
+        DebugOutput.println("Pipeline dataset warning: " + warning);
+        return new Outcome(Stage.QUALITY_WARNING, Status.WARNED, warning);
+    }
+
     /** Derives the folder's excluded areas from its data-quality masks, under the mask policy. */
     private static Outcome masks(File folder, FitsFileInformation[] files, DetectionPolicies.OnMaskError policy) throws IOException {
         return masks(() -> DataQualityAreas.apply(folder, files), policy);
@@ -370,30 +406,15 @@ public final class DetectionOperation {
         }
     }
 
-    /** The calibrated Auto-Tune on the run's candidate frames and excluded areas. */
+    /** The shared Auto-Tune stage on the run's frames and excluded areas; a tuner without settings fails the stage. */
     private static AutoTunerResult tune(FitsFileInformation[] files, DetectionConfig baseConfig, int maxFrames,
                                         AutoTuneProfile profile, DetectionRunOptions options, SkySnapshot sky,
                                         TransientEngineProgressListener progress) throws Exception {
-        if (files.length < eu.startales.spacepixels.config.SpacePixelsDetectionProfile.MIN_AUTO_TUNE_MAX_CANDIDATE_FRAMES) {
-            throw new IOException("Auto-Tune requires at least "
-                    + eu.startales.spacepixels.config.SpacePixelsDetectionProfile.MIN_AUTO_TUNE_MAX_CANDIDATE_FRAMES
-                    + " frames, but only " + files.length + " were available.");
-        }
-        var excludedAreas = ExcludedAreas.forRun(files, sky);
-        AutoTuneCandidatePoolBuilder.CandidatePool pool = AutoTuneCandidatePoolBuilder.candidatePool(files, baseConfig,
-                maxFrames, (percent, message) -> emit(progress, percent, message), options.visualization(), excludedAreas);
-        emit(progress, 50, "Starting mathematical tuning algorithms...");
-        AutoTunerResult result = AutoTunerRunner.run(pool, baseConfig, profile,
-                (percent, message) -> emit(progress, 50 + percent / 2, "Tuning: " + message), options.visualization(),
-                excludedAreas);
+        AutoTunerResult result = AutoTuneStage.run(files, baseConfig, maxFrames, profile, options.visualization(),
+                ExcludedAreas.forRun(files, sky), progress);
         if (result == null || !result.success || result.optimizedConfig == null) {
             throw new IOException("Auto-Tune did not return an optimized configuration.");
         }
-        // The grow threshold never above the detection threshold, whatever the tuner chose.
-        if (result.optimizedConfig.growSigmaMultiplier > result.optimizedConfig.detectionSigmaMultiplier) {
-            result.optimizedConfig.growSigmaMultiplier = result.optimizedConfig.detectionSigmaMultiplier;
-        }
-        emit(progress, 100, "Auto-Tuning complete.");
         return result;
     }
 

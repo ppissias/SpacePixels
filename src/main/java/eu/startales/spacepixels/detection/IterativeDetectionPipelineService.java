@@ -87,33 +87,31 @@ public final class IterativeDetectionPipelineService {
                     PreFlightSafetyPrompt preFlight, eu.startales.spacepixels.fits.ImageScaling.Decision scalingDecision) throws Exception {
         indexFile = null;
         emit(progress, 0, "Preparing iterative input...");
-        DetectionInputPreparation.PreparedDirectory preparation = DetectionInputPreparation.prepareInputDirectory(
-                request.directory(), request.autoPrepare(), request.keepNegativeValues(),
-                (percent, message) -> emit(progress, percent / 10, message), scalingDecision);
+        // The shared preparation and mask stages (DetectionOperation), as every detection run.
+        DetectionOperation.Folder folder = DetectionOperation.prepareFolder(request.directory(), request.autoPrepare(),
+                request.keepNegativeValues(), scalingDecision, eu.startales.spacepixels.config.DetectionPolicies.OnMaskError.WARN,
+                (percent, message) -> emit(progress, percent / 10, message));
         try {
-            return runPrepared(request, preparation.getPreparedInputDirectory(), prompt, progress, preFlight);
+            return runPrepared(request, folder, prompt, progress, preFlight);
         } catch (Exception failure) {
             // A cancelled run that published no index leaves nothing behind, including the copy it converted.
             if (Cancellation.isCancellation(failure) && indexFile == null) {
-                OutputFolders.deleteUnfinished(preparation.getCreatedDirectory());
+                OutputFolders.deleteUnfinished(folder.created());
             }
             throw failure;
         }
     }
 
-    private File runPrepared(IterativeDetectionRequest request, File prepared, ReportPrompt prompt,
+    private File runPrepared(IterativeDetectionRequest request, DetectionOperation.Folder folder, ReportPrompt prompt,
                              TransientEngineProgressListener progress, PreFlightSafetyPrompt preFlight) throws Exception {
-        FitsFileInformation[] files;
-        try (FitsImportService importer = new FitsImportService(prepared, null, null)) {
-            files = importer.readFiles();
-        }
+        File prepared = folder.prepared();
+        FitsFileInformation[] files = folder.files();
         if (request.expectedFrameCount() > 0 && files.length != request.expectedFrameCount()) {
             throw new IOException("The dataset frame count changed. Reopen the iterative configuration to review the passes.");
         }
-        if (preFlight != null) {
-            var inspection = eu.startales.spacepixels.fits.FrameCalibrationInspector.inspect(files);
-            if (inspection.hasWarning() && !preFlight.shouldProceed(inspection)) return null;
-        }
+        // The shared quality check: the window's question when given, else a recorded warning.
+        var quality = DetectionOperation.checkQuality(files, preFlight, eu.startales.spacepixels.config.DetectionPolicies.OnQualityWarning.WARN);
+        if (quality.status() == DetectionOperation.Status.DECLINED) return null;
         List<Integer> counts = request.plan().frameCounts(files.length);
         DetectionConfig config = request.config();
         String tuneReport = null;
@@ -262,24 +260,17 @@ public final class IterativeDetectionPipelineService {
 
     record Tuned(DetectionConfig config, String telemetry) {}
 
+    /** The shared Auto-Tune stage ({@link AutoTuneStage}), shown as 10-30 % of the run; no settings fails the run. */
     private static Tuned tune(FitsFileInformation[] files, DetectionConfig config, int limit,
                               AutoTuneProfile profile, TransientEngineProgressListener progress, VisualizationSettings visualization,
                               List<io.github.ppissias.jtransient.engine.ExcludedArea> excludedAreas) throws Exception {
-        AutoTuneCandidatePoolBuilder.CandidatePool pool = AutoTuneCandidatePoolBuilder.candidatePool(files, config, limit,
-                (percent, message) -> emit(progress, 10 + percent / 10, "Auto-Tune: " + message), visualization, excludedAreas);
-        List<ImageFrame> candidates = pool.frames();
-        try {
-            AutoTunerResult result = AutoTunerRunner.run(pool, config.clone(), profile,
-                    (percent, message) -> emit(progress, 20 + percent / 10, "Auto-Tune: " + message), visualization,
-                    excludedAreas);
-            if (result == null || !result.success || result.optimizedConfig == null) {
-                throw new IOException("Auto-Tune did not produce usable settings. Import the dataset normally to experiment with settings."
-                        + (result == null ? "" : "\n" + result.telemetryReport));
-            }
-            return new Tuned(result.optimizedConfig.clone(), result.telemetryReport);
-        } finally {
-            candidates.clear();
+        AutoTunerResult result = AutoTuneStage.run(files, config, limit, profile, visualization, excludedAreas,
+                (percent, message) -> emit(progress, 10 + percent / 5, "Auto-Tune: " + message));
+        if (result == null || !result.success || result.optimizedConfig == null) {
+            throw new IOException("Auto-Tune did not produce usable settings. Import the dataset normally to experiment with settings."
+                    + (result == null ? "" : "\n" + result.telemetryReport));
         }
+        return new Tuned(result.optimizedConfig.clone(), result.telemetryReport);
     }
 
     private static void emit(TransientEngineProgressListener progress, int percent, String message) {

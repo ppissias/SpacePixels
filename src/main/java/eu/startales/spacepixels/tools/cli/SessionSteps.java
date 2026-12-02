@@ -265,7 +265,10 @@ final class SessionSteps {
         try {
             SpacePixelsDetectionProfile profile = workspace.profile();
             AppConfig config = workspace.config();
-            Map<String, String> done = again ? Map.of() : upToDate(session, workspace);
+            DetectionRunOptions options = runOptions(profile, config, runOptions);
+            Map<String, RunRecord> requested = new LinkedHashMap<>();
+            for (String search : searches) requested.put(search, RunRecord.of(search, autoTune, detectionFor(profile, search), options, report));
+            Map<String, String> done = again ? Map.of() : upToDate(session, workspace, requested);
             Map<String, String> kept = new LinkedHashMap<>();
             for (String search : searches) if (done.containsKey(search)) kept.put(search, done.get(search));
             if (!kept.isEmpty()) entry.put("upToDate", kept);
@@ -276,12 +279,12 @@ final class SessionSteps {
             List<Map<String, Object>> runs = new java.util.ArrayList<>();
             for (String search : searches) {
                 if (kept.containsKey(search)) continue;
-                DetectionConfig detection = profile.getDetectionConfig().clone();
-                detection.enableTrailedFaintMoverSearch = "trailed".equals(search);
+                DetectionConfig detection = detectionFor(profile, search);
                 log.println(session.name() + ": detecting (" + search + ", Auto-Tune " + (autoTune == null ? "off" : autoTune) + ")");
                 Map<String, Object> run = new LinkedHashMap<>();
                 run.put("search", search);
-                SpacePixelsPipelineResult result = runPipeline(prepared, detection, profile, config, autoTune, report, runOptions, policies);
+                SpacePixelsPipelineResult result = runPipeline(prepared, detection, profile, options, autoTune, report, policies);
+                if (result.getExportDirectory() != null) requested.get(search).write(result.getExportDirectory());
                 var tuneOutcome = result.getStageOutcome("auto-tune");
                 if (tuneOutcome != null && tuneOutcome.status().equals("fallback")) {
                     log.println("  Auto-Tune failed (" + tuneOutcome.message() + "); detected with the profile as given");
@@ -321,13 +324,22 @@ final class SessionSteps {
         }
     }
 
+    /** The profile's settings for one search: the point or the short-trail faint-mover search. */
+    private static DetectionConfig detectionFor(SpacePixelsDetectionProfile profile, String search) {
+        DetectionConfig detection = profile.getDetectionConfig().clone();
+        detection.enableTrailedFaintMoverSearch = "trailed".equals(search);
+        return detection;
+    }
+
     /**
-     * The searches ({@code point}, {@code trailed}) whose latest report is newer than everything detection reads: the
-     * detection profile, and the session's excluded areas, sky catalogue, plate correction and known-object
-     * predictions (when they were fetched: objects added later by {@code identify} do not make reports out of date,
-     * since those reports have their identifications already). Each maps to that report's folder name.
+     * The searches ({@code point}, {@code trailed}) whose latest report can stand for the requested run: newer than
+     * everything detection reads (the detection profile, and the session's excluded areas, sky catalogue, plate
+     * correction and known-object predictions, when they were fetched: objects added later by {@code identify} do not
+     * make reports out of date, since those reports have their identifications already), recorded by a run that asked
+     * for the same ({@link RunRecord}: search, Auto-Tune level, profile settings, compute, and a report at least as
+     * full), and whose faint-mover search completed. Each maps to that report's folder name.
      */
-    static Map<String, String> upToDate(WorkspaceSession session, Workspace workspace) {
+    static Map<String, String> upToDate(WorkspaceSession session, Workspace workspace, Map<String, RunRecord> requested) {
         File prepared = session.prepared();
         long inputs = workspace.profileFile().lastModified();
         for (String name : new String[]{ExcludedAreas.FILE_NAME, SkyCatalogue.FILE_NAME, PlateSolutionCorrection.FILE_NAME})
@@ -336,10 +348,79 @@ final class SessionSteps {
         Map<String, String> done = new LinkedHashMap<>();
         for (File report : session.reports()) {
             if (new File(report, "report-data.json").lastModified() <= inputs) continue;
-            Object search = ReportSummary.of(report).get("search");
-            if (search != null) done.put(search.toString(), report.getName());   // oldest first: the latest wins
+            RunRecord recorded = RunRecord.read(report);
+            if (recorded == null || !recorded.searchCompleted(report)) continue;
+            RunRecord request = requested.get(recorded.search());
+            if (request != null && recorded.satisfies(request)) done.put(recorded.search(), report.getName());   // oldest first: the latest wins
         }
         return done;
+    }
+
+    /**
+     * What a detect run asked for, saved beside its report as {@value #FILE_NAME}: a later request reuses the report only
+     * when it asks for the same search, Auto-Tune level, profile settings ({@code profile}: a fingerprint of the
+     * settings the search ran from) and compute, and for a report no fuller than this one ({@code data} is satisfied by
+     * {@code data} or {@code html}, {@code html} only by {@code html}; {@code none} never reuses).
+     */
+    record RunRecord(int version, String search, String autoTune, String profile, String gpuMode, String gpuDevice, String report) {
+        static final String FILE_NAME = "run.json";
+        private static final com.google.gson.Gson GSON = new com.google.gson.GsonBuilder()
+                .serializeSpecialFloatingPointValues().create();
+
+        static RunRecord of(String search, AutoTuneProfile autoTune, DetectionConfig detection, DetectionRunOptions options,
+                            eu.startales.spacepixels.tools.RunArguments.Report report) {
+            return new RunRecord(1, search, autoTune == null ? "off" : autoTune.name().toLowerCase(Locale.ROOT),
+                    fingerprint(GSON.toJson(detection)), options.gpuMode(), options.gpuDeviceId(),
+                    report.name().toLowerCase(Locale.ROOT));
+        }
+
+        /** Whether this report can stand for {@code request}. */
+        boolean satisfies(RunRecord request) {
+            if (request.report().equals("none")) return false;
+            boolean fullEnough = request.report().equals("data") ? !report.equals("none") : report.equals("html");
+            return fullEnough && version == request.version() && search.equals(request.search())
+                    && autoTune.equals(request.autoTune()) && profile.equals(request.profile())
+                    && gpuMode.equals(request.gpuMode()) && gpuDevice.equals(request.gpuDevice());
+        }
+
+        /** Whether the report's faint-mover search completed (or was off): a skipped or partial search is done again. */
+        boolean searchCompleted(File reportFolder) {
+            try {
+                var data = com.google.gson.JsonParser.parseString(java.nio.file.Files.readString(
+                        new File(reportFolder, "report-data.json").toPath(), java.nio.charset.StandardCharsets.UTF_8)).getAsJsonObject();
+                if (!data.has("faintMoverSearch") || data.get("faintMoverSearch").isJsonNull()) return true;
+                var status = data.getAsJsonObject("faintMoverSearch").get("status");
+                return status != null && status.getAsString().equals("completed");
+            } catch (Exception unreadable) {
+                return false;
+            }
+        }
+
+        void write(File reportFolder) throws java.io.IOException {
+            java.nio.file.Files.writeString(new File(reportFolder, FILE_NAME).toPath(), GSON.toJson(this),
+                    java.nio.charset.StandardCharsets.UTF_8);
+        }
+
+        /** The record beside a report, or null (reports from before records, or unreadable). */
+        static RunRecord read(File reportFolder) {
+            File file = new File(reportFolder, FILE_NAME);
+            if (!file.isFile()) return null;
+            try {
+                RunRecord record = GSON.fromJson(java.nio.file.Files.readString(file.toPath(), java.nio.charset.StandardCharsets.UTF_8), RunRecord.class);
+                return record == null || record.search() == null || record.report() == null || record.profile() == null ? null : record;
+            } catch (Exception unreadable) {
+                return null;
+            }
+        }
+
+        private static String fingerprint(String text) {
+            try {
+                byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                return java.util.HexFormat.of().formatHex(digest, 0, 12);
+            } catch (java.security.NoSuchAlgorithmException impossible) {
+                throw new IllegalStateException(impossible);
+            }
+        }
     }
 
     /** When the session's predictions were fetched, else when their file was written; 0 without predictions. */
@@ -357,15 +438,22 @@ final class SessionSteps {
         return file.lastModified();
     }
 
-    private static SpacePixelsPipelineResult runPipeline(File folder, DetectionConfig detection, SpacePixelsDetectionProfile profile,
-                                                         AppConfig config, AutoTuneProfile autoTune,
-                                                         eu.startales.spacepixels.tools.RunArguments.Report report,
-                                                         java.util.function.Function<String, String> runOptions,
-                                                         eu.startales.spacepixels.config.DetectionPolicies policies) throws Exception {
-        // Built-in rendering choices, or the --visualization file over them; then the explicit GPU, card and site options.
+    /**
+     * The run options for this invocation: the user's settings with the workspace's site, the built-in rendering
+     * choices or the {@code --visualization} file over them, the profile's variable-star choices, and the explicit
+     * GPU, card and site options.
+     */
+    private static DetectionRunOptions runOptions(SpacePixelsDetectionProfile profile, AppConfig config,
+                                                  java.util.function.Function<String, String> runOptions) throws Exception {
         VisualizationSettings visualization = eu.startales.spacepixels.tools.RunArguments.visualization(runOptions, VisualizationSettings.defaults());
-        var options = eu.startales.spacepixels.tools.RunArguments.apply(DetectionRunOptions.capture(config, profile.getAutoTuneMaxCandidateFrames())
+        return eu.startales.spacepixels.tools.RunArguments.apply(DetectionRunOptions.capture(config, profile.getAutoTuneMaxCandidateFrames())
                 .withVisualization(visualization.withVariableStarReportOptions(profile.getVariableStarReportOptions())), runOptions);
+    }
+
+    private static SpacePixelsPipelineResult runPipeline(File folder, DetectionConfig detection, SpacePixelsDetectionProfile profile,
+                                                         DetectionRunOptions options, AutoTuneProfile autoTune,
+                                                         eu.startales.spacepixels.tools.RunArguments.Report report,
+                                                         eu.startales.spacepixels.config.DetectionPolicies policies) throws Exception {
         SpacePixelsPipelineRequest request = SpacePixelsPipelineRequest.builder(folder)
                 .detectionConfig(detection)
                 .runOptions(options)

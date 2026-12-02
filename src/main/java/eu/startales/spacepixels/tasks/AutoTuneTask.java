@@ -18,7 +18,7 @@ import eu.startales.spacepixels.jobs.Job;
 import eu.startales.spacepixels.jobs.JobContext;
 import eu.startales.spacepixels.jobs.JobOutcome;
 import eu.startales.spacepixels.detection.AutoTuneCandidatePoolBuilder;
-import eu.startales.spacepixels.detection.AutoTunerRunner;
+import eu.startales.spacepixels.detection.AutoTuneStage;
 import eu.startales.spacepixels.detection.RunPreviewScope;
 import eu.startales.spacepixels.detection.RunPreviewSink;
 import eu.startales.spacepixels.config.VisualizationSettings;
@@ -79,31 +79,18 @@ public class AutoTuneTask implements Job<AutoTunerResult> {
         return this;
     }
 
+    /**
+     * The shared Auto-Tune stage ({@link AutoTuneStage}); the window shows the result, including a tuner that found no
+     * settings, and decides whether to apply it.
+     */
     private JobOutcome<AutoTunerResult> runCancellable(JobContext context) throws Exception {
         if (filesInfo == null || filesInfo.length < SpacePixelsDetectionProfile.MIN_AUTO_TUNE_MAX_CANDIDATE_FRAMES) {
             throw new IllegalStateException("Not enough frames to run Auto-Tuning.");
         }
-
-        LOGGER.info("Auto-Tuner evaluating up to " + autoTuneMaxCandidateFrames + " candidate frames from " + filesInfo.length + " inputs.");
-
-        AutoTuneCandidatePoolBuilder.CandidatePool candidateFrames = AutoTuneCandidatePoolBuilder.candidatePool(
-                filesInfo,
-                baseConfig,
-                autoTuneMaxCandidateFrames,
-                context::progress, visualization, excludedAreas);
-
-        LOGGER.info("Candidate pool ready. Passing " + candidateFrames.frames().size() + " frames to AutoTuner.");
-
-        TransientEngineProgressListener autoTuneListener = (enginePercent, message) -> {
-            int scaledPercent = 50 + (int) ((enginePercent / 100.0f) * 50);
-            context.progress(scaledPercent, "Tuning: " + message);
-        };
-
-        context.progress(50, "Starting mathematical tuning algorithms...");
-
-        LOGGER.info("Auto-Tuner profile: " + profile);
-        AutoTunerResult result = AutoTunerRunner.run(candidateFrames, baseConfig, profile, autoTuneListener, visualization,
-                excludedAreas);
+        LOGGER.info("Auto-Tuner evaluating up to " + autoTuneMaxCandidateFrames + " candidate frames from " + filesInfo.length
+                + " inputs with profile " + profile + ".");
+        AutoTunerResult result = AutoTuneStage.run(filesInfo, baseConfig, autoTuneMaxCandidateFrames, profile, visualization,
+                excludedAreas, context::progress);
         context.progress(100, "Auto-Tuning complete!");
         return JobOutcome.completed(result);
     }

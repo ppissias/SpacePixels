@@ -144,8 +144,9 @@ public class SpacePixelsCliTest {
     }
 
     /**
-     * A search counts as done when the session has a report of it newer than the profile and the session's products;
-     * newer predictions make it out of date again.
+     * A search counts as done when the session has a report of it newer than the profile and the session's products,
+     * recorded by a run that asked for the same (search, Auto-Tune, settings, compute, a report at least as full), with
+     * a completed faint-mover search; newer predictions make it out of date again.
      */
     @Test public void detectResumesFromUpToDateReports() throws Exception {
         File root = workspace();
@@ -156,21 +157,47 @@ public class SpacePixelsCliTest {
         File prepared = session.prepared();
         long t = System.currentTimeMillis() - 60_000;
         profile.setLastModified(t - 30_000);
-        File point = report(prepared, "detections_20261130_100000", false, t);
-        File trailed = report(prepared, "detections_20261130_100100", true, t + 1_000);
-        assertEquals(Map.of("point", point.getName(), "trailed", trailed.getName()), SessionSteps.upToDate(session, workspace));
+        var data = eu.startales.spacepixels.tools.RunArguments.Report.DATA;
+        var options = eu.startales.spacepixels.config.DetectionRunOptions.defaults();
+        java.util.function.BiFunction<String, eu.startales.spacepixels.tools.RunArguments.Report, SessionSteps.RunRecord> record =
+                (search, kind) -> {
+                    var config = new io.github.ppissias.jtransient.config.DetectionConfig();
+                    config.enableTrailedFaintMoverSearch = search.equals("trailed");
+                    return SessionSteps.RunRecord.of(search, io.github.ppissias.jtransient.engine.AutoTuneProfile.MAXIMUM, config, options, kind);
+                };
+        Map<String, SessionSteps.RunRecord> request = Map.of("point", record.apply("point", data), "trailed", record.apply("trailed", data));
+        File point = report(prepared, "detections_20261130_100000", "completed", t);
+        record.apply("point", data).write(point);
+        File trailed = report(prepared, "detections_20261130_100100", "completed", t + 1_000);
+        record.apply("trailed", eu.startales.spacepixels.tools.RunArguments.Report.HTML).write(trailed);
+        assertEquals(Map.of("point", point.getName(), "trailed", trailed.getName()), SessionSteps.upToDate(session, workspace, request));
+
+        // A data-only report does not stand for an HTML request; an HTML one does.
+        var html = eu.startales.spacepixels.tools.RunArguments.Report.HTML;
+        assertEquals(Map.of("trailed", trailed.getName()), SessionSteps.upToDate(session, workspace,
+                Map.of("point", record.apply("point", html), "trailed", record.apply("trailed", html))));
+        // Another Auto-Tune level is another run.
+        var config = new io.github.ppissias.jtransient.config.DetectionConfig();
+        assertEquals(Map.of("trailed", trailed.getName()), SessionSteps.upToDate(session, workspace, Map.of("point",
+                SessionSteps.RunRecord.of("point", null, config, options, data), "trailed", record.apply("trailed", data))));
+        // A report without a record, or whose faint-mover search did not complete, is done again.
+        File old = report(prepared, "detections_20261130_100200", "completed", t + 2_000);
+        File truncated = report(prepared, "detections_20261130_100300", "truncated", t + 3_000);
+        record.apply("point", data).write(truncated);
+        assertEquals(Map.of("point", point.getName(), "trailed", trailed.getName()), SessionSteps.upToDate(session, workspace, request));
+
         File predictions = new File(prepared, "solar_system.json");
         Files.writeString(predictions.toPath(), "{}");
         predictions.setLastModified(t + 500);
-        assertEquals(Map.of("trailed", trailed.getName()), SessionSteps.upToDate(session, workspace));
+        assertEquals(Map.of("trailed", trailed.getName()), SessionSteps.upToDate(session, workspace, request));
     }
 
-    private static File report(File prepared, String name, boolean trailed, long time) throws Exception {
+    private static File report(File prepared, String name, String faintMoverStatus, long time) throws Exception {
         File report = new File(prepared, name);
         assertTrue(report.mkdir());
-        Files.writeString(report.toPath().resolve("detection_config.json"), "{\"enableTrailedFaintMoverSearch\": " + trailed + "}");
+        Files.writeString(report.toPath().resolve("detection_config.json"), "{}");
         File data = new File(report, "report-data.json");
-        Files.writeString(data.toPath(), "{}");
+        Files.writeString(data.toPath(), "{\"faintMoverSearch\": {\"status\": \"" + faintMoverStatus + "\"}}");
         assertTrue(data.setLastModified(time));
         return report;
     }
