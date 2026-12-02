@@ -16,10 +16,10 @@ A request is a proposal until the maintainer decides on it. A settled choice is 
 | [F35](#f35-raw-colour-frames-in-the-viewers) | Raw colour frames in the viewers | Left for later (2026-11-24); the rest of the Bayer-metadata request is implemented |
 | [F37](#f37-data-quality-masks-and-a-session-exclusion-mask) | Data-quality masks and a session exclusion mask | First version implemented 2026-11-30 (DECam masks); download and other formats remain |
 | [F38](#f38-agent-board-the-agent-shows-results-and-the-user-reviews-them) | Agent board: the agent shows results and the user reviews them | Step 1 implemented 2026-12-01: board and review files, Board window (Agent ▾), `spacepixels-cli board` with orbit-following blinks; later steps proposed |
-| [F39](#f39-faint-mover-modes-off-point-trail-or-both-in-one-run) | Faint-mover modes: off, point, trail or both in one run | Decided 2026-12-02: four modes, Both runs the two searches in one pipeline run, two categories; default, trail IDs and trail cloud correction open |
+| [F39](#f39-faint-mover-modes-off-point-trail-or-both-in-one-run) | Faint-mover modes: off, point, trail or both in one run | Decided 2026-12-02: four modes, Both in one run, two categories, default Point, trailed `FT#`; after F41 and F42 |
 | [F40](#f40-sessions-with-changing-transparency-and-seeing) | Sessions with changing transparency and seeing | Noted 2026-12-02 from the DECam nights of 22–24 May 2023; proposals, not decided |
-| [F41](#f41-one-way-to-the-engine-for-the-gui-api-and-cli) | One way to the engine for the GUI, API and CLI | Requested 2026-12-02: entry points reviewed, design rules proposed for decision |
-| [F42](#f42-the-same-capabilities-and-policies-in-the-api-and-the-cli) | The same capabilities and policies in the API and the CLI | Split from F39 2026-12-02: gaps and proposed options, following F41 |
+| [F41](#f41-one-way-to-the-engine-for-the-gui-api-and-cli) | One way to the engine for the GUI, API and CLI | Rules decided 2026-12-02 and in DEVELOPER.md; step 2 (one detection operation) next |
+| [F42](#f42-the-same-capabilities-and-policies-in-the-api-and-the-cli) | The same capabilities and policies in the API and the CLI | Split from F39 2026-12-02: gaps and proposed options, with F41 |
 
 Registration quality is owned by JTransient: [registration quality](../JTransient/FEATURE-REQUESTS.md#pt-5-registration-quality-and-shared-jitter-tolerances). ST-7 is closed: the maintainer confirmed that the [existing single faint-streak retention](../JTransient/ALGORITHM.md#135-faint-streak-search), using the shared elongation/size and shape checks, meets the request; no separate threshold is needed. The requested [plain-English scientific photometry overview](../JTransient/ALGORITHM.md#photometry-in-plain-english) is now in the algorithm reference. Application settings, reports and callers must follow any agreed engine changes in the same work.
 
@@ -422,12 +422,13 @@ The earlier decision ("run the faint movers search twice, one for point like sea
 5. **Migration.** Profiles and Java configurations with the old pair map to the matching mode; the profile migration step writes the new key. **Search speed** stays available whenever the point search runs.
 6. **Verification.** For **Both**, each search's candidates, fitted positions, coverage and status must match the single-mode run of that search on the same frames and settings; the ordinary findings must match a run with faint movers off. Reference-data regression with run time and peak memory per search before the default is set.
 
-**Still to decide:**
+**Decisions (made, 2026-12-02).** "Agree with the default to be points with opt-in trails. The ID prefix should be FT#. We do not need the cloud correction for the faint trail search, as it is a fast speed." "Perhaps we need to finish F41 and F42 first to have a good foundation for F39 and F40."
 
-- **The default for new profiles.** The maintainer is not sure yet. Proposal: **Point**, with trails as an opt-in, since the trail search costs about 5 times as much; existing profiles keep the mode they select today.
-- **The trailed candidates' ID prefix and name**, which appear in reports, CSV, MPC tracklet names and the CLI (for example `FT#`, "Trailed faint mover").
-- **The cloud correction in the trail search.** The [cloud correction](../JTransient/ALGORITHM.md#21-experimental-faint-mover-search) applies to the point search only; the trail search prepares its own residuals. Fast trails are probably much less affected than slow paths, which is to be measured on the cloudy DECam nights.
-- **Detect Iteratively** runs the selected mode on each frame subset, like every other setting, unless decided otherwise.
+- **Default:** **Point** for new profiles, with trails as an opt-in (**Trail** or **Both**); existing profiles keep the mode they select today.
+- **Trailed candidates** are `FT#` (point-like candidates keep `FM#`).
+- **No cloud correction in the trail search:** it searches fast motions, which the residuals of static sources do not line up with.
+- **Order:** after [F41](#f41-one-way-to-the-engine-for-the-gui-api-and-cli) and [F42](#f42-the-same-capabilities-and-policies-in-the-api-and-the-cli), so the mode is added once, in the shared detection operation.
+- **Detect Iteratively** runs the selected mode on each frame subset, like every other setting.
 
 ## F40. Sessions with changing transparency and seeing
 
@@ -463,7 +464,9 @@ The earlier decision ("run the faint movers search twice, one for point like sea
 
 So detection is composed twice (the GUI's `run` and the API's own sequence), the workspace CLI adds stage logic of its own around the API, iterative detection exists only in the GUI, and everything beyond detecting one folder is reachable from the GUI and the workspace CLI but not from the Java API. The differences this causes are listed in [F42](#f42-the-same-capabilities-and-policies-in-the-api-and-the-cli): Auto-Tune fallbacks, mask handling, input snapshots, compute options and reuse checks.
 
-### Proposed design rules (to be decided, then moved to DEVELOPER.md)
+### Design rules (decided 2026-12-02)
+
+**Decision (made).** "I fully agree with [the F41] design rules." "Agree with the order. Perhaps we need to finish F41 and F42 first to have a good foundation for F39 and F40." The rules are in [DEVELOPER.md](DEVELOPER.md#entry-points-to-the-engine); they are repeated here for the history of the request.
 
 1. **One application pipeline per operation.** Each operation (detect, quality control, Auto-Tune alone, iterative detection, and later the workspace operations) has one implementation that owns its stages in order: input snapshot, preparation, quality warnings, masks and excluded areas, Auto-Tune, detection, export. The GUI, the API and the CLIs build a request and call it; they do not compose stages themselves.
 2. **Entry points are thin adapters.** An adapter turns its input (GUI controls and session, Java request, command-line options, workspace layout) into a request, and the result into its own presentation (windows, Java objects, JSON or text). No detection logic, retries or file derivations in an adapter.
@@ -476,12 +479,12 @@ So detection is composed twice (the GUI's `run` and the API's own sequence), the
 
 ### Proposed steps
 
-1. Agree the rules and add them to [DEVELOPER.md](DEVELOPER.md#headless-the-api-and-the-command-line).
+1. ~~Agree the rules and add them to DEVELOPER.md~~ (done 2026-12-02: [Entry points to the engine](DEVELOPER.md#entry-points-to-the-engine)).
 2. Make detection one operation: move the API's preparation, masks and Auto-Tune sequence and the CLI's mask step into the shared detection pipeline, with policies for the decisions; the GUI task, the API and both CLIs call it. Check that results are unchanged (reference-data regression, GUI mechanics).
 3. Do the same for iterative detection (and give it an API and CLI entry if wanted) and for standalone quality control and Auto-Tune.
 4. Decide which workspace operations (prepare, solve, identify, link, recover, export) become public API and give them the same treatment.
 
-**To decide:** the rules above; whether the GUI's live-session values (unsaved edits, the session's sidecars in memory) become an input snapshot passed to the shared pipeline, as proposed; which workspace operations become public API.
+**To decide:** whether the GUI's live-session values (unsaved edits, the session's sidecars in memory) become an input snapshot passed to the shared pipeline, as proposed; which workspace operations become public API.
 
 ## F42. The same capabilities and policies in the API and the CLI
 

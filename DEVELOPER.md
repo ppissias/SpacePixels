@@ -33,6 +33,7 @@ Machine-specific paths (tools, test datasets, scratch folders, memory limits) ar
 - [Frame viewers](#frame-viewers)
 - [The report](#the-report)
 - [Headless: the API and the command line](#headless-the-api-and-the-command-line)
+  - [Entry points to the engine](#entry-points-to-the-engine)
 - [Persistence and outputs](#persistence-and-outputs)
 - [Testing](#testing)
   - [Real-data regression](#real-data-regression)
@@ -331,6 +332,19 @@ The report never changes the engine's results. When the engine stops after quali
 `DefaultSpacePixelsPipelineApi.run(request)` prepares the input according to the request's policy (no questions), validates the frames strictly, optionally runs Auto-Tune, detects, and optionally writes the report. It is synchronous, reads the frames with its own `FitsImportService`, which it closes, and never touches a GUI session or creates a plate solver. `BatchDetectionCli` is a thin client of it. `SpacePixelsCli` (`tools.cli`, documented in [CLI.md](CLI.md)) runs the window's steps over a workspace of sessions: the import with **Align with Siril** (`CliImportInteraction` answers its questions; the request is `PreparationRequest.importAlignment`, as in the window), plate solving, the catalogue, the plate correction and the predictions (`PhotometryStars.checkSession`, `SkyField.ofFrames`, `SolarSystemDepth.choose`, shared with the window's controllers), the data-quality areas, and the API's `run`. Its later commands use the same objects the Asteroids & Comets window uses: `NightLinks.open` for the reduced observations, `FaintMoverSubStacks` for a faint mover's sub-stack measurement (shared with the window), `MpcItfCatalog.queries` and `search` for the ITF, `OrbitDetermination` and `RecoveryEphemeris` for orbits and predictions, JTransient's `PathSearch` for the search along a predicted path (the frames read by `LinkSteps`), `MpcExport` and `AdesPsv` for the ADES file, and `NightLinker` (`mpc`) for linking all objects of many reports across nights. `CLI.md` and `Help` must list the same commands and options (`SpacePixelsCliTest`). The supported surface is the `api` package and the types it exposes ([API.md](API.md)); everything else is internal.
 
 A change to an exposed API type needs an explicit compatibility decision, updated consumer checks and release documentation; updating the sibling callers does not update external consumers.
+
+### Entry points to the engine
+
+The GUI, the Java API and the command lines are different ways into the same work. The rules below were agreed in [F41](FEATURE-REQUESTS.md#f41-one-way-to-the-engine-for-the-gui-api-and-cli); code that does not follow them yet is listed there with the steps to align it.
+
+1. **One application pipeline per operation.** Each operation (detect, quality control, Auto-Tune alone, iterative detection, and the workspace operations) has one implementation that owns its stages in order: input snapshot, preparation, quality warnings, masks and excluded areas, Auto-Tune, detection, export. The GUI, the API and the command lines build a request and call it; they do not compose stages themselves.
+2. **Entry points are thin adapters.** An adapter turns its input (GUI controls and session, Java request, command-line options, workspace layout) into a request, and the result into its own presentation (windows, Java objects, JSON or text). No detection logic, retries or file derivations in an adapter.
+3. **Decisions are policies; interactivity is only how a policy is given.** Every point where a run can stop or choose (a quality warning, an Auto-Tune failure, a mask problem, the conversion of negative values and outliers, too many findings for the report) is a named policy in the request with fixed values, such as `warn`, `stop` or `use-profile`. The GUI and the API may supply a decider instead, a callback asked at that point (the GUI's prompts are deciders). A command line gives fixed values from its options, never asks, and rejects an option it cannot honour.
+4. **One set of defaults, with documented exceptions.** A setting has the same default in every entry point unless the documentation names the entry point and the reason, such as Auto-Tune off in the API and on in the workspace command line.
+5. **Every stage reports its outcome.** The run's result lists each stage's outcome (completed, skipped with its reason, failed with its reason, a fallback taken) and the effective settings and inputs. The API returns it, the command line prints it as JSON, the GUI shows it. A fallback is never silent.
+6. **One progress and cancellation channel.** Progress goes through one listener and cancellation through the engine's cancellation scope, in every entry point.
+7. **Capabilities go into the shared pipeline first.** A new capability is added to the shared operation and its request, then exposed in the API, the command lines and the GUI as fits each. A parity table in the documentation lists what each entry point offers, and a test compares the entry points on the same frames and request.
+8. **The public API is the contract for programs; the command line is the contract for scripts and agents.** Both are built on the same operations. An operation reachable from the command line is either in the public API or documented as command-line-only, with the reason.
 
 ## Persistence and outputs
 
