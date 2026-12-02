@@ -1601,6 +1601,7 @@ public class DetectionConfigurationPanel extends JPanel {
         faintMoverMaxInfo = addFaintMoverMotionInfo(spinFaintMoverMaxSpeed, "Fastest motion equivalents");
         JSpinner score = addTypedDouble(panel, FaintMoversSettings.MIN_SCORE, Double.MIN_VALUE, Double.MAX_VALUE, 0.5);
         JCheckBox frameLimit = addTypedCheckbox(panel, FaintMoversSettings.FRAME_LIMIT);
+        JSpinner cloudSpread = addTypedDouble(panel, FaintMoversSettings.CLOUD_SPREAD, 0.0, Double.MAX_VALUE, 0.01);
         JComboBox<Integer> speed = addTypedChoice(panel, FaintMoversSettings.SEARCH_SPEED, FAINT_MOVER_SPEEDS);
         spinFaintMoverTimeLimit = createSpinner(doubleSpinnerModel(faintMoverDisplayNumber(jTransientConfig.faintMoverMaxSeconds / 60), Double.MIN_VALUE, Double.MAX_VALUE, 0.01));
         registerTypedBinding(FaintMoversSettings.TIME_LIMIT, spinFaintMoverTimeLimit, () -> {
@@ -1610,7 +1611,7 @@ public class DetectionConfigurationPanel extends JPanel {
         }, value -> setSpinnerValueClamped(spinFaintMoverTimeLimit, faintMoverDisplayNumber(value / 60)));
         addSettingRow(panel, FaintMoversSettings.TIME_LIMIT.id(), FaintMoversSettings.TIME_LIMIT.title(), FaintMoversSettings.TIME_LIMIT.help(), false, spinFaintMoverTimeLimit);
         faintMoverTimeInfo = addFaintMoverMotionInfo(spinFaintMoverTimeLimit, "Time limit warning");
-        showOnlyWhen(chkEnableFaintMovers, trails, spinFaintMoverMinMotion, chkFaintMoverAutoMaxSpeed, spinFaintMoverMaxSpeed, score, frameLimit, speed, spinFaintMoverTimeLimit);
+        showOnlyWhen(chkEnableFaintMovers, trails, spinFaintMoverMinMotion, chkFaintMoverAutoMaxSpeed, spinFaintMoverMaxSpeed, score, frameLimit, cloudSpread, speed, spinFaintMoverTimeLimit);
         speed.setEnabled(!jTransientConfig.enableTrailedFaintMoverSearch);
         trails.addItemListener(e -> {
             speed.setEnabled(!trails.isSelected());
