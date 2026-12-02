@@ -15,7 +15,8 @@ final class ReportSummary {
     /** Stateless. */
     private ReportSummary() { }
 
-    /** The report's folder name, search (point or short-trail faint movers), frames and counts. */
+    /** The report's folder name, search (point or short-trail faint movers), frames and counts, and the transparency
+     * check's warning when it flagged frames. */
     static Map<String, Object> of(File report) {
         Map<String, Object> s = new LinkedHashMap<>();
         s.put("report", report.getName());
@@ -37,6 +38,13 @@ final class ReportSummary {
             }
             s.put("counts", counts);
             s.put("findingsByCategory", kinds);
+            JsonObject transparency = data.has("transparencyCheck") ? data.getAsJsonObject("transparencyCheck") : null;
+            if (transparency != null && transparency.has("framesFlagged") && transparency.get("framesFlagged").getAsInt() > 0) {
+                int flagged = transparency.get("framesFlagged").getAsInt();
+                s.put("transparencyWarning", String.format(java.util.Locale.US,
+                        "%d frame%s lost more than %.1f mag of starlight (clouds or haze)", flagged, flagged == 1 ? "" : "s",
+                        transparency.get("lossLimitMagnitudes").getAsDouble()));
+            }
         } catch (Exception unreadable) {
             s.put("problem", "unreadable report: " + unreadable.getMessage());
         }

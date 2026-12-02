@@ -41,6 +41,7 @@ final class ReportData {
     private final Map<String, Object> faintMoverSearch;
     /** The quality-control registration check, or null when it did not run. */
     private final Map<String, Object> registrationCheck;
+    private final Map<String, Object> transparencyCheck;
     private final Map<String, Object> starWidth;
     private final List<RescueTrackAssociations.Match> rescueAssociations;
     private final KnownSolarSystemReport.Summary knownSolarSystem;
@@ -64,6 +65,7 @@ final class ReportData {
         faintMovers = context.faintMoverPresentation;
         faintMoverSearch = FaintMoverPresentation.search(context);
         registrationCheck = RegistrationCheckSection.data(telemetry);
+        transparencyCheck = TransparencyCheckSection.data(telemetry);
         starWidth = StarWidthPresentation.data(telemetry);
         rescueAssociations = context.rescueAssociations;
         knownSolarSystem = context.knownSolarSystem;
@@ -207,6 +209,7 @@ final class ReportData {
         if (!excludedAreas.isEmpty()) data.put("excludedAreas", excludedAreas);
         if (starWidth != null) data.put("starWidth", starWidth);
         if (registrationCheck != null) data.put("registrationCheck", registrationCheck);
+        if (transparencyCheck != null) data.put("transparencyCheck", transparencyCheck);
         var groups = new LinkedHashMap<String, Boolean>();
         groups.put("anomalies", inclusion.anomalies); groups.put("slowMovers", inclusion.slowMovers);
         groups.put("localRescue", inclusion.localRescue); groups.put("localActivity", inclusion.localActivity);

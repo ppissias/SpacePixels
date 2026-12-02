@@ -119,6 +119,7 @@
   "faintMoverAutoMaxSpeed": true,
   "faintMoverMinScore": 8.0,
   "enableFaintMoverFrameLimit": true,
+  "faintMoverCloudSpread": 0.22,
   "faintMoverSearchSpeed": 1,
   "faintMoverMaxSeconds": 600.0,
   "autoTuneMaxCandidateFrames": 30,

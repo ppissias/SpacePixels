@@ -8,6 +8,7 @@
   - [Command line for batch searches](#command-line-for-batch-searches)
   - [Agent boards](#agent-boards)
   - [Excluded areas from data-quality masks](#excluded-areas-from-data-quality-masks)
+  - [Cloudy nights](#cloudy-nights)
   - [Fixes](#fixes)
 - [2026.11-05](#202611-05)
   - [Built-in orbit solver and 3D orbit viewer](#built-in-orbit-solver-and-3d-orbit-viewer)
@@ -87,6 +88,12 @@
 
 - **Survey masks become excluded areas.** When each frame has a DECam Community Pipeline data-quality mask (`ood`) in a `dq_masks` folder next to the frames or above them, import turns them into excluded areas for the whole session: the chip edges, with the blurred edge and the drift between frames, and the saturated stars with their bleed trails. This happens after **Align with Siril** and at import of a session that is already aligned, in the window, the API and the command line. A message says what was excluded; your own areas are kept, and the derived ones are marked **mask** in the list. See [the manual](MANUAL.md#excluded-areas).
 - **Prepare Frames records the alignment.** `preparation.json` now holds each frame's registration from Siril, which places the masks.
+
+### Cloudy nights
+
+- **The faint-mover search allows for clouds.** Through thin cloud a frame shows only part of every star's light. The search subtracted the same median stack from every frame, which left faint stars and galaxies in the clear frames and took them out of the cloudy ones, and slow paths collected them as false movers. It now measures each frame's transparency on the bright stars. When the frames vary more than **Allow for clouds above** (0.22, an expert setting on the Faint Movers page), it subtracts the static sky scaled to each frame's transparency and gives a cloudy frame less weight. On a DECam night with a cloudy hour the candidates went from 1,000 (the limit) to 4, and on another from 1,000 to 151 (most of those left lie on bright-star wings that change with the seeing, which this does not correct); those searches take about 1.8 times as long. Clear sessions run as before, with the same results and time: all 11 reference sessions measured below 0.18. [Faint movers](MANUAL.md#faint-movers-experimental)
+- **The report warns about cloudy frames.** A new **Transparency Check** panel shows how much starlight each frame lost against the session's clearest frames, and flags frames that lost more than 1 mag. They are kept: rejecting them would split the night and, on the test nights, removed fewer false faint movers than the search's own correction while costing tracks. `spacepixels-cli detect` reports a `transparencyWarning`. On the 11 reference sessions it flags no frame. [Transparency check](MANUAL.md#transparency-check)
+- **`recover` follows the faint-mover search.** The search along a predicted path is now the faint-mover search narrowed to that path, in JTransient: the frames are prepared the same way, including the allowance for clouds, and the path's score is measured against the noise of the same path across the region. Its scores are lower than before and mean what they say: on 53 searches in DECam sessions the highest control place, which shows what noise reaches, fell from 9 to 3 (median). Known asteroids were found as before, two of them through cloud. Eight earlier `found`, 2–13″ from the prediction for objects linked from cloud artefacts, are now `not found`, three are `possible`, and an object linked over three nights was found on a 3-frame visit that the earlier version had missed. [recover](CLI.md#recover)
 
 ### Fixes
 

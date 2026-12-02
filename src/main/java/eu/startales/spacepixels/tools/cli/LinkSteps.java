@@ -12,6 +12,7 @@ import eu.startales.spacepixels.mpc.NightLinks;
 import eu.startales.spacepixels.mpc.OrbitDetermination;
 import eu.startales.spacepixels.mpc.RecoveryEphemeris;
 import eu.startales.spacepixels.platesolve.PlateSolutionCorrection;
+import io.github.ppissias.jtransient.core.PathSearch;
 
 import java.io.File;
 import java.io.PrintStream;
@@ -247,7 +248,7 @@ final class LinkSteps {
     }
 
     /**
-     * Searches one session for the named objects along their joint orbit (see {@link eu.startales.spacepixels.mpc.TargetedRecovery}):
+     * Searches one session for the named objects along their joint orbit (JTransient's {@link PathSearch}):
      * the signal-to-noise on the predicted path and at up to four control places 400 px away on the same frames, the
      * offset from the prediction, and the position found, as an observation at the middle frame. The verdict:
      * {@code found} at 5 or more and at least 2 above every control, {@code possible} at 4 or more and at least 1 above
@@ -263,11 +264,11 @@ final class LinkSteps {
         if (onPath == null) throw new CliException(CliException.NEEDS_OPTION, session.name() + " has no plate solution: run 'solve'.");
         FitsFileInformation[] files = onPath.files();
         var wcs = onPath.wcs();
-        List<eu.startales.spacepixels.mpc.TargetedRecovery.Prediction> path = new ArrayList<>();
+        List<PathSearch.Position> path = new ArrayList<>();
         double semiMajor = 0;
         for (PathFrame p : onPath.frames()) {
             if (p.semiMajorArcmin() != null) semiMajor = Math.max(semiMajor, p.semiMajorArcmin());
-            path.add(new eu.startales.spacepixels.mpc.TargetedRecovery.Prediction(p.number() - 1, p.x(), p.y()));
+            path.add(new PathSearch.Position(p.number() - 1, p.x(), p.y()));
         }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("objects", keys);
@@ -295,7 +296,13 @@ final class LinkSteps {
         log.println(session.name() + ": searching " + path.size() + " frames within " + Math.round(radius) + "\" of the prediction");
         var areas = eu.startales.spacepixels.detection.ExcludedAreas.load(session.prepared());
         List<int[]> excluded = areas == null ? List.of() : eu.startales.spacepixels.detection.ExcludedAreas.rectangles(areas.areas());
-        var result = eu.startales.spacepixels.mpc.TargetedRecovery.search(files, path, radius / scale, fwhm, controls, excluded, () -> false);
+        double cloudSpread = new io.github.ppissias.jtransient.config.DetectionConfig().faintMoverCloudSpread;
+        try {
+            cloudSpread = workspace.profile().getDetectionConfig().faintMoverCloudSpread;
+        } catch (Exception noProfile) {
+            // Without a profile, the default limit.
+        }
+        var result = PathSearch.search(index -> readFrame(files[index]), path, radius / scale, fwhm, controls, excluded, cloudSpread);
         var probe = result.path();
         out.put("searchRadiusArcsec", WorkspaceSession.round(radius));
         out.put("uncertaintySemiMajorArcsec", WorkspaceSession.round(semiMajor * 60));
@@ -307,12 +314,25 @@ final class LinkSteps {
         out.put("controlSnr", result.controls().stream().map(c -> WorkspaceSession.round(c.snr())).toList());
         double margin = Double.isNaN(controlMax) ? Double.POSITIVE_INFINITY : probe.snr() - controlMax;
         out.put("verdict", probe.snr() >= 5 && margin >= 2 ? "found" : probe.snr() >= 4 && margin >= 1 ? "possible" : "not found");
-        FitsFileInformation middle = files[centre.frameIndex()];
+        FitsFileInformation middle = files[centre.frame()];
         var found = wcs.pixelToSky(centre.x() + probe.dx(), centre.y() + probe.dy());
         out.put("position", Map.of("frame", middle.getFileName(),
                 "time", Instant.ofEpochMilli(middle.getObservationTimestamp() + middle.getExposureDurationMillis() / 2).toString(),
                 "x", WorkspaceSession.round(centre.x() + probe.dx()), "y", WorkspaceSession.round(centre.y() + probe.dy()),
                 "raDegrees", Math.round(found.getRaDegrees() * 1e6) / 1e6, "decDegrees", Math.round(found.getDecDegrees() * 1e6) / 1e6));
         return out;
+    }
+
+    /** A prepared frame's 16-bit pixels, as JTransient stores them. */
+    private static short[][] readFrame(FitsFileInformation file) throws java.io.IOException {
+        try (nom.tam.fits.Fits fits = new nom.tam.fits.Fits(new File(file.getFilePath()))) {
+            Object kernel = eu.startales.spacepixels.fits.FitsInput.getImageHDU(fits).getKernel();
+            if (!(kernel instanceof short[][] pixels)) throw new java.io.IOException(file.getFileName() + " is not a 16-bit monochrome frame");
+            return pixels;
+        } catch (java.io.IOException failure) {
+            throw failure;
+        } catch (Exception failure) {
+            throw new java.io.IOException("Cannot read " + file.getFileName() + ": " + failure.getMessage(), failure);
+        }
     }
 }

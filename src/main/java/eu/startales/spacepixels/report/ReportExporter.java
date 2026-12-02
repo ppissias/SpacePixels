@@ -127,6 +127,7 @@ public final class ReportExporter {
             PipelineDiagnosticsSectionWriter.writeDriftDiagnostics(report, reportContext, result.driftPoints,
                     reportContext.pipelineTelemetry != null ? reportContext.pipelineTelemetry.driftExcludedFrames : null);
             RegistrationCheckSection.write(report, reportContext.pipelineTelemetry);
+            TransparencyCheckSection.write(report, reportContext.pipelineTelemetry);
             KnownSolarSystemReport.write(report, reportContext, fieldDepth);
 
             progress.step(20, 23, "moving-object tracks");
@@ -225,6 +226,11 @@ public final class ReportExporter {
             var registration = pipelineTelemetry.registrationCheck;
             items.add(new PipelineDiagnosticsSectionWriter.NavItem("registration-check", "Registration",
                     RegistrationCheckSection.flagged(registration) ? "check" : null, false));
+        }
+        if (TransparencyCheckSection.shown(pipelineTelemetry)) {
+            items.add(new PipelineDiagnosticsSectionWriter.NavItem("transparency-check", "Transparency",
+                    TransparencyCheckSection.flagged(pipelineTelemetry.transparencyCheck)
+                            ? Integer.toString(pipelineTelemetry.transparencyCheck.framesFlagged) : null, false));
         }
         if (context.knownSolarSystem != null) items.add(new PipelineDiagnosticsSectionWriter.NavItem(
                 "known-solar-system", "Asteroids & comets", Integer.toString(context.knownSolarSystem.identifications().size()), false));

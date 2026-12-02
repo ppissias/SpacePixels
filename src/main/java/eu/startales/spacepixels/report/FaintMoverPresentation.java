@@ -234,6 +234,8 @@ final class FaintMoverPresentation {
         data.put("frames", t.frames); data.put("framesOutsideSession", t.framesOutsideSession);
         data.put("frameNumbers", c.faintMoverFrames.stream().map(i -> i + 1).toList());
         data.put("sessionMinutes", finite(t.sessionMinutes)); data.put("fwhmPixels", finite(t.fwhmPixels));
+        data.put("transparencyMin", finite(t.transparencyMin)); data.put("transparencyMax", finite(t.transparencyMax));
+        data.put("transparencySpread", finite(t.transparencySpread)); data.put("cloudCorrection", t.cloudCorrection);
         data.put("fwhmFromStars", t.fwhmFromStars);
         data.put("fwhmSource", t.fwhmSource);
         data.put("autoMaxSpeed", t.autoMaxSpeed);
