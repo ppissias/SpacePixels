@@ -158,20 +158,21 @@ final class SessionSteps {
 
     /**
      * Publishes aligned unsigned 16-bit monochrome frames and {@code preparation.json} into a fresh
-     * {@code prepared_<timestamp>} folder directly inside {@code sessionSource}. Moves files when intermediates
-     * will be cleaned up, or copies them when {@code keepIntermediates} is true.
+     * {@code prepared_<timestamp>} folder directly inside {@code sessionSource}. Stages inside a temporary
+     * {@code _preparing_<timestamp>} folder first and renames it once complete so an interrupted run can never be
+     * mistaken for a completed prepared folder. Moves files when intermediates will be cleaned up, or copies them
+     * when {@code keepIntermediates} is true.
      */
     static File publishPrepared(File sessionSource, File alignedFolder, File sirilRunDir, boolean keepIntermediates)
             throws java.io.IOException {
-        File target = eu.startales.spacepixels.util.RunDirectories.create(
-                sessionSource.toPath(), eu.startales.spacepixels.preparation.PreparedFolders.PREFIX).toFile();
+        File staging = eu.startales.spacepixels.util.RunDirectories.create(sessionSource.toPath(), "_preparing_").toFile();
         try {
             File[] alignedFrames = eu.startales.spacepixels.preparation.PreparedFolders.frames(alignedFolder);
             if (alignedFrames.length == 0) {
                 throw new java.io.IOException("Alignment produced no frame_*.fit files in " + alignedFolder);
             }
             for (File frame : alignedFrames) {
-                Path dest = target.toPath().resolve(frame.getName());
+                Path dest = staging.toPath().resolve(frame.getName());
                 if (keepIntermediates) {
                     java.nio.file.Files.copy(frame.toPath(), dest, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
                 } else {
@@ -181,7 +182,7 @@ final class SessionSteps {
             if (sirilRunDir != null) {
                 File manifest = new File(sirilRunDir, "preparation.json");
                 if (manifest.isFile()) {
-                    Path dest = target.toPath().resolve("preparation.json");
+                    Path dest = staging.toPath().resolve("preparation.json");
                     if (keepIntermediates) {
                         java.nio.file.Files.copy(manifest.toPath(), dest, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
                     } else {
@@ -189,9 +190,16 @@ final class SessionSteps {
                     }
                 }
             }
-            return target;
+            String baseName = eu.startales.spacepixels.preparation.PreparedFolders.PREFIX
+                    + staging.getName().substring("_preparing_".length());
+            Path target = sessionSource.toPath().resolve(baseName);
+            for (int n = 2; java.nio.file.Files.exists(target); n++) {
+                target = sessionSource.toPath().resolve(baseName + "_" + n);
+            }
+            java.nio.file.Files.move(staging.toPath(), target);
+            return target.toFile();
         } catch (Exception failure) {
-            eu.startales.spacepixels.detection.OutputFolders.deleteUnfinished(target);
+            eu.startales.spacepixels.detection.OutputFolders.deleteUnfinished(staging);
             if (failure instanceof java.io.IOException io) throw io;
             throw new java.io.IOException("Could not finalize prepared folder: " + failure.getMessage(), failure);
         }
@@ -493,7 +501,7 @@ final class SessionSteps {
         File prepared = session.prepared();
         if (prepared == null) return fail(entry, CliException.NEEDS_OPTION,
                 "Not prepared yet: run 'prepare' first (or use 'detect --folder <dir>' for an already-aligned folder).");
-        int frames = session.preparedFrames().length;
+        int frames = WorkspaceSession.imageFiles(prepared).length;
         int minimum = workspace.settings().minimumFrames;
         if (frames < minimum) {
             entry.put("status", "skipped");
@@ -664,11 +672,11 @@ final class SessionSteps {
             return true;
         }
 
-        /** Fast metadata-only fingerprint of the frames, sidecars, registration manifest and data-quality masks. */
+        /** Fast metadata-only fingerprint of all image files in the prepared folder, sidecars, registration manifest and data-quality masks. */
         static String inputsFingerprint(File prepared) {
             if (prepared == null) return "";
             StringBuilder sb = new StringBuilder();
-            for (File frame : eu.startales.spacepixels.preparation.PreparedFolders.frames(prepared)) {
+            for (File frame : WorkspaceSession.imageFiles(prepared)) {
                 sb.append("f:").append(frame.getName()).append('|').append(frame.length()).append('|').append(frame.lastModified()).append('\n');
             }
             for (String sidecar : new String[]{ExcludedAreas.FILE_NAME, SkyCatalogue.FILE_NAME, PlateSolutionCorrection.FILE_NAME}) {

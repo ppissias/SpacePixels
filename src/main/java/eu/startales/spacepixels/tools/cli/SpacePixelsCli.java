@@ -136,6 +136,11 @@ public final class SpacePixelsCli {
                     return SessionSteps.detectFolder(new File(folder), profile, search, tune, report, a::option,
                             inputPrep, negativeValues, outliers, policies, document, log);
                 }
+                if (a.option("input-preparation") != null || a.option("negative-values") != null || a.option("outliers") != null) {
+                    throw new CliException(CliException.INVALID_INPUT,
+                            "--input-preparation, --negative-values and --outliers apply only to 'detect --folder <dir>'; "
+                                    + "for workspace sessions, pass conversion options to 'prepare'.");
+                }
                 return each(workspace, a, document, s -> SessionSteps.detect(s, workspace, profile, search, tune, report, a::option,
                         inputPrep, negativeValues, outliers, again, policies, log));
             }

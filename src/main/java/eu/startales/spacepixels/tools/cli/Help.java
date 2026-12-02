@@ -57,9 +57,10 @@ final class Help {
                       up-to-date report unless --again).
                       Defaults: --auto-tune maximum, --on-auto-tune-error stop, --on-quality-warning warn,
                       --on-mask-error warn, --report html (--data-only is --report data), --search follows the profile
-                      (point for a new profile; both runs point then trailed in one pass), --input-preparation convert
-                      (automatically converts XISF, compressed .fz, 32-bit and colour FITS to 16-bit monochrome;
-                      strict refuses non-mono16 input), --negative-values offset, --outliers stop.
+                      (point for a new profile; both runs point then trailed in one pass).
+                      With --folder <dir> only: --input-preparation convert (converts XISF, compressed .fz, 32-bit and
+                      colour FITS to 16-bit monochrome; strict refuses non-mono16 input), --negative-values offset,
+                      --outliers stop. For workspace sessions, pass conversion options to 'prepare' instead.
                       Saved sidecars in the detected folder (sky catalogue, plate correction, known asteroids/comets
                       and excluded areas) are used automatically.""";
             case "objects": return """

@@ -32,9 +32,9 @@ What SpacePixels assumes:
 - **Frames are aligned by `prepare`** with Siril. A folder that already holds aligned frames written by SpacePixels (`frame_*.fit`) is used as it is.
 - **Data-quality masks**, when there are any, are in a `dq_masks` folder inside the session (or up to three folders above the prepared frames). See [Excluded areas](MANUAL.md#excluded-areas).
 - **Two sessions with the same first exposure and detector hold the same frames** (a raw folder and its aligned copy, a preview subset). The prepared one counts, else the one with the most images; the others are listed as duplicates and skipped.
-- Folders whose names start with `_`, `spacepixels_prepared_` or `detections_`, and `dq_masks`, are never sessions.
+- Folders whose names start with `_`, `prepared_`, `spacepixels_prepared_` or `detections_`, and `dq_masks`, are never sessions.
 
-Prepared frames, reports and the other products are written where the window writes them: `_16bit_converted/spacepixels_prepared_<time>/aligned` (or `spacepixels_prepared_<time>/aligned` / `_spacepixels_prepared_mono16_*/spacepixels_prepared_<time>/aligned`, or `aligned/`) inside the session, and the catalogue, predictions and reports beside those frames.
+Prepared frames (`frame_*.fit`) and `preparation.json` are written into `prepared_<timestamp>` directly inside the session folder (intermediate conversion and Siril working folders are removed unless `prepare --keep-intermediates` is passed), with the sky catalogue, plate correction, predictions, excluded areas and detection reports stored beside them. Sessions that already directly hold aligned unsigned 16-bit monochrome `frame_*.fit` files are used in place.
 
 ## Settings
 
@@ -168,9 +168,10 @@ Defaults (the same in single-folder and workspace runs):
 - `--on-mask-error`: `warn` (`warn|stop`). `warn` records an unreadable or unplaceable data-quality mask as a `warned` `masks` stage and detects without its areas; `stop` stops the run at the `masks` stage (exit code 2). Absence of masks is no error (`skipped`).
 - `--report`: `html` (`html|data|none`; `--html` is `--report html`, `--data-only` is `--report data`). `data` writes only `report-data.json` and `detection_config.json`; `none` writes no report (`report` and `reportFile` are null).
 - `--search`: follows the profile (`point` for a new profile); explicit `off`, `point`, `trailed`, or `both` (`both` runs the point search and then the short-trail search in one run and report).
-- `--input-preparation`: `convert` (`convert|strict`). With `convert`, folders that are already unsigned 16-bit monochrome FITS run in place (including saved sidecars), while XISF, compressed `.fits.fz`, 32-bit FITS, signed/scaled 16-bit FITS and 16-bit RGB colour FITS are converted to unsigned 16-bit monochrome first. With `strict`, non-mono16 inputs fail.
-- `--negative-values`: `offset` (`offset|clip`) adds a common offset to keep negative converted values, or sets them to zero.
-- `--outliers`: `stop` (`stop|clip|preserve`) refuses values outside conversion headroom with a diagnostic, clips extremes, or preserves all finite values at reduced precision.
+- `--input-preparation` (`--folder` only): `convert` (`convert|strict`). With `convert`, folders that are already unsigned 16-bit monochrome FITS run in place (including saved sidecars), while XISF, compressed `.fits.fz`, 32-bit FITS, signed/scaled 16-bit FITS and 16-bit RGB colour FITS are converted to unsigned 16-bit monochrome first. With `strict`, non-mono16 inputs fail.
+- `--negative-values` (`--folder` only): `offset` (`offset|clip`) adds a common offset to keep negative converted values, or sets them to zero.
+- `--outliers` (`--folder` only): `stop` (`stop|clip|preserve`) refuses values outside conversion headroom with a diagnostic, clips extremes, or preserves all finite values at reduced precision.
+  (Passing `--input-preparation`, `--negative-values` or `--outliers` to workspace `detect` without `--folder` fails with exit code 2; use `prepare` for workspace sessions.)
 
 Saved sidecars in the detected folder (`sky_catalogue.json`, `plate_correction.json`, `solar_system.json`, `excluded_areas.json` — for example fetched from the GUI or `solve`) are picked up automatically.
 

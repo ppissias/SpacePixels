@@ -30,7 +30,7 @@ public final class PreparedFolders {
             for (int i = preparedDirs.length - 1; i >= 0; i--) {
                 File candidate = preparedDirs[i];
                 File manifest = new File(candidate, "preparation.json");
-                if (manifest.isFile() && !"COMPLETED".equals(outcome(manifest))) continue;
+                if (!manifest.isFile() || !"COMPLETED".equals(outcome(manifest))) continue;
                 if (hasReadyFrames(candidate)) return candidate;
             }
         }

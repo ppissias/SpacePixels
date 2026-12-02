@@ -74,6 +74,15 @@ public class SpacePixelsCliTest {
         assertEquals(0, run("inventory", "--workspace", root.getPath()).exitCode());
         Run badValue = run("detect", "--on-mask-error", "ignore", "--workspace", root.getPath());
         assertEquals(CliException.INVALID_INPUT, badValue.exitCode());
+        // Direct-folder conversion options are refused on workspace detect (use 'prepare' for workspace sessions).
+        for (String[] args : new String[][]{
+                {"detect", "--input-preparation", "convert", "--workspace", root.getPath()},
+                {"detect", "--negative-values", "clip", "--workspace", root.getPath()},
+                {"detect", "--outliers", "clip", "--workspace", root.getPath()}}) {
+            Run wrongScope = run(args);
+            assertEquals(CliException.INVALID_INPUT, wrongScope.exitCode());
+            assertTrue(wrongScope.json.get("problem").getAsString().contains("--folder"));
+        }
     }
 
     /**
@@ -254,6 +263,12 @@ public class SpacePixelsCliTest {
         File maskFile = new File(maskDir, "old_mask.fits");
         Files.writeString(maskFile.toPath(), "mask");
         maskFile.setLastModified(t - 100_000);
+        assertEquals(null, SessionSteps.upToDate(session, record.apply("point", data), defaults));
+
+        // Adding any extra image file (even not named frame_*.fit) invalidates reuse too.
+        record.apply("point", data).write(point);
+        assertEquals(point.getName(), SessionSteps.upToDate(session, record.apply("point", data), defaults));
+        Files.copy(session.preparedFrames()[0].toPath(), prepared.toPath().resolve("extra.fit"));
         assertEquals(null, SessionSteps.upToDate(session, record.apply("point", data), defaults));
     }
 
@@ -651,6 +666,8 @@ public class SpacePixelsCliTest {
         Files.writeString(dataset.toPath().resolve("prepared_20261202_100000/preparation.json"), "{\"outcome\":\"COMPLETED\"}");
         SyntheticDatasetFactory.createMono16FitsSequence(dataset.toPath(), "prepared_20261202_110000", 3);
         Files.writeString(dataset.toPath().resolve("prepared_20261202_110000/preparation.json"), "{\"outcome\":\"FAILED\"}");
+        // An interrupted prepared_<timestamp> without preparation.json is ignored too.
+        SyntheticDatasetFactory.createMono16FitsSequence(dataset.toPath(), "prepared_20261202_120000", 1);
         assertEquals(new File(dataset, "prepared_20261202_100000"),
                 eu.startales.spacepixels.preparation.PreparedFolders.latest(dataset));
 
