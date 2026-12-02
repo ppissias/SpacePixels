@@ -21,8 +21,17 @@ public record PreparationRequest(Path executable, Map<PreparationInputs.Role, Pa
      * {@code source} only (no calibration frames), no offsets, output beside them, working files removed.
      */
     public static PreparationRequest importAlignment(Path executable, Path source, Sensor sensor, RowOrder rowOrder, String cameraPreset) {
+        return importAlignment(executable, source, source, sensor, rowOrder, cameraPreset);
+    }
+
+    /**
+     * As {@link #importAlignment(Path, Path, Sensor, RowOrder, String)}, writing the {@code spacepixels_prepared_*}
+     * run directory under {@code outputParent} instead of nesting it under a converted lights subfolder.
+     */
+    public static PreparationRequest importAlignment(Path executable, Path source, Path outputParent,
+                                                     Sensor sensor, RowOrder rowOrder, String cameraPreset) {
         return new PreparationRequest(executable, Map.of(PreparationInputs.Role.LIGHTS, source), sensor, Bayer.METADATA,
-                rowOrder, 0, 0, source, false, false, Set.of(), cameraPreset);
+                rowOrder, 0, 0, outputParent, false, false, Set.of(), cameraPreset);
     }
 
     /** A request that keeps every inspected image. */

@@ -22,6 +22,7 @@ import java.util.List;
  */
 final class CliImportInteraction implements FitsImportInteraction {
     private final Path siril;
+    private final Path outputParent;
     private final eu.startales.spacepixels.api.NegativeValueHandling negativeValues;
     private final ImageScaling.OutlierHandling outliers;
     private final PrintStream log;
@@ -30,9 +31,10 @@ final class CliImportInteraction implements FitsImportInteraction {
     private FramePreparationService.Result alignment;
 
     /** Answers for one session; {@code siril} null means alignment is not available. */
-    CliImportInteraction(Path siril, eu.startales.spacepixels.api.NegativeValueHandling negativeValues,
+    CliImportInteraction(Path siril, Path outputParent, eu.startales.spacepixels.api.NegativeValueHandling negativeValues,
                          ImageScaling.OutlierHandling outliers, PrintStream log) {
         this.siril = siril;
+        this.outputParent = outputParent;
         this.negativeValues = negativeValues == null ? eu.startales.spacepixels.api.NegativeValueHandling.ADD_OFFSET : negativeValues;
         this.outliers = outliers == null ? ImageScaling.OutlierHandling.REQUIRE_DECISION : outliers;
         this.log = log;
@@ -86,7 +88,8 @@ final class CliImportInteraction implements FitsImportInteraction {
     @Override public File alignFrames(FitsFileInformation[] frames) throws Exception {
         aligned = true;
         Path source = Path.of(frames[0].getFilePath()).toAbsolutePath().getParent();
-        var request = PreparationRequest.importAlignment(siril, source, PreparationRequest.Sensor.MONO,
+        Path parent = outputParent != null ? outputParent : source;
+        var request = PreparationRequest.importAlignment(siril, source, parent, PreparationRequest.Sensor.MONO,
                 PreparationRequest.RowOrder.METADATA, null);
         try (Progress progress = progress("Aligning frames with Siril")) {
             alignment = new FramePreparationService().prepare(request,

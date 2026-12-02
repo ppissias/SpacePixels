@@ -734,6 +734,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         WcsCoordinateTransformer sky = sky();
         updateAutoMeasureButtons();
         if (shown == object) curveLabel.setText("Measuring " + object.id() + "'s light curve in " + samples.size() + " frames…");
+        var appConfigSnapshot = settings == null ? null : settings.getConfig().copy();
         curveWorker = new SwingWorker<LightCurve.Curve, String>() {
             @Override protected LightCurve.Curve doInBackground() throws Exception {
                 LightCurve.Frames frames = AsteroidsCometsWindow.this::readFrame;
@@ -748,7 +749,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                     if (fetchedStars.isEmpty()) {
                         publish("Fetching fainter Gaia stars for comparison stars…");
                         try {
-                            fetchedStars = new eu.startales.spacepixels.skycatalog.SkyCatalogueClient()
+                            fetchedStars = new eu.startales.spacepixels.skycatalog.SkyCatalogueClient(appConfigSnapshot)
                                     .fetchStars(catalogue.field, DEEPER_COMPARISON_STARS);
                         } catch (java.io.IOException cannotFetch) {
                             note = "fainter Gaia stars could not be fetched (" + cannotFetch.getMessage() + ")";

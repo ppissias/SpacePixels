@@ -55,7 +55,11 @@ final class SkyCatalogueController implements AutoCloseable {
 
     /** One worker request's client, shared between its fetch and correction fit. */
     private static final class CatalogueWork implements Work {
-        private final SkyCatalogueClient client = new SkyCatalogueClient();
+        private final SkyCatalogueClient client;
+
+        CatalogueWork(eu.startales.spacepixels.config.AppConfig config) {
+            this.client = new SkyCatalogueClient(config);
+        }
 
         /** Fetches through the existing catalogue service, without changing its policy. */
         @Override public SkyCatalogue fetch(SkyField field, double depth, SkyCatalogueClient.Progress progress)
@@ -76,24 +80,28 @@ final class SkyCatalogueController implements AutoCloseable {
         final SkyField field;
         final double depth;
         final SkyCatalogue existing;
+        final eu.startales.spacepixels.config.AppConfig appConfig;
         FutureTask<Void> future;
         volatile boolean fitting;
         /** Steps published by the fetch in progress. The worker writes it; the EDT reads it. */
         volatile List<FetchStep> steps = List.of();
 
         /** Captures the session's detached frame array and the values admitted on the EDT. */
-        Request(FitsFileInformation[] files, SkyField field, double depth, SkyCatalogue existing) {
+        Request(FitsFileInformation[] files, SkyField field, double depth, SkyCatalogue existing,
+                eu.startales.spacepixels.config.AppConfig appConfig) {
             this.files = files;
             this.field = field;
             this.depth = depth;
             this.existing = existing;
+            this.appConfig = appConfig;
             fitting = existing != null;
         }
     }
 
     private final ProcessingSession session;
     private final BooleanSupplier currentSession;
-    private final Supplier<Work> work;
+    private final java.util.function.Function<eu.startales.spacepixels.config.AppConfig, Work> work;
+    private final Supplier<eu.startales.spacepixels.config.AppConfig> configSupplier;
     private final ExecutorService executor = Executors.newSingleThreadExecutor(task -> {
         Thread thread = new Thread(task, "sky-catalogue");
         thread.setDaemon(true);
@@ -113,7 +121,18 @@ final class SkyCatalogueController implements AutoCloseable {
 
     /** Creates the desktop workflow on the EDT and gives its shutdown to the session. */
     SkyCatalogueController(ProcessingSession session, BooleanSupplier currentSession, Listener listener) {
-        this(session, currentSession, listener, CatalogueWork::new);
+        this(session, currentSession, listener, null, true);
+    }
+
+    /** Creates the desktop workflow on the EDT, capturing a detached {@code AppConfig} snapshot on the EDT for each fetch. */
+    SkyCatalogueController(ProcessingSession session, BooleanSupplier currentSession, Listener listener,
+                           Supplier<eu.startales.spacepixels.config.AppConfig> configSupplier, boolean useConfig) {
+        this.session = Objects.requireNonNull(session);
+        this.currentSession = Objects.requireNonNull(currentSession);
+        this.listener = Objects.requireNonNull(listener);
+        this.work = CatalogueWork::new;
+        this.configSupplier = configSupplier;
+        session.ownSkyCatalogueWork(this::close);
     }
 
     /** Uses explicit scientific collaborators for deterministic lifetime and stale-delivery tests. */
@@ -121,7 +140,9 @@ final class SkyCatalogueController implements AutoCloseable {
         this.session = Objects.requireNonNull(session);
         this.currentSession = Objects.requireNonNull(currentSession);
         this.listener = Objects.requireNonNull(listener);
-        this.work = Objects.requireNonNull(work);
+        Objects.requireNonNull(work);
+        this.work = ignored -> work.get();
+        this.configSupplier = null;
         session.ownSkyCatalogueWork(this::close);
     }
 
@@ -162,7 +183,8 @@ final class SkyCatalogueController implements AutoCloseable {
     void start(SkyField field, double depth, SkyCatalogue existing) {
         if (closed.get() || session.isClosed()) throw new IllegalStateException("Sky catalogue workflow is closed.");
         if (active != null) active.future.cancel(true);
-        Request request = new Request(session.getFiles(), field, depth, existing);
+        eu.startales.spacepixels.config.AppConfig snapshot = configSupplier == null ? null : configSupplier.get();
+        Request request = new Request(session.getFiles(), field, depth, existing, snapshot);
         request.future = new FutureTask<>(() -> { run(request); return null; }) {
             /** Keeps memory failures on the worker for the application's fatal handler, even after cancellation. */
             @Override protected void setException(Throwable failure) {
@@ -198,7 +220,7 @@ final class SkyCatalogueController implements AutoCloseable {
 
     /** Runs the existing fetch/fit operations off the EDT, publishing only guarded callbacks. */
     private void run(Request request) {
-        Work operations = work.get();
+        Work operations = work.apply(request.appConfig);
         SkyCatalogue catalogue = request.existing;
         if (catalogue == null) {
             SkyCatalogue result;

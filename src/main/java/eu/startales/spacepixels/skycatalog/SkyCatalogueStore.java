@@ -25,7 +25,7 @@ import java.util.ArrayList;
 /** Keeps the sky catalogue of a session in its folder, as {@value SkyCatalogue#FILE_NAME}. */
 public final class SkyCatalogueStore {
 
-    private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
+    private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().serializeSpecialFloatingPointValues().create();
 
     private SkyCatalogueStore() {
     }

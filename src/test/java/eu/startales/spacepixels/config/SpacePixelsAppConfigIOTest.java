@@ -151,4 +151,28 @@ public class SpacePixelsAppConfigIOTest {
         appConfig.astrometryNetApiKey = null;
         assertEquals("", appConfig.astrometryNetApiKeyInUse());
     }
+
+    /** ESA Gaia credentials round-trip through JSON, survive copy(), and require both fields to activate. */
+    @Test
+    public void esaGaiaCredentialsRoundTripAndCopy() throws Exception {
+        AppConfig config = new AppConfig();
+        assertFalse(config.hasEsaGaiaCredentials());
+        config.esaGaiaUsername = "  gaiauser  ";
+        assertFalse("password is also required", config.hasEsaGaiaCredentials());
+        config.esaGaiaPassword = "secret";
+        assertTrue(config.hasEsaGaiaCredentials());
+        assertEquals("gaiauser", config.esaGaiaUsername());
+        assertEquals("secret", config.esaGaiaPassword());
+
+        AppConfig copy = config.copy();
+        assertEquals("gaiauser", copy.esaGaiaUsername());
+        assertEquals("secret", copy.esaGaiaPassword());
+
+        StringWriter writer = new StringWriter();
+        SpacePixelsAppConfigIO.write(writer, config);
+        AppConfig loaded = SpacePixelsAppConfigIO.load(new StringReader(writer.toString()));
+        assertEquals("gaiauser", loaded.esaGaiaUsername());
+        assertEquals("secret", loaded.esaGaiaPassword());
+        assertTrue(loaded.hasEsaGaiaCredentials());
+    }
 }

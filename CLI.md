@@ -47,7 +47,7 @@ Prepared frames, reports and the other products are written where the window wri
 | `minimumFrames` | 6 | Sessions with fewer frames are not detected on (Auto-Tune needs frames left after quality control), and are prepared only when named. |
 | `exclude` | none | Session folder names to leave out; edit the file to set it. |
 
-Other settings come from your SpacePixels settings, read but never changed: the Siril path, the plate solvers and the Astrometry.net key, the catalogue depth.
+Other settings come from your SpacePixels settings, read but never changed: the Siril path, the plate solvers and the Astrometry.net key, the catalogue depth, and optional ESA Gaia Archive credentials (`esaGaiaUsername` / `esaGaiaPassword`).
 
 ## Commands
 

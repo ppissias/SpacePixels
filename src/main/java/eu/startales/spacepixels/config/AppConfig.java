@@ -21,6 +21,8 @@ public class AppConfig {
         copy.focalLength = focalLength;
         copy.skyCatalogueStarMagnitude = skyCatalogueStarMagnitude;
         copy.solarSystemMagnitude = solarSystemMagnitude;
+        copy.esaGaiaUsername = esaGaiaUsername;
+        copy.esaGaiaPassword = esaGaiaPassword;
         copy.mpcSubmitter = mpcSubmitter;
         copy.mpcObservers = mpcObservers;
         copy.mpcMeasurers = mpcMeasurers;
@@ -101,6 +103,10 @@ public class AppConfig {
     public static final double DEFAULT_SOLAR_SYSTEM_MAGNITUDE = 19.0;
     public static final double MIN_SOLAR_SYSTEM_MAGNITUDE = 8.0;
     public static final double MAX_SOLAR_SYSTEM_MAGNITUDE = 25.0;
+    /** Optional ESA Cosmos username for authenticated ESA Gaia Archive TAP queries; empty uses anonymous access. */
+    public String esaGaiaUsername = "";
+    /** Optional ESA Cosmos password paired with {@link #esaGaiaUsername}. */
+    public String esaGaiaPassword = "";
 
     /** The star depth, within the allowed range (an edited or old file may hold anything). */
     public double skyCatalogueStarMagnitude() {
@@ -116,6 +122,21 @@ public class AppConfig {
             return solarSystemMagnitude == 0 ? DEFAULT_SOLAR_SYSTEM_MAGNITUDE : MIN_SOLAR_SYSTEM_MAGNITUDE;
         }
         return Math.min(MAX_SOLAR_SYSTEM_MAGNITUDE, solarSystemMagnitude);
+    }
+
+    /** Normalized ESA Gaia Archive username, or "" when unset. */
+    public String esaGaiaUsername() {
+        return esaGaiaUsername == null ? "" : esaGaiaUsername.trim();
+    }
+
+    /** Stored ESA Gaia Archive password, or "" when unset. */
+    public String esaGaiaPassword() {
+        return esaGaiaPassword == null ? "" : esaGaiaPassword;
+    }
+
+    /** True when both an ESA Gaia Archive username and password are configured. */
+    public boolean hasEsaGaiaCredentials() {
+        return !esaGaiaUsername().isEmpty() && !esaGaiaPassword().isEmpty();
     }
 
     /** The key Astrometry.net solves log in with: the observer's own key, or "" for an anonymous login. */

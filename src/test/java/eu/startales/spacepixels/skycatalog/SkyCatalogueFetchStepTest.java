@@ -476,6 +476,75 @@ public class SkyCatalogueFetchStepTest {
         assertEquals(4, strasbourg[0]);
     }
 
+    /** When all three Gaia TAP services fail, VizieR Harvard rescues both the stars (filtered to field) and depth patches. */
+    @Test
+    public void vizierHarvardRescuesGaiaStarsAndDepthWhenTapMirrorsFail() throws Exception {
+        String starVotable = "<VOTABLE><RESOURCE><TABLE>"
+                + "<FIELD name=\"Source\"/><FIELD name=\"RA_ICRS\"/><FIELD name=\"DE_ICRS\"/>"
+                + "<FIELD name=\"pmRA\"/><FIELD name=\"pmDE\"/><FIELD name=\"Gmag\"/><FIELD name=\"BP-RP\"/>"
+                + "<DATA><TABLEDATA>"
+                + "<TR><TD>3131123006665005568</TD><TD>98.856</TD><TD>7.321</TD><TD>0</TD><TD>0</TD><TD>14.9</TD><TD>1.0</TD></TR>"
+                + "<TR><TD>9999999999999999999</TD><TD>180.000</TD><TD>45.000</TD><TD>0</TD><TD>0</TD><TD>12.0</TD><TD>0.5</TD></TR>"
+                + "</TABLEDATA></DATA></TABLE></RESOURCE></VOTABLE>";
+        String emptyVotable = "<VOTABLE><RESOURCE><TABLE>"
+                + "<FIELD name=\"Source\"/><FIELD name=\"RA_ICRS\"/><FIELD name=\"DE_ICRS\"/>"
+                + "<FIELD name=\"pmRA\"/><FIELD name=\"pmDE\"/><FIELD name=\"Gmag\"/><FIELD name=\"BP-RP\"/>"
+                + "<DATA><TABLEDATA></TABLEDATA></DATA></TABLE></RESOURCE></VOTABLE>";
+        SkyCatalogueClient client = new SkyCatalogueClient(
+                (service, adql, maxRecords, timeout) -> {
+                    if (SkyCatalogueClient.ESA_GAIA_TAP.equals(service) || SkyCatalogueClient.ARI_GAIA_TAP.equals(service)
+                            || adql.contains("I/355/gaiadr3")) {
+                        throw new IOException("did not answer within 150 s.");
+                    }
+                    return CsvTable.parse("");
+                },
+                (url, timeout) -> {
+                    if (url.startsWith(SkyCatalogueClient.VSX_HARVARD) && url.contains("I/355/gaiadr3")) {
+                        return url.contains("20.50") ? emptyVotable : starVotable;
+                    }
+                    throw new IOException("IDIA was asked");
+                },
+                SkyCatalogueClient.MAX_STARS);
+        SkyCatalogue catalogue = client.fetch(field(), 15, (n, t, msg) -> { });
+        assertEquals(1, catalogue.stars.size());
+        assertEquals("3131123006665005568", catalogue.stars.get(0).sourceId);
+        assertEquals("Gaia DR3 via VizieR Harvard", catalogue.starSource);
+        assertEquals(4, catalogue.depthSamples.size());
+        assertTrue(catalogue.problems.toString(), catalogue.problems.isEmpty());
+        assertEquals(FetchStep.Status.SUCCEEDED, step(catalogue, "Gaia via VizieR Harvard", "Stars").status);
+        assertEquals(FetchStep.Status.SUCCEEDED, step(catalogue, "Gaia via VizieR Harvard", "Field depth").status);
+        assertTrue(catalogue.fetchSteps.stream().noneMatch(row -> "Gaia via VizieR IDIA".equals(row.service)));
+    }
+
+    /** When ESA Gaia credentials are configured, ESA Gaia is queried first for both stars and depth patches, skipping VizieR. */
+    @Test
+    public void authenticatedEsaGaiaIsQueriedBeforeVizier() throws Exception {
+        List<String> gaiaEndpointsAsked = new ArrayList<>();
+        SkyCatalogueClient client = new SkyCatalogueClient(
+                (service, adql, maxRecords, timeout) -> {
+                    if (adql.contains("gaiadr3")) {
+                        gaiaEndpointsAsked.add(service);
+                        if (SkyCatalogueClient.ESA_GAIA_TAP.equals(service)) {
+                            return CsvTable.parse(ESA_STAR);
+                        }
+                        throw new IOException("VizieR should not be asked when authenticated ESA succeeds");
+                    }
+                    return CsvTable.parse("");
+                },
+                (url, timeout) -> { throw new IOException("cone should not be asked"); },
+                SkyCatalogueClient.MAX_STARS, true);
+        SkyCatalogue catalogue = client.fetch(field(), 15, (n, t, msg) -> { });
+        assertEquals(1, catalogue.stars.size());
+        assertEquals(4, catalogue.depthSamples.size());
+        assertEquals("Gaia DR3 via the ESA Gaia archive", catalogue.starSource);
+        assertTrue(catalogue.problems.toString(), catalogue.problems.isEmpty());
+        assertEquals(5, gaiaEndpointsAsked.size());
+        assertTrue(gaiaEndpointsAsked.stream().allMatch(SkyCatalogueClient.ESA_GAIA_TAP::equals));
+        assertEquals(FetchStep.Status.SUCCEEDED, step(catalogue, "Gaia via the ESA archive", "Stars").status);
+        assertEquals(FetchStep.Status.SUCCEEDED, step(catalogue, "Gaia via the ESA archive", "Field depth").status);
+        assertTrue(catalogue.fetchSteps.stream().noneMatch(row -> "Gaia via VizieR".equals(row.service)));
+    }
+
     /** Fetches the standard test field to magnitude 15. */
     private static SkyCatalogue fetch(Script script) throws InterruptedException {
         return fetch((number, total, text) -> { }, script);

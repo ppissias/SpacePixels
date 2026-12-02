@@ -68,7 +68,7 @@ final class SessionSteps {
         }
         if (siril == null) return fail(entry, CliException.NEEDS_OPTION,
                 "Siril is needed to align the frames: set it in SpacePixels (Prepare Frames) or give --siril <siril-cli>.");
-        CliImportInteraction interaction = new CliImportInteraction(siril, negativeValues, outliers, log);
+        CliImportInteraction interaction = new CliImportInteraction(siril, session.source().toPath(), negativeValues, outliers, log);
         File folder = session.source();
         try {
             var rawColour = eu.startales.spacepixels.fits.BayerMosaic.firstIn(folder);
@@ -209,13 +209,13 @@ final class SessionSteps {
                 steps.put("plateSolution", "existing");
             }
 
-            SkyCatalogueClient client = new SkyCatalogueClient();
+            SkyCatalogueClient client = new SkyCatalogueClient(config);
             SkyCatalogue catalogue = SkyCatalogueStore.load(prepared);
             if (catalogue == null || catalogue.stars == null || catalogue.stars.isEmpty()) {
                 SkyField field = SkyField.ofFrames(files);
                 log.println(session.name() + ": Gaia catalogue " + field.sizeText() + " to G " + config.skyCatalogueStarMagnitude());
                 catalogue = client.fetch(field, config.skyCatalogueStarMagnitude(), (n, total, text) -> log.println("  " + text));
-                if (catalogue == null || catalogue.isEmpty()) {
+                if (catalogue == null || catalogue.isEmpty() || (catalogue.stars.isEmpty() && !catalogue.problems.isEmpty())) {
                     steps.put("skyCatalogue", "failed" + (catalogue == null ? "" : ": " + catalogue.problems));
                     return fail(entry, CliException.EXTERNAL, "The sky catalogue could not be fetched.");
                 }

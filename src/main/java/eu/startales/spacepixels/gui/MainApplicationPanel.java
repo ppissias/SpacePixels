@@ -1648,7 +1648,7 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
                     @Override public void message(String text) {
                         statusLabel.setText(text);
                     }
-                });
+                }, () -> applicationSettings == null ? null : applicationSettings.getConfig().copy(), true);
         solarController = new SolarSystemController(session, () -> sessions.isCurrent(session),
                 new SolarSystemController.Listener() {
                     /** Updates only Swing presentation from the controller's EDT-owned state. */

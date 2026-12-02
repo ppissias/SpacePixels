@@ -110,6 +110,12 @@ public class ConfigurationPanel extends JPanel {
             AppConfig.DEFAULT_SOLAR_SYSTEM_MAGNITUDE, AppConfig.MIN_SOLAR_SYSTEM_MAGNITUDE,
             AppConfig.MAX_SOLAR_SYSTEM_MAGNITUDE, 0.5));
     private final JLabel solarDepthStatus = statusLabel();
+    private final JTextField esaGaiaUsernameField = new JTextField();
+    private final JPasswordField esaGaiaPasswordField = new JPasswordField();
+    private final JButton esaGaiaCheckButton = new JButton("Check");
+    private final JLabel esaGaiaStatus = statusLabel();
+    /** The running ESA Gaia login check; null when none runs. */
+    private SwingWorker<Void, Void> esaGaiaCheck;
     private final JComboBox<GpuModeChoice> gpuModeCombo = new JComboBox<>(new GpuModeChoice[] {
             new GpuModeChoice("AUTO", "Auto (recommended)"),
             new GpuModeChoice("GPU", "Always GPU"),
@@ -138,6 +144,8 @@ public class ConfigurationPanel extends JPanel {
     private String savedLocalSolverApiKey = "";
     private double savedStarDepth;
     private double savedSolarDepth;
+    private String savedEsaGaiaUsername = "";
+    private String savedEsaGaiaPassword = "";
     private String savedGpuMode = AppConfig.DEFAULT_GPU_MODE;
     private String savedGpuDeviceId = "";
     private long saveVersion;
@@ -269,6 +277,32 @@ public class ConfigurationPanel extends JPanel {
                         + "to four minutes in tests, and for frames more than about ten years old JPL may not answer at all "
                         + "without a limit. A change applies to the next fetch.",
                 rightColumn(solarDepthSpinner, solarDepthStatus)));
+        esaGaiaUsernameField.setColumns(API_KEY_COLUMNS);
+        esaGaiaPasswordField.setColumns(API_KEY_COLUMNS);
+        esaGaiaUsernameField.setName("esaGaiaUsername");
+        esaGaiaPasswordField.setName("esaGaiaPassword");
+        esaGaiaCheckButton.setToolTipText("Log in to the ESA Gaia Archive with this account and log out immediately. No sky data is fetched.");
+        JPanel esaGaiaUserRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        esaGaiaUserRow.add(new JLabel("Username"));
+        esaGaiaUserRow.add(Box.createHorizontalStrut(6));
+        esaGaiaUserRow.add(esaGaiaUsernameField);
+        JPanel esaGaiaPassRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        esaGaiaPassRow.add(new JLabel("Password"));
+        esaGaiaPassRow.add(Box.createHorizontalStrut(6));
+        esaGaiaPassRow.add(esaGaiaPasswordField);
+        esaGaiaPassRow.add(Box.createHorizontalStrut(6));
+        esaGaiaPassRow.add(esaGaiaCheckButton);
+        skyCatalogue.add(createConfigRow(
+                "ESA Gaia Archive Account",
+                "Optional free ESA Cosmos account for the <b>ESA Gaia Archive</b>. When both fields are filled, "
+                        + "<b>Fetch Sky Catalogue</b>, the command line and the API query ESA Gaia first using your "
+                        + "private queue (avoiding the shared anonymous queue limit and 50,000-row cap) and still fall "
+                        + "back to VizieR and ARI Heidelberg if needed. SpacePixels keeps these credentials in plain "
+                        + "text in <code>spacepixels_app.json</code> in your home folder. <b>Check</b> tests login "
+                        + "without fetching sky data.",
+                rightColumn(esaGaiaUserRow, rightColumn(esaGaiaPassRow, esaGaiaStatus))));
+        esaGaiaUsernameField.getAccessibleContext().setAccessibleName("ESA Gaia username");
+        esaGaiaPasswordField.getAccessibleContext().setAccessibleName("ESA Gaia password");
         mainContent.add(skyCatalogue);
 
         JPanel observingSite = section("Observing Site (for object identification)");
@@ -377,6 +411,14 @@ public class ConfigurationPanel extends JPanel {
         astrometryOwnKeyButton.addActionListener(e -> astrometryAccountChanged());
         astrometryCheckButton.addActionListener(e -> checkAstrometryNet());
         localSolverCheckButton.addActionListener(e -> checkLocalSolver());
+        esaGaiaCheckButton.addActionListener(e -> checkEsaGaia());
+        for (javax.swing.text.JTextComponent field : List.of(esaGaiaUsernameField, esaGaiaPasswordField)) {
+            field.getDocument().addDocumentListener(new DocumentListener() {
+                @Override public void insertUpdate(DocumentEvent e) { esaGaiaAccountChanged(); }
+                @Override public void removeUpdate(DocumentEvent e) { esaGaiaAccountChanged(); }
+                @Override public void changedUpdate(DocumentEvent e) { esaGaiaAccountChanged(); }
+            });
+        }
         for (javax.swing.text.JTextComponent field : List.of(localSolverAddressField, localSolverKeyField)) {
             field.getDocument().addDocumentListener(new DocumentListener() {
                 @Override public void insertUpdate(DocumentEvent e) { localSolverChanged(); }
@@ -441,6 +483,8 @@ public class ConfigurationPanel extends JPanel {
             starDepthStatus.setText(" ");
             solarDepthSpinner.setValue(config.solarSystemMagnitude());
             solarDepthStatus.setText(" ");
+            esaGaiaUsernameField.setText(nullToEmpty(config.esaGaiaUsername));
+            esaGaiaPasswordField.setText(nullToEmpty(config.esaGaiaPassword));
             astrometryOwnKeyButton.setSelected(config.astrometryNetUseOwnKey);
             astrometryAnonymousButton.setSelected(!config.astrometryNetUseOwnKey);
             astrometryKeyField.setText(nullToEmpty(config.astrometryNetApiKey));
@@ -468,12 +512,15 @@ public class ConfigurationPanel extends JPanel {
         savedLocalSolverApiKey = nullToEmpty(config.localSolverApiKey);
         savedStarDepth = config.skyCatalogueStarMagnitude();
         savedSolarDepth = config.solarSystemMagnitude();
+        savedEsaGaiaUsername = nullToEmpty(config.esaGaiaUsername);
+        savedEsaGaiaPassword = nullToEmpty(config.esaGaiaPassword);
         savedGpuMode = config.gpuMode();
         savedGpuDeviceId = config.gpuDeviceId();
         validateAll();
         checkAstap();
         showAstrometryAccountNote();
         showLocalSolverNote();
+        showEsaGaiaAccountNote();
         probeGpuDevices();
         refreshGpuStatusLine();
         updateSavedState();
@@ -700,6 +747,8 @@ public class ConfigurationPanel extends JPanel {
                 savedLocalSolverApiKey = nullToEmpty(snapshot.localSolverApiKey);
                 savedStarDepth = snapshot.skyCatalogueStarMagnitude();
                 savedSolarDepth = snapshot.solarSystemMagnitude();
+                savedEsaGaiaUsername = nullToEmpty(snapshot.esaGaiaUsername);
+                savedEsaGaiaPassword = nullToEmpty(snapshot.esaGaiaPassword);
                 savedGpuMode = snapshot.gpuMode();
                 savedGpuDeviceId = snapshot.gpuDeviceId();
             }
@@ -847,6 +896,8 @@ public class ConfigurationPanel extends JPanel {
                 || !nullToEmpty(config().localSolverApiKey).equals(savedLocalSolverApiKey)
                 || config().skyCatalogueStarMagnitude() != savedStarDepth
                 || config().solarSystemMagnitude() != savedSolarDepth
+                || !nullToEmpty(config().esaGaiaUsername).equals(savedEsaGaiaUsername)
+                || !nullToEmpty(config().esaGaiaPassword).equals(savedEsaGaiaPassword)
                 || !config().gpuMode().equals(savedGpuMode)
                 || !config().gpuDeviceId().equals(savedGpuDeviceId);
     }
@@ -871,6 +922,85 @@ public class ConfigurationPanel extends JPanel {
         fetchSettingsChanged.run();
         updateSavedState();
         saveDefaults(false);
+    }
+
+    // ==========================================
+    // ESA GAIA ARCHIVE ACCOUNT
+    // ==========================================
+
+    /** Applies ESA Gaia credentials at once and keeps them for the next start, like the Astrometry.net account. */
+    private void esaGaiaAccountChanged() {
+        if (loading) {
+            return;
+        }
+        AppConfig config = config();
+        config.esaGaiaUsername = esaGaiaUsernameField.getText().trim();
+        config.esaGaiaPassword = new String(esaGaiaPasswordField.getPassword());
+        showEsaGaiaAccountNote();
+        updateSavedState();
+        saveDefaults(false);
+    }
+
+    private void showEsaGaiaAccountNote() {
+        AppConfig config = config();
+        String user = config.esaGaiaUsername();
+        String pass = config.esaGaiaPassword();
+        esaGaiaCheckButton.setEnabled(!user.isEmpty() && !pass.isEmpty() && esaGaiaCheck == null);
+        if (user.isEmpty() && pass.isEmpty()) {
+            showStatus(esaGaiaStatus, null, wrapStatus("Not set. Gaia fetches run anonymously (VizieR first, then ESA and mirrors)."));
+        } else if (user.isEmpty() || pass.isEmpty()) {
+            showStatus(esaGaiaStatus, wrapStatus("Enter both username and password. Until then, Gaia fetches run anonymously."), null);
+        } else {
+            showStatus(esaGaiaStatus, null, wrapStatus("Gaia fetches use ESA Gaia Archive as " + user + " first."));
+        }
+    }
+
+    /** Logs in to the ESA Gaia Archive on a worker thread and logs out immediately. No sky data is fetched. */
+    private void checkEsaGaia() {
+        if (closing.getAsBoolean() || esaGaiaCheck != null) {
+            return;
+        }
+        AppConfig account = config().copy();
+        String user = account.esaGaiaUsername();
+        String pass = account.esaGaiaPassword();
+        if (user.isEmpty() || pass.isEmpty()) {
+            showEsaGaiaAccountNote();
+            return;
+        }
+        esaGaiaCheckButton.setEnabled(false);
+        showStatus(esaGaiaStatus, null, wrapStatus("Checking login with ESA Gaia Archive…"));
+        esaGaiaCheck = new SwingWorker<>() {
+            @Override
+            protected Void doInBackground() throws Exception {
+                eu.startales.spacepixels.skycatalog.SkyCatalogueClient.checkEsaGaiaLogin(user, pass);
+                return null;
+            }
+
+            @Override
+            protected void done() {
+                if (esaGaiaCheck != this || closing.getAsBoolean()) {
+                    return;
+                }
+                esaGaiaCheck = null;
+                if (!user.equals(config().esaGaiaUsername()) || !pass.equals(config().esaGaiaPassword())) {
+                    showEsaGaiaAccountNote();
+                    return;
+                }
+                esaGaiaCheckButton.setEnabled(true);
+                try {
+                    get();
+                    showStatus(esaGaiaStatus, null, wrapStatus("✓ ESA Gaia Archive accepted the login for " + user));
+                } catch (CancellationException ignored) {
+                    showEsaGaiaAccountNote();
+                } catch (ExecutionException e) {
+                    Throwable failure = e.getCause() != null ? e.getCause() : e;
+                    showStatus(esaGaiaStatus, wrapStatus(failure.getMessage() != null ? failure.getMessage() : failure.toString()), null);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        };
+        esaGaiaCheck.execute();
     }
 
     // ==========================================
@@ -1097,6 +1227,11 @@ public class ConfigurationPanel extends JPanel {
         localSolverCheck = null;
         if (local != null) {
             local.cancel(true);
+        }
+        SwingWorker<Void, Void> gaia = esaGaiaCheck;
+        esaGaiaCheck = null;
+        if (gaia != null) {
+            gaia.cancel(true);
         }
         SwingWorker<GpuDiagnostics.ProbeSummary, Void> probe = gpuProbeWorker;
         gpuProbeWorker = null;

@@ -41,6 +41,8 @@ public class AstrometryConfigLayoutTest {
                 JPasswordField key = named(panel, JPasswordField.class, "Astrometry.net Account");
                 JSpinner starDepth = named(panel, JSpinner.class, "Star Depth (Gaia G)");
                 JSpinner solarDepth = named(panel, JSpinner.class, "Asteroid and Comet Depth (V)");
+                JTextField esaUser = named(panel, JTextField.class, "ESA Gaia username");
+                JPasswordField esaPass = named(panel, JPasswordField.class, "ESA Gaia password");
                 javax.swing.JComboBox<?> gpuMode = named(panel, javax.swing.JComboBox.class, "First pass compute");
                 javax.swing.JComboBox<?> gpuDevice = named(panel, javax.swing.JComboBox.class, "Graphics device");
                 JButton testGpu = named(panel, JButton.class, "Graphics device: Test GPU");
@@ -56,6 +58,8 @@ public class AstrometryConfigLayoutTest {
 
                 assertEquals("Plate Solving", sectionTitle(key));
                 assertEquals("Sky Catalogue (Annotate)", sectionTitle(starDepth));
+                assertEquals("Sky Catalogue (Annotate)", sectionTitle(esaUser));
+                assertEquals("Sky Catalogue (Annotate)", sectionTitle(esaPass));
                 assertEquals("Observing Site (for object identification)", sectionTitle(latitude));
                 assertEquals("GPU acceleration (faint movers)", sectionTitle(gpuMode));
                 assertEquals("GPU acceleration (faint movers)", sectionTitle(gpuDevice));

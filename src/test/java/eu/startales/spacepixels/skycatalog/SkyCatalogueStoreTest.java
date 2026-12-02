@@ -82,6 +82,25 @@ public class SkyCatalogueStoreTest {
         assertTrue(rows.get(0).service, rows.get(0).service.contains("AAVSO VSX"));
     }
 
+    /** A photometry check with NaN FWHM or limiting magnitude round-trips cleanly. */
+    @Test
+    public void savesAndLoadsPhotometryCheckWithNaNValues() throws Exception {
+        SkyCatalogue catalogue = new SkyCatalogue();
+        catalogue.field = new SkyField();
+        catalogue.field.centerRa = 98.856;
+        catalogue.field.centerDec = 7.321;
+        catalogue.photometryCheck = new PhotometryStars.Check();
+        catalogue.photometryCheck.frame = "frame_000001.fit";
+        catalogue.photometryCheck.fwhm = Double.NaN;
+        catalogue.photometryCheck.limitingMagnitude = Double.NaN;
+
+        File session = folder.newFolder("nancheck");
+        SkyCatalogueStore.save(session, catalogue);
+        SkyCatalogue loaded = SkyCatalogueStore.load(session);
+        assertTrue(Double.isNaN(loaded.photometryCheck.fwhm));
+        assertTrue(Double.isNaN(loaded.photometryCheck.limitingMagnitude));
+    }
+
     @Test
     public void ignoresAMissingDamagedOrNewerFile() throws Exception {
         File session = folder.newFolder("session");

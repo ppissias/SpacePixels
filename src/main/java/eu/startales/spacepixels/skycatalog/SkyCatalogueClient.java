@@ -85,6 +85,10 @@ public final class SkyCatalogueClient {
     /** Shown when a copy is left unasked because it already failed to answer in this fetch. */
     private static final String SKIPPED = "Not sent, because this copy did not answer earlier.";
     static final String ESA_GAIA_TAP = "https://gea.esac.esa.int/tap-server/tap/sync";
+    /** ESA Gaia Archive TAP+ login endpoint (sets a session cookie for authenticated queries). */
+    static final String ESA_GAIA_LOGIN = "https://gea.esac.esa.int/tap-server/login";
+    /** ESA Gaia Archive TAP+ logout endpoint. */
+    static final String ESA_GAIA_LOGOUT = "https://gea.esac.esa.int/tap-server/logout";
     /** Gaia DR3 at the Astronomisches Rechen-Institut, asked when VizieR and the ESA archive do not answer. */
     static final String ARI_GAIA_TAP = "https://gaia.ari.uni-heidelberg.de/tap/sync";
     static final String SIMBAD_TAP = "https://simbad.cds.unistra.fr/simbad/sim-tap/sync";
@@ -124,15 +128,52 @@ public final class SkyCatalogueClient {
     private final ConeSearch cones;
     /** Stars kept from one answer before the depth is reported as only partly fetched. Production uses {@link #MAX_STARS}. */
     private final int starCap;
+    /** True when ESA Gaia Archive credentials are configured, so authenticated ESA is tried first. */
+    private final boolean esaGaiaAuthenticated;
+    /** Best-effort ESA Gaia session logout called after a fetch completes. */
+    private final Runnable esaGaiaLogout;
 
     public SkyCatalogueClient() {
-        HttpClient http = HttpClient.newBuilder()
+        this((String) null, null);
+    }
+
+    /** Creates a catalogue client using optional ESA Gaia Archive credentials from {@code config}. */
+    public SkyCatalogueClient(eu.startales.spacepixels.config.AppConfig config) {
+        this(config == null ? null : config.esaGaiaUsername(), config == null ? null : config.esaGaiaPassword());
+    }
+
+    /**
+     * Creates a catalogue client with optional ESA Gaia Archive (Cosmos) credentials. When both username and password
+     * are non-empty, ESA Gaia is queried with an authenticated session first (using the user's private queue instead
+     * of the shared anonymous pool), falling back to VizieR and ARI Heidelberg if needed.
+     */
+    public SkyCatalogueClient(String esaGaiaUsername, String esaGaiaPassword) {
+        String user = esaGaiaUsername == null ? "" : esaGaiaUsername.trim();
+        String pass = esaGaiaPassword == null ? "" : esaGaiaPassword;
+        this.esaGaiaAuthenticated = !user.isEmpty() && !pass.isEmpty();
+        HttpClient.Builder builder = HttpClient.newBuilder()
                 .connectTimeout(CONNECT_TIMEOUT)
-                .followRedirects(HttpClient.Redirect.NORMAL)
-                .build();
-        this.transport = (service, adql, maxRecords, timeout) -> httpQuery(http, service, adql, maxRecords, timeout);
+                .followRedirects(HttpClient.Redirect.NORMAL);
+        if (this.esaGaiaAuthenticated) {
+            builder.cookieHandler(new java.net.CookieManager());
+        }
+        HttpClient http = builder.build();
+        boolean[] loggedIn = {false};
+        this.transport = (service, adql, maxRecords, timeout) -> {
+            if (this.esaGaiaAuthenticated && ESA_GAIA_TAP.equals(service) && !loggedIn[0]) {
+                loginEsaGaia(http, user, pass);
+                loggedIn[0] = true;
+            }
+            return httpQuery(http, service, adql, maxRecords, timeout);
+        };
         this.cones = (url, timeout) -> httpGet(http, url, timeout);
         this.starCap = MAX_STARS;
+        this.esaGaiaLogout = () -> {
+            if (loggedIn[0]) {
+                loggedIn[0] = false;
+                logoutEsaGaia(http);
+            }
+        };
     }
 
     /** A client whose TAP queries are answered by {@code transport}. The desktop uses {@link #SkyCatalogueClient()}. */
@@ -146,14 +187,83 @@ public final class SkyCatalogueClient {
     SkyCatalogueClient(QueryTransport transport, int starCap) {
         this(transport, (url, timeout) -> {
             throw new IOException("answered with HTTP 503.");
-        }, starCap);
+        }, starCap, false);
     }
 
     /** A client whose TAP queries and VSX cone searches are both supplied by the test. */
     SkyCatalogueClient(QueryTransport transport, ConeSearch cones, int starCap) {
+        this(transport, cones, starCap, false);
+    }
+
+    /** A test client controlling transport, cone search, star cap and whether ESA Gaia is prioritized as authenticated. */
+    SkyCatalogueClient(QueryTransport transport, ConeSearch cones, int starCap, boolean esaGaiaAuthenticated) {
         this.transport = transport;
         this.cones = cones;
         this.starCap = starCap;
+        this.esaGaiaAuthenticated = esaGaiaAuthenticated;
+        this.esaGaiaLogout = () -> { };
+    }
+
+    /**
+     * Verifies ESA Gaia Archive (Cosmos) credentials by logging in to {@code /tap-server/login} and immediately
+     * logging out. No sky data is fetched.
+     */
+    public static void checkEsaGaiaLogin(String username, String password) throws IOException, InterruptedException {
+        String user = username == null ? "" : username.trim();
+        String pass = password == null ? "" : password;
+        if (user.isEmpty() || pass.isEmpty()) {
+            throw new IOException("Enter both your ESA Gaia username and password.");
+        }
+        HttpClient http = HttpClient.newBuilder()
+                .connectTimeout(CONNECT_TIMEOUT)
+                .followRedirects(HttpClient.Redirect.NORMAL)
+                .cookieHandler(new java.net.CookieManager())
+                .build();
+        loginEsaGaia(http, user, pass);
+        logoutEsaGaia(http);
+    }
+
+    /** Authenticates an HTTP client with the ESA Gaia Archive TAP+ login endpoint. Credentials are never logged. */
+    private static void loginEsaGaia(HttpClient http, String username, String password) throws IOException, InterruptedException {
+        String body = "username=" + URLEncoder.encode(username, StandardCharsets.UTF_8)
+                + "&password=" + URLEncoder.encode(password, StandardCharsets.UTF_8);
+        HttpRequest request = HttpRequest.newBuilder(URI.create(ESA_GAIA_LOGIN))
+                .timeout(QUICK_TIMEOUT)
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .header("User-Agent", "SpacePixels")
+                .POST(HttpRequest.BodyPublishers.ofString(body))
+                .build();
+        HttpResponse<String> response;
+        try {
+            response = http.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        } catch (java.net.http.HttpTimeoutException e) {
+            throw new IOException("ESA Gaia login did not answer within " + QUICK_TIMEOUT.getSeconds() + " s.");
+        } catch (java.net.ConnectException e) {
+            throw new IOException("ESA Gaia cannot be reached (no internet connection?).");
+        }
+        int status = response.statusCode();
+        if (status == 401 || status == 403) {
+            throw new IOException("ESA Gaia rejected the username or password (HTTP " + status + ").");
+        }
+        if (status != 200) {
+            throw new IOException(errorText(status, response.body()));
+        }
+    }
+
+    /** Closes an authenticated ESA Gaia Archive session on a best-effort basis. */
+    private static void logoutEsaGaia(HttpClient http) {
+        try {
+            HttpRequest request = HttpRequest.newBuilder(URI.create(ESA_GAIA_LOGOUT))
+                    .timeout(CONNECT_TIMEOUT)
+                    .header("User-Agent", "SpacePixels")
+                    .POST(HttpRequest.BodyPublishers.noBody())
+                    .build();
+            http.send(request, HttpResponse.BodyHandlers.discarding());
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        } catch (Exception ignored) {
+            // Best-effort cleanup of server-side session cookie.
+        }
     }
 
     /**
@@ -170,6 +280,8 @@ public final class SkyCatalogueClient {
         } catch (InterruptedException interrupted) {
             attempt.cancel();
             throw interrupted;
+        } finally {
+            esaGaiaLogout.run();
         }
     }
 
@@ -196,13 +308,17 @@ public final class SkyCatalogueClient {
         progress.stage(2, 3, "variable stars (AAVSO VSX)");
         catalogue.variables = parseVariables(fetchVariables(attempt, field, magnitudeLimit, progress));
 
-        String depth = String.format(Locale.US, "stars to magnitude %.1f (Gaia)", magnitudeLimit);
+        String depth = String.format(Locale.US, "stars to magnitude %.1f (%s)", magnitudeLimit,
+                esaGaiaAuthenticated ? "Gaia, ESA archive" : "Gaia");
         progress.stage(3, 3, depth);
         try {
             String[] source = new String[1];
             catalogue.stars = fetchStars(field, magnitudeLimit, source,
-                    () -> progress.stage(3, 3, depth.replace("(Gaia)", "(Gaia, ESA archive)")),
-                    () -> progress.stage(3, 3, depth.replace("(Gaia)", "(Gaia, ARI Heidelberg)")), attempt);
+                    () -> progress.stage(3, 3, String.format(Locale.US, "stars to magnitude %.1f (Gaia, VizieR)", magnitudeLimit)),
+                    () -> progress.stage(3, 3, String.format(Locale.US, "stars to magnitude %.1f (Gaia, ESA archive)", magnitudeLimit)),
+                    () -> progress.stage(3, 3, String.format(Locale.US, "stars to magnitude %.1f (Gaia, ARI Heidelberg)", magnitudeLimit)),
+                    () -> progress.stage(3, 3, String.format(Locale.US, "stars to magnitude %.1f (Gaia, VizieR Harvard)", magnitudeLimit)),
+                    () -> progress.stage(3, 3, String.format(Locale.US, "stars to magnitude %.1f (Gaia, VizieR IDIA)", magnitudeLimit)), attempt);
             catalogue.starSource = source[0];
         } catch (IOException problem) {
             // Each Gaia service already has its own step and problem sentence.
@@ -215,7 +331,8 @@ public final class SkyCatalogueClient {
             attempt.fail("Gaia", "Star depth limit", "Only part of the stars were fetched", message, null, null);
         }
         if (catalogue.stars.isEmpty()) {
-            attempt.notAsked("Gaia via VizieR", "Field depth", "", "The star query produced no stars.");
+            attempt.notAsked(esaGaiaAuthenticated ? "Gaia via the ESA archive" : "Gaia via VizieR", "Field depth", "",
+                    "The star query produced no stars.");
         } else {
             fetchDepth(attempt);
         }
@@ -556,20 +673,42 @@ public final class SkyCatalogueClient {
         }
         int patches = remaining.size();
         List<SkyCatalogue.DepthSample> samples = new ArrayList<>();
-        String current = "Gaia via VizieR";
+        String current = esaGaiaAuthenticated ? "Gaia via the ESA archive" : "Gaia via VizieR";
         try {
-            samples.addAll(depthFrom(attempt, current, "VizieR", VIZIER_TAP, true, remaining, patches));
-            if (!remaining.isEmpty()) {
-                current = "Gaia via the ESA archive";
-                attempt.progress.stage(3, 3, "faint stars of the remaining patches (Gaia, ESA archive)");
-                attempt.expectNext(new Planned(current, "Field depth"));
+            if (esaGaiaAuthenticated) {
                 samples.addAll(depthFrom(attempt, current, "ESA archive", ESA_GAIA_TAP, false, remaining, patches));
+                if (!remaining.isEmpty()) {
+                    current = "Gaia via VizieR";
+                    attempt.progress.stage(3, 3, "faint stars of the remaining patches (Gaia, VizieR)");
+                    attempt.expectNext(new Planned(current, "Field depth"));
+                    samples.addAll(depthFrom(attempt, current, "VizieR", VIZIER_TAP, true, remaining, patches));
+                }
+            } else {
+                samples.addAll(depthFrom(attempt, current, "VizieR", VIZIER_TAP, true, remaining, patches));
+                if (!remaining.isEmpty()) {
+                    current = "Gaia via the ESA archive";
+                    attempt.progress.stage(3, 3, "faint stars of the remaining patches (Gaia, ESA archive)");
+                    attempt.expectNext(new Planned(current, "Field depth"));
+                    samples.addAll(depthFrom(attempt, current, "ESA archive", ESA_GAIA_TAP, false, remaining, patches));
+                }
             }
             if (!remaining.isEmpty()) {
                 current = "Gaia via ARI Heidelberg";
                 attempt.progress.stage(3, 3, "faint stars of the remaining patches (Gaia, ARI Heidelberg)");
                 attempt.expectNext(new Planned(current, "Field depth"));
                 samples.addAll(depthFrom(attempt, current, "ARI Heidelberg", ARI_GAIA_TAP, false, remaining, patches));
+            }
+            if (!remaining.isEmpty()) {
+                current = "Gaia via VizieR Harvard";
+                attempt.progress.stage(3, 3, "faint stars of the remaining patches (Gaia, VizieR Harvard)");
+                attempt.expectNext(new Planned(current, "Field depth"));
+                samples.addAll(depthFromCone(attempt, current, "VizieR Harvard", VSX_HARVARD, remaining, patches));
+            }
+            if (!remaining.isEmpty()) {
+                current = "Gaia via VizieR IDIA";
+                attempt.progress.stage(3, 3, "faint stars of the remaining patches (Gaia, VizieR IDIA)");
+                attempt.expectNext(new Planned(current, "Field depth"));
+                samples.addAll(depthFromCone(attempt, current, "VizieR IDIA", VSX_IDIA, remaining, patches));
             }
         } catch (InterruptedException interrupted) {
             attempt.catalogue.depthSamples = samples;
@@ -639,6 +778,89 @@ public final class SkyCatalogueClient {
         return answered;
     }
 
+    /** Asks a VizieR VOTable mirror (Harvard or IDIA) for the remaining depth patches and filters each to its square box. */
+    private List<SkyCatalogue.DepthSample> depthFromCone(Attempt attempt, String service, String place, String endpoint,
+            List<double[]> remaining, int patches) throws InterruptedException {
+        if (attempt.alreadyDown(endpoint)) {
+            attempt.notAsked(service, "Field depth", "", SKIPPED);
+            return List.of();
+        }
+        List<SkyCatalogue.DepthSample> answered = new ArrayList<>();
+        IOException last = null;
+        boolean truncated = false;
+        boolean stop = false;
+        int asked = remaining.size();
+        List<double[]> still = new ArrayList<>();
+        String firstUrl = null;
+        for (double[] patch : remaining) {
+            if (stop) {
+                still.add(patch);
+                continue;
+            }
+            String url = depthConeUrl(endpoint, patch[0], patch[1], patch[2]);
+            if (firstUrl == null) firstUrl = url;
+            try {
+                TapPage page = conePage(url, QUICK_TIMEOUT);
+                SkyCatalogue.DepthSample sample = depthSample(patch[0], patch[1], patch[2], page.table, true);
+                double halfDec = patch[2] / 2.0;
+                double halfRa = halfDec / Math.max(0.05, Math.cos(Math.toRadians(patch[1])));
+                sample.stars = sample.stars.stream().filter(s -> {
+                    double dRa = ((s.ra - patch[0] + 540.0) % 360.0) - 180.0;
+                    return Math.abs(dRa) <= halfRa && Math.abs(s.dec - patch[1]) <= halfDec;
+                }).toList();
+                answered.add(sample);
+                truncated = truncated || page.truncated;
+            } catch (IOException problem) {
+                last = problem;
+                still.add(patch);
+                if (attempt.remember(endpoint, problem)) {
+                    stop = true;
+                }
+            }
+        }
+        remaining.clear();
+        remaining.addAll(still);
+        String outcome = (asked - still.size()) + " of " + asked + " patches";
+        if (last == null && !truncated) {
+            attempt.succeed(service, "Field depth", outcome,
+                    String.format(Locale.US, "To magnitude %.1f.", DEPTH_MAGNITUDE), firstUrl, null);
+        } else if (truncated && last == null) {
+            attempt.fail(service, "Field depth", outcome + " (truncated)", "The answer was cut off.", firstUrl, null);
+            attempt.catalogue.problems.add("Faint stars for the field depth (Gaia, " + place + "): the answer was cut off.");
+        } else {
+            attempt.fail(service, "Field depth", outcome, last.getMessage(), firstUrl, null);
+        }
+        return answered;
+    }
+
+    /** One VOTable cone-search answer, including a table the service said was cut off. */
+    private TapPage conePage(String url, Duration timeout) throws IOException, InterruptedException {
+        try {
+            return new TapPage(parseVotable(cones.get(url, timeout)), false);
+        } catch (TruncatedAnswer cut) {
+            return new TapPage(cut.table, true);
+        }
+    }
+
+    /** VizieR cone-search URL for Gaia DR3 stars covering {@code field}. */
+    static String starConeUrl(String endpoint, SkyField field, double magnitudeLimit, int maxRecords) {
+        String target = String.format(Locale.US, "%.6f %+.6f", field.centerRa, field.centerDec);
+        return endpoint + "?-source=I/355/gaiadr3&-c=" + URLEncoder.encode(target, StandardCharsets.UTF_8)
+                + "&-c.rd=" + String.format(Locale.US, "%.6f", field.coveringRadiusDeg())
+                + "&Gmag=" + URLEncoder.encode(String.format(Locale.US, "<=%.2f", magnitudeLimit), StandardCharsets.UTF_8)
+                + "&-out.max=" + maxRecords + "&-out=Source,RA_ICRS,DE_ICRS,pmRA,pmDE,Gmag,BP-RP";
+    }
+
+    /** VizieR cone-search URL for one faint depth patch of Gaia DR3 stars. */
+    static String depthConeUrl(String endpoint, double centerRa, double centerDec, double sideDeg) {
+        String target = String.format(Locale.US, "%.6f %+.6f", centerRa, centerDec);
+        double radiusDeg = sideDeg * 0.71 + 0.001;
+        return endpoint + "?-source=I/355/gaiadr3&-c=" + URLEncoder.encode(target, StandardCharsets.UTF_8)
+                + "&-c.rd=" + String.format(Locale.US, "%.6f", radiusDeg)
+                + "&Gmag=" + URLEncoder.encode(String.format(Locale.US, "<=%.2f", DEPTH_MAGNITUDE), StandardCharsets.UTF_8)
+                + "&-out.max=5000&-out=Source,RA_ICRS,DE_ICRS,pmRA,pmDE,Gmag,BP-RP";
+    }
+
     /** One TAP answer, including a table the service said was cut off. */
     private TapPage tapPage(String endpoint, String adql, int maxRecords, Duration timeout)
             throws IOException, InterruptedException {
@@ -690,9 +912,13 @@ public final class SkyCatalogueClient {
                 + String.format(Locale.US, "AND phot_g_mean_mag <= %.2f", DEPTH_MAGNITUDE);
     }
 
-    /** The Gaia DR3 stars of the field to this G magnitude, from VizieR, then the ESA archive, then ARI Heidelberg. */
+    /** The Gaia DR3 stars of the field to this G magnitude, from VizieR, ESA, ARI Heidelberg, then VizieR Harvard and IDIA. */
     public List<SkyCatalogue.Star> fetchStars(SkyField field, double magnitudeLimit) throws IOException, InterruptedException {
-        return fetchStars(field, magnitudeLimit, new String[1], () -> { }, () -> { }, null);
+        try {
+            return fetchStars(field, magnitudeLimit, new String[1], () -> { }, () -> { }, () -> { }, () -> { }, () -> { }, null);
+        } finally {
+            esaGaiaLogout.run();
+        }
     }
 
     /**
@@ -700,23 +926,43 @@ public final class SkyCatalogueClient {
      * plate-solution fit, which only needs the stars.
      */
     private List<SkyCatalogue.Star> fetchStars(SkyField field, double magnitudeLimit, String[] source,
-            Runnable fallingBackToEsa, Runnable fallingBackToHeidelberg, Attempt attempt)
+            Runnable fallingBackToVizier, Runnable fallingBackToEsa, Runnable fallingBackToHeidelberg,
+            Runnable fallingBackToHarvard, Runnable fallingBackToIdia, Attempt attempt)
             throws IOException, InterruptedException {
         String vizierQuery = vizierStarQuery(field, magnitudeLimit);
-        String vizierMessage = skippedOrFailedStars(attempt, "Gaia via VizieR", "Gaia DR3 via VizieR (CDS)",
-                VIZIER_TAP, vizierQuery, true, source);
-        if (vizierMessage == null && source[0] != null) {
-            return lastStars;
-        }
-        if (attempt != null) {
-            attempt.expectNext(new Planned("Gaia via the ESA archive", "Stars"));
-        }
-        fallingBackToEsa.run();
         String gaiaQuery = esaStarQuery(field, magnitudeLimit);
-        String esaMessage = skippedOrFailedStars(attempt, "Gaia via the ESA archive", "Gaia DR3 via the ESA Gaia archive",
-                ESA_GAIA_TAP, gaiaQuery, false, source);
-        if (esaMessage == null && source[0] != null) {
-            return lastStars;
+        String vizierMessage;
+        String esaMessage;
+        if (esaGaiaAuthenticated) {
+            esaMessage = skippedOrFailedStars(attempt, "Gaia via the ESA archive", "Gaia DR3 via the ESA Gaia archive",
+                    ESA_GAIA_TAP, gaiaQuery, false, source);
+            if (esaMessage == null && source[0] != null) {
+                return lastStars;
+            }
+            if (attempt != null) {
+                attempt.expectNext(new Planned("Gaia via VizieR", "Stars"));
+            }
+            fallingBackToVizier.run();
+            vizierMessage = skippedOrFailedStars(attempt, "Gaia via VizieR", "Gaia DR3 via VizieR (CDS)",
+                    VIZIER_TAP, vizierQuery, true, source);
+            if (vizierMessage == null && source[0] != null) {
+                return lastStars;
+            }
+        } else {
+            vizierMessage = skippedOrFailedStars(attempt, "Gaia via VizieR", "Gaia DR3 via VizieR (CDS)",
+                    VIZIER_TAP, vizierQuery, true, source);
+            if (vizierMessage == null && source[0] != null) {
+                return lastStars;
+            }
+            if (attempt != null) {
+                attempt.expectNext(new Planned("Gaia via the ESA archive", "Stars"));
+            }
+            fallingBackToEsa.run();
+            esaMessage = skippedOrFailedStars(attempt, "Gaia via the ESA archive", "Gaia DR3 via the ESA Gaia archive",
+                    ESA_GAIA_TAP, gaiaQuery, false, source);
+            if (esaMessage == null && source[0] != null) {
+                return lastStars;
+            }
         }
         if (attempt != null) {
             attempt.expectNext(new Planned("Gaia via ARI Heidelberg", "Stars"));
@@ -728,12 +974,68 @@ public final class SkyCatalogueClient {
             return lastStars;
         }
         if (attempt != null) {
-            attempt.catalogue.problems.add("Stars (Gaia): " + (heidelbergMessage != null ? heidelbergMessage
-                    : esaMessage != null ? esaMessage : vizierMessage != null ? vizierMessage : "did not answer earlier."));
+            attempt.expectNext(new Planned("Gaia via VizieR Harvard", "Stars"));
+        }
+        fallingBackToHarvard.run();
+        String harvardMessage = skippedOrFailedConeStars(attempt, "Gaia via VizieR Harvard", "Gaia DR3 via VizieR Harvard",
+                VSX_HARVARD, field, magnitudeLimit, source);
+        if (harvardMessage == null && source[0] != null) {
+            return lastStars;
+        }
+        if (attempt != null) {
+            attempt.expectNext(new Planned("Gaia via VizieR IDIA", "Stars"));
+        }
+        fallingBackToIdia.run();
+        String idiaMessage = skippedOrFailedConeStars(attempt, "Gaia via VizieR IDIA", "Gaia DR3 via VizieR IDIA",
+                VSX_IDIA, field, magnitudeLimit, source);
+        if (idiaMessage == null && source[0] != null) {
+            return lastStars;
+        }
+        if (attempt != null) {
+            attempt.catalogue.problems.add("Stars (Gaia): " + (idiaMessage != null ? idiaMessage
+                    : harvardMessage != null ? harvardMessage
+                    : heidelbergMessage != null ? heidelbergMessage
+                    : esaMessage != null ? esaMessage
+                    : vizierMessage != null ? vizierMessage : "did not answer earlier."));
         }
         throw new IOException("VizieR " + mentioned(vizierMessage)
                 + "; ESA archive " + mentioned(esaMessage)
-                + "; ARI Heidelberg " + mentioned(heidelbergMessage));
+                + "; ARI Heidelberg " + mentioned(heidelbergMessage)
+                + "; VizieR Harvard " + mentioned(harvardMessage)
+                + "; VizieR IDIA " + mentioned(idiaMessage));
+    }
+
+    /** Asks a VizieR VOTable mirror (Harvard or IDIA) for Gaia DR3 stars and keeps those inside {@code field}. */
+    private String skippedOrFailedConeStars(Attempt attempt, String service, String sourceName, String endpoint,
+            SkyField field, double magnitudeLimit, String[] source) throws InterruptedException {
+        if (attempt != null && attempt.alreadyDown(endpoint)) {
+            attempt.notAsked(service, "Stars", "", SKIPPED);
+            return SKIPPED;
+        }
+        String url = starConeUrl(endpoint, field, magnitudeLimit, starCap);
+        try {
+            TapPage page = conePage(url, STAR_TIMEOUT);
+            List<SkyCatalogue.Star> stars = parseStars(page.table, "RA_ICRS", "DE_ICRS", "pmRA", "pmDE", "Gmag", "BP-RP")
+                    .stream().filter(s -> field.containsSky(s.ra, s.dec)).toList();
+            lastStars = stars;
+            source[0] = sourceName;
+            if (attempt == null) {
+                return null;
+            }
+            if (page.truncated) {
+                attempt.fail(service, "Stars", count(stars.size(), "star") + " (truncated)", "The answer was cut off.", url, null);
+                attempt.catalogue.problems.add("Stars (" + service + "): the answer was cut off.");
+            } else {
+                attempt.succeed(service, "Stars", count(stars.size(), "star"), "", url, null);
+            }
+            return null;
+        } catch (IOException problem) {
+            if (attempt != null) {
+                attempt.remember(endpoint, problem);
+                attempt.fail(service, "Stars", "", problem.getMessage(), url, null);
+            }
+            return problem.getMessage();
+        }
     }
 
     /** The stars returned by the copy that answered, including a cut-off answer. */
@@ -781,12 +1083,16 @@ public final class SkyCatalogueClient {
         return message == null ? "did not answer earlier." : message;
     }
 
-    /** A timeout, a connection failure, or HTTP 404. A query error, including a full queue, is asked again. */
+    /** A timeout, a connection failure, authentication rejection, or HTTP 404. A transient queue error is asked again. */
     static boolean gaveUp(IOException problem) {
         String message = problem.getMessage() == null ? "" : problem.getMessage();
         return message.startsWith("did not answer within")
+                || message.startsWith("ESA Gaia login did not answer")
                 || message.startsWith("cannot be reached")
+                || message.startsWith("ESA Gaia cannot be reached")
                 || message.startsWith("timed out (HTTP")
+                || message.contains("HTTP 401")
+                || message.contains("HTTP 403")
                 || message.contains("HTTP 404");
     }
 
@@ -1211,8 +1517,9 @@ public final class SkyCatalogueClient {
             pending.add(new Planned("SIMBAD", "Common names"));
             pending.add(new Planned("SIMBAD", "Named bright stars"));
             pending.add(new Planned("AAVSO VSX via VizieR", "Variable stars"));
-            pending.add(new Planned("Gaia via VizieR", "Stars"));
-            pending.add(new Planned("Gaia via VizieR", "Field depth"));
+            String primaryGaia = esaGaiaAuthenticated ? "Gaia via the ESA archive" : "Gaia via VizieR";
+            pending.add(new Planned(primaryGaia, "Stars"));
+            pending.add(new Planned(primaryGaia, "Field depth"));
         }
 
         /** Inserts a fallback at the front of the questions still to record, so a cancel names it next. */
