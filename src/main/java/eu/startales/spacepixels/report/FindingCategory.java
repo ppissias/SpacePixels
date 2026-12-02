@@ -18,6 +18,7 @@ public enum FindingCategory {
     ANOMALY("A", "Single-frame anomaly", "Single-frame anomalies", "Single-frame anomalies", new Color(255, 51, 255), true, false),
     SLOW_MOVER("DS", "Slow-mover candidate", "Slow-mover candidates", "Maximum-stack shape candidates", new Color(170, 255, 110), true, false),
     FAINT_MOVER("FM", "Faint mover candidate", "Faint mover candidates", "Faint mover candidates (experimental)", new Color(80, 225, 210), true, false),
+    TRAILED_FAINT_MOVER("FT", "Trailed faint mover candidate", "Trailed faint mover candidates", "Trailed faint mover candidates (experimental)", new Color(255, 160, 90), true, false),
     LOCAL_RESCUE("LR", "Local rescue", "Local rescue candidates", "Local rescue candidates", new Color(64, 224, 208), true, false),
     LOCAL_ACTIVITY("LC", "Local activity", "Local activity clusters", "Local activity clusters", new Color(150, 120, 255), true, true),
     VARIABLE_STAR("V", "Variable-star candidate", "Variable stars", "Variable-star candidates", new Color(255, 90, 210), true, false),
@@ -74,6 +75,7 @@ public enum FindingCategory {
             case ANOMALY -> "anomalies";
             case SLOW_MOVER -> "slow_movers";
             case FAINT_MOVER -> "faint_movers";
+            case TRAILED_FAINT_MOVER -> "trailed_faint_movers";
             case LOCAL_RESCUE -> "local_rescue";
             case LOCAL_ACTIVITY -> "local_activity";
             case VARIABLE_STAR -> "variable_stars";
@@ -146,6 +148,7 @@ public enum FindingCategory {
             case ANOMALY -> inclusion.anomalies;
             case SLOW_MOVER -> inclusion.slowMovers;
             case FAINT_MOVER -> inclusion.faintMovers;
+            case TRAILED_FAINT_MOVER -> inclusion.trailedFaintMovers;
             case LOCAL_RESCUE -> inclusion.localRescue;
             case LOCAL_ACTIVITY -> inclusion.localActivity;
             case VARIABLE_STAR -> inclusion.variableStars;
@@ -163,6 +166,7 @@ public enum FindingCategory {
             case ANOMALY -> summary.anomalies;
             case SLOW_MOVER -> summary.slowMoverCandidates;
             case FAINT_MOVER -> summary.faintMoverCandidates;
+            case TRAILED_FAINT_MOVER -> summary.trailedFaintMoverCandidates;
             case LOCAL_RESCUE -> summary.localRescueCandidates;
             case LOCAL_ACTIVITY -> summary.localActivityClusters;
             case VARIABLE_STAR -> summary.variableStarCandidates + summary.possibleVariableStars;
@@ -177,7 +181,8 @@ public enum FindingCategory {
             case MOVING_TARGET, STREAK_TRACK, SINGLE_STREAK -> true;
             case ANOMALY -> config == null || config.enableAnomalyRescue;
             case SLOW_MOVER -> config == null || config.enableSlowMoverDetection;
-            case FAINT_MOVER -> config != null && config.enableFaintMoverSearch;
+            case FAINT_MOVER -> config != null && config.runsPointFaintMoverSearch();
+            case TRAILED_FAINT_MOVER -> config != null && config.runsTrailedFaintMoverSearch();
             case LOCAL_RESCUE -> config == null || config.enableResidualTransientAnalysis && config.enableLocalRescueCandidates;
             case LOCAL_ACTIVITY -> config == null || config.enableResidualTransientAnalysis && config.enableLocalActivityClusters;
             case VARIABLE_STAR -> config != null && config.enableVariableStarDetection

@@ -114,6 +114,7 @@
   "variableMaxLocalCorrelation": 0.3,
   "enableFaintMoverSearch": true,
   "enableTrailedFaintMoverSearch": false,
+  "faintMoverMode": -1,
   "faintMoverMinDisplacementFwhm": 2.0,
   "faintMoverMaxSpeedPixelsPerMinute": 1.0,
   "faintMoverAutoMaxSpeed": true,

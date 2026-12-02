@@ -40,6 +40,12 @@ final class DetectionReportContext {
     final List<io.github.ppissias.jtransient.core.FaintMoverCandidate> faintMoverCandidates;
     final List<Integer> faintMoverFrames;
     final List<FaintMoverPresentation.Entry> faintMoverPresentation;
+    /** The short-trail search's candidates ({@code FT#}), searched frames and presentation, as the point search's above. */
+    final List<io.github.ppissias.jtransient.core.FaintMoverCandidate> trailedFaintMoverCandidates;
+    final List<Integer> trailedFaintMoverFrames;
+    final List<FaintMoverPresentation.Entry> trailedFaintMoverPresentation;
+    /** Both searches' findings, the point-like search first; a search that did not run has no telemetry. */
+    final List<FaintMoverFindings> faintMoverFindings;
     final SlowMoverSummaryTelemetry slowMoverTelemetry;
     final List<ResidualTransientAnalysis.LocalRescueCandidate> localRescueCandidates;
     final List<ResidualTransientAnalysis.LocalActivityCluster> localActivityClusters;
@@ -107,9 +113,12 @@ final class DetectionReportContext {
         this.anomalyCards = inclusion.anomalyCardCount(anomalies.size(), settings.getMaxCategoryItems());
         this.pipelineTelemetry = result.telemetry;
         this.faintMoverCandidates = FindingCategory.FAINT_MOVER.included(inclusion) ? result.faintMoverCandidates : List.of();
-        var faintTelemetry = pipelineTelemetry == null ? null : pipelineTelemetry.faintMoverSearchTelemetry;
-        this.faintMoverFrames = faintTelemetry == null || faintTelemetry.skippedReason != null ? List.of()
-                : faintTelemetry.searchedFrameIndices.stream().filter(i -> i >= 0 && i < rawFrames.size()).toList();
+        this.faintMoverFrames = searchedFrames(pipelineTelemetry == null ? null : pipelineTelemetry.faintMoverSearchTelemetry,
+                rawFrames.size());
+        this.trailedFaintMoverCandidates = FindingCategory.TRAILED_FAINT_MOVER.included(inclusion)
+                ? result.trailedFaintMoverCandidates : List.of();
+        this.trailedFaintMoverFrames = searchedFrames(pipelineTelemetry == null ? null
+                : pipelineTelemetry.trailedFaintMoverSearchTelemetry, rawFrames.size());
         this.masterStackData = result.masterStackData;
         this.maximumStackData = result.maximumStackData;
         this.masterVetoMask = result.masterVetoMask;
@@ -178,7 +187,17 @@ final class DetectionReportContext {
                 ? result.cameraFixedGroups : Collections.emptyList();
         this.dataAreaText = DataAreaPresentation.describe(result.dataArea, pipelineTelemetry);
         this.animations = new AnimationRegistry();
-        this.faintMoverPresentation = FaintMoverPresentation.entries(this);
+        this.faintMoverPresentation = FaintMoverPresentation.entries(this, FindingCategory.FAINT_MOVER,
+                faintMoverCandidates, faintMoverFrames, pipelineTelemetry == null ? null : pipelineTelemetry.faintMoverSearchTelemetry);
+        this.trailedFaintMoverPresentation = FaintMoverPresentation.entries(this, FindingCategory.TRAILED_FAINT_MOVER,
+                trailedFaintMoverCandidates, trailedFaintMoverFrames,
+                pipelineTelemetry == null ? null : pipelineTelemetry.trailedFaintMoverSearchTelemetry);
+        this.faintMoverFindings = List.of(
+                new FaintMoverFindings(FindingCategory.FAINT_MOVER, pipelineTelemetry == null ? null
+                        : pipelineTelemetry.faintMoverSearchTelemetry, faintMoverCandidates, faintMoverFrames, faintMoverPresentation),
+                new FaintMoverFindings(FindingCategory.TRAILED_FAINT_MOVER, pipelineTelemetry == null ? null
+                        : pipelineTelemetry.trailedFaintMoverSearchTelemetry, trailedFaintMoverCandidates, trailedFaintMoverFrames,
+                        trailedFaintMoverPresentation));
         this.rescueAssociations = RescueTrackAssociations.capture(this);
         this.knownSolarSystem = KnownSolarSystemReport.capture(this);
         this.data = ReportData.create(this, pipelineTelemetry, result.variableStarAnalysis, commonMotionGroups, inclusion);
@@ -401,5 +420,18 @@ final class DetectionReportContext {
                 || telemetry.minAxisRatioThreshold > 0.0
                 || telemetry.minFrameSupportThreshold > 0.0
                 || telemetry.maxStationaryLikelihoodThreshold > 0.0;
+    }
+
+    /** The frames a faint-mover search searched (indices into the run's frames); empty when it did not run or skipped. */
+    private static List<Integer> searchedFrames(io.github.ppissias.jtransient.telemetry.FaintMoverSearchTelemetry telemetry, int frames) {
+        return telemetry == null || telemetry.skippedReason != null ? List.of()
+                : telemetry.searchedFrameIndices.stream().filter(i -> i >= 0 && i < frames).toList();
+    }
+
+    /** The telemetry of the search that found {@code entry}. */
+    io.github.ppissias.jtransient.telemetry.FaintMoverSearchTelemetry faintMoverTelemetry(FaintMoverPresentation.Entry entry) {
+        if (pipelineTelemetry == null) return null;
+        return entry.isTrailed() && pipelineTelemetry.trailedFaintMoverSearchTelemetry != null
+                ? pipelineTelemetry.trailedFaintMoverSearchTelemetry : pipelineTelemetry.faintMoverSearchTelemetry;
     }
 }

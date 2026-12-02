@@ -10,6 +10,7 @@
   - [Excluded areas from data-quality masks](#excluded-areas-from-data-quality-masks)
   - [Cloudy nights](#cloudy-nights)
   - [One detection run for the window, the API and the command lines](#one-detection-run-for-the-window-the-api-and-the-command-lines)
+  - [Faint movers and trailed faint movers](#faint-movers-and-trailed-faint-movers)
   - [Fixes](#fixes)
 - [2026.11-05](#202611-05)
   - [Built-in orbit solver and 3D orbit viewer](#built-in-orbit-solver-and-3d-orbit-viewer)
@@ -105,6 +106,10 @@
 - **The same run options in both command lines.** `batchDetect` and `spacepixels-cli detect` take `--report html|data|none` (`--html` and `--data-only` stay), `--gpu`, `--gpu-device`, `--max-category-items`, `--visualization <file>` and the site options `--site`, `--latitude`, `--longitude` and `--altitude`, for that run only. `batchDetect` also converts an aligned folder that is not yet 16-bit monochrome with `--input-preparation convert` (`--negative-values offset|clip`, `--outliers stop|clip|preserve`), and prints a JSON summary with `--json`. [Command line](CLI.md#detect), [batch tool](API.md#limiting-report-items-per-category)
 - **`spacepixels-cli detect` reuses a report only for the same request.** Each run leaves `run.json` beside its report: the search, the Auto-Tune level, a fingerprint of the profile's settings, the compute mode and the report kind. A later `detect` reuses the report only when these match and its faint-mover search completed; a data-only report no longer satisfies `--html`. Reports from earlier versions are run again once. [Command line](CLI.md#detect)
 - **One Auto-Tune everywhere.** **Auto-Tune** in the window, Auto-Tune before a detection run and iterative detection's Auto-Tune now run the same stage, and iterative detection prepares its folder, applies data-quality masks and checks the frames as every detection run does.
+
+### Faint movers and trailed faint movers
+
+- **Trailed faint movers are numbered FT.** Candidates of the short-trail search are now **FT1, FT2, …** with their own report section, colour, map marks, CSV (`trailed_faint_movers/`) and report-data keys (`trailedFaintMovers`, `trailedFaintMoverSearch`), apart from the point-like **FM** ones. The command line's objects, links and MPC export read both. Reports made before keep their FM numbering. [API](API.md#detection-diagnostics)
 
 ### Fixes
 

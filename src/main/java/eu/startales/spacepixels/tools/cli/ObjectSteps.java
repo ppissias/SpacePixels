@@ -287,13 +287,13 @@ final class ObjectSteps {
         return onLines;
     }
 
-    /** Each faint mover's score and stationary score from the report's data, by ID. */
+    /** Each faint mover's (FM# and FT#) score and stationary score from the report's data, by ID. */
     static Map<String, double[]> scores(File report) {
         Map<String, double[]> scores = new HashMap<>();
         try {
             JsonObject data = JsonParser.parseString(Files.readString(new File(report, "report-data.json").toPath(),
                     StandardCharsets.UTF_8)).getAsJsonObject();
-            if (data.has("faintMovers")) for (var e : data.getAsJsonArray("faintMovers")) {
+            for (String key : List.of("faintMovers", "trailedFaintMovers")) if (data.has(key)) for (var e : data.getAsJsonArray(key)) {
                 JsonObject fm = e.getAsJsonObject();
                 double s = fm.has("score") ? fm.get("score").getAsDouble() : Double.NaN;
                 double st = fm.has("stationaryScore") && !fm.get("stationaryScore").isJsonNull() ? fm.get("stationaryScore").getAsDouble() : Double.NaN;

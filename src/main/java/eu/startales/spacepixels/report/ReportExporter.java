@@ -135,11 +135,12 @@ public final class ReportExporter {
             TargetVisualizationSectionWriter.writeMovingTargetsSection(report, reportContext);
             report.println("</section>");
 
-            if (FindingCategory.FAINT_MOVER.included(inclusion) && reportContext.pipelineTelemetry != null
-                    && reportContext.pipelineTelemetry.faintMoverSearchTelemetry != null) {
-                progress.step(23, 25, "faint mover candidates");
-                report.println("<section id='faint-movers'>");
-                FaintMoverSectionWriter.writeSection(report, reportContext);
+            // The point-like search's candidates (FM#), then the short-trail search's (FT#).
+            for (FaintMoverFindings findings : reportContext.faintMoverFindings) {
+                if (!findings.ran() || !findings.category().included(inclusion)) continue;
+                progress.step(23, 25, findings.trailed() ? "trailed faint mover candidates" : "faint mover candidates");
+                report.println("<section id='" + findings.sectionId() + "'>");
+                FaintMoverSectionWriter.writeSection(report, reportContext, findings);
                 report.println("</section>");
             }
 
@@ -236,11 +237,12 @@ public final class ReportExporter {
                 "known-solar-system", "Asteroids & comets", Integer.toString(context.knownSolarSystem.identifications().size()), false));
         items.add(new PipelineDiagnosticsSectionWriter.NavItem("moving-objects", "Moving-object tracks",
                 String.valueOf(summary.movingTargetCount), summary.movingTargetCount == 0));
-        if (FindingCategory.FAINT_MOVER.included(inclusion) && pipelineTelemetry != null && pipelineTelemetry.faintMoverSearchTelemetry != null) {
-            var faint = pipelineTelemetry.faintMoverSearchTelemetry;
-            String label = faint.trailScoring ? "Trailed faint movers" : "Faint movers";
-            items.add(new PipelineDiagnosticsSectionWriter.NavItem("faint-movers", label,
-                    faint.skippedReason != null ? "skipped" : faint.truncated ? "partial" : Integer.toString(context.faintMoverCandidates.size()), false));
+        for (FaintMoverFindings findings : context.faintMoverFindings) {
+            if (!findings.ran() || !findings.category().included(inclusion)) continue;
+            var faint = findings.telemetry();
+            items.add(new PipelineDiagnosticsSectionWriter.NavItem(findings.sectionId(),
+                    findings.trailed() ? "Trailed faint movers" : "Faint movers",
+                    faint.skippedReason != null ? "skipped" : faint.truncated ? "partial" : Integer.toString(findings.candidates().size()), false));
         }
         int streaksAndEvents = summary.streakTrackCount + summary.singleStreakCount + summary.anomalyCount;
         items.add(new PipelineDiagnosticsSectionWriter.NavItem("streaks-and-events", "Streaks & events",

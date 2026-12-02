@@ -130,14 +130,19 @@ public final class StandardDetectionPipelineService {
             }
         }
 
-        if (result.telemetry != null && result.telemetry.faintMoverSearchTelemetry != null) {
-            var fm = result.telemetry.faintMoverSearchTelemetry;
+        // The point-like search, then the short-trail search; a run in "both" mode has both.
+        var searches = result.telemetry == null ? new io.github.ppissias.jtransient.telemetry.FaintMoverSearchTelemetry[0]
+                : new io.github.ppissias.jtransient.telemetry.FaintMoverSearchTelemetry[]{
+                        result.telemetry.faintMoverSearchTelemetry, result.telemetry.trailedFaintMoverSearchTelemetry};
+        for (var fm : searches) {
+            if (fm == null) continue;
             var logger = java.util.logging.Logger.getLogger(StandardDetectionPipelineService.class.getName());
+            String name = fm.trailScoring ? "Trailed faint-mover" : "Faint-mover";
             String deviceLabel = fm.coarseDevice != null && !fm.coarseDevice.isEmpty() ? fm.coarseDevice : "CPU";
-            logger.info("Faint-mover coarse search: path=" + fm.coarsePath + ", device=" + deviceLabel
+            logger.info(name + " coarse search: path=" + fm.coarsePath + ", device=" + deviceLabel
                     + ", reason=" + fm.coarseReason);
             if (fm.cpuFallbackTiles > 0) {
-                logger.warning("Faint-mover search fell back to CPU on " + fm.cpuFallbackTiles
+                logger.warning(name + " search fell back to CPU on " + fm.cpuFallbackTiles
                         + " tile(s): " + fm.coarseReason);
             }
         }

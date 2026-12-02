@@ -243,6 +243,10 @@ final class SessionPictureSectionWriter {
             circle(svg, candidate.x(), candidate.y(), marker, FindingCategory.FAINT_MOVER.color(), candidate.id(), true);
             count++;
         }
+        for (var candidate : context.trailedFaintMoverPresentation) {
+            circle(svg, candidate.x(), candidate.y(), marker, FindingCategory.TRAILED_FAINT_MOVER.color(), candidate.id(), true);
+            count++;
+        }
         index = 1;
         for (AnomalyDetection anomaly : context.anomalies) {
             if (anomaly.object != null) {

@@ -1355,12 +1355,16 @@ final class FrameView extends JComponent implements javax.accessibility.Accessib
         if (times.isEmpty()) return;
         Long midpoint = faintMoverOverlay.midpoint(frame.getInfo());
         double scale = scale(), left = left(scale), top = top(scale), radius = Math.max(9, scale * 4);
-        Color color = eu.startales.spacepixels.report.FindingCategory.FAINT_MOVER.color();
         g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         g2.setFont(UiStyle.bodyFont().deriveFont(Font.BOLD));
         g2.setStroke(OverlayStyle.faintMoverStroke());
         boolean labels = layers.labels(ViewerLayer.FAINT_MOVERS);
         for (var candidate : faintMoverOverlay.candidates()) {
+            // FM# point-like, FT# trailed: each in its category's colour.
+            Color color = (eu.startales.spacepixels.report.FindingCategory.fromId(candidate.id())
+                    == eu.startales.spacepixels.report.FindingCategory.TRAILED_FAINT_MOVER
+                    ? eu.startales.spacepixels.report.FindingCategory.TRAILED_FAINT_MOVER
+                    : eu.startales.spacepixels.report.FindingCategory.FAINT_MOVER).color();
             double[] start = candidate.positionAt(times.getFirst()), end = candidate.positionAt(times.getLast());
             g2.setColor(OverlayStyle.faint(color));
             g2.draw(new java.awt.geom.Line2D.Double(left + (start[0] + .5) * scale, top + (start[1] + .5) * scale,

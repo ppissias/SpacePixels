@@ -39,6 +39,8 @@ final class ReportData {
     private final Map<String, Finding> findingsById;
     private final List<FaintMoverPresentation.Entry> faintMovers;
     private final Map<String, Object> faintMoverSearch;
+    private final List<FaintMoverPresentation.Entry> trailedFaintMovers;
+    private final Map<String, Object> trailedFaintMoverSearch;
     /** The quality-control registration check, or null when it did not run. */
     private final Map<String, Object> registrationCheck;
     private final Map<String, Object> transparencyCheck;
@@ -63,7 +65,9 @@ final class ReportData {
         }
         variableStarOptions = context.settings.getVariableStarReportOptions();
         faintMovers = context.faintMoverPresentation;
-        faintMoverSearch = FaintMoverPresentation.search(context);
+        faintMoverSearch = FaintMoverPresentation.search(context, context.faintMoverFindings.get(0));
+        trailedFaintMovers = context.trailedFaintMoverPresentation;
+        trailedFaintMoverSearch = FaintMoverPresentation.search(context, context.faintMoverFindings.get(1));
         registrationCheck = RegistrationCheckSection.data(telemetry);
         transparencyCheck = TransparencyCheckSection.data(telemetry);
         starWidth = StarWidthPresentation.data(telemetry);
@@ -86,6 +90,9 @@ final class ReportData {
             add(output, context, FindingCategory.SLOW_MOVER.id(i + 1), a.x, a.y, List.of(), null, "Candidate");
         }
         for (var candidate : faintMovers) {
+            add(output, context, candidate.id(), candidate.x(), candidate.y(), List.of(), null, "Unverified");
+        }
+        for (var candidate : trailedFaintMovers) {
             add(output, context, candidate.id(), candidate.x(), candidate.y(), List.of(), null, "Unverified");
         }
         for (int i = 0; i < context.localRescueCandidates.size(); i++) {
@@ -216,11 +223,16 @@ final class ReportData {
         groups.put("commonMotion", inclusion.commonMotion); groups.put("cameraFixed", inclusion.cameraFixed);
         groups.put("variableStars", inclusion.variableStars);
         if (faintMoverSearch != null) groups.put("faintMovers", inclusion.faintMovers);
+        if (trailedFaintMoverSearch != null) groups.put("trailedFaintMovers", inclusion.trailedFaintMovers);
         data.put("includedGroups", groups); data.put("findings", findings);
         data.put("variableMarkers", variableMarkers);
         if (faintMoverSearch != null) {
             data.put("faintMoverSearch", faintMoverSearch);
             data.put("faintMovers", faintMovers);
+        }
+        if (trailedFaintMoverSearch != null) {
+            data.put("trailedFaintMoverSearch", trailedFaintMoverSearch);
+            data.put("trailedFaintMovers", trailedFaintMovers);
         }
         data.put("streakObservations", streakObservations);
         if (!rescueAssociations.isEmpty()) data.put("rescueAssociations", rescueAssociations);

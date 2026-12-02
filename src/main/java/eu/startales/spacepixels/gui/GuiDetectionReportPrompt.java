@@ -155,7 +155,8 @@ public final class GuiDetectionReportPrompt {
                 OptionalRow.category(FindingCategory.LOCAL_ACTIVITY, config, summary),
                 OptionalRow.category(FindingCategory.COMMON_MOTION, config, summary),
                 OptionalRow.category(FindingCategory.CAMERA_FIXED, config, summary),
-                OptionalRow.category(FindingCategory.FAINT_MOVER, config, summary)
+                OptionalRow.category(FindingCategory.FAINT_MOVER, config, summary),
+                OptionalRow.category(FindingCategory.TRAILED_FAINT_MOVER, config, summary)
         };
         JCheckBox anomaliesBox = null;
         JCheckBox slowMoversBox = null;
@@ -164,6 +165,7 @@ public final class GuiDetectionReportPrompt {
         JCheckBox commonMotionBox = null;
         JCheckBox cameraFixedBox = null;
         JCheckBox faintMoversBox = null;
+        JCheckBox trailedFaintMoversBox = null;
         JCheckBox[] boxes = new JCheckBox[rows.length];
         if (offerInReport(anomaliesOn, summary.anomalies)) {
             anomaliesBox = includeBox();
@@ -189,9 +191,13 @@ public final class GuiDetectionReportPrompt {
             cameraFixedBox = includeBox();
             boxes[8] = cameraFixedBox;
         }
-        if (offerInReport(config != null && config.enableFaintMoverSearch, summary.faintMoverCandidates)) {
+        if (offerInReport(FindingCategory.FAINT_MOVER.computed(config, summary), summary.faintMoverCandidates)) {
             faintMoversBox = includeBox();
             boxes[9] = faintMoversBox;
+        }
+        if (offerInReport(FindingCategory.TRAILED_FAINT_MOVER.computed(config, summary), summary.trailedFaintMoverCandidates)) {
+            trailedFaintMoversBox = includeBox();
+            boxes[10] = trailedFaintMoversBox;
         }
         JCheckBox variableStarsBox = offerInReport(variableStarsOn, 1) ? includeBox() : null;
         JSpinner anomalyCards = anomaliesBox == null ? null : anomalyCardSpinner(summary.anomalies, settingsCardLimit);
@@ -276,7 +282,8 @@ public final class GuiDetectionReportPrompt {
             }
         }
         panel.add(grid);
-        JCheckBox[] watched = {anomaliesBox, slowMoversBox, localRescueBox, localActivityBox, commonMotionBox, cameraFixedBox, faintMoversBox};
+        JCheckBox[] watched = {anomaliesBox, slowMoversBox, localRescueBox, localActivityBox, commonMotionBox, cameraFixedBox,
+                faintMoversBox, trailedFaintMoversBox};
         Runnable refreshIncluded = () -> included.setText(includedLine(summary, watched));
         for (JCheckBox box : watched) {
             if (box != null) {
@@ -304,7 +311,7 @@ public final class GuiDetectionReportPrompt {
         panel.add(Box.createVerticalStrut(10));
         panel.add(aligned(label("Generate the report?", true)));
         return new ReportChoice(panel, anomaliesBox, slowMoversBox, localRescueBox, localActivityBox, commonMotionBox,
-                cameraFixedBox, variableStarsBox, faintMoversBox, anomalyCards);
+                cameraFixedBox, variableStarsBox, faintMoversBox, trailedFaintMoversBox, anomalyCards);
     }
 
     /** What the report's anomaly mosaic will show, after the card count. */
@@ -331,7 +338,8 @@ public final class GuiDetectionReportPrompt {
         int included = FindingCategory.MOVING_TARGET.count(summary) + FindingCategory.STREAK_TRACK.count(summary)
                 + FindingCategory.SINGLE_STREAK.count(summary);
         FindingCategory[] optional = {FindingCategory.ANOMALY, FindingCategory.SLOW_MOVER, FindingCategory.LOCAL_RESCUE,
-                FindingCategory.LOCAL_ACTIVITY, FindingCategory.COMMON_MOTION, FindingCategory.CAMERA_FIXED, FindingCategory.FAINT_MOVER};
+                FindingCategory.LOCAL_ACTIVITY, FindingCategory.COMMON_MOTION, FindingCategory.CAMERA_FIXED, FindingCategory.FAINT_MOVER,
+                FindingCategory.TRAILED_FAINT_MOVER};
         for (int index = 0; index < optional.length; index++) {
             if (boxes[index] == null || boxes[index].isSelected()) included += optional[index].count(summary);
         }
@@ -449,6 +457,7 @@ public final class GuiDetectionReportPrompt {
         final JCheckBox cameraFixed;
         final JCheckBox variableStars;
         final JCheckBox faintMovers;
+        final JCheckBox trailedFaintMovers;
         /** How many anomaly cards to draw, or null when anomalies are not offered. */
         final JSpinner anomalyCards;
 
@@ -456,6 +465,14 @@ public final class GuiDetectionReportPrompt {
         ReportChoice(JComponent panel, JCheckBox anomalies, JCheckBox slowMovers, JCheckBox localRescue,
                      JCheckBox localActivity, JCheckBox commonMotion, JCheckBox cameraFixed, JCheckBox variableStars, JCheckBox faintMovers,
                      JSpinner anomalyCards) {
+            this(panel, anomalies, slowMovers, localRescue, localActivity, commonMotion, cameraFixed, variableStars, faintMovers,
+                    null, anomalyCards);
+        }
+
+        /** As the other constructor, with the trailed faint movers' (FT#) box. */
+        ReportChoice(JComponent panel, JCheckBox anomalies, JCheckBox slowMovers, JCheckBox localRescue,
+                     JCheckBox localActivity, JCheckBox commonMotion, JCheckBox cameraFixed, JCheckBox variableStars, JCheckBox faintMovers,
+                     JCheckBox trailedFaintMovers, JSpinner anomalyCards) {
             this.panel = panel;
             this.anomalies = anomalies;
             this.slowMovers = slowMovers;
@@ -465,6 +482,7 @@ public final class GuiDetectionReportPrompt {
             this.cameraFixed = cameraFixed;
             this.variableStars = variableStars;
             this.faintMovers = faintMovers;
+            this.trailedFaintMovers = trailedFaintMovers;
             this.anomalyCards = anomalyCards;
         }
 
@@ -477,7 +495,7 @@ public final class GuiDetectionReportPrompt {
                     selected(localActivity),
                     selected(commonMotion),
                     selected(cameraFixed),
-                    selected(variableStars), selected(faintMovers));
+                    selected(variableStars), selected(faintMovers), selected(trailedFaintMovers));
             if (anomalyCards == null) return inclusion;
             try {
                 anomalyCards.commitEdit();

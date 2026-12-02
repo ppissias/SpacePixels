@@ -152,30 +152,36 @@ public final class ReportedObjects {
             }
             objects.add(object(id, TRACK, identifications.get(id), positions, null));
         }
-        JsonObject search = data.has("faintMoverSearch") && data.get("faintMoverSearch").isJsonObject()
-                ? data.getAsJsonObject("faintMoverSearch") : null;
-        boolean trailSearch = search != null && flag(search, "trailScoring");
-        for (JsonElement element : array(data, "faintMovers")) {
-            JsonObject entry = element.getAsJsonObject();
-            String id = text(entry, "id");
-            var positions = new ArrayList<Position>();
-            for (JsonElement p : array(entry, "fittedPositions")) {
-                JsonObject position = p.getAsJsonObject();
-                positions.add(new Position(integer(position, "frameNumber"), number(position, "x", Double.NaN),
-                        number(position, "y", Double.NaN), null, null));
-            }
-            var motion = new Motion(number(entry, "x", Double.NaN), number(entry, "y", Double.NaN),
-                    (long) number(entry, "referenceTimeMillis", 0), number(entry, "vxPixelsPerMinute", Double.NaN),
-                    number(entry, "vyPixelsPerMinute", Double.NaN));
-            String kind = flag(entry, "trailed") || trailSearch ? TRAILED_FAINT_MOVER : FAINT_MOVER;
-            objects.add(object(id, kind, identifications.get(id), positions, motion));
-            if (id != null) {
-                String cutout = text(entry, "cutout");
-                JsonObject review = entry.has("review") && entry.get("review").isJsonObject()
-                        ? entry.getAsJsonObject("review") : null;
-                String reviewData = review == null ? null : text(review, "data");
-                if (cutout != null || reviewData != null) {
-                    faintMoverAssets.put(id, new FaintMoverAssetPaths(cutout, reviewData));
+        // The point-like search's candidates (FM#), then the short-trail search's (FT#); older reports kept a
+        // trail-only run's candidates under "faintMovers" with a trail-scoring search.
+        JsonObject pointSearch = object(data, "faintMoverSearch");
+        JsonObject trailedSearch = object(data, "trailedFaintMoverSearch");
+        JsonObject search = pointSearch != null ? pointSearch : trailedSearch;
+        for (String key : List.of("faintMovers", "trailedFaintMovers")) {
+            boolean trailSearch = key.equals("trailedFaintMovers")
+                    || pointSearch != null && flag(pointSearch, "trailScoring");
+            for (JsonElement element : array(data, key)) {
+                JsonObject entry = element.getAsJsonObject();
+                String id = text(entry, "id");
+                var positions = new ArrayList<Position>();
+                for (JsonElement p : array(entry, "fittedPositions")) {
+                    JsonObject position = p.getAsJsonObject();
+                    positions.add(new Position(integer(position, "frameNumber"), number(position, "x", Double.NaN),
+                            number(position, "y", Double.NaN), null, null));
+                }
+                var motion = new Motion(number(entry, "x", Double.NaN), number(entry, "y", Double.NaN),
+                        (long) number(entry, "referenceTimeMillis", 0), number(entry, "vxPixelsPerMinute", Double.NaN),
+                        number(entry, "vyPixelsPerMinute", Double.NaN));
+                String kind = flag(entry, "trailed") || trailSearch ? TRAILED_FAINT_MOVER : FAINT_MOVER;
+                objects.add(object(id, kind, identifications.get(id), positions, motion));
+                if (id != null) {
+                    String cutout = text(entry, "cutout");
+                    JsonObject review = entry.has("review") && entry.get("review").isJsonObject()
+                            ? entry.getAsJsonObject("review") : null;
+                    String reviewData = review == null ? null : text(review, "data");
+                    if (cutout != null || reviewData != null) {
+                        faintMoverAssets.put(id, new FaintMoverAssetPaths(cutout, reviewData));
+                    }
                 }
             }
         }
@@ -221,5 +227,9 @@ public final class ReportedObjects {
 
     private static boolean flag(JsonObject object, String key) {
         return object.has(key) && object.get(key).isJsonPrimitive() && object.get(key).getAsBoolean();
+    }
+
+    private static JsonObject object(JsonObject data, String key) {
+        return data.has(key) && data.get(key).isJsonObject() ? data.getAsJsonObject(key) : null;
     }
 }

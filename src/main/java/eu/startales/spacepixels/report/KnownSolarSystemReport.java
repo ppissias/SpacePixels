@@ -111,13 +111,14 @@ final class KnownSolarSystemReport {
                         c.config == null ? 1 : Math.max(1, c.config.maxStarJitter), fieldDiagonal);
                 if (match != null) comparisons.add(match);
             }
-            var faint = c.faintMoverPresentation.stream().filter(entry -> entry.catalogueComparisons().stream()
+            var faint = allFaintMovers(c).stream().filter(entry -> entry.catalogueComparisons().stream()
                     .anyMatch(m -> java.util.Objects.equals(m.name(), body.name))).map(FaintMoverPresentation.Entry::id).toList();
             bodies.add(new Body(body.name == null ? "Unnamed catalogue object" : body.name, body.comet, body.orbitSolution,
                     minimum, maximum, predicted, inField, usable, masked, List.copyOf(comparisons), faint,
                     informationUrl(body.name, body.comet), maximumUncertainty, uncertaintyTooBroad));
         }
-        var t = c.pipelineTelemetry == null ? null : c.pipelineTelemetry.faintMoverSearchTelemetry;
+        var t = c.pipelineTelemetry == null ? null : c.pipelineTelemetry.faintMoverSearchTelemetry != null
+                ? c.pipelineTelemetry.faintMoverSearchTelemetry : c.pipelineTelemetry.trailedFaintMoverSearchTelemetry;
         String faint = t == null ? "off" : t.skippedReason != null ? "skipped: " + t.skippedReason
                 : t.truncated ? "partial: " + t.tilesSearched + " of " + t.tiles + " tiles" : "completed";
         var filters = java.util.Arrays.stream(c.fitsFiles).filter(java.util.Objects::nonNull)
@@ -126,7 +127,7 @@ final class KnownSolarSystemReport {
         Double limit = Double.isFinite(catalogue.magnitudeLimit) ? catalogue.magnitudeLimit : null;
         var identifications = new ArrayList<Identification>();
         for (var track : c.movingTargets) identifications.add(identifyTrack(c, wcs, bodies, track, limit));
-        for (var entry : c.faintMoverPresentation) identifications.add(identifyFaintMover(wcs, entry, limit));
+        for (var entry : allFaintMovers(c)) identifications.add(identifyFaintMover(wcs, entry, limit));
         return new Summary(catalogue.source, catalogue.fetchedAtUtc, limit, catalogue.startMillis,
                 catalogue.endMillis, catalogue.problems == null ? List.of() : catalogue.problems.stream().filter(java.util.Objects::nonNull).toList(), filters, faint,
                 fieldDiagonal, List.copyOf(bodies), clock(bodies), siteProblem(c, wcs, dimensions), List.copyOf(identifications));
@@ -530,7 +531,7 @@ final class KnownSolarSystemReport {
                 out.print("</div>");
             }
             for (var id : body.faintMoverComparisons()) {
-                var match = c.faintMoverPresentation.stream().filter(entry -> entry.id().equals(id))
+                var match = allFaintMovers(c).stream().filter(entry -> entry.id().equals(id))
                         .flatMap(entry -> entry.catalogueComparisons().stream())
                         .filter(m -> java.util.Objects.equals(m.name(), body.name())).findFirst().orElseThrow();
                 out.print("<div class='known-object-finding'><a class='known-finding-link' href='#"
@@ -731,4 +732,11 @@ final class KnownSolarSystemReport {
 
     /** Escapes captured provider text; missing provenance stays explicit. */
     private static String escape(String value) { return ReportFormat.escapeHtml(value == null ? "unavailable" : value); }
+
+    /** Both faint-mover searches' candidates: the point-like ones (FM#), then the trailed ones (FT#). */
+    private static List<FaintMoverPresentation.Entry> allFaintMovers(DetectionReportContext c) {
+        var all = new ArrayList<FaintMoverPresentation.Entry>(c.faintMoverPresentation);
+        all.addAll(c.trailedFaintMoverPresentation);
+        return all;
+    }
 }

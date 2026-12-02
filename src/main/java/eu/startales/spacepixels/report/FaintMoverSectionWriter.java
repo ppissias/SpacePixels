@@ -18,14 +18,18 @@ final class FaintMoverSectionWriter {
     /** Prevents construction of this report section. */
     private FaintMoverSectionWriter() { }
 
-    /** Presents every included FM candidate, preserving unavailable evidence and partial-search status. */
-    static void writeSection(PrintWriter out, DetectionReportContext c) throws IOException {
-        var telemetry = c.pipelineTelemetry == null ? null : c.pipelineTelemetry.faintMoverSearchTelemetry;
+    /**
+     * Presents every included candidate of one search (FM# point-like, FT# trailed), preserving unavailable evidence and
+     * partial-search status.
+     */
+    static void writeSection(PrintWriter out, DetectionReportContext c, FaintMoverFindings findings) throws IOException {
+        var telemetry = findings.telemetry();
         if (telemetry == null) return;
-        out.println(telemetry.trailScoring
+        String csvPath = findings.category().folder() + "/" + findings.category().folder() + ".csv";
+        out.println(findings.trailed()
                 ? "<h2>Trailed faint mover candidates (experimental)</h2>"
                 : "<h2>Faint mover candidates (experimental)</h2>");
-        out.println(telemetry.trailScoring
+        out.println(findings.trailed()
                 ? "<p>Independent short-trail digital tracking. Each trial integrates along the expected per-exposure trail "
                 + "vector to recover fast-moving objects that trail across single exposures. These fitted paths are unverified "
                 + "candidates; scores are empirical, not calibrated significances. Positions mark exposure midpoints and are not "
@@ -76,25 +80,26 @@ final class FaintMoverSectionWriter {
         if (objects != null && objects.problems != null && !objects.problems.isEmpty()) {
             out.println("<p><strong>Saved prediction fetch was incomplete:</strong> " + escape(String.join("; ", objects.problems)) + ".</p>");
         }
-        out.println("<p><a href='faint_movers/faint_movers.csv'>Download candidate and fitted-position CSV</a></p>");
+        out.println("<p><a href='" + csvPath + "'>Download candidate and fitted-position CSV</a></p>");
         int limit = c.settings.getMaxCategoryItems();
-        int total = c.faintMoverPresentation.size();
+        int total = findings.presentation().size();
         int cardCount = (limit > 0 && total > limit) ? limit : total;
         if (cardCount < total) {
             out.printf(Locale.US, "<p class='compact-note'>Showing the first %d of %d faint-mover candidate cards (limited by report configuration). All %d are recorded in the CSV and data.</p>%n", cardCount, total, total);
         }
-        try (var csv = new PrintWriter(c.file("faint_movers/faint_movers.csv"), java.nio.charset.StandardCharsets.UTF_8)) {
+        try (var csv = new PrintWriter(c.file(csvPath), java.nio.charset.StandardCharsets.UTF_8)) {
             csv.println("id,reference_time_utc,x,y,vx_px_min,vy_px_min,score,first_half_score,second_half_score,stationary_score,camera_score,ra_deg,dec_deg,speed_arcsec_min,position_angle_deg,possible_catalogue_matches,frame,midpoint_utc,fitted_x,fitted_y,fitted_ra_deg,fitted_dec_deg,scoring_sample_x,scoring_sample_y,centre_unmasked,processed_residual_signal");
-            c.progress.expect(c.faintMoverPresentation.size());
-            for (int i = 0; i < c.faintMoverPresentation.size(); i++) {
+            c.progress.expect(findings.presentation().size());
+            for (int i = 0; i < findings.presentation().size(); i++) {
                 c.progress.next();
                 CancellationScope.check();
-                var entry = c.faintMoverPresentation.get(i);
-                var candidate = c.faintMoverCandidates.get(i);
+                var entry = findings.presentation().get(i);
+                var candidate = findings.candidates().get(i);
                 String comparisons = entry.catalogueComparisons().stream().map(FaintMoverPresentation.Match::name).collect(java.util.stream.Collectors.joining("; "));
                 if (i < cardCount) {
-                    String anchor = c.findingAnchor(FindingCategory.FAINT_MOVER, i + 1);
-                    out.println("<div class='detection-card' id='" + anchor + "' style='border-left-color:var(--sp-finding-fm)'>");
+                    String anchor = c.findingAnchor(findings.category(), i + 1);
+                    out.println("<div class='detection-card' id='" + anchor + "' style='border-left-color:var(--sp-finding-"
+                            + findings.category().prefix().toLowerCase(Locale.ROOT) + ")'>");
                     String title = entry.isTrailed()
                             ? "Trailed faint mover " + entry.id() + " · Unverified" + trailBadgeHtml(entry, c)
                             : "Faint mover " + entry.id() + " · Unverified";
@@ -141,7 +146,7 @@ final class FaintMoverSectionWriter {
 
     /** Presents the compact top summary metrics and reference coordinate right above the review panels. */
     private static void writeSummaryMetrics(PrintWriter out, DetectionReportContext c, FaintMoverPresentation.Entry e) {
-        var t = c.pipelineTelemetry.faintMoverSearchTelemetry;
+        var t = c.faintMoverTelemetry(e);
         var first = e.fittedPositions().stream().min(java.util.Comparator.comparingLong(FaintMoverPresentation.Position::midpointMillis));
         var last = e.fittedPositions().stream().max(java.util.Comparator.comparingLong(FaintMoverPresentation.Position::midpointMillis));
         Double minutes = first.isPresent() && last.isPresent() ? (last.get().midpointMillis() - first.get().midpointMillis()) / 60000.0 : null;
@@ -256,7 +261,7 @@ final class FaintMoverSectionWriter {
             var g = rgb.createGraphics();
             try {
                 g.drawImage(image, 0, 22, null);
-                g.setColor(new Color(80, 225, 210));
+                g.setColor((entry.isTrailed() ? FindingCategory.TRAILED_FAINT_MOVER : FindingCategory.FAINT_MOVER).color());
                 g.setStroke(new BasicStroke(1, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 10, new float[]{3, 3}, 0));
                 // A path-following cutout shows only part of the path; keep it off the label strip.
                 g.setClip(0, 22, w, h);
@@ -285,7 +290,7 @@ final class FaintMoverSectionWriter {
     private static String trailBadgeHtml(FaintMoverPresentation.Entry entry, DetectionReportContext c) {
         double exposure = meanExposureMinutes(c, entry);
         double trailPx = exposure * entry.speedPixelsPerMinute();
-        var t = c.pipelineTelemetry == null ? null : c.pipelineTelemetry.faintMoverSearchTelemetry;
+        var t = c.faintMoverTelemetry(entry);
         String text;
         if (Double.isFinite(trailPx) && trailPx > 0) {
             if (t != null && Double.isFinite(t.fwhmPixels) && t.fwhmPixels > 0) {
@@ -307,7 +312,7 @@ final class FaintMoverSectionWriter {
                         ? c.fitsFiles[p.frameNumber() - 1].getExposureDurationMillis() : 0L)
                 .filter(v -> v > 0).average().orElse(Double.NaN) / 60000.0;
         if (Double.isFinite(mean) && mean > 0) return mean;
-        var t = c.pipelineTelemetry == null ? null : c.pipelineTelemetry.faintMoverSearchTelemetry;
+        var t = c.faintMoverTelemetry(e);
         return t != null && Double.isFinite(t.exposureMinutes) && t.exposureMinutes > 0 ? t.exposureMinutes : Double.NaN;
     }
 

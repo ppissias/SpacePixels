@@ -136,10 +136,11 @@ public final class FaintMoverReviewAssets {
             return null;
         }
         String lower = id.toLowerCase(Locale.ROOT);
+        String folder = lower.startsWith("ft") ? "trailed_faint_movers/" : "faint_movers/";
         String stackPath = paths != null && paths.cutout() != null && !paths.cutout().isBlank()
-                ? paths.cutout() : "faint_movers/" + lower + "_stack.png";
+                ? paths.cutout() : folder + lower + "_stack.png";
         String dataPath = paths != null && paths.reviewData() != null && !paths.reviewData().isBlank()
-                ? paths.reviewData() : "faint_movers/" + lower + "_view.js";
+                ? paths.reviewData() : folder + lower + "_view.js";
 
         BufferedImage stack = loadImage(new File(reportFolder, stackPath));
         ResidualCube residuals = loadResiduals(new File(reportFolder, dataPath));

@@ -368,13 +368,17 @@ public class FaintMoverReportTest {
         }
         var telemetry = new PipelineTelemetry();
         telemetry.totalFramesLoaded = files.length; telemetry.totalFramesKept = files.length;
-        telemetry.faintMoverSearchTelemetry = t;
+        // The engine keeps the short-trail search's candidates and telemetry apart from the point-like search's.
+        boolean trailed = t != null && t.trailScoring;
+        if (trailed) telemetry.trailedFaintMoverSearchTelemetry = t; else telemetry.faintMoverSearchTelemetry = t;
+        List<FaintMoverCandidate> candidates = candidate == null ? List.of() : List.of(candidate);
         var result = PipelineResult.builder().tracks(List.of()).telemetry(telemetry).masterStackData(frames.getFirst())
                 .maximumStackData(frames.getFirst()).masterStars(List.of()).slowMoverCandidates(List.of())
                 .anomalies(List.of()).allTransients(List.of()).unclassifiedTransients(List.of())
-                .faintMoverCandidates(candidate == null ? List.of() : List.of(candidate)).build();
+                .faintMoverCandidates(trailed ? List.of() : candidates)
+                .trailedFaintMoverCandidates(trailed ? candidates : List.of()).build();
         var config = new DetectionConfig();
-        config.enableFaintMoverSearch = true;
+        config.faintMoverMode = trailed ? DetectionConfig.FAINT_MOVERS_TRAIL : DetectionConfig.FAINT_MOVERS_POINT;
         File output = folder.newFolder();
         ReportExporter.export(new ReportRequest(result, frames, files, output, config,
                 ReportRunContext.capture(DetectionRunOptions.defaults(), files), inclusion, null));
@@ -484,7 +488,7 @@ public class FaintMoverReportTest {
         assertTrue(navMoving > 0 && navFaint > navMoving && navStreaks > navFaint);
     }
 
-    /** Trailed faint movers carry explicit trailed markers in JSON, HTML, review JS and identifications. */
+    /** Trailed faint movers (FT#) carry explicit trailed markers in JSON, HTML, review JS and identifications. */
     @Test public void trailedFaintMoverExportsDistinctKindBadgeAndTrailVector() throws Exception {
         var files = files();
         var c = candidate(files[0].getObservationTimestamp() + 60_000);
@@ -499,19 +503,75 @@ public class FaintMoverReportTest {
         String html = Files.readString(output.toPath().resolve("detection_report.html"));
         String json = Files.readString(output.toPath().resolve("report-data.json"));
         assertTrue(html.contains("<h2>Trailed faint mover candidates (experimental)</h2>"));
-        assertTrue(html.contains("Trailed faint mover FM1 · Unverified"));
+        assertTrue(html.contains("Trailed faint mover FT1 · Unverified"));
+        assertTrue(html.contains("<section id='trailed-faint-movers'>"));
+        assertTrue(html.contains("href='trailed_faint_movers/trailed_faint_movers.csv'"));
         assertTrue(html.contains("Short trail ·"));
         assertTrue(html.contains("Trail / mean exposure"));
         assertTrue(html.contains("Whole-session line-filtered shift stack"));
 
         var data = JsonParser.parseString(json).getAsJsonObject();
-        var entry = data.getAsJsonArray("faintMovers").get(0).getAsJsonObject();
+        assertFalse("no point-like search in a trail-only run", data.has("faintMovers"));
+        var entry = data.getAsJsonArray("trailedFaintMovers").get(0).getAsJsonObject();
+        assertEquals("FT1", entry.get("id").getAsString());
         assertTrue(entry.get("trailed").getAsBoolean());
-        assertTrue(data.getAsJsonObject("faintMoverSearch").get("trailScoring").getAsBoolean());
-        String viewJs = Files.readString(output.toPath().resolve("faint_movers/fm1_view.js"));
+        assertTrue(data.getAsJsonObject("trailedFaintMoverSearch").get("trailScoring").getAsBoolean());
+        String viewJs = Files.readString(output.toPath().resolve("trailed_faint_movers/ft1_view.js"));
         var payload = JsonParser.parseString(viewJs.substring(viewJs.indexOf(',') + 1, viewJs.length() - 2)).getAsJsonObject();
         assertTrue(payload.get("trailed").getAsBoolean());
         assertTrue(payload.has("trailDx") && payload.has("trailDy"));
+    }
+
+    /** A run with both searches reports FM# and FT# side by side: two sections, two CSVs, both data keys. */
+    @Test public void bothSearchesReportPointAndTrailedCandidatesApart() throws Exception {
+        var files = files();
+        var point = candidate(files[0].getObservationTimestamp() + 60_000);
+        var tree = new com.google.gson.GsonBuilder().serializeSpecialFloatingPointValues().create().toJsonTree(point).getAsJsonObject();
+        tree.addProperty("trailed", true);
+        var trailed = new Gson().fromJson(tree, FaintMoverCandidate.class);
+        var trailTelemetry = telemetry();
+        trailTelemetry.trailScoring = true;
+        trailTelemetry.exposureMinutes = 2.0;
+
+        List<short[][]> frames = new ArrayList<>();
+        for (int i = 0; i < files.length; i++) frames.add(new short[100][100]);
+        var telemetry = new PipelineTelemetry();
+        telemetry.totalFramesLoaded = files.length; telemetry.totalFramesKept = files.length;
+        telemetry.faintMoverSearchTelemetry = telemetry();
+        telemetry.trailedFaintMoverSearchTelemetry = trailTelemetry;
+        var result = PipelineResult.builder().tracks(List.of()).telemetry(telemetry).masterStackData(frames.getFirst())
+                .maximumStackData(frames.getFirst()).masterStars(List.of()).slowMoverCandidates(List.of())
+                .anomalies(List.of()).allTransients(List.of()).unclassifiedTransients(List.of())
+                .faintMoverCandidates(List.of(point)).trailedFaintMoverCandidates(List.of(trailed)).build();
+        var config = new DetectionConfig();
+        config.faintMoverMode = DetectionConfig.FAINT_MOVERS_BOTH;
+        File output = folder.newFolder();
+        ReportExporter.export(new ReportRequest(result, frames, files, output, config,
+                ReportRunContext.capture(DetectionRunOptions.defaults(), files), ReportInclusion.all(), null));
+
+        String html = Files.readString(output.toPath().resolve("detection_report.html"));
+        int faint = html.indexOf("<section id='faint-movers'>"), trail = html.indexOf("<section id='trailed-faint-movers'>");
+        assertTrue("point section first, then the trailed one", faint > 0 && trail > faint);
+        assertTrue(html.contains("href='#faint-movers'") && html.contains("href='#trailed-faint-movers'"));
+        assertTrue(html.contains("Trailed faint mover FT1 · Unverified"));
+        assertTrue(new File(output, "faint_movers/faint_movers.csv").isFile());
+        assertTrue(new File(output, "trailed_faint_movers/trailed_faint_movers.csv").isFile());
+
+        var data = JsonParser.parseString(Files.readString(output.toPath().resolve("report-data.json"))).getAsJsonObject();
+        assertEquals("FM1", data.getAsJsonArray("faintMovers").get(0).getAsJsonObject().get("id").getAsString());
+        assertEquals("FT1", data.getAsJsonArray("trailedFaintMovers").get(0).getAsJsonObject().get("id").getAsString());
+        assertFalse("written only for the trail search", data.getAsJsonObject("faintMoverSearch").has("trailScoring"));
+        assertTrue(data.getAsJsonObject("trailedFaintMoverSearch").get("trailScoring").getAsBoolean());
+        assertTrue(data.getAsJsonObject("includedGroups").get("trailedFaintMovers").getAsBoolean());
+
+        // Leaving the trailed group out keeps the point-like one.
+        File without = folder.newFolder();
+        ReportExporter.export(new ReportRequest(result, frames, files, without, config,
+                ReportRunContext.capture(DetectionRunOptions.defaults(), files),
+                new ReportInclusion(true, true, true, true, true, true, true, true, false), null));
+        var partial = JsonParser.parseString(Files.readString(without.toPath().resolve("report-data.json"))).getAsJsonObject();
+        assertEquals(1, partial.getAsJsonArray("faintMovers").size());
+        assertEquals(0, partial.getAsJsonArray("trailedFaintMovers").size());
     }
 
     /** Builds ambiguous matching predictions and one deliberately incompatible motion using the same WCS. */

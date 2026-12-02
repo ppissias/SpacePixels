@@ -61,7 +61,7 @@ enum ViewerLayer {
             case MOVING_TARGET -> MOVING_TRACKS;
             case STREAK_TRACK -> STREAK_TRACKS;
             case VARIABLE_STAR -> VARIABLE_STARS;
-            case FAINT_MOVER -> FAINT_MOVERS;
+            case FAINT_MOVER, TRAILED_FAINT_MOVER -> FAINT_MOVERS;
         };
     }
 

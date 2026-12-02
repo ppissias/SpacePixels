@@ -48,6 +48,7 @@ final class GlobalMapsSectionWriter {
                 && reportContext.localActivityClusters.isEmpty()
                 && reportContext.slowMoverCandidates.isEmpty()
                 && reportContext.faintMoverCandidates.isEmpty()
+                && reportContext.trailedFaintMoverCandidates.isEmpty()
                 && (reportContext.data.variableCandidates.isEmpty())) {
             return;
         }
@@ -76,6 +77,7 @@ final class GlobalMapsSectionWriter {
                 "Local activity clusters are ringed as <strong>LC#</strong>, while maximum-stack slow-mover shape candidates, single-frame anomalies, and single streaks are marked as <strong>DS#</strong>, <strong>A#</strong>, and <strong>S#</strong>. " +
                 "Measured variable-star candidates are circled in magenta as <strong>V#</strong>."
                 + (reportContext.faintMoverCandidates.isEmpty() ? "" : " Faint movers are marked in turquoise as <strong>FM#</strong> at their fitted reference positions; they remain unverified.")
+                + (reportContext.trailedFaintMoverCandidates.isEmpty() ? "" : " Trailed faint movers are marked in orange as <strong>FT#</strong> at their fitted reference positions; they remain unverified.")
                 + " Common-motion groups and unclassified detections are in their own sections."
                 + (catalogueObjects > 0 ? " From the sky catalogue of the session: Messier, NGC, IC and Sharpless objects in yellow, bright named stars in white and named variable stars in magenta." : "")
                 + (reportContext.dataArea != null ? " The dashed blue outline is the data area, where every kept frame has image data." : "")
@@ -123,6 +125,7 @@ final class GlobalMapsSectionWriter {
                 reportContext.localActivityClusters.size(),
                 reportContext.slowMoverCandidates.size(),
                 reportContext.faintMoverCandidates.size(),
+                reportContext.trailedFaintMoverCandidates.size(),
                 reportContext.anomalies.size(),
                 reportContext.singleStreaks.size(),
                 reportContext.data.variableCandidates.size(), interactive);
@@ -222,6 +225,7 @@ final class GlobalMapsSectionWriter {
                                                           int localActivityCount,
                                                           int deepStackCount,
                                                           int faintMoverCount,
+                                                          int trailedFaintMoverCount,
                                                           int anomalyCount,
                                                           int singleStreakCount,
                                                           int variableCount, boolean interactive) {
@@ -233,6 +237,7 @@ final class GlobalMapsSectionWriter {
         appendGlobalTrajectoryLegendItem(html, FindingCategory.LOCAL_ACTIVITY, localActivityCount, interactive);
         appendGlobalTrajectoryLegendItem(html, FindingCategory.SLOW_MOVER, deepStackCount, interactive);
         appendGlobalTrajectoryLegendItem(html, FindingCategory.FAINT_MOVER, faintMoverCount, interactive);
+        appendGlobalTrajectoryLegendItem(html, FindingCategory.TRAILED_FAINT_MOVER, trailedFaintMoverCount, interactive);
         appendGlobalTrajectoryLegendItem(html, FindingCategory.ANOMALY, anomalyCount, interactive);
         appendGlobalTrajectoryLegendItem(html, FindingCategory.SINGLE_STREAK, singleStreakCount, interactive);
         appendGlobalTrajectoryLegendItem(html, FindingCategory.VARIABLE_STAR, variableCount, interactive);

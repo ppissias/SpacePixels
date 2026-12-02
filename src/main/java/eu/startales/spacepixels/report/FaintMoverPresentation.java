@@ -54,18 +54,22 @@ final class FaintMoverPresentation {
     /** Prevents construction of this report projection utility. */
     private FaintMoverPresentation() { }
 
-    /** Derives all entries once, preserving engine ordering and explicit searched-frame identities. */
-    static List<Entry> entries(DetectionReportContext context) {
+    /**
+     * Derives one search's entries once, preserving engine ordering and explicit searched-frame identities: the
+     * point-like search's as {@code FM#}, the short-trail search's as {@code FT#}, each in its category's folder.
+     */
+    static List<Entry> entries(DetectionReportContext context, FindingCategory category, List<FaintMoverCandidate> candidates,
+                               List<Integer> frames, io.github.ppissias.jtransient.telemetry.FaintMoverSearchTelemetry telemetry) {
         var output = new ArrayList<Entry>();
         long[] reviewBudget = {REVIEW_BUDGET_BYTES};
         var wcs = context.astrometryContext == null ? null : context.astrometryContext.getTransformer();
-        double fwhm = context.pipelineTelemetry != null && context.pipelineTelemetry.faintMoverSearchTelemetry != null
-                ? context.pipelineTelemetry.faintMoverSearchTelemetry.fwhmPixels : 2.5;
-        for (int i = 0; i < context.faintMoverCandidates.size(); i++) {
-            var c = context.faintMoverCandidates.get(i);
-            String id = FindingCategory.FAINT_MOVER.id(i + 1);
+        double fwhm = telemetry != null ? telemetry.fwhmPixels : 2.5;
+        String folder = category.folder() + "/";
+        for (int i = 0; i < candidates.size(); i++) {
+            var c = candidates.get(i);
+            String id = category.id(i + 1);
             var positions = new ArrayList<Position>();
-            for (int frame : context.faintMoverFrames) {
+            for (int frame : frames) {
                 if (frame >= context.fitsFiles.length || context.fitsFiles[frame] == null) continue;
                 var file = context.fitsFiles[frame];
                 if (file.getObservationTimestamp() == -1) continue;
@@ -77,15 +81,15 @@ final class FaintMoverPresentation {
             long start = positions.stream().mapToLong(Position::midpointMillis).min().orElse(c.referenceTimeMillis);
             long end = positions.stream().mapToLong(Position::midpointMillis).max().orElse(c.referenceTimeMillis);
             var objects = context.runContext.solarSystem();
-            Review review = review(context, c, id, positions, reviewBudget);
+            Review review = review(context, c, id, folder, positions, reviewBudget);
             output.add(new Entry(id, c.trailed ? Boolean.TRUE : null, c.x, c.y, c.referenceTimeMillis, c.vx, c.vy, c.speedPixelsPerMinute(), c.score,
                     finite(c.firstHalfScore), finite(c.secondHalfScore), finite(c.stationaryScore), finite(c.cameraScore),
                     Double.isFinite(c.firstHalfScore), Double.isFinite(c.secondHalfScore), Double.isFinite(c.cameraScore),
                     sky(c, wcs, c.referenceTimeMillis), List.copyOf(positions),
                     canCompare(c, wcs, objects, start, end), compare(c, wcs, objects, fwhm, positions,
                             Math.hypot(context.fitsFiles[0].getSizeWidth(), context.fitsFiles[0].getSizeHeight()), start, end),
-                    "faint_movers/" + id.toLowerCase(java.util.Locale.ROOT) + "_stack.png",
-                    review.data() == null ? null : "faint_movers/" + id.toLowerCase(java.util.Locale.ROOT) + "_blink.gif", review));
+                    folder + id.toLowerCase(java.util.Locale.ROOT) + "_stack.png",
+                    review.data() == null ? null : folder + id.toLowerCase(java.util.Locale.ROOT) + "_blink.gif", review));
         }
         return List.copyOf(output);
     }
@@ -95,7 +99,7 @@ final class FaintMoverPresentation {
      * fits the engine's fixed review rectangle shares one; a longer one gets a square per frame centred on its fitted
      * position, or the engine's own squares when its residual evidence is available, so both stay aligned.
      */
-    private static Review review(DetectionReportContext context, FaintMoverCandidate c, String id,
+    private static Review review(DetectionReportContext context, FaintMoverCandidate c, String id, String folder,
                                  List<Position> positions, long[] budget) {
         var d = c.diagnostics;
         String residualReason = d == null ? "No saved engine review evidence" : d.unavailableReason;
@@ -135,7 +139,7 @@ final class FaintMoverPresentation {
             else if (bytes > budget[0]) unavailable = "96 MiB report review pixel budget exhausted";
             else budget[0] -= bytes;
         }
-        String prefix = "faint_movers/" + id.toLowerCase(java.util.Locale.ROOT);
+        String prefix = folder + id.toLowerCase(java.util.Locale.ROOT);
         Integer unmasked = residual ? (int) d.frames.stream().filter(f -> f.unmasked).count() : null;
         List<PathSample> samples = residual ? d.frames.stream().map(f -> new PathSample(f.sequenceIndex + 1,
                 f.midpointMillis, f.sampleX, f.sampleY, f.unmasked, finite(f.signal))).toList() : List.of();
@@ -224,15 +228,15 @@ final class FaintMoverPresentation {
                 && sessionEnd > sessionStart && sessionStart >= objects.startMillis && sessionEnd <= objects.endMillis;
     }
 
-    /** Produces finite, explicit search-domain/status data for the report JSON; null means the stage was off. */
-    static Map<String, Object> search(DetectionReportContext c) {
-        var t = c.pipelineTelemetry == null ? null : c.pipelineTelemetry.faintMoverSearchTelemetry;
+    /** Produces finite, explicit search-domain/status data for one search's report JSON; null means it did not run. */
+    static Map<String, Object> search(DetectionReportContext c, FaintMoverFindings findings) {
+        var t = findings.telemetry();
         if (t == null) return null;
         var data = new LinkedHashMap<String, Object>();
         data.put("status", t.skippedReason != null ? "skipped" : t.truncated ? "truncated" : "completed");
         if (t.skippedReason != null) data.put("skippedReason", t.skippedReason);
         data.put("frames", t.frames); data.put("framesOutsideSession", t.framesOutsideSession);
-        data.put("frameNumbers", c.faintMoverFrames.stream().map(i -> i + 1).toList());
+        data.put("frameNumbers", findings.frames().stream().map(i -> i + 1).toList());
         data.put("sessionMinutes", finite(t.sessionMinutes)); data.put("fwhmPixels", finite(t.fwhmPixels));
         data.put("transparencyMin", finite(t.transparencyMin)); data.put("transparencyMax", finite(t.transparencyMax));
         data.put("transparencySpread", finite(t.transparencySpread)); data.put("cloudCorrection", t.cloudCorrection);

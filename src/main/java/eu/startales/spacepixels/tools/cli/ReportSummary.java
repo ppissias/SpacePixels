@@ -22,9 +22,7 @@ final class ReportSummary {
         s.put("report", report.getName());
         try {
             JsonObject config = read(new File(report, "detection_config.json"));
-            boolean trailed = config != null && config.has("enableTrailedFaintMoverSearch")
-                    && config.get("enableTrailedFaintMoverSearch").getAsBoolean();
-            s.put("search", trailed ? "trailed" : "point");
+            s.put("search", search(config));
             JsonObject data = read(new File(report, "report-data.json"));
             if (data == null) return s;
             Map<String, Integer> counts = new LinkedHashMap<>();
@@ -54,5 +52,22 @@ final class ReportSummary {
     private static JsonObject read(File file) throws Exception {
         if (!file.isFile()) return null;
         return JsonParser.parseString(Files.readString(file.toPath(), StandardCharsets.UTF_8)).getAsJsonObject();
+    }
+
+    /** The faint-mover searches the run made: the mode when set, else the older switches (reports before the mode). */
+    private static String search(JsonObject config) {
+        int mode = config != null && config.has("faintMoverMode") ? config.get("faintMoverMode").getAsInt() : -1;
+        if (mode < 0 || mode > 3) {
+            boolean point = config == null || !config.has("enableFaintMoverSearch") || config.get("enableFaintMoverSearch").getAsBoolean();
+            boolean trailed = config != null && config.has("enableTrailedFaintMoverSearch")
+                    && config.get("enableTrailedFaintMoverSearch").getAsBoolean();
+            mode = !point ? 0 : trailed ? 2 : 1;
+        }
+        return switch (mode) {
+            case 0 -> "off";
+            case 2 -> "trailed";
+            case 3 -> "both";
+            default -> "point";
+        };
     }
 }

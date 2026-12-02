@@ -69,19 +69,27 @@ public final class FaintMoverOverlay {
         var times = new LinkedHashMap<String, Long>();
         double starSize = Double.NaN;
         if (files == null) files = new FitsFileInformation[0];
-        if (result != null && result.telemetry != null && result.telemetry.faintMoverSearchTelemetry != null) {
-            var telemetry = result.telemetry.faintMoverSearchTelemetry;
-            if (telemetry.fwhmFromStars && telemetry.fwhmPixels > 0) starSize = telemetry.fwhmPixels;
-            if (telemetry.skippedReason == null) for (int i : telemetry.searchedFrameIndices) {
-                if (i < 0 || i >= files.length || files[i] == null || files[i].getFilePath() == null) continue;
-                var file = files[i];
-                if (file.getObservationTimestamp() == -1L) continue;
-                times.put(new File(file.getFilePath()).getAbsolutePath(),
-                        file.getObservationTimestamp() + Math.max(0, file.getExposureDurationMillis()) / 2);
-            }
-            for (int i = 0; i < result.faintMoverCandidates.size(); i++) {
-                var c = result.faintMoverCandidates.get(i);
-                candidates.add(new Candidate(FindingCategory.FAINT_MOVER.id(i + 1), c.x, c.y, c.vx, c.vy, c.referenceTimeMillis));
+        if (result != null && result.telemetry != null) {
+            // The point-like search's candidates (FM#), then the short-trail search's (FT#), each with the frames it searched.
+            var searches = new io.github.ppissias.jtransient.telemetry.FaintMoverSearchTelemetry[]{
+                    result.telemetry.faintMoverSearchTelemetry, result.telemetry.trailedFaintMoverSearchTelemetry};
+            var found = List.of(result.faintMoverCandidates, result.trailedFaintMoverCandidates);
+            var categories = new FindingCategory[]{FindingCategory.FAINT_MOVER, FindingCategory.TRAILED_FAINT_MOVER};
+            for (int s = 0; s < searches.length; s++) {
+                var telemetry = searches[s];
+                if (telemetry == null) continue;
+                if (Double.isNaN(starSize) && telemetry.fwhmFromStars && telemetry.fwhmPixels > 0) starSize = telemetry.fwhmPixels;
+                if (telemetry.skippedReason == null) for (int i : telemetry.searchedFrameIndices) {
+                    if (i < 0 || i >= files.length || files[i] == null || files[i].getFilePath() == null) continue;
+                    var file = files[i];
+                    if (file.getObservationTimestamp() == -1L) continue;
+                    times.put(new File(file.getFilePath()).getAbsolutePath(),
+                            file.getObservationTimestamp() + Math.max(0, file.getExposureDurationMillis()) / 2);
+                }
+                for (int i = 0; i < found.get(s).size(); i++) {
+                    var c = found.get(s).get(i);
+                    candidates.add(new Candidate(categories[s].id(i + 1), c.x, c.y, c.vx, c.vy, c.referenceTimeMillis));
+                }
             }
         }
         var first = java.util.Arrays.stream(files).filter(java.util.Objects::nonNull).findFirst().orElse(null);

@@ -140,7 +140,8 @@ final class DetectionPipelineSupport {
         return new DetectionSummary(
                 singleStreaks + streakTracks + movingTargets + anomalyCount
                         + slowMoverCandidates + localRescueCandidates + localActivityClusters
-                        + residualAnalysis.commonMotionGroups.size() + result.cameraFixedGroups.size() + result.faintMoverCandidates.size(),
+                        + residualAnalysis.commonMotionGroups.size() + result.cameraFixedGroups.size() + result.faintMoverCandidates.size()
+                        + result.trailedFaintMoverCandidates.size(),
                 singleStreaks,
                 streakTracks,
                 movingTargets,
@@ -153,7 +154,7 @@ final class DetectionPipelineSupport {
                 photometry != null ? photometry.possible : 0,
                 residualAnalysis.commonMotionGroups.size(),
                 unclassifiedDetections,
-                result.cameraFixedGroups.size(), result.faintMoverCandidates.size());
+                result.cameraFixedGroups.size(), result.faintMoverCandidates.size(), result.trailedFaintMoverCandidates.size());
     }
 
     private static String formatTraceTimestamp(long timestampMillis) {

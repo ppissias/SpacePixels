@@ -297,6 +297,9 @@ final class ReportMaps {
         for (var candidate : context.faintMoverPresentation) {
             drawFaintMoverCandidate(g2d, candidate);
         }
+        for (var candidate : context.trailedFaintMoverPresentation) {
+            drawFaintMoverCandidate(g2d, candidate);
+        }
 
         int aCounter = 1;
         for (AnomalyDetection anomaly : anomalies) {
@@ -315,7 +318,7 @@ final class ReportMaps {
     /** Draws a fitted reference position without manufacturing a per-frame detected object. */
     private static void drawFaintMoverCandidate(Graphics2D graphics, FaintMoverPresentation.Entry candidate) {
         int x = (int) Math.round(candidate.x()), y = (int) Math.round(candidate.y());
-        graphics.setColor(FindingCategory.FAINT_MOVER.color());
+        graphics.setColor((candidate.isTrailed() ? FindingCategory.TRAILED_FAINT_MOVER : FindingCategory.FAINT_MOVER).color());
         graphics.setStroke(new BasicStroke(2.5f));
         graphics.drawOval(x - 20, y - 20, 40, 40);
         graphics.setColor(Color.WHITE);
