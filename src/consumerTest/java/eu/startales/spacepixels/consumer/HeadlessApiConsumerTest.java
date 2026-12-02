@@ -11,7 +11,7 @@ import eu.startales.spacepixels.config.VisualizationSettings;
 import eu.startales.spacepixels.testsupport.SyntheticDatasetFactory;
 import eu.startales.spacepixels.util.BuildInfo;
 import eu.startales.spacepixels.fits.FitsFileInformation;
-import eu.startales.spacepixels.tools.BatchDetectionCli;
+import eu.startales.spacepixels.tools.cli.SpacePixelsCli;
 import eu.startales.spacepixels.tools.ArtificialStarInjector;
 import io.github.ppissias.jtransient.engine.AutoTuneProfile;
 import org.junit.Rule;
@@ -161,19 +161,21 @@ public class HeadlessApiConsumerTest {
         assertNotNull(result.getPipelineResult());
     }
 
-    /** Executes the packaged batch CLI on prepared FITS inputs using only its published runtime graph. */
+    /** Executes the packaged CLI on a single folder using only its published runtime graph. */
     @Test
-    public void batchCliRunsFromTheApiArtifact() throws Exception {
+    public void spacePixelsCliRunsFromTheApiArtifact() throws Exception {
         Path input = SyntheticDatasetFactory.createMono16FitsSequence(folder.getRoot().toPath(), "cli", 5);
         Path profile = SyntheticDatasetFactory.writeDetectionProfile(folder.getRoot().toPath(),
                 "profile.json", SyntheticDatasetFactory.createSyntheticDetectionConfig());
         Process process = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
                 "-Djava.awt.headless=true", "-Duser.home=" + System.getProperty("user.home"),
-                "-cp", System.getProperty("spacepixels.consumerClasspath"), BatchDetectionCli.class.getName(),
-                input.toString(), profile.toString()).redirectErrorStream(true).start();
+                "-cp", System.getProperty("spacepixels.consumerClasspath"), SpacePixelsCli.class.getName(),
+                "detect", "--folder", input.toString(), "--profile", profile.toString(), "--auto-tune", "off").start();
         String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        assertEquals(output, 0, process.waitFor());
-        assertTrue(output, output.contains("Report file:"));
+        String errors = new String(process.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
+        assertEquals(output + "\n" + errors, 0, process.waitFor());
+        assertTrue(output, output.contains("\"status\": \"detected\""));
+        assertTrue(output, output.contains("\"reportFile\":"));
     }
 
     /** Loads the packaged injector and checks its usage entrypoint without importing any desktop classes. */

@@ -22,19 +22,27 @@ import java.util.List;
  */
 final class CliImportInteraction implements FitsImportInteraction {
     private final Path siril;
+    private final eu.startales.spacepixels.api.NegativeValueHandling negativeValues;
+    private final ImageScaling.OutlierHandling outliers;
     private final PrintStream log;
     private final List<String> decisions = new ArrayList<>();
     private boolean aligned;
     private FramePreparationService.Result alignment;
 
     /** Answers for one session; {@code siril} null means alignment is not available. */
-    CliImportInteraction(Path siril, PrintStream log) {
+    CliImportInteraction(Path siril, eu.startales.spacepixels.api.NegativeValueHandling negativeValues,
+                         ImageScaling.OutlierHandling outliers, PrintStream log) {
         this.siril = siril;
+        this.negativeValues = negativeValues == null ? eu.startales.spacepixels.api.NegativeValueHandling.ADD_OFFSET : negativeValues;
+        this.outliers = outliers == null ? ImageScaling.OutlierHandling.REQUIRE_DECISION : outliers;
         this.log = log;
     }
 
     /** The questions asked and the answers given, in order. */
     List<String> decisions() { return decisions; }
+
+    /** Records an automatic preparation decision taken before or alongside import. */
+    void record(String decision) { decisions.add(decision); }
 
     /** The Siril preparation this import ran, or null. */
     FramePreparationService.Result alignment() { return alignment; }
@@ -49,7 +57,12 @@ final class CliImportInteraction implements FitsImportInteraction {
 
     @Override public int choose(String message, String title, String[] options) {
         List<String> list = Arrays.asList(options);
-        int pick = list.indexOf("Align with Siril");
+        int pick = -1;
+        if ("Pixel Values Below Zero".equals(title)) {
+            pick = negativeValues == eu.startales.spacepixels.api.NegativeValueHandling.CLIP_TO_ZERO
+                    ? list.indexOf("Set to 0") : list.indexOf("Add an Offset (Recommended)");
+        }
+        if (pick < 0) pick = list.indexOf("Align with Siril");
         if (pick < 0) pick = list.indexOf("Proceed Anyway");
         if (pick < 0) pick = list.indexOf("Import As Is");
         if (pick < 0) pick = 0;
@@ -78,7 +91,7 @@ final class CliImportInteraction implements FitsImportInteraction {
         try (Progress progress = progress("Aligning frames with Siril")) {
             alignment = new FramePreparationService().prepare(request,
                     () -> { io.github.ppissias.jtransient.execution.CancellationScope.check(); return false; },
-                    progress::onProgressUpdate, ignored -> { }, ImageScaling.interactive(this));
+                    progress::onProgressUpdate, ignored -> { }, ImageScaling.policy(outliers));
         }
         decisions.add("Aligned with Siril: " + alignment.frames() + " frames" + (alignment.excluded().isEmpty() ? ""
                 : ", " + alignment.excluded().size() + " left out by registration"));

@@ -11,8 +11,9 @@ final class Help {
             case "init": return """
                     init <folder> [--site <IAU code>] [--latitude <deg>] [--longitude <deg>] [--altitude <m>]
                                   [--profile <detection profile .json>] [--min-frames <n>]
-                      Makes <folder> a workspace: each subfolder with images is one session of calibrated frames, with
-                      its data-quality masks, if any, in a dq_masks folder inside it. Saves spacepixels_workspace.json
+                      Makes <folder> a workspace: when <folder> holds images directly it becomes a single-session
+                      workspace; otherwise each subfolder with images is one session of calibrated frames, with its
+                      data-quality masks, if any, in a dq_masks folder inside it. Saves spacepixels_workspace.json
                       there with the site (from your SpacePixels settings unless given), the profile (your saved
                       profile unless given) and the smallest session to detect on (6 frames unless given), then lists
                       the sessions as 'inventory' does. Running it again changes only the settings given.""";
@@ -22,10 +23,13 @@ final class Help {
                       preparation, plate solution, catalogue, plate correction, known-object predictions (depth, date),
                       excluded areas (drawn and derived), detection reports, and the next step it needs.""";
             case "prepare": return """
-                    prepare [<session>...] [--siril <siril-cli>] [--workspace <folder>]
-                      Converts each session's frames to 16 bits when needed and aligns them with Siril, as the window's
-                      import with 'Align with Siril' does; no calibration. Monochrome frames only. Sessions already
-                      prepared are left as they are. All sessions when none is named.""";
+                    prepare [<session>...] [--siril <siril-cli>] [--negative-values offset|clip]
+                            [--outliers stop|clip|preserve] [--workspace <folder>]
+                      Converts supported inputs (XISF, compressed FITS, 32-bit FITS, signed/scaled 16-bit and RGB
+                      colour FITS) to unsigned 16-bit monochrome FITS and aligns each session with Siril, as the
+                      window's import with 'Align with Siril' does; no calibration. Raw Bayer colour frames are
+                      refused. --negative-values (default offset) and --outliers (default stop) control pixel scaling
+                      during conversion. Sessions already prepared are left as they are. All sessions when none is named.""";
             case "solve": return """
                     solve [<session>...] [--solver <solver,solver,...>] [--workspace <folder>]
                       Plate solves one prepared frame, fetches the Gaia catalogue, fits the plate correction and fetches
@@ -35,23 +39,26 @@ final class Help {
                       Astrometry.net API) or astap, or several comma-separated, tried in that order until one solves
                       the frame, for example --solver astap,astrometry-net.""";
             case "detect": return """
-                    detect [<session>...] [--search off|point|trailed|both] [--auto-tune low|medium|high|maximum|off]
-                           [--report html|data|none] [--html] [--again] [--on-quality-warning warn|stop]
-                           [--on-mask-error warn|stop] [--on-auto-tune-error use-profile|stop]
-                           [--gpu auto|gpu|cpu] [--gpu-device <id>] [--max-category-items <n>]
-                           [--visualization <file>] [--site <IAU code>] [--latitude <deg>] [--longitude <deg>]
-                           [--altitude <m>] [--workspace <folder>]
-                      Detects with the workspace's profile, as the window and the Java API do (data-quality masks,
-                      quality check, Auto-Tune, detection, report), auto-tuned (default maximum). --search chooses
-                      the faint-mover search (off, point, trailed, or both in one run; default: the profile's mode,
-                      point for a new profile). The policies say in advance what a quality warning, an unreadable
-                      mask or a failed Auto-Tune does (defaults: warn, warn, use the profile as given); each run
-                      lists its stages' outcomes. Writes report data only unless --report html (or --html);
-                      --report none writes no report. --gpu, --gpu-device, --max-category-items, --visualization
-                      and the site options apply to this run only, over your settings and the workspace's site.
-                      Sessions with fewer frames than the workspace's minimum are skipped. A run whose latest report
-                      is newer than the profile, excluded areas, catalogue, plate correction and predictions is not
-                      run again (so a stopped run resumes), unless --again.""";
+                    detect [<session>...] [--folder <dir>] [--profile <file>] [--search off|point|trailed|both]
+                           [--auto-tune low|medium|high|maximum|off] [--report html|data|none] [--html] [--data-only]
+                           [--again] [--on-quality-warning warn|stop] [--on-mask-error warn|stop]
+                           [--on-auto-tune-error stop|use-profile] [--input-preparation convert|strict]
+                           [--negative-values offset|clip] [--outliers stop|clip|preserve] [--gpu auto|gpu|cpu]
+                           [--gpu-device <id>] [--max-category-items <n>] [--visualization <file>]
+                           [--site <IAU code>] [--latitude <deg>] [--longitude <deg>] [--altitude <m>]
+                           [--workspace <folder>]
+                      Detects through the shared detection operation (conversion, data-quality masks, quality check,
+                      Auto-Tune, detection, report). With --folder <dir>, runs directly on one already-aligned folder
+                      without a workspace (using --profile, else your saved profile, else built-in defaults). Without
+                      --folder, runs on the workspace's prepared sessions (skipping those below the frame minimum,
+                      and reusing an up-to-date report unless --again).
+                      Defaults: --auto-tune maximum, --on-auto-tune-error stop, --on-quality-warning warn,
+                      --on-mask-error warn, --report html (--data-only is --report data), --search follows the profile
+                      (point for a new profile; both runs point then trailed in one pass), --input-preparation convert
+                      (automatically converts XISF, compressed .fz, 32-bit and colour FITS to 16-bit monochrome;
+                      strict refuses non-mono16 input), --negative-values offset, --outliers stop.
+                      Saved sidecars in the detected folder (sky catalogue, plate correction, known asteroids/comets
+                      and excluded areas) are used automatically.""";
             case "objects": return """
                     objects [<session>...] [--report <detections folder>] [--ids <id,id,...>] [--measure-faint-movers]
                             [--workspace <folder>]
@@ -123,16 +130,16 @@ final class Help {
             default: break;
         }
         return """
-                SpacePixels command line: batch asteroid searches over a workspace of sessions.
+                SpacePixels command line: headless detection for single folders and multi-session workspaces.
                 Every command prints one JSON document; progress goes to the error stream. Exit codes: 0 done,
                 1 internal error, 2 invalid input, 3 a setting or an earlier step is needed, 4 an external service
                 or tool failed, 5 some sessions failed.
 
-                  init <folder>      make a folder a workspace and list its sessions
+                  init <folder>      make a folder (single session or parent of sessions) a workspace
                   inventory          list the sessions and what each needs next
-                  prepare            convert and align the sessions with Siril
+                  prepare            convert (XISF, .fz, 32-bit, colour -> 16-bit mono) and align with Siril
                   solve              plate solve, catalogue, plate correction, known-object predictions
-                  detect             apply data-quality masks and detect
+                  detect             detect on one folder (--folder <dir>) or on workspace sessions
                   objects            the reports' objects with observations and artefact flags
                   identify           identify unknown objects with every known object nearby (no magnitude limit)
                   itf                look the objects up in the MPC Isolated Tracklet File
@@ -145,6 +152,7 @@ final class Help {
                   board              a board for the user to review in SpacePixels, and the user's marks
                   help <command>     the options of a command
 
-                The commands after init find the workspace in the current folder or one above it, or use --workspace.""";
+                Workspace commands find the workspace in the current folder or one above it, or use --workspace.
+                'detect --folder <dir>' runs on one folder directly without a workspace.""";
     }
 }

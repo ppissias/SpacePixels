@@ -13,7 +13,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * The detection policies as command-line options, shared by {@code batchDetect} and {@code spacepixels-cli detect}:
+ * The detection policies as command-line options for {@code spacepixels-cli detect}:
  * {@code --on-quality-warning warn|stop}, {@code --on-mask-error warn|stop} and
  * {@code --on-auto-tune-error stop|use-profile}. An unknown value is refused, never ignored.
  */

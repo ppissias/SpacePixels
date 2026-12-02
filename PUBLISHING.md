@@ -4,7 +4,7 @@ SpacePixels has one Maven Central publication, configured in the root `build.gra
 
 | Coordinate | Contents |
 |---|---|
-| `eu.startales.spacepixels:spacepixels:<version>` | Headless API, required supporting packages/report resources and CLI tools (`BatchDetectionCli`, `ArtificialStarInjector`); no GUI, jobs/tasks, GUI icons or FlatLaf |
+| `eu.startales.spacepixels:spacepixels:<version>` | Headless API, required supporting packages/report resources and CLI tools (`SpacePixelsCli`, `ArtificialStarInjector`); no GUI, jobs/tasks, GUI icons or FlatLaf |
 
 The same single Gradle project builds the desktop application separately. `run`, `installDist`, `distZip` and `distTar` retain the GUI and tool launchers. The unpublished `desktopJar` companion and FlatLaf belong only to desktop distributions; neither is a Maven publication. There is no `:core` project or `spacepixels-core` publication.
 
@@ -47,10 +47,10 @@ Build on Windows x64 with a 64-bit JDK 21 or newer selected by `JAVA_HOME`. The 
 The image contains the desktop and headless JARs, their dependencies, all shared files from the Java distribution and a private Java runtime from the packaging JDK (`>= 21`) with its legal notices. The default detection profile, appearance example, application license and `NOTICE.txt` are included unchanged under `app/`; future distribution configuration files and examples are copied too. Native launchers replace the archive's launcher scripts:
 
 - `SpacePixels.exe` opens the desktop without a console.
-- `spacepixels-batch.exe` runs the batch CLI in a console. For example, from the installation folder: `.\spacepixels-batch.exe "<sequence folder>" "app\config\default_detection_profile.json"`.
+- `spacepixels-cli.exe` runs the SpacePixels CLI in a console. For example, from the installation folder: `.\spacepixels-cli.exe detect --folder "<sequence folder>" --profile "app\config\default_detection_profile.json"`.
 - `injectStars.exe` runs the artificial-star injector in a console, with the same arguments as the archive's `injectStars` script.
 
-All three retain the distribution's `-XX:MaxRAMPercentage=80.0 -XX:+UseG1GC` defaults. Launcher options are in `app/SpacePixels.cfg`, `app/spacepixels-batch.cfg` and `app/injectStars.cfg`; an upgrade can replace these application files. The bundled runtime retains `java.exe` and `javaw.exe`, which the Appearance restart helper needs. The ICO is generated from the existing application PNGs.
+All three retain the distribution's `-XX:MaxRAMPercentage=80.0 -XX:+UseG1GC` defaults. Launcher options are in `app/SpacePixels.cfg`, `app/spacepixels-cli.cfg` and `app/injectStars.cfg`; an upgrade can replace these application files. The bundled runtime retains `java.exe` and `javaw.exe`, which the Appearance restart helper needs. The ICO is generated from the existing application PNGs.
 
 Setup is unsigned and installs per user, with a directory chooser and optional Start menu and desktop shortcuts. Repair and uninstall use the folder chosen during installation. A different release suggests that folder and still lets the user change it. A later installer upgrades the same installation. Keep the upgrade UUID in `gradle/windows-installer.gradle` unchanged across releases. The application version is mapped to a numeric Windows installer version; `-PwindowsInstallerVersion=major.minor.build` overrides the mapping, with maximum components `255.255.65535`. Use a higher installer version for an upgrade; the application continues to display its own version.
 

@@ -50,10 +50,15 @@ final class SessionSteps {
     private SessionSteps() { }
 
     /**
-     * Converts and aligns a session with Siril, as the window's import does when every question is answered yes and
-     * **Align with Siril** is chosen; frames that are already prepared are left as they are.
+     * Converts supported inputs (XISF, compressed FITS, 32-bit FITS, signed/scaled 16-bit FITS and RGB colour FITS)
+     * to unsigned 16-bit monochrome FITS using {@code negativeValues} and {@code outliers}, and aligns the session
+     * with Siril as the window's import does when **Align with Siril** is chosen. Frames that are already prepared
+     * are left as they are.
      */
-    static Map<String, Object> prepare(WorkspaceSession session, Path siril, PrintStream log) {
+    static Map<String, Object> prepare(WorkspaceSession session, Path siril,
+                                       eu.startales.spacepixels.api.NegativeValueHandling negativeValues,
+                                       eu.startales.spacepixels.fits.ImageScaling.OutlierHandling outliers,
+                                       PrintStream log) {
         Map<String, Object> entry = new LinkedHashMap<>();
         entry.put("name", session.name());
         if (session.prepared() != null) {
@@ -63,36 +68,60 @@ final class SessionSteps {
         }
         if (siril == null) return fail(entry, CliException.NEEDS_OPTION,
                 "Siril is needed to align the frames: set it in SpacePixels (Prepare Frames) or give --siril <siril-cli>.");
-        CliImportInteraction interaction = new CliImportInteraction(siril, log);
+        CliImportInteraction interaction = new CliImportInteraction(siril, negativeValues, outliers, log);
         File folder = session.source();
         try {
+            var rawColour = eu.startales.spacepixels.fits.BayerMosaic.firstIn(folder);
+            if (rawColour != null) {
+                interaction.record("Raw colour frames (" + rawColour.pattern() + "): not supported on the command line");
+                entry.put("decisions", interaction.decisions());
+                return fail(entry, CliException.INVALID_INPUT, rawColour.rawColourExplanation()
+                        + " Prepare them first, for example with Prepare Observing Session in the SpacePixels window.");
+            }
+            boolean keepNegative = negativeValues != eu.startales.spacepixels.api.NegativeValueHandling.CLIP_TO_ZERO;
+            boolean converted = false;
             for (int round = 0; round < 8; round++) {
-                try (FitsImportService importer = new FitsImportService(folder, interaction)) {
-                    FitsFileInformation[] files = importer.readFiles();
-                    if (files.length == 0) {
+                try {
+                    if (!converted) {
+                        var preparedInput = eu.startales.spacepixels.detection.DetectionInputPreparation.prepareInputDirectory(
+                                folder, true, keepNegative,
+                                (pct, msg) -> { if (pct % 25 == 0) log.println(session.name() + ": " + msg); },
+                                eu.startales.spacepixels.fits.ImageScaling.policy(outliers));
+                        converted = true;
+                        if (preparedInput.isInputWasPrepared()) {
+                            folder = preparedInput.getPreparedInputDirectory();
+                            interaction.record("Converted to 16-bit monochrome: " + folder.getName());
+                        }
+                    }
+                    try (FitsImportService importer = new FitsImportService(folder, interaction)) {
+                        FitsFileInformation[] files = importer.readFiles();
+                        if (files.length == 0) {
+                            entry.put("decisions", interaction.decisions());
+                            return fail(entry, CliException.INVALID_INPUT, "The frames could not be imported; see the decisions.");
+                        }
+                        if (!interaction.aligned()) {
+                            // Survey frames are aligned whatever the sampled check says: it can miss shifts.
+                            folder = interaction.alignFrames(files);
+                            continue;
+                        }
+                        entry.put("status", "prepared");
+                        entry.put("prepared", session.source().toPath().relativize(folder.toPath()).toString().replace('\\', '/'));
+                        entry.put("frames", files.length);
+                        var alignment = interaction.alignment();
+                        if (alignment != null && !alignment.excluded().isEmpty()) {
+                            entry.put("leftOutByRegistration", alignment.excluded().stream().map(p -> p.getFileName().toString()).toList());
+                        }
                         entry.put("decisions", interaction.decisions());
-                        return fail(entry, CliException.INVALID_INPUT, "The frames could not be imported; see the decisions.");
+                        return entry;
                     }
-                    if (!interaction.aligned()) {
-                        // Survey frames are aligned whatever the sampled check says: it can miss shifts.
-                        folder = interaction.alignFrames(files);
-                        continue;
-                    }
-                    entry.put("status", "prepared");
-                    entry.put("prepared", session.source().toPath().relativize(folder.toPath()).toString().replace('\\', '/'));
-                    entry.put("frames", files.length);
-                    var alignment = interaction.alignment();
-                    if (alignment != null && !alignment.excluded().isEmpty()) {
-                        entry.put("leftOutByRegistration", alignment.excluded().stream().map(p -> p.getFileName().toString()).toList());
-                    }
-                    entry.put("decisions", interaction.decisions());
-                    return entry;
                 } catch (RedirectImportException redirect) {
                     folder = redirect.getNewDirectory();
+                    converted = false;
                 } catch (MixedExposureException mixed) {
                     File largest = FitsImportService.offerToImportLargestExposureGroup(mixed, interaction);
                     if (largest == null) return fail(entry, CliException.INVALID_INPUT, "Mixed exposure times: " + mixed.getMessage());
                     folder = largest;
+                    converted = false;
                 }
             }
             return fail(entry, CliException.INTERNAL, "The import kept redirecting; stopped after 8 folders.");
@@ -239,23 +268,134 @@ final class SessionSteps {
     }
 
     /**
-     * Runs detection with the workspace's profile in one pass ({@code off}, {@code point}, {@code trailed} or
-     * {@code both}; when {@code requestedSearch} is null, follows the profile's faint-mover mode), auto-tuned when
-     * asked, through the Java API and so the shared detection operation: it applies the frames' data-quality masks,
-     * the quality check and Auto-Tune under {@code policies}, and the run's {@code stages} list what every stage did
-     * (an Auto-Tune that failed under {@code USE_PROFILE} is a fallback with its reason). A run that a policy stops
-     * fails the session with status {@code stopped}. Sessions below the workspace's frame minimum are skipped. Unless
-     * {@code again}, the run is skipped when the session has a report newer than everything detection reads (see
-     * {@link #upToDate}), so an interrupted run resumes where it stopped.
+     * Runs detection directly on a single folder without a workspace, converting supported inputs (XISF, compressed
+     * FITS, 32-bit and colour FITS) when {@code inputPreparation} allows it, using the same detection operation and
+     * policies as the window and Java API. Saved sidecars in the detected folder (sky catalogue, plate correction,
+     * known asteroids and comets, excluded areas) are used automatically.
      */
-    static Map<String, Object> detect(WorkspaceSession session, Workspace workspace, String requestedSearch,
+    static int detectFolder(File folder, String profilePath, String requestedSearch, AutoTuneProfile autoTune,
+                            eu.startales.spacepixels.tools.RunArguments.Report report,
+                            java.util.function.Function<String, String> runOptions,
+                            eu.startales.spacepixels.api.InputPreparationMode inputPreparation,
+                            eu.startales.spacepixels.api.NegativeValueHandling negativeValues,
+                            eu.startales.spacepixels.fits.ImageScaling.OutlierHandling outliers,
+                            eu.startales.spacepixels.config.DetectionPolicies policies,
+                            Map<String, Object> document, PrintStream log) throws Exception {
+        if (!folder.exists() || !folder.isDirectory()) {
+            throw new CliException(CliException.INVALID_INPUT, "Not a folder: " + folder);
+        }
+        SpacePixelsDetectionProfile profile = loadDirectProfile(profilePath);
+        AppConfig appConfig = eu.startales.spacepixels.config.ApplicationSettings.loadDefault().getConfig().copy();
+        VisualizationSettings baseVis = runOptions.apply("visualization") != null
+                ? VisualizationSettings.defaults() : loadSavedVisualization(log);
+        VisualizationSettings visualization = eu.startales.spacepixels.tools.RunArguments.visualization(runOptions, baseVis);
+        DetectionRunOptions options = eu.startales.spacepixels.tools.RunArguments.apply(
+                DetectionRunOptions.capture(appConfig, profile.getAutoTuneMaxCandidateFrames())
+                        .withVisualization(visualization.withVariableStarReportOptions(profile.getVariableStarReportOptions())),
+                runOptions);
+        String search = requestedSearch != null ? requestedSearch : searchName(profile.getDetectionConfig().effectiveFaintMoverMode());
+        DetectionConfig detection = detectionFor(profile, search);
+        document.put("folder", folder.getAbsolutePath());
+        document.put("search", search);
+        try {
+            log.println(folder.getName() + ": detecting (" + search + ", Auto-Tune " + (autoTune == null ? "off" : autoTune) + ")");
+            SpacePixelsPipelineResult result = runPipeline(folder, detection, profile, options, autoTune, report,
+                    inputPreparation, negativeValues, outliers, policies, log);
+            document.put("preparedFolder", result.getPreparedInputDirectory().getAbsolutePath());
+            document.put("inputWasPrepared", result.isInputWasPrepared());
+            recordRunDetails(document, result, autoTune, log);
+            document.put("status", "detected");
+            return CliException.OK;
+        } catch (Exception failure) {
+            if (failure.getCause() instanceof eu.startales.spacepixels.detection.DetectionOperation.StoppedException stopped) {
+                document.put("status", "stopped");
+                document.put("stage", stopped.stage().name().toLowerCase(Locale.ROOT).replace('_', '-'));
+                document.put("problem", stopped.getMessage());
+                return CliException.INVALID_INPUT;
+            }
+            document.put("status", "failed");
+            document.put("problem", "Detection failed: " + failure.getMessage());
+            return CliException.INTERNAL;
+        }
+    }
+
+    private static SpacePixelsDetectionProfile loadDirectProfile(String profilePath) throws Exception {
+        File file;
+        if (profilePath != null) {
+            file = new File(profilePath);
+            if (!file.isFile()) throw new CliException(CliException.INVALID_INPUT, "Detection profile not found: " + file);
+        } else {
+            file = new File(System.getProperty("user.home"), eu.startales.spacepixels.config.SpacePixelsDetectionProfileIO.DEFAULT_FILENAME);
+            if (!file.isFile()) {
+                return new SpacePixelsDetectionProfile(new DetectionConfig(), SpacePixelsDetectionProfile.DEFAULT_AUTO_TUNE_MAX_CANDIDATE_FRAMES);
+            }
+        }
+        try (var reader = java.nio.file.Files.newBufferedReader(file.toPath(), java.nio.charset.StandardCharsets.UTF_8)) {
+            return eu.startales.spacepixels.config.SpacePixelsDetectionProfileIO.load(reader);
+        }
+    }
+
+    private static VisualizationSettings loadSavedVisualization(PrintStream log) {
+        File file = new File(System.getProperty("user.home"), eu.startales.spacepixels.config.SpacePixelsVisualizationPreferencesIO.DEFAULT_FILENAME);
+        if (!file.isFile()) return VisualizationSettings.defaults();
+        try (var reader = java.nio.file.Files.newBufferedReader(file.toPath(), java.nio.charset.StandardCharsets.UTF_8)) {
+            return eu.startales.spacepixels.config.SpacePixelsVisualizationPreferencesIO.load(reader).applyTo(VisualizationSettings.defaults());
+        } catch (Exception unreadable) {
+            log.println("Failed to load visualization preferences: " + unreadable.getMessage());
+            return VisualizationSettings.defaults();
+        }
+    }
+
+    /** Populates Auto-Tune, masks, warnings, stage outcomes and report summary/path on a run output map. */
+    private static void recordRunDetails(Map<String, Object> target, SpacePixelsPipelineResult result,
+                                         AutoTuneProfile autoTune, PrintStream log) {
+        var tuneOutcome = result.getStageOutcome("auto-tune");
+        if (tuneOutcome != null && tuneOutcome.status().equals("fallback")) {
+            log.println("  Auto-Tune failed (" + tuneOutcome.message() + "); detected with the profile as given");
+            target.put("autoTune", "failed, ran with the profile as given: " + tuneOutcome.message());
+        } else {
+            target.put("autoTune", autoTune == null ? "off" : autoTune.name().toLowerCase(Locale.ROOT));
+        }
+        var masks = result.getStageOutcome("masks");
+        if (masks != null && masks.message() != null && !masks.status().equals("skipped")) {
+            target.put("dataQualityMasks", masks.message());
+        }
+        if (result.hasCalibrationWarning()) target.put("warning", result.getCalibrationWarning());
+        List<Map<String, Object>> stages = new java.util.ArrayList<>();
+        for (var stage : result.getStageOutcomes()) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("stage", stage.stage());
+            item.put("status", stage.status());
+            if (stage.message() != null) item.put("message", stage.message());
+            stages.add(item);
+        }
+        target.put("stages", stages);
+        if (result.getExportDirectory() != null) {
+            target.putAll(ReportSummary.of(result.getExportDirectory()));
+            target.put("reportFile", result.getReportFile() == null ? null : result.getReportFile().getAbsolutePath());
+        } else {
+            target.put("report", null);
+            target.put("reportFile", null);
+        }
+    }
+
+    /**
+     * Runs detection with the workspace's profile (or {@code profileOverride} when given) in one pass ({@code off},
+     * {@code point}, {@code trailed} or {@code both}; when {@code requestedSearch} is null, follows the profile's
+     * faint-mover mode), auto-tuned when asked, through the Java API and so the shared detection operation.
+     */
+    static Map<String, Object> detect(WorkspaceSession session, Workspace workspace, String profileOverride, String requestedSearch,
                                       AutoTuneProfile autoTune, eu.startales.spacepixels.tools.RunArguments.Report report,
-                                      java.util.function.Function<String, String> runOptions, boolean again,
+                                      java.util.function.Function<String, String> runOptions,
+                                      eu.startales.spacepixels.api.InputPreparationMode inputPreparation,
+                                      eu.startales.spacepixels.api.NegativeValueHandling negativeValues,
+                                      eu.startales.spacepixels.fits.ImageScaling.OutlierHandling outliers, boolean again,
                                       eu.startales.spacepixels.config.DetectionPolicies policies, PrintStream log) {
         Map<String, Object> entry = new LinkedHashMap<>();
         entry.put("name", session.name());
         File prepared = session.prepared();
-        if (prepared == null) return fail(entry, CliException.NEEDS_OPTION, "Not prepared yet: run 'prepare' first.");
+        if (prepared == null) return fail(entry, CliException.NEEDS_OPTION,
+                "Not prepared yet: run 'prepare' first (or use 'detect --folder <dir>' for an already-aligned folder).");
         int frames = session.preparedFrames().length;
         int minimum = workspace.settings().minimumFrames;
         if (frames < minimum) {
@@ -264,13 +404,14 @@ final class SessionSteps {
             return entry;
         }
         try {
-            SpacePixelsDetectionProfile profile = workspace.profile();
+            File profileFile = profileOverride != null ? new File(profileOverride) : workspace.profileFile();
+            SpacePixelsDetectionProfile profile = profileOverride != null ? loadDirectProfile(profileOverride) : workspace.profile();
             AppConfig config = workspace.config();
             DetectionRunOptions options = runOptions(profile, config, runOptions);
             String search = requestedSearch != null ? requestedSearch : searchName(profile.getDetectionConfig().effectiveFaintMoverMode());
             DetectionConfig detection = detectionFor(profile, search);
             RunRecord requested = RunRecord.of(search, autoTune, detection, options, report);
-            String existing = again ? null : upToDate(session, workspace, requested);
+            String existing = again ? null : upToDate(session, profileFile, requested);
             if (existing != null) {
                 entry.put("upToDate", Map.of(search, existing));
                 entry.put("status", "already detected");
@@ -279,31 +420,11 @@ final class SessionSteps {
             log.println(session.name() + ": detecting (" + search + ", Auto-Tune " + (autoTune == null ? "off" : autoTune) + ")");
             Map<String, Object> run = new LinkedHashMap<>();
             run.put("search", search);
-            SpacePixelsPipelineResult result = runPipeline(prepared, detection, profile, options, autoTune, report, policies);
+            SpacePixelsPipelineResult result = runPipeline(prepared, detection, profile, options, autoTune, report,
+                    inputPreparation, negativeValues, outliers, policies, log);
             if (result.getExportDirectory() != null) requested.write(result.getExportDirectory());
-            var tuneOutcome = result.getStageOutcome("auto-tune");
-            if (tuneOutcome != null && tuneOutcome.status().equals("fallback")) {
-                log.println("  Auto-Tune failed (" + tuneOutcome.message() + "); detected with the profile as given");
-                run.put("autoTune", "failed, ran with the profile as given: " + tuneOutcome.message());
-            } else {
-                run.put("autoTune", autoTune == null ? "off" : autoTune.name().toLowerCase(Locale.ROOT));
-            }
-            var masks = result.getStageOutcome("masks");
-            if (masks != null && masks.message() != null && !masks.status().equals("skipped")) {
-                entry.put("dataQualityMasks", masks.message());
-            }
-            if (result.hasCalibrationWarning()) run.put("warning", result.getCalibrationWarning());
-            List<Map<String, Object>> stages = new java.util.ArrayList<>();
-            for (var stage : result.getStageOutcomes()) {
-                Map<String, Object> item = new LinkedHashMap<>();
-                item.put("stage", stage.stage());
-                item.put("status", stage.status());
-                if (stage.message() != null) item.put("message", stage.message());
-                stages.add(item);
-            }
-            run.put("stages", stages);
-            if (result.getExportDirectory() != null) run.putAll(ReportSummary.of(result.getExportDirectory()));
-            else run.put("report", null);
+            recordRunDetails(run, result, autoTune, log);
+            if (run.containsKey("dataQualityMasks")) entry.put("dataQualityMasks", run.remove("dataQualityMasks"));
             entry.put("status", "detected");
             entry.put("runs", List.of(run));
             return entry;
@@ -354,8 +475,12 @@ final class SessionSteps {
      * whose requested faint-mover searches completed.
      */
     static String upToDate(WorkspaceSession session, Workspace workspace, RunRecord requested) {
+        return upToDate(session, workspace.profileFile(), requested);
+    }
+
+    static String upToDate(WorkspaceSession session, File profileFile, RunRecord requested) {
         File prepared = session.prepared();
-        long inputs = workspace.profileFile().lastModified();
+        long inputs = profileFile.lastModified();
         for (String name : new String[]{ExcludedAreas.FILE_NAME, SkyCatalogue.FILE_NAME, PlateSolutionCorrection.FILE_NAME})
             inputs = Math.max(inputs, new File(prepared, name).lastModified());
         inputs = Math.max(inputs, predictionsFetched(prepared));
@@ -476,17 +601,36 @@ final class SessionSteps {
     private static SpacePixelsPipelineResult runPipeline(File folder, DetectionConfig detection, SpacePixelsDetectionProfile profile,
                                                          DetectionRunOptions options, AutoTuneProfile autoTune,
                                                          eu.startales.spacepixels.tools.RunArguments.Report report,
-                                                         eu.startales.spacepixels.config.DetectionPolicies policies) throws Exception {
+                                                         eu.startales.spacepixels.api.InputPreparationMode inputPreparation,
+                                                         eu.startales.spacepixels.api.NegativeValueHandling negativeValues,
+                                                         eu.startales.spacepixels.fits.ImageScaling.OutlierHandling outliers,
+                                                         eu.startales.spacepixels.config.DetectionPolicies policies,
+                                                         PrintStream log) throws Exception {
+        eu.startales.spacepixels.api.SpacePixelsProgressListener progress = eu.startales.spacepixels.util.DebugOutput.isEnabled()
+                ? new eu.startales.spacepixels.api.SpacePixelsProgressListener() {
+                    private int lastPercent = -1;
+                    private String lastMessage = "";
+                    @Override public synchronized void onProgress(int percentage, String message) {
+                        if (percentage != lastPercent || !java.util.Objects.equals(message, lastMessage)) {
+                            log.printf(Locale.US, "[Pipeline %3d%%] %s%n", percentage, message);
+                            lastPercent = percentage;
+                            lastMessage = message;
+                        }
+                    }
+                } : null;
         SpacePixelsPipelineRequest request = SpacePixelsPipelineRequest.builder(folder)
                 .detectionConfig(detection)
                 .runOptions(options)
                 .autoTuneProfile(autoTune)
                 .autoTuneMaxCandidateFrames(profile.getAutoTuneMaxCandidateFrames())
                 .variableStarReportOptions(profile.getVariableStarReportOptions())
-                .inputPreparationMode(eu.startales.spacepixels.api.InputPreparationMode.FAIL_IF_NOT_READY)
+                .inputPreparationMode(inputPreparation)
+                .negativeValueHandling(negativeValues)
+                .outlierHandling(outliers)
                 .generateReport(report != eu.startales.spacepixels.tools.RunArguments.Report.NONE)
                 .reportDataOnly(report == eu.startales.spacepixels.tools.RunArguments.Report.DATA)
                 .policies(policies)
+                .progressListener(progress)
                 .build();
         return new DefaultSpacePixelsPipelineApi().run(request);
     }

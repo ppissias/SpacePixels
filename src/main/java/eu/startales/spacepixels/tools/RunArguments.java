@@ -21,7 +21,7 @@ import java.util.Locale;
 import java.util.function.Function;
 
 /**
- * The per-run options both detection command lines take, read the same way (DEVELOPER.md, Entry points to the engine):
+ * The per-run options for {@code spacepixels-cli detect} (DEVELOPER.md, Entry points to the engine):
  * {@code --report html|data|none}, {@code --gpu auto|gpu|cpu}, {@code --gpu-device <id>},
  * {@code --max-category-items <n>}, {@code --visualization <file>} and the site overrides {@code --site <IAU code>},
  * {@code --latitude <deg>}, {@code --longitude <deg>}, {@code --altitude <m>}. Explicit options take precedence over

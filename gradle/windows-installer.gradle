@@ -8,7 +8,7 @@ def resourcesDirectory = windowsRoot.map { it.dir('resources') }
 def imageDirectory = windowsRoot.map { it.dir('image') }
 def applicationImage = imageDirectory.map { it.dir('SpacePixels') }
 def iconFile = resourcesDirectory.map { it.file('SpacePixels.ico') }
-def batchProperties = resourcesDirectory.map { it.file('spacepixels-batch.properties') }
+def cliProperties = resourcesDirectory.map { it.file('spacepixels-cli.properties') }
 def injectorProperties = resourcesDirectory.map { it.file('injectStars.properties') }
 // Keep this identity across releases so Windows upgrades the existing per-user installation.
 def upgradeUuid = '653582dd-afb5-4d57-8b05-b8c2e7447fc8'
@@ -78,7 +78,7 @@ def prepareResources = tasks.register('prepareWindowsResources') {
     inputs.files(icons)
     inputs.property('jvmOptions', jvmOptions)
     inputs.property('cliJar', cliJar)
-    outputs.files(iconFile, batchProperties, injectorProperties)
+    outputs.files(iconFile, cliProperties, injectorProperties)
     doLast {
         resourcesDirectory.get().asFile.mkdirs()
         // ICO supports embedded PNG entries; retain the existing pixels at each native icon size.
@@ -104,7 +104,7 @@ def prepareResources = tasks.register('prepareWindowsResources') {
             launcher.setProperty('win-shortcut', 'false')
             output.withOutputStream { launcher.store(it, 'Console tool launcher; no menu or desktop entry.') }
         }
-        writeConsoleLauncher(batchProperties.get().asFile, 'eu.startales.spacepixels.tools.BatchDetectionCli')
+        writeConsoleLauncher(cliProperties.get().asFile, 'eu.startales.spacepixels.tools.cli.SpacePixelsCli')
         writeConsoleLauncher(injectorProperties.get().asFile, 'eu.startales.spacepixels.tools.ArtificialStarInjector')
     }
 }
@@ -114,7 +114,7 @@ tasks.register('windowsAppImage', Exec) {
     description = 'Builds SpacePixels.exe, console tool launchers and a private Java runtime (Windows x64).'
     dependsOn prepareInput, prepareResources
     inputs.dir(inputDirectory)
-    inputs.files(iconFile, batchProperties, injectorProperties)
+    inputs.files(iconFile, cliProperties, injectorProperties)
     inputs.property('installerVersion', installerVersion)
     inputs.property('jvmOptions', jvmOptions)
     inputs.property('packagingJdk', System.getProperty('java.home'))
@@ -128,7 +128,7 @@ tasks.register('windowsAppImage', Exec) {
                 '--main-jar', mainJar.get(), '--main-class', application.mainClass.get(),
                 '--app-version', installerVersion.get(), '--vendor', 'SpacePixels',
                 '--description', 'Astronomical moving-object and transient detection',
-                '--icon', iconFile.get().asFile, '--add-launcher', "spacepixels-batch=${batchProperties.get().asFile}",
+                '--icon', iconFile.get().asFile, '--add-launcher', "spacepixels-cli=${cliProperties.get().asFile}",
                 '--add-launcher', "injectStars=${injectorProperties.get().asFile}",
                 // Retain java/javaw: Appearance restart uses an owned helper JVM from this private runtime.
                 '--jlink-options', '--strip-debug --no-man-pages --no-header-files']

@@ -29,7 +29,7 @@ public final class SpacePixelsCli {
     /** Version of the JSON output's layout. */
     static final int SCHEMA_VERSION = 1;
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().serializeNulls().create();
-    private static final Set<String> FLAGS = Set.of("html", "again", "help", "measure-faint-movers", "refresh", "all-pairs", "all-observations", "no-stack");
+    private static final Set<String> FLAGS = Set.of("html", "data-only", "again", "help", "measure-faint-movers", "refresh", "all-pairs", "all-observations", "no-stack");
 
     /** Not instantiated. */
     private SpacePixelsCli() { }
@@ -92,18 +92,20 @@ public final class SpacePixelsCli {
                     a.option("longitude"), a.option("altitude"), a.option("profile"), minimum);
             return inventory(workspace, document);
         }
-        Workspace workspace = Workspace.find(new File(a.option("workspace") == null ? "." : a.option("workspace")));
+        Workspace workspace = isDirectDetect(a) ? null : Workspace.find(new File(a.option("workspace") == null ? "." : a.option("workspace")));
         switch (a.command) {
             case "inventory":
                 return inventory(workspace, document);
             case "prepare": {
                 String siril = a.option("siril") != null ? a.option("siril") : workspace.config().sirilExecutablePath;
                 Path executable = siril == null || siril.isBlank() ? null : Path.of(siril);
+                var negativeValues = negativeValues(a.option("negative-values"));
+                var outliers = outliers(a.option("outliers"));
                 int minimum = workspace.settings().minimumFrames;
                 boolean named = !a.positional.isEmpty();
                 return each(workspace, a, document, s -> !named && tooSmall(s, minimum)
                         ? skipped(s, "fewer than " + minimum + " images; name the session to prepare it anyway")
-                        : SessionSteps.prepare(s, executable, log));
+                        : SessionSteps.prepare(s, executable, negativeValues, outliers, log));
             }
             case "solve": {
                 List<PlateSolveService.Solver> solvers = solvers(a.option("solver"));
@@ -118,10 +120,23 @@ public final class SpacePixelsCli {
                 String search = searchMode(a.option("search"));
                 AutoTuneProfile tune = autoTune(a.option("auto-tune"));
                 boolean again = a.flag("again");
+                String profile = a.option("profile");
+                String folder = a.option("folder");
                 eu.startales.spacepixels.config.DetectionPolicies policies = detectionPolicies(a);
                 eu.startales.spacepixels.tools.RunArguments.Report report = reportChoice(a);
-                return each(workspace, a, document, s -> SessionSteps.detect(s, workspace, search, tune, report, a::option,
-                        again, policies, log));
+                var inputPrep = inputPreparation(a.option("input-preparation"));
+                var negativeValues = negativeValues(a.option("negative-values"));
+                var outliers = outliers(a.option("outliers"));
+                if (folder != null) {
+                    if (a.option("workspace") != null || !a.positional.isEmpty()) {
+                        throw new CliException(CliException.INVALID_INPUT,
+                                "--folder runs on one folder without a workspace: do not combine it with --workspace or session names.");
+                    }
+                    return SessionSteps.detectFolder(new File(folder), profile, search, tune, report, a::option,
+                            inputPrep, negativeValues, outliers, policies, document, log);
+                }
+                return each(workspace, a, document, s -> SessionSteps.detect(s, workspace, profile, search, tune, report, a::option,
+                        inputPrep, negativeValues, outliers, again, policies, log));
             }
             case "objects": {
                 Set<String> ids = a.option("ids") == null ? Set.of() : Set.of(a.option("ids").split(","));
@@ -212,6 +227,11 @@ public final class SpacePixelsCli {
         }
     }
 
+    /** Direct single-folder detection runs without a workspace file. */
+    private static boolean isDirectDetect(Arguments a) {
+        return "detect".equals(a.command) && a.option("folder") != null;
+    }
+
     private static int inventory(Workspace workspace, Map<String, Object> document) {
         document.put("workspace", workspace.root().getPath());
         document.put("site", workspace.siteLabel());
@@ -282,12 +302,11 @@ public final class SpacePixelsCli {
     }
 
     /**
-     * The policies {@code detect} runs with: warn about quality and masks, and detect with the profile as given when
-     * Auto-Tune fails (the workspace's documented exception to the API's stop), changed by the policy options.
+     * The policies {@code detect} runs with: warn about quality and masks, and stop on an Auto-Tune failure
+     * (matching the Java API defaults), changed by the policy options.
      */
     private static eu.startales.spacepixels.config.DetectionPolicies detectionPolicies(Arguments a) {
-        var policies = eu.startales.spacepixels.config.DetectionPolicies.defaults()
-                .withOnAutoTuneError(eu.startales.spacepixels.config.DetectionPolicies.OnAutoTuneError.USE_PROFILE);
+        var policies = eu.startales.spacepixels.config.DetectionPolicies.defaults();
         for (String name : eu.startales.spacepixels.tools.PolicyOptions.NAMES) {
             String value = a.option(name);
             if (value == null) continue;
@@ -301,19 +320,48 @@ public final class SpacePixelsCli {
     }
 
     /**
-     * The report {@code detect} writes: {@code --report html|data|none}, or {@code --html}, else report data only; the
-     * per-run options' values are checked here, before any session runs.
+     * The report {@code detect} writes: {@code --report html|data|none}, or {@code --html} / {@code --data-only},
+     * else the full HTML report; the per-run options' values are checked here, before any session runs.
      */
     private static eu.startales.spacepixels.tools.RunArguments.Report reportChoice(Arguments a) {
         try {
-            var report = eu.startales.spacepixels.tools.RunArguments.report(a.option("report"),
-                    a.flag("html") ? eu.startales.spacepixels.tools.RunArguments.Report.HTML : null,
-                    eu.startales.spacepixels.tools.RunArguments.Report.DATA);
+            if (a.flag("html") && a.flag("data-only")) {
+                throw new IllegalArgumentException("--html contradicts --data-only.");
+            }
+            eu.startales.spacepixels.tools.RunArguments.Report legacy = a.flag("html")
+                    ? eu.startales.spacepixels.tools.RunArguments.Report.HTML
+                    : a.flag("data-only") ? eu.startales.spacepixels.tools.RunArguments.Report.DATA : null;
+            var report = eu.startales.spacepixels.tools.RunArguments.report(a.option("report"), legacy,
+                    eu.startales.spacepixels.tools.RunArguments.Report.HTML);
             eu.startales.spacepixels.tools.RunArguments.apply(eu.startales.spacepixels.config.DetectionRunOptions.defaults(), a::option);
             if (a.option("visualization") != null && !new File(a.option("visualization")).isFile()) {
                 throw new IllegalArgumentException("--visualization: no file " + a.option("visualization") + ".");
             }
             return report;
+        } catch (IllegalArgumentException invalid) {
+            throw new CliException(CliException.INVALID_INPUT, invalid.getMessage());
+        }
+    }
+
+    private static eu.startales.spacepixels.api.InputPreparationMode inputPreparation(String value) {
+        try {
+            return eu.startales.spacepixels.tools.ConversionArguments.inputPreparation(value);
+        } catch (IllegalArgumentException invalid) {
+            throw new CliException(CliException.INVALID_INPUT, invalid.getMessage());
+        }
+    }
+
+    private static eu.startales.spacepixels.api.NegativeValueHandling negativeValues(String value) {
+        try {
+            return eu.startales.spacepixels.tools.ConversionArguments.negativeValues(value);
+        } catch (IllegalArgumentException invalid) {
+            throw new CliException(CliException.INVALID_INPUT, invalid.getMessage());
+        }
+    }
+
+    private static eu.startales.spacepixels.fits.ImageScaling.OutlierHandling outliers(String value) {
+        try {
+            return eu.startales.spacepixels.tools.ConversionArguments.outliers(value);
         } catch (IllegalArgumentException invalid) {
             throw new CliException(CliException.INVALID_INPUT, invalid.getMessage());
         }

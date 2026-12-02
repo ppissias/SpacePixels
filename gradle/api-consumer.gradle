@@ -73,7 +73,7 @@ tasks.register('verifyDesktopArchive') {
         def duplicateClasses = desktop.findAll { it.endsWith('.class') && api.contains(it) }
         if (duplicateClasses || !desktop.contains('eu/startales/spacepixels/gui/ApplicationWindow.class') ||
                 !desktop.contains('eu/startales/spacepixels/gui/icons/spacepixels-128.png') ||
-                !api.contains('eu/startales/spacepixels/tools/BatchDetectionCli.class') ||
+                !api.contains('eu/startales/spacepixels/tools/cli/SpacePixelsCli.class') ||
                 desktop.any { it.startsWith('eu/startales/spacepixels/tools/') } ||
                 desktop.contains('spacepixels-build.properties')) {
             throw new GradleException("Incorrect desktop/API ownership; duplicate classes: ${duplicateClasses}")

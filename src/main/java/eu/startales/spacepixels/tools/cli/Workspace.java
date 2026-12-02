@@ -141,8 +141,19 @@ public final class Workspace {
         }
     }
 
-    /** The sessions: subfolders of the root holding images, in name order, without the excluded ones. */
+    /** Whether the workspace root itself holds a single session's images directly (rather than session subfolders). */
+    boolean isSingleSession() {
+        return WorkspaceSession.imageFiles(root).length > 0;
+    }
+
+    /**
+     * The sessions: the root folder itself when it holds images directly (single-folder workspace), otherwise its
+     * subfolders holding images, in name order, without excluded ones.
+     */
     List<WorkspaceSession> sessions() {
+        if (isSingleSession()) {
+            return settings.exclude.contains(root.getName()) ? List.of() : List.of(new WorkspaceSession(root));
+        }
         File[] folders = root.listFiles(File::isDirectory);
         if (folders == null) return List.of();
         Arrays.sort(folders);

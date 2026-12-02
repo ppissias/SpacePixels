@@ -16,7 +16,7 @@ plugins {
 def mainLauncherName = 'SpacePixels'
 def publicLauncherName = "Start${mainLauncherName}"
 def sharedJvmArgs = ["-XX:MaxRAMPercentage=80.0", "-XX:+UseG1GC", "--enable-native-access=ALL-UNNAMED"]
-def batchDetectJvmArgs = sharedJvmArgs + ["-Djava.awt.headless=true"]
+def cliJvmArgs = sharedJvmArgs + ["-Djava.awt.headless=true"]
 def centralArtifactId = 'spacepixels'
 repositories {
     mavenCentral()
@@ -182,14 +182,7 @@ def spacepixelsCliStartScripts = registerToolStartScripts(
         'spacepixelsCliStartScripts',
         'spacepixels-cli',
         'eu.startales.spacepixels.tools.cli.SpacePixelsCli',
-        batchDetectJvmArgs
-)
-
-def batchDetectStartScripts = registerToolStartScripts(
-        'batchDetectStartScripts',
-        'batchDetect',
-        'eu.startales.spacepixels.tools.BatchDetectionCli',
-        batchDetectJvmArgs
+        cliJvmArgs
 )
 
 def windowsMainWrapper = file("src/launchers/${publicLauncherName}.bat")
@@ -224,7 +217,6 @@ distributions {
             }
             into('bin') {
                 from(injectStarsStartScripts)
-                from(batchDetectStartScripts)
                 from(spacepixelsCliStartScripts)
                 // The tool scripts must be executable on Linux and macOS, like the main launcher.
                 filePermissions {
@@ -247,19 +239,19 @@ tasks.register('injectStars', JavaExec) {
     }
 }
 
-tasks.register('batchDetect', JavaExec) {
+tasks.register('spacepixelsCli', JavaExec) {
     group = 'application'
-    description = 'Run the batch detection CLI. Usage: gradlew batchDetect -PbatchArgs="\\"<fits_dir>\\" \\"<config.json>\\" [--auto-tune balanced]"'
-    mainClass = 'eu.startales.spacepixels.tools.BatchDetectionCli'
+    description = 'Run the SpacePixels CLI. Usage: gradlew spacepixelsCli -PcliArgs="detect --folder \\"<dir>\\" --profile \\"<config.json>\\""'
+    mainClass = 'eu.startales.spacepixels.tools.cli.SpacePixelsCli'
     classpath = sourceSets.main.runtimeClasspath
-    jvmArgs = batchDetectJvmArgs
-    // Opt-in fixed heap, e.g. -PbatchMaxHeap=8g (otherwise up to 80% of RAM)
-    if (project.hasProperty('batchMaxHeap')) {
-        maxHeapSize = project.property('batchMaxHeap')
+    jvmArgs = cliJvmArgs
+    // Opt-in fixed heap, e.g. -PcliMaxHeap=8g (otherwise up to 80% of RAM)
+    if (project.hasProperty('cliMaxHeap')) {
+        maxHeapSize = project.property('cliMaxHeap')
     }
 
-    if (project.hasProperty('batchArgs')) {
-        args org.apache.tools.ant.types.Commandline.translateCommandline(project.getProperty('batchArgs'))
+    if (project.hasProperty('cliArgs')) {
+        args org.apache.tools.ant.types.Commandline.translateCommandline(project.getProperty('cliArgs'))
     }
 }
 

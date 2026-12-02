@@ -16,7 +16,7 @@ dependencies {
 }
 ```
 
-`spacepixels` is the only Maven publication: the public API plus the headless configuration, session, FITS/preparation, processing, catalogue and reporting implementation/resources it needs. It also includes the `BatchDetectionCli` and `ArtificialStarInjector` command-line entrypoints, usable with a dependency-resolved Java classpath. Matching sources and Javadocs cover the same headless code. It contains no SpacePixels GUI, jobs/tasks, GUI icons or FlatLaf dependency.
+`spacepixels` is the only Maven publication: the public API plus the headless configuration, session, FITS/preparation, processing, catalogue and reporting implementation/resources it needs. It also includes the `SpacePixelsCli` and `ArtificialStarInjector` command-line entrypoints, usable with a dependency-resolved Java classpath. Matching sources and Javadocs cover the same headless code. It contains no SpacePixels GUI, jobs/tasks, GUI icons or FlatLaf dependency.
 
 JTransient is an `api` dependency because its configuration and result types appear in the supported API. FITS, Gson and JPlateSolve are `implementation` dependencies: consumers receive them transitively at runtime, but they are not exposed on the compile classpath. The supported detection API does not expose plate-solver types.
 
@@ -418,5 +418,5 @@ The default is `0` (unlimited). When a category contains more findings than the 
 The batch CLI takes the same per-run options as `spacepixels-cli detect`: `--report html|data|none` (`--data-only` is `--report data`), `--max-category-items <number>`, `--gpu auto|gpu|cpu`, `--gpu-device <id>`, `--visualization <file>` (instead of the saved `spacepixels_visualization.json`), the site options `--site`, `--latitude`, `--longitude` and `--altitude`, and the [run policies](#run-policies) `--on-quality-warning warn|stop`, `--on-mask-error warn|stop` and `--on-auto-tune-error stop|use-profile` (defaults: warn, warn, stop). For an aligned folder that is not yet 16-bit monochrome, `--input-preparation convert` converts it first, with `--negative-values offset|clip` and `--outliers stop|clip|preserve` mapped to `negativeValueHandling` and `outlierHandling` (defaults: strict, offset, stop). `--json` prints a summary instead of the report path: the folders, the report, the warning and each stage's outcome. An unknown option or value ends the command with exit code 2. It prints a warning for an unreadable mask and for an Auto-Tune fallback:
 
 ```
-batchDetect.bat "C:\astro\sequence" "config\default_detection_profile.json" --max-category-items 50 --gpu=auto
+spacepixels-cli.bat detect --folder "C:\astro\sequence" --profile "config\default_detection_profile.json" --max-category-items 50 --gpu=auto
 ```

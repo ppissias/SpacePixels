@@ -363,12 +363,12 @@ Prepare frames, configure astrometry, inspect your sequence and run detection fr
 - All frames in a sequence must share the same dimensions, filename extension (case-insensitive), bit depth, sample scaling, colour layout, compression state and exposure time, and either all frames have timestamps or none. Import refuses a mixed folder. When the exposure times differ (exposures within 2 %, with a minimum tolerance of 0.1 s, count as the same), the GUI offers to copy the largest set of frames with one exposure time into a subfolder and import that.
 - The GUI can import FITS directories (`.fit`, `.fits`, `.fts`). Directories containing XISF files and no native FITS files are converted to 16-bit monochrome FITS during import. Compressed `.fz` inputs are detected and can be decompressed into a new directory during import.
 - The GUI can also standardize 32-bit FITS data, and signed or scaled 16-bit data (`BZERO` other than 32768), to standard unsigned 16-bit during import. When the conversion finds pixel values below zero, it asks whether to add an offset to every frame (recommended) or set them to 0.
-- Automated detection requires 16-bit monochrome frames. If you import color images, use `Convert to Mono` before running the detection pipelines.
-- The headless batch detector is stricter than the GUI: it expects uncompressed unsigned 16-bit monochrome FITS files (`BZERO` 32768, `BSCALE` 1).
+- Automated detection requires 16-bit monochrome frames. If you import color images in the GUI, use `Convert to Mono` before running the detection pipelines.
+- Both `spacepixels-cli detect` and `spacepixels-cli prepare` automatically convert supported formats (XISF, compressed `.fz`, 32-bit FITS, signed or scaled 16-bit FITS, and 16-bit RGB colour FITS) to unsigned 16-bit monochrome FITS by default (`--input-preparation convert`). Pass `--input-preparation strict` to require already-prepared unsigned 16-bit monochrome FITS (`BZERO` 32768, `BSCALE` 1).
 
 ## Command-line utilities
 
-The Windows installer includes `spacepixels-batch.exe` and `injectStars.exe` beside `SpacePixels.exe`, with its example detection profile at `app/config/default_detection_profile.json`. That profile also runs variable-star photometry and the experimental faint-mover search.
+The Windows installer includes `spacepixels-cli.exe` and `injectStars.exe` beside `SpacePixels.exe`, with its example detection profile at `app/config/default_detection_profile.json`. That profile also runs variable-star photometry and the experimental faint-mover search.
 
 Archive distributions keep the generated application and tool launchers in `bin`, with top-level `StartSpacePixels` wrappers that delegate to the generated launcher. After building or unpacking an archive, you should find:
 
@@ -377,48 +377,48 @@ Archive distributions keep the generated application and tool launchers in `bin`
   - `StartSpacePixels`
 - Windows:
   - `bin\SpacePixels.bat`
-  - `bin\batchDetect.bat`
+  - `bin\spacepixels-cli.bat`
   - `bin\injectStars.bat`
   - `config\default_detection_profile.json`
 - Linux/macOS:
   - `bin/SpacePixels`
-  - `bin/batchDetect`
+  - `bin/spacepixels-cli`
   - `bin/injectStars`
   - `config/default_detection_profile.json`
 
-### Headless batch detection
+### Headless command line (`spacepixels-cli`)
 
-Use the native Windows `spacepixels-batch.exe`, the archive's `batchDetect` launcher or the Gradle task.
+Use the native Windows `spacepixels-cli.exe`, the archive's `spacepixels-cli` launcher or the `spacepixelsCli` Gradle task. You can run detection directly on a single aligned folder with `detect --folder <dir>`, or initialize a workspace with `init <folder>` (for either a single session folder or a parent folder of sessions) to run `prepare`, `solve`, `detect`, `identify`, `stamps`, `board`, `link` and `export`. See [CLI.md](CLI.md) for the full subcommand reference.
 
-From a Windows installation folder:
+From a Windows installation folder (single aligned folder, Auto-Tune `maximum` and HTML report by default):
 
 ```powershell
-.\spacepixels-batch.exe "C:\astro\sequence" "app\config\default_detection_profile.json" --auto-tune high
+.\spacepixels-cli.exe detect --folder "C:\astro\sequence" --profile "app\config\default_detection_profile.json"
 ```
 
 Archive launcher examples:
 
 - Windows:
-  - `.\bin\batchDetect.bat "C:\astro\sequence" "config\default_detection_profile.json"`
-  - `.\bin\batchDetect.bat "C:\astro\sequence" "config\default_detection_profile.json" --auto-tune high`
+  - `.\bin\spacepixels-cli.bat detect --folder "C:\astro\sequence"`
+  - `.\bin\spacepixels-cli.bat detect --folder "C:\astro\sequence" --profile "config\default_detection_profile.json" --auto-tune high`
 - Linux/macOS:
-  - `bin/batchDetect "/data/sequence" "config/default_detection_profile.json" --auto-tune high`
+  - `bin/spacepixels-cli detect --folder "/data/sequence" --profile "config/default_detection_profile.json" --auto-tune high`
 
 Gradle examples from a source checkout (the example paths contain no spaces):
 
 ```powershell
-.\gradlew.bat batchDetect '-PbatchArgs=C:/astro/sequence src/dist/config/default_detection_profile.json --auto-tune high'
+.\gradlew.bat spacepixelsCli '-PcliArgs=detect --folder C:/astro/sequence --profile src/dist/config/default_detection_profile.json --auto-tune high'
 ```
 
 ```bash
-./gradlew batchDetect -PbatchArgs='/data/sequence src/dist/config/default_detection_profile.json --auto-tune high'
+./gradlew spacepixelsCli -PcliArgs='detect --folder /data/sequence --profile src/dist/config/default_detection_profile.json --auto-tune high'
 ```
 
 For paths containing spaces, prefer the packaged launchers above: quote each path as its own argument.
 
-`batchDetect` accepts a SpacePixels detection-profile JSON and can optionally run Auto-Tune with `low`, `medium`, `high` or `maximum` (the earlier names conservative, balanced and aggressive still work).
+`spacepixels-cli detect` defaults to Auto-Tune `maximum` (`off|low|medium|high|maximum`; earlier names conservative, balanced and aggressive still work), stops on Auto-Tune error (`--on-auto-tune-error stop`), writes the HTML report (`--report html`, or `--data-only` / `--report none`), follows the profile's faint-mover mode (`--search off|point|trailed|both`), and converts non-ready formats to 16-bit monochrome (`--input-preparation convert|strict`).
 
-With the Gradle task, `-PbatchMaxHeap=8g` sets a fixed JVM heap instead of the default of up to 80% of RAM. A tested session of 33 frames of 61 megapixels needed about 11 GB of heap; requirements vary with the enabled analyses and the data.
+With the Gradle task, `-PcliMaxHeap=8g` sets a fixed JVM heap instead of the default of up to 80% of RAM. A tested session of 33 frames of 61 megapixels needed about 11 GB of heap; requirements vary with the enabled analyses and the data.
 
 ### Artificial star injection
 
@@ -476,7 +476,7 @@ On Windows x64, `.\gradlew.bat windowsAppImage` builds an application folder wit
 
 ### Console output
 
-SpacePixels prints only problems to the console; the batch detector also prints the path of the report it wrote. For diagnostics (progress, per-frame statistics, timings and the detection engine's debug output), start the JVM with `-Dspacepixels.debug=true`. Archive launchers accept `JAVA_OPTS=-Dspacepixels.debug=true`; native Windows launchers use `java-options=-Dspacepixels.debug=true` under `[JavaOptions]` in `app/SpacePixels.cfg` or `app/spacepixels-batch.cfg`. From source, add `-PspacepixelsDebug` to the Gradle command.
+SpacePixels prints only problems to the console; `spacepixels-cli` prints a JSON document with the outcome and report path. For diagnostics (progress, per-frame statistics, timings and the detection engine's debug output), start the JVM with `-Dspacepixels.debug=true`. Archive launchers accept `JAVA_OPTS=-Dspacepixels.debug=true`; native Windows launchers use `java-options=-Dspacepixels.debug=true` under `[JavaOptions]` in `app/SpacePixels.cfg` or `app/spacepixels-cli.cfg`. From source, add `-PspacepixelsDebug` to the Gradle command.
 
 ## JTransient engine documentation
 

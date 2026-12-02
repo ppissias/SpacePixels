@@ -36,7 +36,8 @@ public class RunArgumentsTest {
     }
 
     @Test public void conversionChoices() {
-        assertEquals(eu.startales.spacepixels.api.InputPreparationMode.FAIL_IF_NOT_READY, ConversionArguments.inputPreparation(null));
+        assertEquals(eu.startales.spacepixels.api.InputPreparationMode.AUTO_PREPARE_TO_16BIT_MONO, ConversionArguments.inputPreparation(null));
+        assertEquals(eu.startales.spacepixels.api.InputPreparationMode.FAIL_IF_NOT_READY, ConversionArguments.inputPreparation("strict"));
         assertEquals(eu.startales.spacepixels.api.InputPreparationMode.AUTO_PREPARE_TO_16BIT_MONO, ConversionArguments.inputPreparation("convert"));
         assertEquals(eu.startales.spacepixels.api.NegativeValueHandling.CLIP_TO_ZERO, ConversionArguments.negativeValues("clip"));
         assertEquals(eu.startales.spacepixels.fits.ImageScaling.OutlierHandling.PRESERVE_ALL, ConversionArguments.outliers("preserve"));

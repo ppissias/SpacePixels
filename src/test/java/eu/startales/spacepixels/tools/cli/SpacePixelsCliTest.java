@@ -391,6 +391,186 @@ public class SpacePixelsCliTest {
         assertEquals(CliException.INVALID_INPUT, run("board", "nosuch", "--workspace", root.getPath()).exitCode);
     }
 
+    /** init works on a single session folder directly (and board/PreparedFolders resolve it and <dataset>/aligned). */
+    @Test public void initSupportsASingleSessionFolderAndAlignedSubfolder() throws Exception {
+        Path single = SyntheticDatasetFactory.createMono16FitsSequence(temporary.newFolder("single_parent").toPath(), "single_night", 5);
+        Run init = run("init", single.toString(), "--site", "W84");
+        assertEquals(init.log + init.json, 0, init.exitCode);
+        assertTrue(new File(single.toFile(), Workspace.FILE_NAME).isFile());
+        assertEquals(1, init.json.getAsJsonArray("sessions").size());
+        JsonObject session = init.json.getAsJsonArray("sessions").get(0).getAsJsonObject();
+        assertEquals("single_night", session.get("name").getAsString());
+        assertEquals(5, session.get("frames").getAsInt());
+        assertEquals("solve", session.get("next").getAsString());
+        assertEquals(single.toFile(), eu.startales.spacepixels.board.BoardFrames.framesFolder(single.toFile(), "single_night"));
+
+        // PreparedFolders also recognises <dataset>/aligned and completed spacepixels_prepared_*/aligned under conversion folders.
+        File dataset = temporary.newFolder("dataset_aligned");
+        SyntheticDatasetFactory.createMono16FitsSequence(dataset.toPath(), "aligned", 3);
+        assertEquals(new File(dataset, "aligned"), eu.startales.spacepixels.preparation.PreparedFolders.latest(dataset));
+    }
+
+    /**
+     * Direct single-folder detect works without init: defaults to HTML report, Auto-Tune maximum (stop on failure),
+     * automatic conversion (float32, 16-bit colour, XISF, compressed .fz -> mono16), honors strict/data-only/none,
+     * and automatically picks up saved sky_catalogue.json and solar_system.json sidecars.
+     */
+    @Test public void detectFolderWorksWithoutInitConvertsAllFormatsAndUsesSavedSidecars() throws Exception {
+        Path home = temporary.newFolder("cli_home").toPath();
+        String originalHome = System.getProperty("user.home");
+        System.setProperty("user.home", home.toString());
+        try {
+            Path root = temporary.newFolder("direct").toPath();
+            Path profile = SyntheticDatasetFactory.writeDetectionProfile(root, "profile.json",
+                    SyntheticDatasetFactory.createSyntheticDetectionConfig());
+
+            // 1. Default HTML report on ready mono16 without init (no spacepixels_workspace.json written).
+            Path mono = SyntheticDatasetFactory.createSolvedMono16FitsSequence(root, "mono16", 5);
+            // Save a sky catalogue and solar-system predictions in the folder to verify they are picked up automatically.
+            var files = new eu.startales.spacepixels.fits.FitsImportService(mono.toFile(), null).readFiles();
+            var wcs = eu.startales.spacepixels.fits.WcsCoordinateTransformer.fromHeader(files[0].getFitsHeader());
+            var field = eu.startales.spacepixels.skycatalog.SkyField.of(wcs, files[0].getSizeWidth(), files[0].getSizeHeight());
+            var cat = new eu.startales.spacepixels.skycatalog.SkyCatalogue();
+            cat.field = field;
+            cat.starMagnitudeLimit = 18.0;
+            cat.fetchedAtUtc = "2026-12-02T00:00:00Z";
+            var star = new eu.startales.spacepixels.skycatalog.SkyCatalogue.Star();
+            star.sourceId = "123456789012345678"; star.ra = field.centerRa; star.dec = field.centerDec; star.g = 14.0;
+            cat.stars = new java.util.ArrayList<>(List.of(star));
+            eu.startales.spacepixels.skycatalog.SkyCatalogueStore.save(mono.toFile(), cat);
+            var sso = new eu.startales.spacepixels.solarsystem.SolarSystemObjects();
+            sso.field = field; sso.magnitudeLimit = 24.0; sso.source = "JPL Horizons"; sso.fetchedAtUtc = "2026-12-02T00:00:00Z";
+            sso.startMillis = files[0].getObservationTimestamp() - 60_000L;
+            sso.endMillis = files[files.length - 1].getObservationTimestamp() + 60_000L;
+            var body = new eu.startales.spacepixels.solarsystem.SolarSystemObjects.Body();
+            body.name = "99999 TestAsteroid";
+            var sample = new eu.startales.spacepixels.solarsystem.SolarSystemObjects.Sample();
+            sample.timeMillis = files[0].getObservationTimestamp(); sample.ra = field.centerRa; sample.dec = field.centerDec;
+            body.samples.add(sample);
+            sso.bodies = new java.util.ArrayList<>(List.of(body));
+            eu.startales.spacepixels.solarsystem.SolarSystemStore.save(mono.toFile(), sso);
+
+            Run htmlRun = run("detect", "--folder", mono.toString(), "--profile", profile.toString(), "--auto-tune", "off");
+            assertEquals(htmlRun.log + htmlRun.json, 0, htmlRun.exitCode);
+            assertFalse("direct folder detect does not create a workspace file", new File(mono.toFile(), Workspace.FILE_NAME).exists());
+            assertFalse(htmlRun.json.get("inputWasPrepared").getAsBoolean());
+            assertEquals("point", htmlRun.json.get("search").getAsString());
+            File reportFile = new File(htmlRun.json.get("reportFile").getAsString());
+            assertTrue(reportFile.isFile());
+            assertEquals("detection_report.html", reportFile.getName());
+            String reportData = Files.readString(reportFile.toPath().resolveSibling("report-data.json"), StandardCharsets.UTF_8);
+            assertTrue("saved solar_system.json picked up automatically", reportData.contains("99999 TestAsteroid"));
+
+            // 2. --data-only writes only report-data.json and detection_config.json; --report none writes no report.
+            Run dataRun = run("detect", "--folder", mono.toString(), "--profile", profile.toString(), "--auto-tune", "off", "--data-only");
+            assertEquals(dataRun.log + dataRun.json, 0, dataRun.exitCode);
+            File dataFile = new File(dataRun.json.get("reportFile").getAsString());
+            assertEquals("report-data.json", dataFile.getName());
+            assertEquals(java.util.Set.of("report-data.json", "detection_config.json"),
+                    java.util.Arrays.stream(dataFile.getParentFile().list()).collect(java.util.stream.Collectors.toSet()));
+
+            Run noneRun = run("detect", "--folder", mono.toString(), "--profile", profile.toString(), "--auto-tune", "off", "--report", "none");
+            assertEquals(noneRun.log + noneRun.json, 0, noneRun.exitCode);
+            assertTrue(noneRun.json.get("reportFile").isJsonNull());
+            assertEquals("skipped", noneRun.json.getAsJsonArray("stages").get(5).getAsJsonObject().get("status").getAsString());
+
+            // 3. Default Auto-Tune is maximum and default on-auto-tune-error is stop: 3 frames fail Auto-Tune by default,
+            //    and succeed with --on-auto-tune-error use-profile.
+            Path threeFrames = SyntheticDatasetFactory.createMono16FitsSequence(root, "three", 3);
+            Run stopTune = run("detect", "--folder", threeFrames.toString(), "--profile", profile.toString(), "--report", "none");
+            assertEquals(stopTune.log + stopTune.json, CliException.INTERNAL, stopTune.exitCode);
+            assertEquals("failed", stopTune.json.get("status").getAsString());
+
+            Run fallbackTune = run("detect", "--folder", threeFrames.toString(), "--profile", profile.toString(),
+                    "--on-auto-tune-error", "use-profile", "--report", "none");
+            assertEquals(fallbackTune.log + fallbackTune.json, 0, fallbackTune.exitCode);
+            assertTrue(fallbackTune.json.get("autoTune").getAsString().startsWith("failed, ran with the profile as given"));
+
+            // 4. Default conversion handles float32 mono, 16-bit RGB colour, XISF and compressed .fits.fz -> mono16;
+            //    --input-preparation strict refuses float32.
+            Path float32 = SyntheticDatasetFactory.createMono32FloatFitsSequence(root, "float32", 5);
+            Run strictFloat = run("detect", "--folder", float32.toString(), "--profile", profile.toString(),
+                    "--auto-tune", "off", "--input-preparation", "strict", "--report", "none");
+            assertEquals(CliException.INTERNAL, strictFloat.exitCode);
+            assertTrue(strictFloat.json.get("problem").getAsString().contains("Expected uncompressed 16-bit monochrome FITS files."));
+
+            Run convFloat = run("detect", "--folder", float32.toString(), "--profile", profile.toString(),
+                    "--auto-tune", "off", "--outliers", "clip", "--report", "data");
+            assertEquals(convFloat.log + convFloat.json, 0, convFloat.exitCode);
+            assertTrue(convFloat.json.get("inputWasPrepared").getAsBoolean());
+
+            Path color16 = SyntheticDatasetFactory.createColor16FitsSequence(root, "color16", 5);
+            Run convColor = run("detect", "--folder", color16.toString(), "--profile", profile.toString(),
+                    "--auto-tune", "off", "--report", "data");
+            assertEquals(convColor.log + convColor.json, 0, convColor.exitCode);
+            assertTrue(convColor.json.get("inputWasPrepared").getAsBoolean());
+
+            Path xisf = SyntheticDatasetFactory.createGrayFloatXisfSequence(root, "xisf", 5);
+            Run convXisf = run("detect", "--folder", xisf.toString(), "--profile", profile.toString(),
+                    "--auto-tune", "off", "--outliers", "clip", "--report", "data");
+            assertEquals(convXisf.log + convXisf.json, 0, convXisf.exitCode);
+            assertTrue(convXisf.json.get("inputWasPrepared").getAsBoolean());
+
+            // Compressed 32-bit float .fits.fz -> automatically decompressed and converted to 16-bit mono.
+            Path fzDir = Files.createDirectories(root.resolve("compressed_fz"));
+            try (var srcFiles = Files.list(float32)) {
+                for (Path src : srcFiles.filter(Files::isRegularFile).sorted().toList()) {
+                    try (nom.tam.fits.Fits in = new nom.tam.fits.Fits(src.toFile()); nom.tam.fits.Fits out = new nom.tam.fits.Fits()) {
+                        var imgHdu = (nom.tam.fits.ImageHDU) in.getHDU(0);
+                        var compressed = nom.tam.image.compression.hdu.CompressedImageHDU.fromImageHDU(imgHdu);
+                        compressed.setCompressAlgorithm("GZIP_1");
+                        compressed.compress();
+                        out.addHDU(compressed);
+                        out.write(fzDir.resolve(src.getFileName() + ".fz").toFile());
+                    }
+                }
+            }
+            Run convFz = run("detect", "--folder", fzDir.toString(), "--profile", profile.toString(),
+                    "--auto-tune", "off", "--outliers", "clip", "--report", "data");
+            assertEquals(convFz.log + convFz.json, 0, convFz.exitCode);
+            assertTrue(convFz.json.get("inputWasPrepared").getAsBoolean());
+
+            // Compressed 16-bit RGB colour .fits.fz -> automatically decompressed and converted to 16-bit mono.
+            Path fzColorDir = Files.createDirectories(root.resolve("compressed_color_fz"));
+            try (var srcFiles = Files.list(color16)) {
+                for (Path src : srcFiles.filter(Files::isRegularFile).sorted().toList()) {
+                    try (nom.tam.fits.Fits in = new nom.tam.fits.Fits(src.toFile()); nom.tam.fits.Fits out = new nom.tam.fits.Fits()) {
+                        var imgHdu = (nom.tam.fits.ImageHDU) in.getHDU(0);
+                        var compressed = nom.tam.image.compression.hdu.CompressedImageHDU.fromImageHDU(imgHdu);
+                        compressed.setCompressAlgorithm("GZIP_1");
+                        compressed.compress();
+                        out.addHDU(compressed);
+                        out.write(fzColorDir.resolve(src.getFileName() + ".fz").toFile());
+                    }
+                }
+            }
+            Run convColorFz = run("detect", "--folder", fzColorDir.toString(), "--profile", profile.toString(),
+                    "--auto-tune", "off", "--report", "data");
+            assertEquals(convColorFz.log + convColorFz.json, 0, convColorFz.exitCode);
+            assertTrue(convColorFz.json.get("inputWasPrepared").getAsBoolean());
+
+            // 5. Quality warning warns by default and stops with --on-quality-warning stop; invalid options fail with exit code 2.
+            Path spikes = SyntheticDatasetFactory.createUncalibratedMono16FitsSequence(root, "spikes", 5, 50);
+            Run warnQuality = run("detect", "--folder", spikes.toString(), "--profile", profile.toString(), "--auto-tune", "off", "--report", "none");
+            assertEquals(warnQuality.log + warnQuality.json, 0, warnQuality.exitCode);
+            assertTrue(warnQuality.json.get("warning").getAsString().contains("hot-pixel density"));
+
+            Run stopQuality = run("detect", "--folder", spikes.toString(), "--profile", profile.toString(),
+                    "--auto-tune", "off", "--on-quality-warning", "stop", "--report", "none");
+            assertEquals(CliException.INVALID_INPUT, stopQuality.exitCode);
+            assertEquals("stopped", stopQuality.json.get("status").getAsString());
+            assertEquals("quality-warning", stopQuality.json.get("stage").getAsString());
+
+            assertEquals(CliException.INVALID_INPUT, run("detect", "--folder", mono.toString(), "--gpu", "tpu").exitCode);
+            assertEquals(CliException.INVALID_INPUT, run("detect", "--folder", mono.toString(), "--max-category-items", "-1").exitCode);
+            assertEquals(CliException.INVALID_INPUT, run("detect", "--folder", mono.toString(), "--report", "html", "--data-only").exitCode);
+            assertEquals(CliException.INVALID_INPUT, run("detect", "--folder", mono.toString(), "--workspace", root.toString()).exitCode);
+        } finally {
+            if (originalHome == null) System.clearProperty("user.home");
+            else System.setProperty("user.home", originalHome);
+        }
+    }
+
     /** --solver lists the solvers in the order to try them, once each; the default is the online service. */
     @Test public void solversAreTriedInTheGivenOrder() {
         assertEquals(List.of(PlateSolveService.Solver.ASTROMETRY_NET), SpacePixelsCli.solvers(null));

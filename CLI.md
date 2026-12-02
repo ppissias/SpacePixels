@@ -1,6 +1,6 @@
 # SpacePixels command line
 
-`spacepixels-cli` runs SpacePixels over many observing sessions without the window: for a person working in a terminal, a script, or an AI agent. It is built for batch searches for asteroids in survey data, such as the calibrated DECam frames of the NOIRLab archive.
+`spacepixels-cli` runs SpacePixels without the window — on a single observing-session folder or over a multi-session workspace — for a person working in a terminal, a script, or an AI agent. It handles single-folder detection (with automatic format conversion), full single-session workspaces, and multi-session batch searches for asteroids in survey data such as the calibrated DECam frames of the NOIRLab archive.
 
 Each command does one step for every session (or the sessions you name), with the same services the window and the [Java API](API.md) use: the import and **Align with Siril**, plate solving, the Gaia catalogue and plate correction, the known asteroids and comets, the data-quality masks and detection. Every command:
 
@@ -13,7 +13,7 @@ The command line is new in 2026.12-01 ([feature request F04](FEATURE-REQUESTS.md
 
 ## The workspace
 
-A workspace is a folder whose subfolders each hold one **session**: the calibrated frames of one detector over one night (or one block of a night).
+A workspace is either a single session folder holding calibrated frames directly, or a parent folder whose subfolders each hold one **session** (the calibrated frames of one detector over one night or one block of a night). Single-folder detection (`detect --folder <dir>`) also runs directly on any aligned folder without creating a workspace.
 
 ```
 survey/                               the workspace (init survey)
@@ -28,13 +28,13 @@ survey/                               the workspace (init survey)
 What SpacePixels assumes:
 
 - **Frames are calibrated.** There is no bias, dark or flat step; use the window's **Prepare Frames** for that.
-- **Frames are monochrome.** Raw colour frames are refused.
+- **Supported formats.** XISF (mono or RGB, int or float), compressed FITS (`.fits.fz`, 16-bit or 32-bit, mono or colour), 32-bit FITS, signed/scaled 16-bit FITS, 16-bit RGB colour FITS and unsigned 16-bit monochrome FITS are automatically converted to unsigned 16-bit monochrome when needed, as in the window. Raw undebayered Bayer colour frames (`BAYERPAT`) are refused; prepare them first with **Prepare Frames**.
 - **Frames are aligned by `prepare`** with Siril. A folder that already holds aligned frames written by SpacePixels (`frame_*.fit`) is used as it is.
 - **Data-quality masks**, when there are any, are in a `dq_masks` folder inside the session (or up to three folders above the prepared frames). See [Excluded areas](MANUAL.md#excluded-areas).
 - **Two sessions with the same first exposure and detector hold the same frames** (a raw folder and its aligned copy, a preview subset). The prepared one counts, else the one with the most images; the others are listed as duplicates and skipped.
 - Folders whose names start with `_`, `spacepixels_prepared_` or `detections_`, and `dq_masks`, are never sessions.
 
-Prepared frames, reports and the other products are written where the window writes them: `_16bit_converted/spacepixels_prepared_<time>/aligned` inside the session, and the catalogue, predictions and reports in that `aligned` folder.
+Prepared frames, reports and the other products are written where the window writes them: `_16bit_converted/spacepixels_prepared_<time>/aligned` (or `spacepixels_prepared_<time>/aligned` / `_spacepixels_prepared_mono16_*/spacepixels_prepared_<time>/aligned`, or `aligned/`) inside the session, and the catalogue, predictions and reports beside those frames.
 
 ## Settings
 
@@ -60,7 +60,7 @@ spacepixels-cli init <folder> [--site <IAU code>] [--latitude <deg>] [--longitud
                               [--profile <detection profile .json>] [--min-frames <n>]
 ```
 
-Makes `<folder>` a workspace and lists its sessions, as `inventory` does. Running it again changes only the settings given.
+Makes `<folder>` a workspace and lists its sessions, as `inventory` does. When `<folder>` holds image files directly, it becomes a single-session workspace; otherwise each subfolder with images is a session. Running it again changes only the settings given.
 
 ### `inventory`
 
@@ -100,10 +100,11 @@ Lists every session: its images (time span, exposure, filter, instrument, detect
 ### `prepare`
 
 ```
-spacepixels-cli prepare [<session>...] [--siril <siril-cli>] [--workspace <folder>]
+spacepixels-cli prepare [<session>...] [--siril <siril-cli>] [--negative-values offset|clip]
+                        [--outliers stop|clip|preserve] [--workspace <folder>]
 ```
 
-Converts each session's frames to 16 bits when needed and aligns them with Siril, as the window's import does when every question is answered yes and **Align with Siril** is chosen. Survey frames are always aligned: the import's sampled check can miss a shift. The output lists every question and the answer given, and the frames Siril's registration left out. Siril's path comes from your settings unless `--siril` gives it. Sessions already prepared are left as they are; sessions with fewer images than the minimum are prepared only when named.
+Converts each session's supported frames (XISF, compressed `.fits.fz`, 32-bit FITS, signed/scaled 16-bit and RGB colour FITS) to unsigned 16-bit monochrome FITS when needed and aligns them with Siril, as the window's import does when **Align with Siril** is chosen. Survey frames are always aligned: the import's sampled check can miss a shift. Raw Bayer colour frames are refused. `--negative-values offset|clip` (default: `offset`) and `--outliers stop|clip|preserve` (default: `stop`) control pixel scaling during conversion, matching the Java API. The output lists every decision taken and any frames Siril's registration left out. Siril's path comes from your settings unless `--siril` gives it. Sessions already prepared are left as they are; sessions with fewer images than the minimum are prepared only when named.
 
 ```json
 {
@@ -147,24 +148,37 @@ For each prepared session: plate solves one frame, fetches the Gaia catalogue an
 ### `detect`
 
 ```
-spacepixels-cli detect [<session>...] [--search off|point|trailed|both] [--auto-tune low|medium|high|maximum|off]
-                       [--report html|data|none] [--html] [--again] [--on-quality-warning warn|stop]
-                       [--on-mask-error warn|stop] [--on-auto-tune-error use-profile|stop] [--gpu auto|gpu|cpu]
+spacepixels-cli detect [<session>...] [--folder <dir>] [--profile <file>] [--search off|point|trailed|both]
+                       [--auto-tune low|medium|high|maximum|off] [--report html|data|none] [--html] [--data-only]
+                       [--again] [--on-quality-warning warn|stop] [--on-mask-error warn|stop]
+                       [--on-auto-tune-error stop|use-profile] [--input-preparation convert|strict]
+                       [--negative-values offset|clip] [--outliers stop|clip|preserve] [--gpu auto|gpu|cpu]
                        [--gpu-device <id>] [--max-category-items <n>] [--visualization <file>] [--site <IAU code>]
                        [--latitude <deg>] [--longitude <deg>] [--altitude <m>] [--workspace <folder>]
 ```
 
-For each prepared session with at least the workspace's minimum of frames, runs detection with the workspace's profile in one pass. `--search` selects the faint-mover search (`off`, `point`, `trailed`, or `both`, where `both` runs the point search and then the short-trail search in the same run and report); when omitted, it follows the profile's faint-mover mode (`point` for a new profile). Each run is the same detection the window and the Java API run: it derives the excluded areas from the data-quality masks, checks a sample of the frames for calibration and alignment, runs Auto-Tune (default: maximum), detects and writes the report. Only `report-data.json` and `detection_config.json` are written, unless `--report html` (or `--html`) asks for the full HTML report; `--report none` writes no report (the run's `report` is null, and nothing is left for `objects` and the other commands to read).
+Runs detection through the shared detection operation (conversion, data-quality masks, sampled calibration/alignment check, Auto-Tune, detection and report):
 
-Options for this run only, over your SpacePixels settings and the workspace's site, as `batchDetect` takes them: `--gpu auto|gpu|cpu` and `--gpu-device <id>` choose the compute for the faint-mover search, `--max-category-items <n>` limits the cards per finding category in an HTML report (0: all), `--visualization <file>` reads the rendering choices from a saved visualization file (`spacepixels_visualization.json`: stretch, animation speed, crop padding, report style sheet, enhanced stack), and `--site`, `--latitude`, `--longitude` and `--altitude` give the observing site where the frames do not.
+- **Single folder without a workspace (`--folder <dir>`):** runs directly on one already-aligned folder with no `spacepixels_workspace.json` required or written. Uses `--profile <file>`, else your saved profile (`spacepixels_detection_profile.json`), else the built-in defaults. Works on any supported aligned images (not only `frame_*.fit`), with no workspace minimum-frame skip.
+- **Workspace sessions (without `--folder`):** runs on each prepared session with at least the workspace's minimum of frames, using the workspace's profile (or `--profile <file>` for this run).
 
-Three options say in advance what happens where a run could stop; nothing asks during the run:
+Defaults (the same in single-folder and workspace runs):
 
-- `--on-quality-warning`: `warn` (default) records a sampled calibration or alignment warning in `warning` and goes on; `stop` ends the session's run before Auto-Tune and detection.
-- `--on-mask-error`: `warn` (default) records a data-quality mask that cannot be read and detects without its areas; `stop` ends the session's run. A session without masks is no error.
-- `--on-auto-tune-error`: `use-profile` (default) detects once with the profile as given when Auto-Tune fails, and `autoTune` says so with the reason; `stop` fails the session. Any other failure is reported as itself and never retried.
+- `--auto-tune`: `maximum` (`low|medium|high|maximum|off`).
+- `--on-auto-tune-error`: `stop` (`stop|use-profile`). With `stop`, a failed Auto-Tune fails the run; with `use-profile`, detection runs once with the profile as given and records the reason.
+- `--on-quality-warning`: `warn` (`warn|stop`). `warn` records a sampled calibration or alignment warning in `warning` and goes on; `stop` ends the run before Auto-Tune and detection.
+- `--on-mask-error`: `warn` (`warn|stop`). `warn` records an unreadable data-quality mask and detects without its areas; `stop` ends the run. Absence of masks is no error.
+- `--report`: `html` (`html|data|none`; `--html` is `--report html`, `--data-only` is `--report data`). `data` writes only `report-data.json` and `detection_config.json`; `none` writes no report (`report` and `reportFile` are null).
+- `--search`: follows the profile (`point` for a new profile); explicit `off`, `point`, `trailed`, or `both` (`both` runs the point search and then the short-trail search in one run and report).
+- `--input-preparation`: `convert` (`convert|strict`). With `convert`, folders that are already unsigned 16-bit monochrome FITS run in place (including saved sidecars), while XISF, compressed `.fits.fz`, 32-bit FITS, signed/scaled 16-bit FITS and 16-bit RGB colour FITS are converted to unsigned 16-bit monochrome first. With `strict`, non-mono16 inputs fail.
+- `--negative-values`: `offset` (`offset|clip`) adds a common offset to keep negative converted values, or sets them to zero.
+- `--outliers`: `stop` (`stop|clip|preserve`) refuses values outside conversion headroom with a diagnostic, clips extremes, or preserves all finite values at reduced precision.
 
-Each run lists its `stages` in order (`preparation`, `masks`, `quality-warning`, `auto-tune`, `detection`, `report`), each with a `status` (`completed`, `skipped`, `warned`, `fallback`) and, except for a plain completion, a `message`. A session that a policy stopped has the status `stopped`, the `stage` that stopped it and its `problem`, with exit code 2.
+Saved sidecars in the detected folder (`sky_catalogue.json`, `plate_correction.json`, `solar_system.json`, `excluded_areas.json` — for example fetched from the GUI or `solve`) are picked up automatically.
+
+Options for this run only, over your SpacePixels settings and the workspace's site: `--gpu auto|gpu|cpu` and `--gpu-device <id>` choose the compute for the faint-mover search, `--max-category-items <n>` limits the cards per finding category in an HTML report (0: all), `--visualization <file>` reads the rendering choices from a saved visualization file (`spacepixels_visualization.json`: stretch, animation speed, crop padding, report style sheet, enhanced stack), and `--site`, `--latitude`, `--longitude` and `--altitude` give the observing site where the frames do not.
+
+Each run lists its `stages` in order (`preparation`, `masks`, `quality-warning`, `auto-tune`, `detection`, `report`), each with a `status` (`completed`, `skipped`, `warned`, `fallback`) and, except for a plain completion, a `message`. A run that a policy stopped has the status `stopped`, the `stage` that stopped it and its `problem`, with exit code 2.
 
 When quality control finds frames that lost more than 1 mag of starlight against the session's clearest frames (clouds or haze), the run has a `transparencyWarning`; the frames are kept (see [the report's Transparency Check](MANUAL.md#transparency-check)).
 

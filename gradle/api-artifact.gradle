@@ -15,7 +15,7 @@ tasks.register('verifyApiPublication') {
                 } }
                 if (forbidden) throw new GradleException("Desktop entries in ${archiveFile.name}: ${forbidden}")
                 String suffix = taskName == 'jar' ? '.class' : taskName == 'sourcesJar' ? '.java' : '.html'
-                for (String type : ['api/SpacePixelsPipelineApi', 'tools/BatchDetectionCli', 'tools/ArtificialStarInjector']) {
+                for (String type : ['api/SpacePixelsPipelineApi', 'tools/cli/SpacePixelsCli', 'tools/ArtificialStarInjector']) {
                     if (!names.contains("eu/startales/spacepixels/${type}${suffix}".toString())) {
                         throw new GradleException("Missing API/tool ${type} in ${archiveFile.name}")
                     }

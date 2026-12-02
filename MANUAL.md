@@ -36,7 +36,7 @@ The installer is unsigned, so Windows may show a SmartScreen notice. For an inst
 
 **ZIP/TAR distribution (Windows, Linux and macOS):** install Java 21 or newer, download and unpack the archive, then start `StartSpacePixels.bat` (Windows) or `./StartSpacePixels` (Linux, macOS). These archives use your installed Java. Download the application archive under **Assets**, not GitHub’s **Source code** archive, and extract the whole folder before launching. In PowerShell, run `.\StartSpacePixels.bat` from that folder.
 
-The Windows installer also includes `spacepixels-batch.exe` for command-line analysis and `injectStars.exe` for adding artificial moving stars to test images. The example detection profile is `app/config/default_detection_profile.json` under the installation folder; the archive's profile is `config/default_detection_profile.json`.
+The Windows installer also includes `spacepixels-cli.exe` for command-line preparation, solving, detection and reporting, and `injectStars.exe` for adding artificial moving stars to test images. The example detection profile is `app/config/default_detection_profile.json` under the installation folder; the archive's profile is `config/default_detection_profile.json`.
 
 The launchers allow Java’s heap to grow to 80 % of the memory available to the JVM; the process and operating system also need memory. Memory needs depend on image size, frame count and enabled analyses. As a guide, a tested 33-frame, 61-megapixel session needed about 11 GB of Java heap on a 16 GB computer; start with a smaller sequence if memory is limited. When a newer release exists, a blue **New version** button appears at the top right of the window, next to **Help**; click it to open the releases page.
 
@@ -991,21 +991,21 @@ Results are written in an `iterative_detections_*` folder beside the source file
 
 ### Command line
 
-The batch tool runs detection without the window, for example to process many sessions. From a Windows installation folder:
+`spacepixels-cli` runs detection and batch workflows without the window. From a Windows installation folder, you can run directly on a single aligned folder without creating a workspace:
 
 ```powershell
-.\spacepixels-batch.exe "C:\astro\session1" "app\config\default_detection_profile.json" --auto-tune high
+.\spacepixels-cli.exe detect --folder "C:\astro\session1" --profile "app\config\default_detection_profile.json"
 ```
 
 From an unpacked Windows archive:
 
 ```
-bin\batchDetect.bat "C:\astro\session1" "config\default_detection_profile.json" --auto-tune high
+bin\spacepixels-cli.bat detect --folder "C:\astro\session1" --profile "config\default_detection_profile.json"
 ```
 
-On Linux and macOS use `bin/batchDetect`. The profile can be `low`, `medium`, `high` or `maximum`, and `--gpu=auto|gpu|cpu` (or `--gpu <mode>`) overrides the saved **First pass compute** policy for the run. The CLI requires already prepared, uncompressed unsigned 16-bit monochrome FITS. It does not calibrate, align or convert input images. It refuses raw colour exposures, frames with one image plane and a `BAYERPAT` card that names a pattern (not `NONE`), and names their pattern: prepare them first, for example with **Prepare Frames…**. The example profile also runs variable-star photometry and the experimental faint-mover search, which add run time; switch them off in a copy for quicker runs. See the [command-line guide in the README](README.md#command-line-utilities) for launcher examples, profile files and memory settings; `--help` lists the accepted arguments.
+On Linux and macOS use `bin/spacepixels-cli`. By default, `detect` runs Auto-Tune at `maximum` (`--auto-tune off|low|medium|high|maximum`), stops on an Auto-Tune error (`--on-auto-tune-error stop|use-profile`), writes the HTML report (`--report html|data|none`, or `--data-only`), follows the profile's faint-mover mode (`--search off|point|trailed|both`), and converts supported non-ready inputs (XISF, `.fz`, 32-bit FITS, signed/scaled 16-bit FITS, and 16-bit RGB colour FITS) to unsigned 16-bit monochrome FITS (`--input-preparation convert|strict`). Raw colour exposures with a `BAYERPAT` header (not `NONE`) are refused and must be debayered first. `--gpu=auto|gpu|cpu` (or `--gpu <mode>`) overrides the saved **First pass compute** policy for the run. Saved Gaia catalogues (`sky_catalogue.json`), known asteroids and comets (`solar_system.json`), plate corrections and excluded areas in the detected folder are automatically picked up. The example profile also runs variable-star photometry and the experimental faint-mover search, which add run time; switch them off in a copy for quicker runs. See [CLI.md](CLI.md) and the [command-line guide in the README](README.md#command-line-utilities) for full options, launcher examples and memory settings; `spacepixels-cli help` lists the accepted commands and arguments.
 
-**Many sessions at once.** `spacepixels-cli` (`bin\spacepixels-cli.bat`) works on a whole folder of sessions, for batch searches of survey data: `init <folder>` makes the folder a workspace whose subfolders are sessions of calibrated frames, then `prepare` converts and aligns them with Siril, `solve` plate solves them and fetches the Gaia catalogue, the plate correction and the known asteroids and comets, and `detect` applies the data-quality masks and runs the searches. Every command prints a JSON document and skips what is already done. See [CLI.md](CLI.md).
+**Single-session and multi-session workspaces.** `spacepixels-cli init <folder>` creates a workspace for either a single session folder containing images directly or a parent folder whose subfolders are sessions of calibrated frames. Then `prepare` converts supported inputs to 16-bit monochrome and aligns them with Siril, `solve` plate solves them and fetches the Gaia catalogue, the plate correction and the known asteroids and comets, and `detect` applies the data-quality masks and runs the searches. Every command prints a JSON document and skips what is already done. See [CLI.md](CLI.md).
 
 **Boards from an AI agent.** An agent that searches your sessions with `spacepixels-cli` can put its candidates in front of you as a board: pictures and blinks with its notes. Open it with **Agent ▾ → Open board…** at the top right of the main window; no session needs to be open, and recent boards are listed in the same menu. Each blink follows the object, detected or predicted, so a real object stays at the ticks in the middle while the stars move; **Side by side** shows every cut-out at once. Mark each panel **Real** (1), **Artefact** (2) or **Unsure** (3), add a comment, and press N for the next unmarked panel. The marks are saved beside the board at once; tell the agent when you are done, and it reads them. See [Agent boards](CLI.md#agent-boards).
 

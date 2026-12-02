@@ -15,10 +15,10 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * The conversion options of directory-based detection, mapped to the API's preparation choices:
- * {@code --input-preparation strict|convert}, {@code --negative-values offset|clip} and
- * {@code --outliers stop|clip|preserve}. Detection is strict by default: the folder must hold detection-ready frames.
- * Conversion is for already aligned sequences; aligning is the workspace's {@code prepare}.
+ * The conversion options of the command line, mapped to the API's preparation choices:
+ * {@code --input-preparation convert|strict}, {@code --negative-values offset|clip} and
+ * {@code --outliers stop|clip|preserve}. Conversion is on by default: ready 16-bit monochrome FITS folders run in
+ * place, while XISF, compressed FITS, 32-bit FITS and colour FITS are converted to 16-bit monochrome first.
  */
 public final class ConversionArguments {
     /** The option names, without the leading dashes. */
@@ -26,13 +26,18 @@ public final class ConversionArguments {
 
     private ConversionArguments() { }
 
-    /** {@code strict} (default) refuses frames that are not mono16; {@code convert} converts the folder to a copy first. */
+    /** {@code convert} (default) converts non-mono16 folders to a copy first; {@code strict} refuses them. */
     public static InputPreparationMode inputPreparation(String value) {
-        if (value == null) return InputPreparationMode.FAIL_IF_NOT_READY;
+        return inputPreparation(value, InputPreparationMode.AUTO_PREPARE_TO_16BIT_MONO);
+    }
+
+    /** Parses {@code strict} or {@code convert}, falling back to {@code fallback} when omitted. */
+    public static InputPreparationMode inputPreparation(String value, InputPreparationMode fallback) {
+        if (value == null) return fallback;
         return switch (value.trim().toLowerCase(Locale.ROOT)) {
             case "strict" -> InputPreparationMode.FAIL_IF_NOT_READY;
             case "convert" -> InputPreparationMode.AUTO_PREPARE_TO_16BIT_MONO;
-            default -> throw new IllegalArgumentException("--input-preparation is strict or convert, not " + value + ".");
+            default -> throw new IllegalArgumentException("--input-preparation is convert or strict, not " + value + ".");
         };
     }
 

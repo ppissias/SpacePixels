@@ -40,6 +40,9 @@ public final class BoardFrames {
     public static File framesFolder(File base, String session) throws IOException {
         File given = new File(session);
         File folder = given.isAbsolute() ? given : new File(base, session);
+        if (!folder.isDirectory() && !given.isAbsolute() && base != null && base.getName().equals(session)) {
+            folder = base;
+        }
         if (!folder.isDirectory()) throw new IOException("No session folder " + session + " in " + base + ".");
         File frames = PreparedFolders.latest(folder);
         if (frames == null) throw new IOException("Session " + session + " has no prepared frames (frame_*.fit): run prepare first.");
