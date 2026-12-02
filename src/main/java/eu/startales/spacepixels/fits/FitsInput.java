@@ -397,6 +397,32 @@ public final class FitsInput {
                 header.getDoubleValue("BSCALE", 1.0));
     }
 
+    /**
+     * Header-only check for whether {@code file} is an uncompressed unsigned 16-bit monochrome FITS image
+     * ({@code BITPIX=16}, {@code BZERO=32768}, {@code BSCALE=1}, 2D non-empty axes, not tile-compressed).
+     */
+    public static boolean isDetectionReady(File file) {
+        if (file == null || !file.isFile()) return false;
+        String ext = imageExtension(file.getName());
+        if (ext == null || ext.equals(".xisf") || ext.endsWith(".fz")) return false;
+        try (Fits fits = new Fits(file)) {
+            for (int i = 0; i < 4; i++) {
+                BasicHDU<?> hdu = fits.readHDU();
+                if (hdu == null) return false;
+                Header header = hdu.getHeader();
+                if (hdu instanceof CompressedImageHDU || header.getBooleanValue("ZIMAGE", false)) return false;
+                int naxis = header.getIntValue("NAXIS", 0);
+                if (naxis == 0) continue;
+                if (naxis != 2) return false;
+                if (header.getIntValue("NAXIS1", 0) <= 0 || header.getIntValue("NAXIS2", 0) <= 0) return false;
+                return isUnsigned16Bit(header);
+            }
+        } catch (Exception unreadable) {
+            return false;
+        }
+        return false;
+    }
+
     /** Recognizes BITPIX 16 with BZERO 32768 and BSCALE 1, without tolerance or value conversion. */
     static boolean isUnsigned16Bit(int bitpix, double bzero, double bscale) {
         return bitpix == 16 && bzero == 32768.0 && bscale == 1.0;

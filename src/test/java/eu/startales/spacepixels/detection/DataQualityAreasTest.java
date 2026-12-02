@@ -50,6 +50,25 @@ public class DataQualityAreasTest {
         assertNull("Areas derived once are not derived again", DataQualityAreas.apply(session, frames(session, null)));
     }
 
+    /** preparation.json directly inside prepared_<timestamp> places each frame's mask without a parent wrapper folder. */
+    @Test public void registrationInsidePreparedFolderPlacesEachFramesMask() throws Exception {
+        File root = temporary.newFolder("inside_manifest");
+        File session = new File(root, "prepared_20261202_192457");
+        assertTrue(session.mkdirs());
+        Files.writeString(new File(session, "preparation.json").toPath(), "{\"frames\":["
+                + "{\"output\":\"aligned\\\\frame_000001.fit\",\"sourceToAligned\":[1,0,0,0,1,0,0,0,1]},"
+                + "{\"output\":\"aligned\\\\frame_000002.fit\",\"sourceToAligned\":[1,0,10,0,1,-20,0,0,1]}]}");
+        writeMasks(new File(root, DataQualityAreas.MASK_FOLDER), null, null);
+        ExcludedAreas.save(session, new ExcludedAreas(W, H, List.of(new ExcludedArea(200, 200, 10, 10))));
+
+        var outcome = DataQualityAreas.apply(session, frames(session, null));
+        assertNotNull(outcome);
+        assertNotNull(outcome.areas());
+        assertEquals(2, outcome.framesWithMasks());
+        assertTrue(outcome.message().contains("registration"));
+        assertExpectedAreas(ExcludedAreas.load(session));
+    }
+
     /** Through the masks' own sky solutions and the session's plate solution: the same areas as the registration. */
     @Test public void skySolutionsPlaceEachFramesMask() throws Exception {
         File root = temporary.getRoot();

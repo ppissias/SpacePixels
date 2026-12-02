@@ -94,15 +94,22 @@ public final class DataQualityAreas {
 
         boolean[] saturated = new boolean[width * height];
         int[] edges = new int[4]; // left, right, bottom, top extents in aligned pixels
+        int placed = 0;
         for (Map.Entry<FitsFileInformation, File> entry : matched.entrySet()) {
             io.github.ppissias.jtransient.execution.CancellationScope.check();
             Mask mask = Mask.read(entry.getValue());
             Placement place = registered ? Placement.homography(registration.get(entry.getKey().getFileName()))
                     : Placement.sky(mask.sky, sessionSky);
             if (place == null) continue;
+            placed++;
             Grid grid = new Grid(place, mask.width, mask.height);
             mark(mask, grid, saturated, width, height);
             extendEdges(mask, grid, edges, width, height);
+        }
+        if (placed == 0) {
+            return new Outcome(null, matched.size(), frames.length, "Data-quality masks were found for "
+                    + matched.size() + " of " + frames.length + " frames, but none of the masks have a sky solution "
+                    + "to place them in the aligned frames.");
         }
 
         int widening = widening(frames);
@@ -191,12 +198,16 @@ public final class DataQualityAreas {
     }
 
     /**
-     * The source-to-aligned registration of each aligned frame by file name, from the preparation manifest beside
-     * the aligned folder; empty when there is none.
+     * The source-to-aligned registration of each aligned frame by file name, from {@code preparation.json} inside
+     * the session folder (or beside it for legacy layouts); empty when there is none.
      */
     static Map<String, double[]> registration(File sessionFolder) {
         Map<String, double[]> result = new HashMap<>();
-        File manifest = new File(sessionFolder.getAbsoluteFile().getParentFile(), "preparation.json");
+        File folder = sessionFolder.getAbsoluteFile();
+        File manifest = new File(folder, "preparation.json");
+        if (!manifest.isFile() && folder.getParentFile() != null) {
+            manifest = new File(folder.getParentFile(), "preparation.json");
+        }
         if (!manifest.isFile()) return result;
         try {
             JsonObject root = JsonParser.parseString(Files.readString(manifest.toPath(), StandardCharsets.UTF_8)).getAsJsonObject();

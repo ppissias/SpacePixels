@@ -51,14 +51,15 @@ final class SessionSteps {
 
     /**
      * Converts supported inputs (XISF, compressed FITS, 32-bit FITS, signed/scaled 16-bit FITS and RGB colour FITS)
-     * to unsigned 16-bit monochrome FITS using {@code negativeValues} and {@code outliers}, and aligns the session
-     * with Siril as the window's import does when **Align with Siril** is chosen. Frames that are already prepared
-     * are left as they are.
+     * to unsigned 16-bit monochrome FITS using {@code negativeValues} and {@code outliers}, aligns the session with
+     * Siril, and publishes the aligned frames and {@code preparation.json} into {@code prepared_<timestamp>} directly
+     * inside the session folder. Intermediate conversion and Siril working folders created during this run are removed
+     * unless {@code keepIntermediates} is true. Frames that are already prepared are left as they are.
      */
     static Map<String, Object> prepare(WorkspaceSession session, Path siril,
                                        eu.startales.spacepixels.api.NegativeValueHandling negativeValues,
                                        eu.startales.spacepixels.fits.ImageScaling.OutlierHandling outliers,
-                                       PrintStream log) {
+                                       boolean keepIntermediates, PrintStream log) {
         Map<String, Object> entry = new LinkedHashMap<>();
         entry.put("name", session.name());
         if (session.prepared() != null) {
@@ -70,6 +71,8 @@ final class SessionSteps {
                 "Siril is needed to align the frames: set it in SpacePixels (Prepare Frames) or give --siril <siril-cli>.");
         CliImportInteraction interaction = new CliImportInteraction(siril, session.source().toPath(), negativeValues, outliers, log);
         File folder = session.source();
+        java.util.Set<Path> existingDirs = directSubdirs(session.source());
+        List<File> intermediates = new ArrayList<>();
         try {
             var rawColour = eu.startales.spacepixels.fits.BayerMosaic.firstIn(folder);
             if (rawColour != null) {
@@ -88,6 +91,9 @@ final class SessionSteps {
                                 (pct, msg) -> { if (pct % 25 == 0) log.println(session.name() + ": " + msg); },
                                 eu.startales.spacepixels.fits.ImageScaling.policy(outliers));
                         converted = true;
+                        if (preparedInput.getCreatedDirectory() != null) {
+                            intermediates.add(preparedInput.getCreatedDirectory());
+                        }
                         if (preparedInput.isInputWasPrepared()) {
                             folder = preparedInput.getPreparedInputDirectory();
                             interaction.record("Converted to 16-bit monochrome: " + folder.getName());
@@ -96,16 +102,27 @@ final class SessionSteps {
                     try (FitsImportService importer = new FitsImportService(folder, interaction)) {
                         FitsFileInformation[] files = importer.readFiles();
                         if (files.length == 0) {
+                            if (!keepIntermediates) cleanupIntermediates(session.source(), intermediates, existingDirs, null, null);
                             entry.put("decisions", interaction.decisions());
                             return fail(entry, CliException.INVALID_INPUT, "The frames could not be imported; see the decisions.");
                         }
                         if (!interaction.aligned()) {
                             // Survey frames are aligned whatever the sampled check says: it can miss shifts.
                             folder = interaction.alignFrames(files);
+                            if (interaction.alignment() != null) {
+                                intermediates.add(interaction.alignment().directory().toFile());
+                            }
                             continue;
                         }
+                        File sirilRunDir = interaction.alignment() == null ? null : interaction.alignment().directory().toFile();
+                        File finalPrepared = publishPrepared(session.source(), folder, sirilRunDir, keepIntermediates);
+                        if (!keepIntermediates) {
+                            cleanupIntermediates(session.source(), intermediates, existingDirs, finalPrepared, interaction);
+                        } else if (!intermediates.isEmpty()) {
+                            interaction.record("Kept intermediate preparation folders (--keep-intermediates)");
+                        }
                         entry.put("status", "prepared");
-                        entry.put("prepared", session.source().toPath().relativize(folder.toPath()).toString().replace('\\', '/'));
+                        entry.put("prepared", finalPrepared.getName());
                         entry.put("frames", files.length);
                         var alignment = interaction.alignment();
                         if (alignment != null && !alignment.excluded().isEmpty()) {
@@ -115,20 +132,99 @@ final class SessionSteps {
                         return entry;
                     }
                 } catch (RedirectImportException redirect) {
-                    folder = redirect.getNewDirectory();
+                    File redirected = redirect.getNewDirectory();
+                    if (redirected != null) intermediates.add(redirected);
+                    folder = redirected;
                     converted = false;
                 } catch (MixedExposureException mixed) {
                     File largest = FitsImportService.offerToImportLargestExposureGroup(mixed, interaction);
-                    if (largest == null) return fail(entry, CliException.INVALID_INPUT, "Mixed exposure times: " + mixed.getMessage());
+                    if (largest == null) {
+                        if (!keepIntermediates) cleanupIntermediates(session.source(), intermediates, existingDirs, null, null);
+                        return fail(entry, CliException.INVALID_INPUT, "Mixed exposure times: " + mixed.getMessage());
+                    }
+                    intermediates.add(largest);
                     folder = largest;
                     converted = false;
                 }
             }
+            if (!keepIntermediates) cleanupIntermediates(session.source(), intermediates, existingDirs, null, null);
             return fail(entry, CliException.INTERNAL, "The import kept redirecting; stopped after 8 folders.");
         } catch (Exception failure) {
+            if (!keepIntermediates) cleanupIntermediates(session.source(), intermediates, existingDirs, null, null);
             entry.put("decisions", interaction.decisions());
             return fail(entry, CliException.EXTERNAL, "Preparation failed: " + failure.getMessage());
         }
+    }
+
+    /**
+     * Publishes aligned unsigned 16-bit monochrome frames and {@code preparation.json} into a fresh
+     * {@code prepared_<timestamp>} folder directly inside {@code sessionSource}. Moves files when intermediates
+     * will be cleaned up, or copies them when {@code keepIntermediates} is true.
+     */
+    static File publishPrepared(File sessionSource, File alignedFolder, File sirilRunDir, boolean keepIntermediates)
+            throws java.io.IOException {
+        File target = eu.startales.spacepixels.util.RunDirectories.create(
+                sessionSource.toPath(), eu.startales.spacepixels.preparation.PreparedFolders.PREFIX).toFile();
+        try {
+            File[] alignedFrames = eu.startales.spacepixels.preparation.PreparedFolders.frames(alignedFolder);
+            if (alignedFrames.length == 0) {
+                throw new java.io.IOException("Alignment produced no frame_*.fit files in " + alignedFolder);
+            }
+            for (File frame : alignedFrames) {
+                Path dest = target.toPath().resolve(frame.getName());
+                if (keepIntermediates) {
+                    java.nio.file.Files.copy(frame.toPath(), dest, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                } else {
+                    java.nio.file.Files.move(frame.toPath(), dest, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                }
+            }
+            if (sirilRunDir != null) {
+                File manifest = new File(sirilRunDir, "preparation.json");
+                if (manifest.isFile()) {
+                    Path dest = target.toPath().resolve("preparation.json");
+                    if (keepIntermediates) {
+                        java.nio.file.Files.copy(manifest.toPath(), dest, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    } else {
+                        java.nio.file.Files.move(manifest.toPath(), dest, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    }
+                }
+            }
+            return target;
+        } catch (Exception failure) {
+            eu.startales.spacepixels.detection.OutputFolders.deleteUnfinished(target);
+            if (failure instanceof java.io.IOException io) throw io;
+            throw new java.io.IOException("Could not finalize prepared folder: " + failure.getMessage(), failure);
+        }
+    }
+
+    /** Deletes intermediate directories created under {@code sessionSource} during this run, never touching pre-existing or final folders. */
+    static void cleanupIntermediates(File sessionSource, List<File> intermediates, java.util.Set<Path> existingDirs,
+                                     File finalPrepared, CliImportInteraction interaction) {
+        if (intermediates == null || intermediates.isEmpty()) return;
+        Path root = sessionSource.toPath().toAbsolutePath().normalize();
+        Path keep = finalPrepared == null ? null : finalPrepared.toPath().toAbsolutePath().normalize();
+        int removed = 0;
+        for (int i = intermediates.size() - 1; i >= 0; i--) {
+            File dir = intermediates.get(i);
+            if (dir == null || !dir.isDirectory()) continue;
+            Path path = dir.toPath().toAbsolutePath().normalize();
+            if (!path.startsWith(root) || path.equals(root) || path.equals(keep)) continue;
+            if (existingDirs != null && existingDirs.contains(path)) continue;
+            eu.startales.spacepixels.detection.OutputFolders.deleteUnfinished(dir);
+            if (!dir.exists()) removed++;
+        }
+        if (removed > 0 && interaction != null) {
+            interaction.record("Removed " + removed + " intermediate preparation folder" + (removed == 1 ? "" : "s"));
+        }
+    }
+
+    private static java.util.Set<Path> directSubdirs(File folder) {
+        java.util.Set<Path> dirs = new java.util.HashSet<>();
+        File[] children = folder == null ? null : folder.listFiles(File::isDirectory);
+        if (children != null) {
+            for (File child : children) dirs.add(child.toPath().toAbsolutePath().normalize());
+        }
+        return dirs;
     }
 
     /** A failure's message, with its type when the message alone would not say what happened. */
@@ -307,10 +403,11 @@ final class SessionSteps {
             document.put("status", "detected");
             return CliException.OK;
         } catch (Exception failure) {
-            if (failure.getCause() instanceof eu.startales.spacepixels.detection.DetectionOperation.StoppedException stopped) {
+            String stopped = stoppedStage(failure);
+            if (stopped != null) {
                 document.put("status", "stopped");
-                document.put("stage", stopped.stage().name().toLowerCase(Locale.ROOT).replace('_', '-'));
-                document.put("problem", stopped.getMessage());
+                document.put("stage", stopped);
+                document.put("problem", failure.getMessage());
                 return CliException.INVALID_INPUT;
             }
             document.put("status", "failed");
@@ -404,14 +501,13 @@ final class SessionSteps {
             return entry;
         }
         try {
-            File profileFile = profileOverride != null ? new File(profileOverride) : workspace.profileFile();
             SpacePixelsDetectionProfile profile = profileOverride != null ? loadDirectProfile(profileOverride) : workspace.profile();
             AppConfig config = workspace.config();
             DetectionRunOptions options = runOptions(profile, config, runOptions);
             String search = requestedSearch != null ? requestedSearch : searchName(profile.getDetectionConfig().effectiveFaintMoverMode());
             DetectionConfig detection = detectionFor(profile, search);
-            RunRecord requested = RunRecord.of(search, autoTune, detection, options, report);
-            String existing = again ? null : upToDate(session, profileFile, requested);
+            RunRecord requested = RunRecord.of(prepared, search, autoTune, detection, options, report);
+            String existing = again ? null : upToDate(session, requested, policies);
             if (existing != null) {
                 entry.put("upToDate", Map.of(search, existing));
                 entry.put("status", "already detected");
@@ -421,22 +517,39 @@ final class SessionSteps {
             Map<String, Object> run = new LinkedHashMap<>();
             run.put("search", search);
             SpacePixelsPipelineResult result = runPipeline(prepared, detection, profile, options, autoTune, report,
-                    inputPreparation, negativeValues, outliers, policies, log);
-            if (result.getExportDirectory() != null) requested.write(result.getExportDirectory());
+                    eu.startales.spacepixels.api.InputPreparationMode.FAIL_IF_NOT_READY, negativeValues, outliers, policies, log);
+            if (result.getExportDirectory() != null) {
+                RunRecord.of(prepared, search, autoTune, detection, options, report)
+                        .withOutcomes(result)
+                        .write(result.getExportDirectory());
+            }
             recordRunDetails(run, result, autoTune, log);
             if (run.containsKey("dataQualityMasks")) entry.put("dataQualityMasks", run.remove("dataQualityMasks"));
             entry.put("status", "detected");
             entry.put("runs", List.of(run));
             return entry;
         } catch (Exception failure) {
-            if (failure.getCause() instanceof eu.startales.spacepixels.detection.DetectionOperation.StoppedException stopped) {
-                fail(entry, CliException.INVALID_INPUT, stopped.getMessage());
+            String stopped = stoppedStage(failure);
+            if (stopped != null) {
+                fail(entry, CliException.INVALID_INPUT, failure.getMessage());
                 entry.put("status", "stopped");
-                entry.put("stage", stopped.stage().name().toLowerCase(Locale.ROOT).replace('_', '-'));
+                entry.put("stage", stopped);
                 return entry;
             }
             return fail(entry, CliException.INTERNAL, "Detection failed: " + failure.getMessage());
         }
+    }
+
+    /** The lower-case hyphenated stage name if {@code failure} was a policy stop, or null. */
+    private static String stoppedStage(Throwable failure) {
+        if (failure instanceof eu.startales.spacepixels.api.SpacePixelsPipelineException pipeline
+                && pipeline.getStoppedStage() != null) {
+            return pipeline.getStoppedStage();
+        }
+        if (failure.getCause() instanceof eu.startales.spacepixels.detection.DetectionOperation.StoppedException stopped) {
+            return stopped.stage().name().toLowerCase(Locale.ROOT).replace('_', '-');
+        }
+        return null;
     }
 
     /** The CLI search name for a {@link DetectionConfig#faintMoverMode} value. */
@@ -467,58 +580,128 @@ final class SessionSteps {
     }
 
     /**
-     * The latest report folder name that can stand for {@code requested} (or null): newer than everything detection
-     * reads (the detection profile, and the session's excluded areas, sky catalogue, plate correction and known-object
-     * predictions, when they were fetched: objects added later by {@code identify} do not make reports out of date,
-     * since those reports have their identifications already), recorded by a run that asked for the same
-     * ({@link RunRecord}: search, Auto-Tune level, profile settings, compute, and a report at least as full), and
-     * whose requested faint-mover searches completed.
+     * The latest report folder name that can stand for {@code requested} under {@code policies} (or null): recorded by
+     * a run with the same settings, compute, visualization, site and input metadata fingerprint (frames, data-quality
+     * masks, {@code preparation.json}, excluded areas, sky catalogue, plate correction, and when known-object
+     * predictions were fetched — objects added later by {@code identify} do not invalidate reports), a report at least
+     * as full, completed faint-mover search(es), and stage outcomes compatible with the requested policies (a warned
+     * quality/mask or Auto-Tune fallback run is not reused under {@code stop}).
      */
-    static String upToDate(WorkspaceSession session, Workspace workspace, RunRecord requested) {
-        return upToDate(session, workspace.profileFile(), requested);
-    }
-
-    static String upToDate(WorkspaceSession session, File profileFile, RunRecord requested) {
-        File prepared = session.prepared();
-        long inputs = profileFile.lastModified();
-        for (String name : new String[]{ExcludedAreas.FILE_NAME, SkyCatalogue.FILE_NAME, PlateSolutionCorrection.FILE_NAME})
-            inputs = Math.max(inputs, new File(prepared, name).lastModified());
-        inputs = Math.max(inputs, predictionsFetched(prepared));
+    static String upToDate(WorkspaceSession session, RunRecord requested,
+                           eu.startales.spacepixels.config.DetectionPolicies policies) {
         String latest = null;
         for (File report : session.reports()) {
-            if (new File(report, "report-data.json").lastModified() <= inputs) continue;
             RunRecord recorded = RunRecord.read(report);
             if (recorded == null || !recorded.searchCompleted(report)) continue;
-            if (recorded.satisfies(requested)) latest = report.getName();   // oldest first: the latest wins
+            if (recorded.satisfies(requested, policies)) latest = report.getName();   // oldest first: the latest wins
         }
         return latest;
     }
 
     /**
-     * What a detect run asked for, saved beside its report as {@value #FILE_NAME}: a later request reuses the report only
-     * when it asks for the same search, Auto-Tune level, profile settings ({@code profile}: a fingerprint of the
-     * settings the search ran from) and compute, and for a report no fuller than this one ({@code data} is satisfied by
-     * {@code data} or {@code html}, {@code html} only by {@code html}; {@code none} never reuses).
+     * What a detect run asked for and how its policy-governed stages turned out, saved beside its report as
+     * {@value #FILE_NAME}: a later request reuses the report only when it asks for the same search, Auto-Tune level
+     * and candidate frame limit, profile settings, compute, visualization/report choices, site, and input metadata
+     * fingerprint, for a report no fuller than this one ({@code data} is satisfied by {@code data} or {@code html},
+     * {@code html} only by {@code html}; {@code none} never reuses), and when recorded warnings/fallbacks do not
+     * violate the current policies.
      */
-    record RunRecord(int version, String search, String autoTune, String profile, String gpuMode, String gpuDevice, String report) {
+    record RunRecord(int version, String search, String autoTune, int autoTuneMaxCandidateFrames, String profile,
+                     String gpuMode, String gpuDevice, String report, String visualization, String site, String inputs,
+                     boolean qualityWarned, boolean maskWarned, boolean autoTuneFallback) {
+        static final int CURRENT_VERSION = 2;
         static final String FILE_NAME = "run.json";
         private static final com.google.gson.Gson GSON = new com.google.gson.GsonBuilder()
                 .serializeSpecialFloatingPointValues().create();
 
-        static RunRecord of(String search, AutoTuneProfile autoTune, DetectionConfig detection, DetectionRunOptions options,
-                            eu.startales.spacepixels.tools.RunArguments.Report report) {
-            return new RunRecord(1, search, autoTune == null ? "off" : autoTune.name().toLowerCase(Locale.ROOT),
-                    fingerprint(GSON.toJson(detection)), options.gpuMode(), options.gpuDeviceId(),
-                    report.name().toLowerCase(Locale.ROOT));
+        static RunRecord of(File prepared, String search, AutoTuneProfile autoTune, DetectionConfig detection,
+                            DetectionRunOptions options, eu.startales.spacepixels.tools.RunArguments.Report report) {
+            return new RunRecord(CURRENT_VERSION, search, autoTune == null ? "off" : autoTune.name().toLowerCase(Locale.ROOT),
+                    options.autoTuneMaxCandidateFrames(), fingerprint(GSON.toJson(detection)), options.gpuMode(),
+                    options.gpuDeviceId(), report.name().toLowerCase(Locale.ROOT),
+                    visualizationFingerprint(options.visualization()), siteFingerprint(options),
+                    inputsFingerprint(prepared), false, false, false);
         }
 
-        /** Whether this report can stand for {@code request}. */
-        boolean satisfies(RunRecord request) {
+        /** Copy with the run's recorded policy-governed stage outcomes. */
+        RunRecord withOutcomes(SpacePixelsPipelineResult result) {
+            if (result == null) return this;
+            var quality = result.getStageOutcome("quality-warning");
+            boolean qWarn = result.hasCalibrationWarning() || (quality != null && "warned".equals(quality.status()));
+            var masks = result.getStageOutcome("masks");
+            boolean mWarn = masks != null && "warned".equals(masks.status());
+            var tune = result.getStageOutcome("auto-tune");
+            boolean tFallback = tune != null && "fallback".equals(tune.status());
+            return withOutcomes(qWarn, mWarn, tFallback);
+        }
+
+        RunRecord withOutcomes(boolean qualityWarned, boolean maskWarned, boolean autoTuneFallback) {
+            return new RunRecord(version, search, autoTune, autoTuneMaxCandidateFrames, profile, gpuMode, gpuDevice,
+                    report, visualization, site, inputs, qualityWarned, maskWarned, autoTuneFallback);
+        }
+
+        /** Whether this report can stand for {@code request} under {@code policies}. */
+        boolean satisfies(RunRecord request, eu.startales.spacepixels.config.DetectionPolicies policies) {
             if (request.report().equals("none")) return false;
+            if (version != CURRENT_VERSION || request.version() != CURRENT_VERSION) return false;
             boolean fullEnough = request.report().equals("data") ? !report.equals("none") : report.equals("html");
-            return fullEnough && version == request.version() && search.equals(request.search())
-                    && autoTune.equals(request.autoTune()) && profile.equals(request.profile())
-                    && gpuMode.equals(request.gpuMode()) && gpuDevice.equals(request.gpuDevice());
+            if (!fullEnough) return false;
+            if (!search.equals(request.search())
+                    || !autoTune.equals(request.autoTune())
+                    || autoTuneMaxCandidateFrames != request.autoTuneMaxCandidateFrames()
+                    || !profile.equals(request.profile())
+                    || !gpuMode.equals(request.gpuMode())
+                    || !gpuDevice.equals(request.gpuDevice())
+                    || !java.util.Objects.equals(visualization, request.visualization())
+                    || !java.util.Objects.equals(site, request.site())
+                    || !java.util.Objects.equals(inputs, request.inputs())) {
+                return false;
+            }
+            var p = policies == null ? eu.startales.spacepixels.config.DetectionPolicies.defaults() : policies;
+            if (p.onQualityWarning() == eu.startales.spacepixels.config.DetectionPolicies.OnQualityWarning.STOP && qualityWarned) return false;
+            if (p.onMaskError() == eu.startales.spacepixels.config.DetectionPolicies.OnMaskError.STOP && maskWarned) return false;
+            if (p.onAutoTuneError() == eu.startales.spacepixels.config.DetectionPolicies.OnAutoTuneError.STOP && autoTuneFallback) return false;
+            return true;
+        }
+
+        /** Fast metadata-only fingerprint of the frames, sidecars, registration manifest and data-quality masks. */
+        static String inputsFingerprint(File prepared) {
+            if (prepared == null) return "";
+            StringBuilder sb = new StringBuilder();
+            for (File frame : eu.startales.spacepixels.preparation.PreparedFolders.frames(prepared)) {
+                sb.append("f:").append(frame.getName()).append('|').append(frame.length()).append('|').append(frame.lastModified()).append('\n');
+            }
+            for (String sidecar : new String[]{ExcludedAreas.FILE_NAME, SkyCatalogue.FILE_NAME, PlateSolutionCorrection.FILE_NAME}) {
+                File f = new File(prepared, sidecar);
+                if (f.isFile()) sb.append("s:").append(sidecar).append('|').append(f.length()).append('|').append(f.lastModified()).append('\n');
+            }
+            File manifest = new File(prepared, "preparation.json");
+            if (!manifest.isFile() && prepared.getAbsoluteFile().getParentFile() != null) {
+                manifest = new File(prepared.getAbsoluteFile().getParentFile(), "preparation.json");
+            }
+            if (manifest.isFile()) {
+                sb.append("p:").append(manifest.length()).append('|').append(manifest.lastModified()).append('\n');
+            }
+            sb.append("sso:").append(predictionsFetched(prepared)).append('\n');
+            List<File> maskFolders = DataQualityAreas.maskFolders(prepared);
+            for (int i = 0; i < maskFolders.size(); i++) {
+                File[] files = maskFolders.get(i).listFiles(File::isFile);
+                if (files == null) continue;
+                java.util.Arrays.sort(files);
+                for (File m : files) {
+                    sb.append("m").append(i).append(':').append(m.getName()).append('|').append(m.length()).append('|').append(m.lastModified()).append('\n');
+                }
+            }
+            return fingerprint(sb.toString());
+        }
+
+        private static String visualizationFingerprint(VisualizationSettings vis) {
+            return fingerprint(GSON.toJson(vis) + "|" + java.util.Objects.toString(vis.getReportStyleFile(), ""));
+        }
+
+        private static String siteFingerprint(DetectionRunOptions options) {
+            return fingerprint(options.observatoryCode() + "|" + options.siteLatitude() + "|"
+                    + options.siteLongitude() + "|" + options.siteAltitude());
         }
 
         /** Whether the report's requested faint-mover search(es) completed (or were off): a skipped or partial search runs again. */
@@ -555,7 +738,8 @@ final class SessionSteps {
             if (!file.isFile()) return null;
             try {
                 RunRecord record = GSON.fromJson(java.nio.file.Files.readString(file.toPath(), java.nio.charset.StandardCharsets.UTF_8), RunRecord.class);
-                return record == null || record.search() == null || record.report() == null || record.profile() == null ? null : record;
+                return record == null || record.search() == null || record.report() == null || record.profile() == null
+                        || record.autoTune() == null || record.gpuMode() == null || record.gpuDevice() == null ? null : record;
             } catch (Exception unreadable) {
                 return null;
             }

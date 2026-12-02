@@ -24,12 +24,14 @@ final class Help {
                       excluded areas (drawn and derived), detection reports, and the next step it needs.""";
             case "prepare": return """
                     prepare [<session>...] [--siril <siril-cli>] [--negative-values offset|clip]
-                            [--outliers stop|clip|preserve] [--workspace <folder>]
+                            [--outliers stop|clip|preserve] [--keep-intermediates] [--workspace <folder>]
                       Converts supported inputs (XISF, compressed FITS, 32-bit FITS, signed/scaled 16-bit and RGB
-                      colour FITS) to unsigned 16-bit monochrome FITS and aligns each session with Siril, as the
-                      window's import with 'Align with Siril' does; no calibration. Raw Bayer colour frames are
-                      refused. --negative-values (default offset) and --outliers (default stop) control pixel scaling
-                      during conversion. Sessions already prepared are left as they are. All sessions when none is named.""";
+                      colour FITS) to unsigned 16-bit monochrome FITS and aligns each session with Siril, writing the
+                      final aligned frames and preparation.json into prepared_<timestamp> directly inside the session
+                      folder. Intermediate conversion and Siril working folders are removed once complete unless
+                      --keep-intermediates is given. No calibration is performed; raw Bayer colour frames are refused.
+                      --negative-values (default offset) and --outliers (default stop) control pixel scaling during
+                      conversion. Sessions already prepared are left as they are. All sessions when none is named.""";
             case "solve": return """
                     solve [<session>...] [--solver <solver,solver,...>] [--workspace <folder>]
                       Plate solves one prepared frame, fetches the Gaia catalogue, fits the plate correction and fetches
@@ -50,8 +52,9 @@ final class Help {
                       Detects through the shared detection operation (conversion, data-quality masks, quality check,
                       Auto-Tune, detection, report). With --folder <dir>, runs directly on one already-aligned folder
                       without a workspace (using --profile, else your saved profile, else built-in defaults). Without
-                      --folder, runs on the workspace's prepared sessions (skipping those below the frame minimum,
-                      and reusing an up-to-date report unless --again).
+                      --folder, runs in place on the workspace's prepared unsigned 16-bit monochrome sessions (run
+                      'prepare' first if not already prepared; skips sessions below the frame minimum, and reuses an
+                      up-to-date report unless --again).
                       Defaults: --auto-tune maximum, --on-auto-tune-error stop, --on-quality-warning warn,
                       --on-mask-error warn, --report html (--data-only is --report data), --search follows the profile
                       (point for a new profile; both runs point then trailed in one pass), --input-preparation convert

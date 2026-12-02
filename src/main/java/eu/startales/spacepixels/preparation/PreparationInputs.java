@@ -137,7 +137,7 @@ public final class PreparationInputs {
     private static boolean processedFolder(String original) {
         String name = original.toLowerCase(Locale.ROOT);
         return name.equals("siril") || name.equals("_siril") || name.equals("iris")
-                || name.startsWith("spacepixels_prepared_") || name.startsWith("detections_")
+                || name.startsWith("prepared_") || name.startsWith("spacepixels_prepared_") || name.startsWith("detections_")
                 || name.matches("(?:.*[ _-])?(?:registered|aligned|calibrated|processed|reg)(?:[ _-].*)?");
     }
 

@@ -202,6 +202,7 @@ public class DefaultSpacePixelsPipelineApiTest {
                         .build()));
         assertTrue(failure.getMessage(), failure.getMessage().startsWith("Pipeline rejected dataset:"));
         assertTrue(failure.getMessage(), failure.getMessage().contains("hot-pixel density"));
+        assertEquals("quality-warning", failure.getStoppedStage());
         assertEquals(0, sequenceDirectory.toFile().listFiles(file -> file.isDirectory()
                 && file.getName().startsWith("detections_")).length);
     }
@@ -255,5 +256,93 @@ public class DefaultSpacePixelsPipelineApiTest {
         assertEquals(eu.startales.spacepixels.config.DetectionPolicies.OnQualityWarning.STOP, strict.getPolicies().onQualityWarning());
         SpacePixelsPipelineRequest plain = SpacePixelsPipelineRequest.builder(new java.io.File(".")).build();
         assertEquals(eu.startales.spacepixels.config.DetectionPolicies.defaults(), plain.getPolicies());
+    }
+
+    /** Unplaceable and unreadable data-quality masks warn under WARN and report a masks policy stop under STOP. */
+    @Test
+    public void maskFailureOutcomesFollowPolicyAndPreserveStoppedStage() throws Exception {
+        // 1. Unplaceable masks (no alignment registration and no plate solution)
+        Path unplaceableDir = SyntheticDatasetFactory.createMono16FitsSequence(
+                Files.createTempDirectory("spacepixels-api-masks-unplaceable"), "unplaceable", FRAME_COUNT);
+        tagWithDecamIds(unplaceableDir, 2000);
+        writeDecamMask(unplaceableDir.resolve("dq_masks"), 2000, new int[16][16]);
+
+        var api = new DefaultSpacePixelsPipelineApi();
+        var warnedUnplaceable = api.run(request(unplaceableDir)
+                .policies(eu.startales.spacepixels.config.DetectionPolicies.defaults()
+                        .withOnMaskError(eu.startales.spacepixels.config.DetectionPolicies.OnMaskError.WARN))
+                .build());
+        assertEquals("warned", warnedUnplaceable.getStageOutcome("masks").status());
+        assertTrue(warnedUnplaceable.getStageOutcome("masks").message().contains("cannot be placed"));
+
+        var stoppedUnplaceable = org.junit.Assert.assertThrows(SpacePixelsPipelineException.class, () -> api.run(
+                request(unplaceableDir)
+                        .policies(eu.startales.spacepixels.config.DetectionPolicies.defaults()
+                                .withOnMaskError(eu.startales.spacepixels.config.DetectionPolicies.OnMaskError.STOP))
+                        .build()));
+        assertEquals("masks", stoppedUnplaceable.getStoppedStage());
+        assertTrue(stoppedUnplaceable.getMessage().contains("cannot be placed"));
+
+        // 2. Unreadable/unsupported mask (has an IOException cause that must not drop the StoppedException stage)
+        Path unreadableDir = SyntheticDatasetFactory.createMono16FitsSequence(
+                Files.createTempDirectory("spacepixels-api-masks-unreadable"), "unreadable", FRAME_COUNT);
+        String firstFrameName = tagWithDecamIds(unreadableDir, 3000);
+        String manifestJson = "{\"frames\":[{\"output\":\"" + firstFrameName + "\",\"sourceToAligned\":[1,0,0,0,1,0,0,0,1]}]}";
+        Files.writeString(unreadableDir.resolve("preparation.json"), manifestJson);
+        Files.writeString(unreadableDir.getParent().resolve("preparation.json"), manifestJson);
+        writeDecamMask(unreadableDir.resolve("dq_masks"), 3000, new float[16][16]);
+
+        var warnedUnreadable = api.run(request(unreadableDir)
+                .policies(eu.startales.spacepixels.config.DetectionPolicies.defaults()
+                        .withOnMaskError(eu.startales.spacepixels.config.DetectionPolicies.OnMaskError.WARN))
+                .build());
+        assertEquals("warned", warnedUnreadable.getStageOutcome("masks").status());
+        assertTrue(warnedUnreadable.getStageOutcome("masks").message().contains("Unsupported pixel type"));
+
+        var stoppedUnreadable = org.junit.Assert.assertThrows(SpacePixelsPipelineException.class, () -> api.run(
+                request(unreadableDir)
+                        .policies(eu.startales.spacepixels.config.DetectionPolicies.defaults()
+                                .withOnMaskError(eu.startales.spacepixels.config.DetectionPolicies.OnMaskError.STOP))
+                        .build()));
+        assertEquals("masks", stoppedUnreadable.getStoppedStage());
+        assertTrue(stoppedUnreadable.getCause() instanceof eu.startales.spacepixels.detection.DetectionOperation.StoppedException);
+        assertTrue(stoppedUnreadable.getCause().getCause() instanceof java.io.IOException);
+    }
+
+    private static String tagWithDecamIds(Path folder, int firstExpnum) throws Exception {
+        java.util.List<Path> frames;
+        try (var stream = Files.list(folder)) {
+            frames = stream.filter(Files::isRegularFile).sorted().toList();
+        }
+        for (int i = 0; i < frames.size(); i++) {
+            Path frame = frames.get(i);
+            Object pixels; nom.tam.fits.Header header;
+            try (var fits = new nom.tam.fits.Fits(frame.toFile())) {
+                var image = eu.startales.spacepixels.fits.FitsInput.getImageHDU(fits);
+                pixels = image.getKernel();
+                header = image.getHeader();
+            }
+            header.addValue("EXPNUM", firstExpnum + i, null);
+            header.addValue("DETPOS", "S29", null);
+            try (var fits = new nom.tam.fits.Fits()) {
+                fits.addHDU(new nom.tam.fits.ImageHDU(header, new nom.tam.fits.ImageData(pixels)));
+                Files.delete(frame);
+                fits.write(frame.toFile());
+            }
+        }
+        return frames.get(0).getFileName().toString();
+    }
+
+    private static void writeDecamMask(Path maskDir, int expnum, Object pixels) throws Exception {
+        Files.createDirectories(maskDir);
+        try (var fits = new nom.tam.fits.Fits()) {
+            var hdu = nom.tam.fits.Fits.makeHDU(pixels);
+            hdu.getHeader().addValue("PRODTYPE", "dqmask", null);
+            hdu.getHeader().addValue("INSTRUME", "DECam", null);
+            hdu.getHeader().addValue("EXPNUM", expnum, null);
+            hdu.getHeader().addValue("DETPOS", "S29", null);
+            fits.addHDU(hdu);
+            fits.write(maskDir.resolve("mask_" + expnum + ".fits").toFile());
+        }
     }
 }

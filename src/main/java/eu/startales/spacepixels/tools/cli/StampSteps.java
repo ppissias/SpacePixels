@@ -41,16 +41,16 @@ final class StampSteps {
         entry.put("name", session.name());
         if (ids.isEmpty()) return SessionSteps.fail(entry, CliException.INVALID_INPUT, "Name the objects with --ids.");
         try {
-            List<File> reports = ObjectSteps.reports(session, report);
-            if (reports.isEmpty()) return SessionSteps.fail(entry, CliException.NEEDS_OPTION, "No detection report: run 'detect' first.");
+            ObjectSteps.Selection selection = ObjectSteps.select(session, report);
+            if (selection.isEmpty()) return SessionSteps.fail(entry, CliException.NEEDS_OPTION, "No detection report: run 'detect' first.");
             FitsFileInformation[] files;
             try (FitsImportService importer = new FitsImportService(session.prepared(), null)) { files = importer.readFiles(); }
             List<Map<String, Object>> written = new ArrayList<>();
             File folder = new File(session.prepared(), "stamps");
-            for (File r : reports) {
+            for (File r : selection.reports()) {
                 ReportedObjects.Report rep = ReportedObjects.load(r);
                 for (ReportedObjects.ReportedObject o : rep.objects()) {
-                    if (!ids.contains(o.id()) || o.positions().isEmpty() || ObjectSteps.skipForReport(reports, r, o.trailed())) continue;
+                    if (!ids.contains(o.id()) || o.positions().isEmpty() || !selection.includes(r, o)) continue;
                     log.println(session.name() + ": picture of " + o.id());
                     BufferedImage image = picture(o, files, size);
                     Files.createDirectories(folder.toPath());

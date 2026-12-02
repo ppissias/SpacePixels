@@ -23,9 +23,9 @@ import java.util.Map;
 
 /**
  * One session of a workspace: a subfolder holding calibrated frames, and the detection-ready folder made from it.
- * That folder is the subfolder itself when it already holds aligned frames ({@code frame_*.fit}, as SpacePixels
- * writes them), otherwise its latest completed preparation ({@code _16bit_converted/spacepixels_prepared_*}
- * {@code /aligned}); none until {@code prepare} has run.
+ * That folder is its latest completed {@code prepared_<timestamp>} subfolder, or the session folder itself when it
+ * already directly holds aligned unsigned 16-bit monochrome frames ({@code frame_*.fit}); none until {@code prepare}
+ * has run.
  */
 final class WorkspaceSession {
     private final File source;
@@ -67,8 +67,8 @@ final class WorkspaceSession {
 
     /** Folders SpacePixels writes or reads beside the frames, which are never sessions themselves. */
     static boolean isOutputFolder(String name) {
-        return name.startsWith("_") || name.startsWith("spacepixels_prepared_") || name.startsWith("detections_")
-                || name.equals(DataQualityAreas.MASK_FOLDER);
+        return name.startsWith("_") || name.startsWith(PreparedFolders.PREFIX) || name.startsWith("spacepixels_prepared_")
+                || name.startsWith("detections_") || name.equals(DataQualityAreas.MASK_FOLDER);
     }
 
     /** The image files directly in a folder (FITS, compressed FITS, XISF), in name order. */

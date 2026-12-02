@@ -45,36 +45,88 @@ final class ObjectSteps {
     static final int EDGE_PIXELS = 25;
 
     /**
-     * The reports a command reads: the one named, or the latest report covering the point search and the latest
-     * covering the short-trail search (a single {@code both} report covers both and supersedes older separate reports).
+     * Coverage-based report selection for a session: resolves ordinary tracks, point faint movers, and trailed faint
+     * movers independently across reports (preferring completed faint-mover searches over partial ones, and falling
+     * back to partial only when no completed search exists). When a single report is named via {@code --report}, all
+     * three kinds come from that report.
      */
-    static List<File> reports(WorkspaceSession session, String named) {
-        List<File> all = session.reports();
-        if (named != null) {
-            for (File report : all) if (report.getName().equals(named)) return List.of(report);
-            throw new CliException(CliException.INVALID_INPUT, "No report " + named + " in " + session.name() + ".");
+    record Selection(List<File> reports, File tracks, File point, File trailed) {
+        boolean isEmpty() { return reports.isEmpty(); }
+
+        /** Whether {@code object} read from {@code report} belongs to this selection. */
+        boolean includes(File report, ReportedObjects.ReportedObject object) {
+            return includes(report, object.faintMover(), object.trailed());
         }
-        File point = null, trailed = null;
-        for (File report : all) {
-            Object search = ReportSummary.of(report).get("search");
-            if ("both".equals(search)) { point = report; trailed = report; }
-            else if ("trailed".equals(search)) trailed = report;
-            else point = report;
+
+        /** Whether an object with the given kind flags read from {@code report} belongs to this selection. */
+        boolean includes(File report, boolean faintMover, boolean trailed) {
+            if (!faintMover) return report.equals(tracks);
+            return trailed ? report.equals(this.trailed) : report.equals(point);
         }
-        List<File> chosen = new ArrayList<>();
-        if (point != null) chosen.add(point);
-        if (trailed != null && !trailed.equals(point)) chosen.add(trailed);
-        return chosen;
     }
 
     /**
-     * Whether {@code trailed} object should be skipped when reading {@code report} among {@code reports}: when two
-     * separate reports cover a session, the first contributes tracks and point faint movers and the second only
-     * trailed faint movers.
+     * Resolves which report(s) cover ordinary tracks, point faint movers, and trailed faint movers for {@code session}
+     * (or selects {@code named} for all three kinds when {@code --report} is given).
      */
-    static boolean skipForReport(List<File> reports, File report, boolean trailed) {
-        if (reports.size() <= 1) return false;
-        return report.equals(reports.get(1)) ? !trailed : trailed;
+    static Selection select(WorkspaceSession session, String named) {
+        List<File> all = session.reports();
+        if (named != null) {
+            for (File report : all) {
+                if (report.getName().equals(named)) return new Selection(List.of(report), report, report, report);
+            }
+            throw new CliException(CliException.INVALID_INPUT, "No report " + named + " in " + session.name() + ".");
+        }
+        if (all.isEmpty()) return new Selection(List.of(), null, null, null);
+        File tracks = all.get(all.size() - 1);
+        File pointCompleted = null, pointPartial = null;
+        File trailedCompleted = null, trailedPartial = null;
+        for (File report : all) {
+            String search = String.valueOf(ReportSummary.of(report).get("search"));
+            JsonObject data = readReportData(report);
+            if ("point".equals(search) || "both".equals(search)) {
+                String status = searchStatus(data, "faintMoverSearch");
+                if ("completed".equals(status)) pointCompleted = report;
+                else if (!isSkippedStatus(status)) pointPartial = report;
+            }
+            if ("trailed".equals(search) || "both".equals(search)) {
+                String status = searchStatus(data, "trailedFaintMoverSearch");
+                if (status == null && "trailed".equals(search)) status = searchStatus(data, "faintMoverSearch");
+                if ("completed".equals(status)) trailedCompleted = report;
+                else if (!isSkippedStatus(status)) trailedPartial = report;
+            }
+        }
+        File point = pointCompleted != null ? pointCompleted : pointPartial;
+        File trailed = trailedCompleted != null ? trailedCompleted : trailedPartial;
+        List<File> ordered = new ArrayList<>();
+        for (File report : all) {
+            if (report.equals(tracks) || report.equals(point) || report.equals(trailed)) ordered.add(report);
+        }
+        return new Selection(List.copyOf(ordered), tracks, point, trailed);
+    }
+
+    /** The distinct report folders chosen by {@link #select(WorkspaceSession, String)}, oldest first. */
+    static List<File> reports(WorkspaceSession session, String named) {
+        return select(session, named).reports();
+    }
+
+    private static JsonObject readReportData(File report) {
+        try {
+            File file = new File(report, "report-data.json");
+            return file.isFile() ? JsonParser.parseString(Files.readString(file.toPath(), StandardCharsets.UTF_8)).getAsJsonObject() : null;
+        } catch (Exception unreadable) {
+            return null;
+        }
+    }
+
+    private static String searchStatus(JsonObject data, String key) {
+        if (data == null || !data.has(key) || !data.get(key).isJsonObject()) return null;
+        var status = data.getAsJsonObject(key).get("status");
+        return status == null || status.isJsonNull() ? null : status.getAsString().trim().toLowerCase(java.util.Locale.ROOT);
+    }
+
+    private static boolean isSkippedStatus(String status) {
+        return "skipped".equals(status) || "off".equals(status) || "disabled".equals(status);
     }
 
     /**
@@ -87,8 +139,8 @@ final class ObjectSteps {
     static Map<String, Object> identify(WorkspaceSession session, Workspace workspace, String report, PrintStream log) {
         Map<String, Object> entry = new LinkedHashMap<>();
         entry.put("name", session.name());
-        List<File> reports = reports(session, report);
-        if (reports.isEmpty()) return SessionSteps.fail(entry, CliException.NEEDS_OPTION, "No detection report: run 'detect' first.");
+        Selection selection = select(session, report);
+        if (selection.isEmpty()) return SessionSteps.fail(entry, CliException.NEEDS_OPTION, "No detection report: run 'detect' first.");
         File prepared = session.prepared();
         try {
             var settings = workspace.settings();
@@ -100,9 +152,9 @@ final class ObjectSteps {
             var observer = SolarSystemQuery.observer(files, workspace.config());
             String today = java.time.LocalDate.now(java.time.ZoneOffset.UTC).toString();
             List<Map<String, Object>> out = new ArrayList<>();
-            for (File folder : reports) {
+            for (File folder : selection.reports()) {
                 NightLinks.Night night = NightLinks.open(folder, settings.latitude, settings.longitude, settings.altitude);
-                var objects = night.report().objects();
+                var objects = night.report().objects().stream().filter(o -> selection.includes(folder, o)).toList();
                 var unidentified = objects.stream().filter(o -> !ReportedObjects.KNOWN.equals(o.status())).toList();
                 Map<String, Object> r = new LinkedHashMap<>();
                 r.put("report", folder.getName());
@@ -186,13 +238,13 @@ final class ObjectSteps {
                                        Set<String> ids, PrintStream log) {
         Map<String, Object> entry = new LinkedHashMap<>();
         entry.put("name", session.name());
-        List<File> reports = reports(session, report);
-        if (reports.isEmpty()) return SessionSteps.fail(entry, CliException.NEEDS_OPTION, "No detection report: run 'detect' first.");
+        Selection selection = select(session, report);
+        if (selection.isEmpty()) return SessionSteps.fail(entry, CliException.NEEDS_OPTION, "No detection report: run 'detect' first.");
         try {
             var settings = workspace.settings();
             FitsFileInformation[] files = null;
             List<Map<String, Object>> out = new ArrayList<>();
-            for (File folder : reports) {
+            for (File folder : selection.reports()) {
                 NightLinks.Night night = NightLinks.open(folder, settings.latitude, settings.longitude, settings.altitude);
                 Map<String, double[]> scores = scores(folder);
                 Set<String> trailLines = trailLines(night.report());
@@ -200,8 +252,7 @@ final class ObjectSteps {
                 int height = night.report().frames().isEmpty() ? 0 : night.report().frames().get(0).height();
                 for (ReportedObjects.ReportedObject o : night.report().objects()) {
                     if (!ids.isEmpty() && !ids.contains(o.id())) continue;
-                    // When two separate reports cover the session, the first gives tracks and point movers, the second trailed movers.
-                    if (skipForReport(reports, folder, o.trailed())) continue;
+                    if (!selection.includes(folder, o)) continue;
                     Map<String, Object> obj = new LinkedHashMap<>();
                     obj.put("report", folder.getName());
                     obj.put("id", o.id());
@@ -236,7 +287,7 @@ final class ObjectSteps {
                     out.add(obj);
                 }
             }
-            entry.put("reports", reports.stream().map(File::getName).toList());
+            entry.put("reports", selection.reports().stream().map(File::getName).toList());
             entry.put("objects", out);
             entry.put("status", "listed");
             return entry;
@@ -342,17 +393,18 @@ final class ObjectSteps {
         var settings = workspace.settings();
         for (WorkspaceSession session : sessions) {
             if (session.duplicateOf() != null) continue;
-            List<File> folders = reports(session, report);
-            if (folders.isEmpty()) continue;
+            Selection selection = select(session, report);
+            if (selection.isEmpty()) continue;
             var solution = eu.startales.spacepixels.fits.WcsSolutionResolver.resolve(null, frames(session.prepared()),
                     eu.startales.spacepixels.platesolve.PlateSolutionCorrection.load(session.prepared()));
             if (solution == null) continue;
-            for (File folder : folders) {
+            for (File folder : selection.reports()) {
                 NightLinks.Night night = NightLinks.open(folder, settings.latitude, settings.longitude, settings.altitude);
-                Set<String> trailedIds = new java.util.HashSet<>();
-                for (var o : night.report().objects()) if (o.trailed()) trailedIds.add(o.id());
+                Map<String, ReportedObjects.ReportedObject> byId = new HashMap<>();
+                for (var o : night.report().objects()) byId.put(o.id(), o);
                 for (var q : MpcItfCatalog.queries(night.report(), solution.getTransformer())) {
-                    if (skipForReport(folders, folder, trailedIds.contains(q.id()))) continue;
+                    var o = byId.get(q.id());
+                    if (o != null && !selection.includes(folder, o)) continue;
                     String key = session.name() + "/" + folder.getName() + "#" + q.id();
                     owner.put(key, q.id());
                     queries.add(new MpcItfCatalog.FindingQuery(key, q.epochMillis(), q.raDegrees(), q.decDegrees(),

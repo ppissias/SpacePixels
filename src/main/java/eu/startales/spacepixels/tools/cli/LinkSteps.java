@@ -31,22 +31,21 @@ final class LinkSteps {
     /** Stateless. */
     private LinkSteps() { }
 
-    /** The candidates of the sessions' latest reports (short-trail reports give only their trailed faint movers). */
+    /** The candidates of the sessions' latest covering reports (tracks, point and trailed movers resolved independently). */
     static List<NightLinker.Candidate> candidates(Workspace workspace, List<WorkspaceSession> sessions, PrintStream log) throws Exception {
         var s = workspace.settings();
         List<NightLinker.Candidate> all = new ArrayList<>();
         for (WorkspaceSession session : sessions) {
             if (session.duplicateOf() != null) continue;
-            List<File> reports = ObjectSteps.reports(session, null);
-            for (File report : reports) {
-                boolean trailedOnly = reports.size() > 1 && report.equals(reports.get(1));
-                boolean skipTrailed = reports.size() > 1 && report.equals(reports.get(0));
+            ObjectSteps.Selection selection = ObjectSteps.select(session, null);
+            for (File report : selection.reports()) {
                 NightLinks.Night night = NightLinks.open(report, s.latitude, s.longitude, s.altitude);
                 List<NightLinker.Candidate> found = NightLinker.candidates(night, session.name(), report.getName(),
-                        ObjectSteps.scores(report), trailedOnly);
-                if (skipTrailed) {
-                    found = found.stream().filter(c -> !eu.startales.spacepixels.mpc.ReportedObjects.TRAILED_FAINT_MOVER.equals(c.kind())).toList();
-                }
+                        ObjectSteps.scores(report), false).stream()
+                        .filter(c -> selection.includes(report,
+                                !eu.startales.spacepixels.mpc.ReportedObjects.TRACK.equals(c.kind()),
+                                eu.startales.spacepixels.mpc.ReportedObjects.TRAILED_FAINT_MOVER.equals(c.kind())))
+                        .toList();
                 log.println(session.name() + "/" + report.getName() + ": " + found.size() + " objects");
                 all.addAll(found);
             }

@@ -216,21 +216,21 @@ In either mode, raw colour exposures are refused with `SpacePixelsPipelineExcept
 
 ## Data-quality masks
 
-When the frames have data-quality masks (DECam Community Pipeline `ood` files in a `dq_masks` folder next to the frames or up to three folders above them), `run` derives the session's excluded areas from them before detection, as the desktop import does, and logs what was excluded. It does nothing when the session already has derived areas. A mask that cannot be read is recorded as a `warned` `masks` stage and the run detects without its areas; `DetectionPolicies.OnMaskError.STOP` makes it fail the run instead (see [Run policies](#run-policies)). See the [manual](MANUAL.md#excluded-areas).
+When the frames have data-quality masks (DECam Community Pipeline `ood` files in a `dq_masks` folder next to the frames or up to three folders above them), `run` derives the session's excluded areas from them before detection, as the desktop import does, and logs what was excluded. It does nothing when the session already has derived areas (`skipped`). A mask that cannot be read or cannot be placed (no alignment registration and no plate solution) is recorded as a `warned` `masks` stage and the run detects without its areas; `DetectionPolicies.OnMaskError.STOP` stops the run at the `masks` stage instead (see [Run policies](#run-policies)). See the [manual](MANUAL.md#excluded-areas).
 
 ## Run policies
 
-`SpacePixelsPipelineRequest.Builder.policies(DetectionPolicies)` says in advance what the run does where it could stop or choose. The API never asks; the window asks some of these questions with dialogs instead, and the command lines take them as options (`--on-quality-warning`, `--on-mask-error`, `--on-auto-tune-error`).
+`SpacePixelsPipelineRequest.Builder.policies(DetectionPolicies)` says in advance what the run does where it could stop or choose. The API never asks; the window asks some of these questions with dialogs instead, and `spacepixels-cli detect` takes them as options (`--on-quality-warning`, `--on-mask-error`, `--on-auto-tune-error`).
 
 | Policy | Values (default first) | What it decides |
 |---|---|---|
-| `onQualityWarning` | `WARN`, `STOP` | A sampled calibration or alignment warning: record it and go on, or fail before Auto-Tune and detection. `.failIfUncalibratedOrMisaligned(true)` sets `STOP`. |
-| `onMaskError` | `WARN`, `STOP` | A data-quality mask that cannot be read: record it and detect without its areas, or fail. |
-| `onAutoTuneError` | `STOP`, `USE_PROFILE` | A failed Auto-Tune: fail the run, or detect once with the configuration as given and record the fallback with its reason. Any other failure always fails the run. The workspace command line defaults to `USE_PROFILE`. |
+| `onQualityWarning` | `WARN`, `STOP` | A sampled calibration or alignment warning: record it and go on, or stop before Auto-Tune and detection. `.failIfUncalibratedOrMisaligned(true)` sets `STOP`. |
+| `onMaskError` | `WARN`, `STOP` | A data-quality mask that cannot be read or placed: record it as `warned` and detect without its areas, or stop before Auto-Tune and detection. |
+| `onAutoTuneError` | `STOP`, `USE_PROFILE` | A failed Auto-Tune: fail the run, or detect once with the configuration as given and record the fallback with its reason. Any other failure always fails the run. |
 
-A run stopped by a policy throws `SpacePixelsPipelineException` with the policy's reason as its message.
+A run stopped by a policy throws `SpacePixelsPipelineException` with the policy's reason as its message, `getStoppedStage()` returning the lower-case hyphenated stage name (such as `"masks"` or `"quality-warning"`), and the original stop cause preserved.
 
-The API, the batch command, the workspace command line and the window all run the same detection operation; only how they give these choices differs ([DEVELOPER.md](DEVELOPER.md#entry-points-to-the-engine)).
+The API, `spacepixels-cli` and the window all run the same detection operation; only how they give these choices differs ([DEVELOPER.md](DEVELOPER.md#entry-points-to-the-engine)).
 
 ## Sampled calibration and alignment warnings
 

@@ -79,7 +79,7 @@ Lists every session: its images (time span, exposure, filter, instrument, detect
   "detector": "CCD1",
   "fieldCentre": { "decDegrees": 12.5000, "raDegrees": 180.2500 },
   "dataQualityMasks": 65,
-  "prepared": "_16bit_converted/spacepixels_prepared_20261129_222243/aligned",
+  "prepared": "prepared_20261129_222243",
   "frames": 65,
   "products": {
     "plateSolution": true,
@@ -101,23 +101,21 @@ Lists every session: its images (time span, exposure, filter, instrument, detect
 
 ```
 spacepixels-cli prepare [<session>...] [--siril <siril-cli>] [--negative-values offset|clip]
-                        [--outliers stop|clip|preserve] [--workspace <folder>]
+                        [--outliers stop|clip|preserve] [--keep-intermediates] [--workspace <folder>]
 ```
 
-Converts each session's supported frames (XISF, compressed `.fits.fz`, 32-bit FITS, signed/scaled 16-bit and RGB colour FITS) to unsigned 16-bit monochrome FITS when needed and aligns them with Siril, as the window's import does when **Align with Siril** is chosen. Unprepared sessions are always aligned during `prepare`: the import's sampled check can miss a shift. Raw Bayer colour frames are refused. `--negative-values offset|clip` (default: `offset`) and `--outliers stop|clip|preserve` (default: `stop`) control pixel scaling during conversion, matching the Java API. The output lists every decision taken and any frames Siril's registration left out. Siril's path comes from your settings unless `--siril` gives it. Sessions already prepared are left as they are; sessions with fewer images than the minimum are prepared only when named.
+Converts each session's supported frames (XISF, compressed `.fits.fz`, 32-bit FITS, signed/scaled 16-bit and RGB colour FITS) to unsigned 16-bit monochrome FITS when needed, aligns them with Siril, and places the final aligned unsigned 16-bit monochrome frames (`frame_*.fit`) together with `preparation.json` in a `prepared_<timestamp>` folder directly inside the session folder. Intermediate conversion and Siril working folders are removed once complete unless `--keep-intermediates` is passed. Unprepared sessions are always aligned during `prepare`: the import's sampled check can miss a shift. Raw Bayer colour frames are refused. `--negative-values offset|clip` (default: `offset`) and `--outliers stop|clip|preserve` (default: `stop`) control pixel scaling during conversion, matching the Java API. The output lists every decision taken and any frames Siril's registration left out. Siril's path comes from your settings unless `--siril` gives it. Sessions already prepared (either holding a completed `prepared_<timestamp>` folder or directly holding unsigned 16-bit monochrome `frame_*.fit` frames) are left as they are; sessions with fewer images than the minimum are prepared only when named.
 
 ```json
 {
   "name": "2026-08-28_field_A",
   "status": "prepared",
-  "prepared": "_16bit_converted/spacepixels_prepared_20261130_112436/aligned",
+  "prepared": "prepared_20261130_112436",
   "frames": 8,
   "decisions": [
-    "Combined FITS Preparation: yes",
-    "Pixel Values Below Zero: Add an Offset (Recommended)",
-    "Success: yes",
-    "Dataset Quality Warning: Align with Siril",
-    "Aligned with Siril: 8 frames"
+    "Converted to 16-bit monochrome: _spacepixels_prepared_mono16_20261130_112400",
+    "Aligned with Siril: 8 frames",
+    "Removed 2 intermediate preparation folders"
   ]
 }
 ```
@@ -160,14 +158,14 @@ spacepixels-cli detect [<session>...] [--folder <dir>] [--profile <file>] [--sea
 Runs detection through the shared detection operation (conversion, data-quality masks, sampled calibration/alignment check, Auto-Tune, detection and report):
 
 - **Single folder without a workspace (`--folder <dir>`):** runs directly on one already-aligned folder with no `spacepixels_workspace.json` required or written. Uses `--profile <file>`, else your saved profile (`spacepixels_detection_profile.json`), else the built-in defaults. Works on any supported aligned images (not only `frame_*.fit`), with no workspace minimum-frame skip.
-- **Workspace sessions (without `--folder`):** runs on each prepared session with at least the workspace's minimum of frames, using the workspace's profile (or `--profile <file>` for this run).
+- **Workspace sessions (without `--folder`):** runs in place on each prepared unsigned 16-bit monochrome session (`prepared_<timestamp>` or unsigned 16-bit monochrome `frame_*.fit` directly in the session folder; run `prepare` first if not prepared) with at least the workspace's minimum of frames, using the workspace's profile (or `--profile <file>` for this run). All saved sidecars and reports live inside that single prepared folder.
 
 Defaults (the same in single-folder and workspace runs):
 
 - `--auto-tune`: `maximum` (`low|medium|high|maximum|off`).
 - `--on-auto-tune-error`: `stop` (`stop|use-profile`). With `stop`, a failed Auto-Tune fails the run; with `use-profile`, detection runs once with the profile as given and records the reason.
 - `--on-quality-warning`: `warn` (`warn|stop`). `warn` records a sampled calibration or alignment warning in `warning` and goes on; `stop` ends the run before Auto-Tune and detection.
-- `--on-mask-error`: `warn` (`warn|stop`). `warn` records an unreadable data-quality mask and detects without its areas; `stop` ends the run. Absence of masks is no error.
+- `--on-mask-error`: `warn` (`warn|stop`). `warn` records an unreadable or unplaceable data-quality mask as a `warned` `masks` stage and detects without its areas; `stop` stops the run at the `masks` stage (exit code 2). Absence of masks is no error (`skipped`).
 - `--report`: `html` (`html|data|none`; `--html` is `--report html`, `--data-only` is `--report data`). `data` writes only `report-data.json` and `detection_config.json`; `none` writes no report (`report` and `reportFile` are null).
 - `--search`: follows the profile (`point` for a new profile); explicit `off`, `point`, `trailed`, or `both` (`both` runs the point search and then the short-trail search in one run and report).
 - `--input-preparation`: `convert` (`convert|strict`). With `convert`, folders that are already unsigned 16-bit monochrome FITS run in place (including saved sidecars), while XISF, compressed `.fits.fz`, 32-bit FITS, signed/scaled 16-bit FITS and 16-bit RGB colour FITS are converted to unsigned 16-bit monochrome first. With `strict`, non-mono16 inputs fail.
@@ -182,7 +180,7 @@ Each run lists its `stages` in order (`preparation`, `masks`, `quality-warning`,
 
 When quality control finds frames that lost more than 1 mag of starlight against the session's clearest frames (clouds or haze), the run has a `transparencyWarning`; the frames are kept (see [the report's Transparency Check](MANUAL.md#transparency-check)).
 
-Each session's report is saved as soon as its run finishes. Running `detect` again resumes: a run is skipped when the session already has a report that can stand for the request. That report must be newer than everything detection reads (the profile file, and the session's excluded areas, sky catalogue, plate correction and known-object predictions; for the predictions, when they were fetched, so objects that `identify` adds do not count). It must have been written by a run that asked for the same: each run leaves `run.json` beside its report with the search, the Auto-Tune level, a fingerprint of the profile's settings, the compute mode and device, and the report kind. A data-only report does not stand for `--report html`, an HTML one stands for both, and `--report none` always runs. And its requested faint-mover search(es) must have completed (for `both`, both point and trailed): a skipped or partial search runs again. Reports written before `run.json` existed are not reused. Up-to-date runs are listed in `upToDate` with their report and the status `already detected`. `--again` runs detection again.
+Each session's report is saved as soon as its run finishes. Running `detect` again resumes: a run is skipped when the session already has a report that can stand for the request. Each run leaves a version-2 `run.json` beside its report recording the search, Auto-Tune level and candidate-frame limit, fingerprints of the profile settings, compute mode/device, visualization/report options (`--max-category-items`, `--visualization`), observing site, and fast metadata fingerprints of the frames, `dq_masks/`, `preparation.json`, excluded areas, sky catalogue, plate correction, and when known-object predictions were fetched (so objects added later by `identify` do not invalidate reports), plus the policy-governed outcomes (`qualityWarned`, `maskWarned`, `autoTuneFallback`). A report is reused only when all settings and input fingerprints match, its report kind is at least as full (`data` is satisfied by `data` or `html`, `html` only by `html`, and `--report none` always runs), its requested faint-mover search(es) completed, and its recorded outcomes satisfy the requested policies (a clean run satisfies `stop`, whereas a warned quality/mask run or Auto-Tune fallback will not be reused under `stop`). Reports without a version-2 `run.json` are run again once. Up-to-date runs are listed in `upToDate` with their report and the status `already detected`. `--again` runs detection again.
 
 ```json
 {
@@ -216,7 +214,7 @@ spacepixels-cli objects [<session>...] [--report <detections folder>] [--ids <id
                         [--workspace <folder>]
 ```
 
-Lists the objects of each session's latest point report and its short-trail report (only the short-trail faint movers of the latter, since it repeats the point report's tracks), or of the report named. For each: kind, known-object status and names, frames, rate and direction, the faint-mover score, observations reduced against the Gaia-checked plate solution as the Asteroids & Comets window reduces them, and artefact flags:
+Lists the objects of each session's latest covering reports (or of the single report named with `--report`). Without `--report`, ordinary tracks (`T#`), point faint movers (`FM#`) and trailed faint movers (`FT#`) are resolved independently across reports, preferring completed faint-mover searches over partial ones so a later `off`, single-mode or partial run never hides completed findings of another kind. For each: kind, known-object status and names, frames, rate and direction, the faint-mover score, observations reduced against the Gaia-checked plate solution as the Asteroids & Comets window reduces them, and artefact flags:
 
 - `satellite-trail line`: a short-trail faint mover sharing its direction (within 4°) with at least three others within 80 px across its line, that is, pieces of one trail;
 - `stationary`: a faint mover whose signal stacks better without motion than with it;

@@ -29,7 +29,7 @@ public final class SpacePixelsCli {
     /** Version of the JSON output's layout. */
     static final int SCHEMA_VERSION = 1;
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().serializeNulls().create();
-    private static final Set<String> FLAGS = Set.of("html", "data-only", "again", "help", "measure-faint-movers", "refresh", "all-pairs", "all-observations", "no-stack");
+    private static final Set<String> FLAGS = Set.of("html", "data-only", "again", "help", "keep-intermediates", "measure-faint-movers", "refresh", "all-pairs", "all-observations", "no-stack");
 
     /** Not instantiated. */
     private SpacePixelsCli() { }
@@ -101,11 +101,12 @@ public final class SpacePixelsCli {
                 Path executable = siril == null || siril.isBlank() ? null : Path.of(siril);
                 var negativeValues = negativeValues(a.option("negative-values"));
                 var outliers = outliers(a.option("outliers"));
+                boolean keepIntermediates = a.flag("keep-intermediates");
                 int minimum = workspace.settings().minimumFrames;
                 boolean named = !a.positional.isEmpty();
                 return each(workspace, a, document, s -> !named && tooSmall(s, minimum)
                         ? skipped(s, "fewer than " + minimum + " images; name the session to prepare it anyway")
-                        : SessionSteps.prepare(s, executable, negativeValues, outliers, log));
+                        : SessionSteps.prepare(s, executable, negativeValues, outliers, keepIntermediates, log));
             }
             case "solve": {
                 List<PlateSolveService.Solver> solvers = solvers(a.option("solver"));

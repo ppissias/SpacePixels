@@ -144,9 +144,9 @@ public class SpacePixelsCliTest {
     }
 
     /**
-     * A run counts as done when the session has a report newer than the profile and the session's products, recorded
-     * by a run that asked for the same (search, Auto-Tune, settings, compute, a report at least as full), with its
-     * requested faint-mover search(es) completed; newer predictions make it out of date again.
+     * A run counts as done when the session has a v2 report recorded with the same settings, compute, visualization,
+     * site and input metadata fingerprint (frames, masks, sidecars, predictions fetched time), a report at least as
+     * full, completed faint-mover search(es), and stage outcomes compatible with the current policies.
      */
     @Test public void detectResumesFromUpToDateReports() throws Exception {
         File root = workspace();
@@ -156,15 +156,15 @@ public class SpacePixelsCliTest {
         WorkspaceSession session = workspace.sessions(List.of("prepared")).getFirst();
         File prepared = session.prepared();
         long t = System.currentTimeMillis() - 60_000;
-        profile.setLastModified(t - 30_000);
         var data = eu.startales.spacepixels.tools.RunArguments.Report.DATA;
         var html = eu.startales.spacepixels.tools.RunArguments.Report.HTML;
         var options = eu.startales.spacepixels.config.DetectionRunOptions.defaults();
+        var defaults = eu.startales.spacepixels.config.DetectionPolicies.defaults();
         java.util.function.BiFunction<String, eu.startales.spacepixels.tools.RunArguments.Report, SessionSteps.RunRecord> record =
                 (search, kind) -> {
                     var config = new io.github.ppissias.jtransient.config.DetectionConfig();
                     config.faintMoverMode = SessionSteps.faintMoverMode(search);
-                    return SessionSteps.RunRecord.of(search, io.github.ppissias.jtransient.engine.AutoTuneProfile.MAXIMUM, config, options, kind);
+                    return SessionSteps.RunRecord.of(prepared, search, io.github.ppissias.jtransient.engine.AutoTuneProfile.MAXIMUM, config, options, kind);
                 };
         File point = report(prepared, "detections_20261130_100000", "{\"faintMoverSearch\":{\"status\":\"completed\"}}", t);
         record.apply("point", data).write(point);
@@ -176,30 +176,148 @@ public class SpacePixelsCliTest {
         File off = report(prepared, "detections_20261130_100250", "{}", t + 2_500);
         record.apply("off", data).write(off);
 
-        assertEquals(point.getName(), SessionSteps.upToDate(session, workspace, record.apply("point", data)));
-        assertEquals(trailed.getName(), SessionSteps.upToDate(session, workspace, record.apply("trailed", data)));
-        assertEquals(both.getName(), SessionSteps.upToDate(session, workspace, record.apply("both", data)));
-        assertEquals(off.getName(), SessionSteps.upToDate(session, workspace, record.apply("off", data)));
+        assertEquals(point.getName(), SessionSteps.upToDate(session, record.apply("point", data), defaults));
+        assertEquals(trailed.getName(), SessionSteps.upToDate(session, record.apply("trailed", data), defaults));
+        assertEquals(both.getName(), SessionSteps.upToDate(session, record.apply("both", data), defaults));
+        assertEquals(off.getName(), SessionSteps.upToDate(session, record.apply("off", data), defaults));
+
+        // Clean runs satisfy stricter STOP policies too.
+        var allStop = new eu.startales.spacepixels.config.DetectionPolicies(
+                eu.startales.spacepixels.config.DetectionPolicies.OnQualityWarning.STOP,
+                eu.startales.spacepixels.config.DetectionPolicies.OnMaskError.STOP,
+                eu.startales.spacepixels.config.DetectionPolicies.OnAutoTuneError.STOP);
+        assertEquals(point.getName(), SessionSteps.upToDate(session, record.apply("point", data), allStop));
+
+        // Warned / fallback runs reuse under lenient policies, but NOT under STOP.
+        File warnedQuality = report(prepared, "detections_20261130_100260", "{}", t + 2_600);
+        record.apply("off", data).withOutcomes(true, false, false).write(warnedQuality);
+        assertEquals(warnedQuality.getName(), SessionSteps.upToDate(session, record.apply("off", data), defaults));
+        assertEquals(off.getName(), SessionSteps.upToDate(session, record.apply("off", data),
+                defaults.withOnQualityWarning(eu.startales.spacepixels.config.DetectionPolicies.OnQualityWarning.STOP)));
+
+        // Overwrite the clean 'off' report with a mask-warned record -> STOP cannot reuse either report.
+        record.apply("off", data).withOutcomes(false, true, false).write(off);
+        assertEquals(null, SessionSteps.upToDate(session, record.apply("off", data), allStop));
+
+        // Auto-Tune fallback record reuses under USE_PROFILE, not under STOP.
+        record.apply("point", data).withOutcomes(false, false, true).write(point);
+        assertEquals(null, SessionSteps.upToDate(session, record.apply("point", data), defaults));
+        assertEquals(point.getName(), SessionSteps.upToDate(session, record.apply("point", data),
+                defaults.withOnAutoTuneError(eu.startales.spacepixels.config.DetectionPolicies.OnAutoTuneError.USE_PROFILE)));
+        // Restore clean point record for remaining checks.
+        record.apply("point", data).write(point);
 
         // A data-only report does not stand for an HTML request; an HTML one stands for both.
-        assertEquals(null, SessionSteps.upToDate(session, workspace, record.apply("point", html)));
-        assertEquals(trailed.getName(), SessionSteps.upToDate(session, workspace, record.apply("trailed", html)));
-        // Another Auto-Tune level is another run.
+        assertEquals(null, SessionSteps.upToDate(session, record.apply("point", html), defaults));
+        assertEquals(trailed.getName(), SessionSteps.upToDate(session, record.apply("trailed", html), defaults));
+
+        // Changing visualization/max-category-items, site, or Auto-Tune level invalidates reuse.
         var config = new io.github.ppissias.jtransient.config.DetectionConfig();
         config.faintMoverMode = io.github.ppissias.jtransient.config.DetectionConfig.FAINT_MOVERS_POINT;
-        assertEquals(null, SessionSteps.upToDate(session, workspace, SessionSteps.RunRecord.of("point", null, config, options, data)));
-        // A report without a record, or where either search in 'both' did not complete, is done again.
+        assertEquals(null, SessionSteps.upToDate(session, SessionSteps.RunRecord.of(prepared, "point", null, config, options, data), defaults));
+        assertEquals(null, SessionSteps.upToDate(session, SessionSteps.RunRecord.of(prepared, "point",
+                io.github.ppissias.jtransient.engine.AutoTuneProfile.MAXIMUM, config,
+                options.withVisualization(options.visualization().withMaxCategoryItems(5)), data), defaults));
+        assertEquals(null, SessionSteps.upToDate(session, SessionSteps.RunRecord.of(prepared, "point",
+                io.github.ppissias.jtransient.engine.AutoTuneProfile.MAXIMUM, config,
+                options.withSite("G96", null, null, null), data), defaults));
+
+        // A v1 run.json, a report without a record, or a truncated search in 'both' is never reused.
+        File v1Report = report(prepared, "detections_20261130_100280", "{\"faintMoverSearch\":{\"status\":\"completed\"}}", t + 2_800);
+        Files.writeString(v1Report.toPath().resolve("run.json"),
+                "{\"version\":1,\"search\":\"point\",\"autoTune\":\"maximum\",\"profile\":\"abc\",\"gpuMode\":\"CPU\",\"gpuDevice\":\"\",\"report\":\"data\"}");
         report(prepared, "detections_20261130_100300", "{\"faintMoverSearch\":{\"status\":\"completed\"}}", t + 3_000);
         File truncatedBoth = report(prepared, "detections_20261130_100400",
                 "{\"faintMoverSearch\":{\"status\":\"completed\"},\"trailedFaintMoverSearch\":{\"status\":\"truncated\"}}", t + 4_000);
         record.apply("both", data).write(truncatedBoth);
-        assertEquals(both.getName(), SessionSteps.upToDate(session, workspace, record.apply("both", data)));
+        assertEquals(both.getName(), SessionSteps.upToDate(session, record.apply("both", data), defaults));
 
+        // Adding solar_system.json invalidates earlier reports; re-recording with it reuses even if identify appends bodies with same fetchedAtUtc.
         File predictions = new File(prepared, "solar_system.json");
-        Files.writeString(predictions.toPath(), "{}");
-        predictions.setLastModified(t + 500);
-        assertEquals(null, SessionSteps.upToDate(session, workspace, record.apply("point", data)));
-        assertEquals(trailed.getName(), SessionSteps.upToDate(session, workspace, record.apply("trailed", data)));
+        Files.writeString(predictions.toPath(), "{\"version\":1,\"field\":{},\"fetchedAtUtc\":\"2026-12-02T10:00:00Z\",\"bodies\":[]}");
+        assertEquals(null, SessionSteps.upToDate(session, record.apply("point", data), defaults));
+        record.apply("trailed", html).write(trailed);
+        assertEquals(trailed.getName(), SessionSteps.upToDate(session, record.apply("trailed", data), defaults));
+        Files.writeString(predictions.toPath(), "{\"version\":1,\"field\":{},\"fetchedAtUtc\":\"2026-12-02T10:00:00Z\",\"bodies\":[{\"name\":\"1 Ceres\"}]}");
+        predictions.setLastModified(System.currentTimeMillis() + 5_000);
+        assertEquals("identify keeping fetchedAtUtc still reuses report",
+                trailed.getName(), SessionSteps.upToDate(session, record.apply("trailed", data), defaults));
+        Files.writeString(predictions.toPath(), "{\"version\":1,\"field\":{},\"fetchedAtUtc\":\"2026-12-02T12:00:00Z\",\"bodies\":[{\"name\":\"1 Ceres\"}]}");
+        assertEquals("re-fetched predictions invalidate report",
+                null, SessionSteps.upToDate(session, record.apply("trailed", data), defaults));
+
+        // Adding a mask file to dq_masks (even with an older timestamp) invalidates reuse.
+        record.apply("point", data).write(point);
+        assertEquals(point.getName(), SessionSteps.upToDate(session, record.apply("point", data), defaults));
+        File maskDir = new File(prepared, "dq_masks");
+        assertTrue(maskDir.mkdir());
+        File maskFile = new File(maskDir, "old_mask.fits");
+        Files.writeString(maskFile.toPath(), "mask");
+        maskFile.setLastModified(t - 100_000);
+        assertEquals(null, SessionSteps.upToDate(session, record.apply("point", data), defaults));
+    }
+
+    /** End-to-end workspace detect: warned quality/mask run reuses under warn, but stops cleanly under stop without --again. */
+    @Test public void workspaceDetectReusesOnlyWhenPoliciesAllow() throws Exception {
+        Path root = temporary.newFolder("ws_policy_reuse").toPath();
+        Path profile = SyntheticDatasetFactory.writeDetectionProfile(root, "profile.json",
+                SyntheticDatasetFactory.createSyntheticDetectionConfig());
+        Path spikes = SyntheticDatasetFactory.createUncalibratedMono16FitsSequence(root, "spikes", 5, 50);
+        assertEquals(0, run("init", root.toString(), "--site", "W84", "--min-frames", "4", "--profile", profile.toString()).exitCode);
+
+        Run first = run("detect", "spikes", "--workspace", root.toString(), "--auto-tune", "off", "--search", "off", "--report", "data");
+        assertEquals(first.log + first.json, 0, first.exitCode);
+        assertEquals("detected", first.json.getAsJsonArray("sessions").get(0).getAsJsonObject().get("status").getAsString());
+
+        Run second = run("detect", "spikes", "--workspace", root.toString(), "--auto-tune", "off", "--search", "off", "--report", "data");
+        assertEquals(second.log + second.json, 0, second.exitCode);
+        assertEquals("already detected", second.json.getAsJsonArray("sessions").get(0).getAsJsonObject().get("status").getAsString());
+
+        Run stricter = run("detect", "spikes", "--workspace", root.toString(), "--auto-tune", "off", "--search", "off",
+                "--report", "data", "--on-quality-warning", "stop");
+        assertEquals(stricter.log + stricter.json, CliException.INVALID_INPUT, stricter.exitCode);
+        JsonObject stoppedEntry = stricter.json.getAsJsonArray("sessions").get(0).getAsJsonObject();
+        assertEquals("stopped", stoppedEntry.get("status").getAsString());
+        assertEquals("quality-warning", stoppedEntry.get("stage").getAsString());
+
+        // Same check for an unplaceable data-quality mask under --on-mask-error warn vs stop.
+        Path masked = SyntheticDatasetFactory.createMono16FitsSequence(root, "masked", 5);
+        try (var stream = Files.list(masked)) {
+            int exp = 4000;
+            for (Path frame : stream.filter(Files::isRegularFile).sorted().toList()) {
+                Object pixels; nom.tam.fits.Header header;
+                try (var fits = new nom.tam.fits.Fits(frame.toFile())) {
+                    var img = eu.startales.spacepixels.fits.FitsInput.getImageHDU(fits);
+                    pixels = img.getKernel(); header = img.getHeader();
+                }
+                header.addValue("EXPNUM", exp++, null);
+                header.addValue("DETPOS", "S29", null);
+                try (var fits = new nom.tam.fits.Fits()) {
+                    fits.addHDU(new nom.tam.fits.ImageHDU(header, new nom.tam.fits.ImageData(pixels)));
+                    Files.delete(frame); fits.write(frame.toFile());
+                }
+            }
+        }
+        Path dq = Files.createDirectories(masked.resolve("dq_masks"));
+        try (var fits = new nom.tam.fits.Fits()) {
+            var hdu = nom.tam.fits.Fits.makeHDU(new int[16][16]);
+            hdu.getHeader().addValue("PRODTYPE", "dqmask", null);
+            hdu.getHeader().addValue("INSTRUME", "DECam", null);
+            hdu.getHeader().addValue("EXPNUM", 4000, null);
+            hdu.getHeader().addValue("DETPOS", "S29", null);
+            fits.addHDU(hdu);
+            fits.write(dq.resolve("m.fits").toFile());
+        }
+        Run maskWarn = run("detect", "masked", "--workspace", root.toString(), "--auto-tune", "off", "--search", "off", "--report", "data");
+        assertEquals(maskWarn.log + maskWarn.json, 0, maskWarn.exitCode);
+        assertEquals("detected", maskWarn.json.getAsJsonArray("sessions").get(0).getAsJsonObject().get("status").getAsString());
+
+        Run maskStop = run("detect", "masked", "--workspace", root.toString(), "--auto-tune", "off", "--search", "off",
+                "--report", "data", "--on-mask-error", "stop");
+        assertEquals(maskStop.log + maskStop.json, CliException.INVALID_INPUT, maskStop.exitCode);
+        JsonObject maskStopped = maskStop.json.getAsJsonArray("sessions").get(0).getAsJsonObject();
+        assertEquals("stopped", maskStopped.get("status").getAsString());
+        assertEquals("masks", maskStopped.get("stage").getAsString());
     }
 
     /** A single 'both' report supersedes older separate point/trailed reports; stamps and export handle FT# candidates. */
@@ -275,6 +393,125 @@ public class SpacePixelsCliTest {
         String psvText = Files.readString(psv.toPath(), StandardCharsets.UTF_8);
         assertTrue(psvText, psvText.contains("|K"));
         assertTrue(exported.json.toString(), exported.json.toString().contains("FT1"));
+    }
+
+    /**
+     * Coverage-based report selection resolves tracks, point faint movers, and trailed faint movers independently:
+     * a later 'off' run replaces tracks without hiding faint movers; a later 'point' run replaces tracks + point
+     * while keeping trailed from 'both'; a later partial/skipped trail run never shadows an earlier completed one;
+     * and --report selects all kinds from the named report.
+     */
+    @Test public void coverageReportSelectionHandlesOffPartialAndNamedReports() throws Exception {
+        File root = temporary.newFolder("coverage_root");
+        SyntheticDatasetFactory.createSolvedMono16FitsSequence(root.toPath(), "s1", 6);
+        assertEquals(0, run("init", root.getPath(), "--site", "W84", "--latitude", "-30.1", "--longitude", "-70.8", "--altitude", "2200").exitCode);
+        Workspace workspace = Workspace.find(root);
+        WorkspaceSession session = workspace.sessions(List.of("s1")).getFirst();
+        File prepared = session.prepared();
+        var files = new eu.startales.spacepixels.fits.FitsImportService(prepared, null).readFiles();
+        var wcs = eu.startales.spacepixels.fits.WcsCoordinateTransformer.fromHeader(files[0].getFitsHeader());
+        var correction = new eu.startales.spacepixels.platesolve.PlateSolutionCorrection();
+        correction.solutionKey = wcs.solutionKey();
+        correction.width = files[0].getSizeWidth();
+        correction.height = files[0].getSizeHeight();
+        correction.beforeMedianPx = 0.2;
+        eu.startales.spacepixels.platesolve.PlateSolutionCorrection.save(prepared, correction);
+        StringBuilder framesJson = new StringBuilder();
+        StringBuilder trackPos = new StringBuilder();
+        StringBuilder fmPos = new StringBuilder();
+        StringBuilder ftPos = new StringBuilder();
+        for (int i = 0; i < files.length; i++) {
+            if (i > 0) { framesJson.append(','); trackPos.append(','); fmPos.append(','); ftPos.append(','); }
+            framesJson.append(String.format(java.util.Locale.US,
+                    "{\"fileName\":\"%s\",\"width\":%d,\"height\":%d,\"timestampMillis\":%d,\"exposureMillis\":%d}",
+                    files[i].getFileName(), files[i].getSizeWidth(), files[i].getSizeHeight(),
+                    files[i].getObservationTimestamp(), files[i].getExposureDurationMillis()));
+            trackPos.append(String.format(java.util.Locale.US, "{\"frameNumber\":%d,\"x\":%.1f,\"y\":30.0}", i + 1, 15.0 + 3 * i));
+            fmPos.append(String.format(java.util.Locale.US, "{\"frameNumber\":%d,\"x\":%.1f,\"y\":40.0}", i + 1, 20.0 + 2 * i));
+            ftPos.append(String.format(java.util.Locale.US, "{\"frameNumber\":%d,\"x\":%.1f,\"y\":50.0}", i + 1, 25.0 + 4 * i));
+        }
+        long t0 = files[0].getObservationTimestamp();
+        String trackJson = "{\"id\":\"T1\",\"category\":\"Moving Object Track\",\"positions\":[" + trackPos + "]}";
+        String fmJson = "{\"id\":\"FM1\",\"x\":20,\"y\":40,\"referenceTimeMillis\":" + t0 + ",\"vxPixelsPerMinute\":0.5,\"vyPixelsPerMinute\":0,\"fittedPositions\":[" + fmPos + "]}";
+        String ftJson = "{\"id\":\"FT1\",\"x\":25,\"y\":50,\"referenceTimeMillis\":" + t0 + ",\"vxPixelsPerMinute\":1.0,\"vyPixelsPerMinute\":0,\"fittedPositions\":[" + ftPos + "]}";
+        long now = System.currentTimeMillis() - 60_000;
+
+        // 1. Only a partial trailed report -> falls back to partial.
+        File partialOnly = report(prepared, "detections_20261201_090000",
+                "{\"inputFrames\":[" + framesJson + "],\"findings\":[" + trackJson + "],\"trailedFaintMovers\":[" + ftJson + "],"
+                        + "\"trailedFaintMoverSearch\":{\"status\":\"truncated\",\"fwhmPixels\":2.5}}", now);
+        Files.writeString(partialOnly.toPath().resolve("detection_config.json"), "{\"faintMoverMode\":2}");
+        var selPartial = ObjectSteps.select(session, null);
+        assertEquals(partialOnly, selPartial.tracks());
+        assertEquals(null, selPartial.point());
+        assertEquals(partialOnly, selPartial.trailed());
+
+        // 2. Completed 'both' report supersedes partial trail and provides tracks, point, and trailed.
+        File both = report(prepared, "detections_20261201_100000",
+                "{\"inputFrames\":[" + framesJson + "],\"findings\":[" + trackJson + "],\"faintMovers\":[" + fmJson + "],"
+                        + "\"trailedFaintMovers\":[" + ftJson + "],"
+                        + "\"faintMoverSearch\":{\"status\":\"completed\",\"fwhmPixels\":2.5},"
+                        + "\"trailedFaintMoverSearch\":{\"status\":\"completed\",\"fwhmPixels\":2.5}}", now + 1_000);
+        Files.writeString(both.toPath().resolve("detection_config.json"), "{\"faintMoverMode\":3}");
+        var selBoth = ObjectSteps.select(session, null);
+        assertEquals(List.of(both), selBoth.reports());
+        assertEquals(both, selBoth.tracks());
+        assertEquals(both, selBoth.point());
+        assertEquals(both, selBoth.trailed());
+
+        // 3. Later 'off' report updates tracks without hiding point/trailed faint movers from 'both'.
+        File off = report(prepared, "detections_20261201_110000",
+                "{\"inputFrames\":[" + framesJson + "],\"findings\":[" + trackJson + "]}", now + 2_000);
+        Files.writeString(off.toPath().resolve("detection_config.json"), "{\"faintMoverMode\":0}");
+        var selAfterOff = ObjectSteps.select(session, null);
+        assertEquals(List.of(both, off), selAfterOff.reports());
+        assertEquals(off, selAfterOff.tracks());
+        assertEquals(both, selAfterOff.point());
+        assertEquals(both, selAfterOff.trailed());
+
+        Run objsAfterOff = run("objects", "s1", "--workspace", root.getPath());
+        assertEquals(objsAfterOff.log + objsAfterOff.json, 0, objsAfterOff.exitCode);
+        var listed = objsAfterOff.json.getAsJsonArray("sessions").get(0).getAsJsonObject().getAsJsonArray("objects");
+        Map<String, String> reportById = new HashMap<>();
+        listed.forEach(e -> reportById.put(e.getAsJsonObject().get("id").getAsString(), e.getAsJsonObject().get("report").getAsString()));
+        assertEquals(Map.of("T1", off.getName(), "FM1", both.getName(), "FT1", both.getName()), reportById);
+
+        // 4. Later partial/skipped trailed report does NOT shadow earlier completed trailed search in 'both'.
+        File laterTruncated = report(prepared, "detections_20261201_120000",
+                "{\"inputFrames\":[" + framesJson + "],\"findings\":[" + trackJson + "],\"trailedFaintMovers\":[" + ftJson + "],"
+                        + "\"trailedFaintMoverSearch\":{\"status\":\"truncated\",\"fwhmPixels\":2.5}}", now + 3_000);
+        Files.writeString(laterTruncated.toPath().resolve("detection_config.json"), "{\"faintMoverMode\":2}");
+        var selAfterTrunc = ObjectSteps.select(session, null);
+        assertEquals(laterTruncated, selAfterTrunc.tracks());
+        assertEquals(both, selAfterTrunc.point());
+        assertEquals(both, selAfterTrunc.trailed());
+
+        // 5. Later completed 'point' report updates tracks + point while preserving trailed from 'both'.
+        File laterPoint = report(prepared, "detections_20261201_130000",
+                "{\"inputFrames\":[" + framesJson + "],\"findings\":[" + trackJson + "],\"faintMovers\":[" + fmJson + "],"
+                        + "\"faintMoverSearch\":{\"status\":\"completed\",\"fwhmPixels\":2.5}}", now + 4_000);
+        Files.writeString(laterPoint.toPath().resolve("detection_config.json"), "{\"faintMoverMode\":1}");
+        var selAfterPoint = ObjectSteps.select(session, null);
+        assertEquals(List.of(both, laterPoint), selAfterPoint.reports());
+        assertEquals(laterPoint, selAfterPoint.tracks());
+        assertEquals(laterPoint, selAfterPoint.point());
+        assertEquals(both, selAfterPoint.trailed());
+
+        // 6. LinkSteps.candidates agrees with ObjectSteps.select (no duplicates, exact owning report per kind).
+        var linkCandidates = LinkSteps.candidates(workspace, List.of(session), new PrintStream(new ByteArrayOutputStream()));
+        Map<String, String> linkReportById = new HashMap<>();
+        for (var c : linkCandidates) {
+            String key = c.key();
+            linkReportById.put(key.substring(key.indexOf('#') + 1), key.substring(key.indexOf('/') + 1, key.indexOf('#')));
+        }
+        assertEquals(Map.of("T1", laterPoint.getName(), "FM1", laterPoint.getName(), "FT1", both.getName()), linkReportById);
+
+        // 7. Explicit --report selects all kinds from the named report only.
+        var namedSel = ObjectSteps.select(session, both.getName());
+        assertEquals(List.of(both), namedSel.reports());
+        assertEquals(both, namedSel.tracks());
+        assertEquals(both, namedSel.point());
+        assertEquals(both, namedSel.trailed());
     }
 
     /** --search accepts off, point, trailed and both (or null to follow the profile) and refuses anything else. */
@@ -391,8 +628,12 @@ public class SpacePixelsCliTest {
         assertEquals(CliException.INVALID_INPUT, run("board", "nosuch", "--workspace", root.getPath()).exitCode);
     }
 
-    /** init works on a single session folder directly (and board/PreparedFolders resolve it and <dataset>/aligned). */
-    @Test public void initSupportsASingleSessionFolderAndAlignedSubfolder() throws Exception {
+    /**
+     * init works on a single session folder directly; PreparedFolders resolves prepared_<timestamp> (newest completed
+     * mono16 wins) and direct mono16 frame_*.fit, while rejecting non-mono16 frame_*.fit so prepare runs first;
+     * publishPrepared + cleanupIntermediates cleanly removes or retains intermediate folders.
+     */
+    @Test public void initSupportsASingleSessionFolderAndPreparedSubfolderLayout() throws Exception {
         Path single = SyntheticDatasetFactory.createMono16FitsSequence(temporary.newFolder("single_parent").toPath(), "single_night", 5);
         Run init = run("init", single.toString(), "--site", "W84");
         assertEquals(init.log + init.json, 0, init.exitCode);
@@ -404,10 +645,55 @@ public class SpacePixelsCliTest {
         assertEquals("solve", session.get("next").getAsString());
         assertEquals(single.toFile(), eu.startales.spacepixels.board.BoardFrames.framesFolder(single.toFile(), "single_night"));
 
-        // PreparedFolders also recognises <dataset>/aligned and completed spacepixels_prepared_*/aligned under conversion folders.
-        File dataset = temporary.newFolder("dataset_aligned");
-        SyntheticDatasetFactory.createMono16FitsSequence(dataset.toPath(), "aligned", 3);
-        assertEquals(new File(dataset, "aligned"), eu.startales.spacepixels.preparation.PreparedFolders.latest(dataset));
+        // PreparedFolders resolves newest completed prepared_<timestamp> directly inside the session folder.
+        File dataset = temporary.newFolder("dataset_prepared");
+        SyntheticDatasetFactory.createMono16FitsSequence(dataset.toPath(), "prepared_20261202_100000", 3);
+        Files.writeString(dataset.toPath().resolve("prepared_20261202_100000/preparation.json"), "{\"outcome\":\"COMPLETED\"}");
+        SyntheticDatasetFactory.createMono16FitsSequence(dataset.toPath(), "prepared_20261202_110000", 3);
+        Files.writeString(dataset.toPath().resolve("prepared_20261202_110000/preparation.json"), "{\"outcome\":\"FAILED\"}");
+        assertEquals(new File(dataset, "prepared_20261202_100000"),
+                eu.startales.spacepixels.preparation.PreparedFolders.latest(dataset));
+
+        // Direct non-mono16 frame_*.fit (32-bit float or 16-bit colour) is NOT considered prepared until converted.
+        File floatNamedAsFrame = temporary.newFolder("float_named_as_frame");
+        Path rawFloat = SyntheticDatasetFactory.createMono32FloatFitsSequence(temporary.newFolder("src_f32").toPath(), "f32", 3);
+        int idx = 1;
+        try (var stream = Files.list(rawFloat)) {
+            for (Path p : stream.filter(Files::isRegularFile).sorted().toList()) {
+                Files.copy(p, floatNamedAsFrame.toPath().resolve(String.format("frame_%06d.fit", idx++)));
+            }
+        }
+        assertEquals(null, eu.startales.spacepixels.preparation.PreparedFolders.latest(floatNamedAsFrame));
+
+        // publishPrepared + cleanupIntermediates moves frames + preparation.json into prepared_<timestamp> and removes intermediates.
+        File cleanSession = temporary.newFolder("clean_publish");
+        File convIntermediate = new File(cleanSession, "_spacepixels_prepared_mono16_20261202_120000");
+        assertTrue(convIntermediate.mkdirs());
+        Files.writeString(new File(convIntermediate, "temp.fit").toPath(), "tmp");
+        File sirilRun = new File(cleanSession, "spacepixels_prepared_20261202_120001");
+        Path aligned = SyntheticDatasetFactory.createMono16FitsSequence(sirilRun.toPath(), "aligned", 3);
+        Files.writeString(new File(sirilRun, "preparation.json").toPath(), "{\"outcome\":\"COMPLETED\",\"frames\":[]}");
+
+        File published = SessionSteps.publishPrepared(cleanSession, aligned.toFile(), sirilRun, false);
+        SessionSteps.cleanupIntermediates(cleanSession, List.of(convIntermediate, sirilRun), java.util.Set.of(), published, null);
+        assertTrue(published.getName().startsWith("prepared_"));
+        assertEquals(cleanSession, published.getParentFile());
+        assertEquals(3, eu.startales.spacepixels.preparation.PreparedFolders.frames(published).length);
+        assertTrue(new File(published, "preparation.json").isFile());
+        assertFalse("conversion intermediate deleted", convIntermediate.exists());
+        assertFalse("Siril run folder deleted", sirilRun.exists());
+        assertEquals(published, eu.startales.spacepixels.preparation.PreparedFolders.latest(cleanSession));
+
+        // With keepIntermediates=true, published folder gets copies and intermediates stay intact.
+        File keepSession = temporary.newFolder("keep_publish");
+        File keepSiril = new File(keepSession, "spacepixels_prepared_20261202_120002");
+        Path keepAligned = SyntheticDatasetFactory.createMono16FitsSequence(keepSiril.toPath(), "aligned", 3);
+        Files.writeString(new File(keepSiril, "preparation.json").toPath(), "{\"outcome\":\"COMPLETED\",\"frames\":[]}");
+        File keepPublished = SessionSteps.publishPrepared(keepSession, keepAligned.toFile(), keepSiril, true);
+        assertEquals(3, eu.startales.spacepixels.preparation.PreparedFolders.frames(keepPublished).length);
+        assertTrue(new File(keepPublished, "preparation.json").isFile());
+        assertEquals("intermediates kept", 3, eu.startales.spacepixels.preparation.PreparedFolders.frames(keepAligned.toFile()).length);
+        assertTrue(new File(keepSiril, "preparation.json").isFile());
     }
 
     /**

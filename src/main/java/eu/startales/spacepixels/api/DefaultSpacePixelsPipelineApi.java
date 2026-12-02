@@ -66,7 +66,7 @@ public final class DefaultSpacePixelsPipelineApi implements SpacePixelsPipelineA
         } catch (SpacePixelsPipelineException e) {
             throw e;
         } catch (DetectionOperation.StoppedException e) {
-            throw new SpacePixelsPipelineException(e.getMessage(), e.getCause() != null ? e.getCause() : e);
+            throw new SpacePixelsPipelineException(e.getMessage(), e, stageName(e.stage()));
         } catch (Exception e) {
             throw new SpacePixelsPipelineException("SpacePixels pipeline execution failed: " + e.getMessage(), e);
         }
@@ -74,7 +74,11 @@ public final class DefaultSpacePixelsPipelineApi implements SpacePixelsPipelineA
 
     /** The public form of a stage's outcome: lower-case, hyphenated names. */
     static PipelineStageOutcome outcome(DetectionOperation.Outcome outcome) {
-        return new PipelineStageOutcome(outcome.stage().name().toLowerCase(Locale.ROOT).replace('_', '-'),
+        return new PipelineStageOutcome(stageName(outcome.stage()),
                 outcome.status().name().toLowerCase(Locale.ROOT), outcome.message());
+    }
+
+    private static String stageName(DetectionOperation.Stage stage) {
+        return stage.name().toLowerCase(Locale.ROOT).replace('_', '-');
     }
 }

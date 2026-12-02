@@ -393,17 +393,25 @@ public final class DetectionOperation {
 
     /** The mask stage's outcome for a derivation, under the mask policy. */
     static Outcome masks(MaskDerivation derivation, DetectionPolicies.OnMaskError policy) throws IOException {
+        DataQualityAreas.Outcome outcome;
         try {
-            DataQualityAreas.Outcome outcome = derivation.derive();
-            if (outcome == null) return new Outcome(Stage.MASKS, Status.SKIPPED, "no data-quality masks");
-            LOG.info(outcome.message());
-            return new Outcome(Stage.MASKS, Status.COMPLETED, outcome.message());
+            outcome = derivation.derive();
         } catch (IOException failure) {
             String reason = "Data-quality masks were not applied: " + failure.getMessage();
             if (policy == DetectionPolicies.OnMaskError.STOP) throw new StoppedException(Stage.MASKS, reason, failure);
             LOG.warning(reason);
             return new Outcome(Stage.MASKS, Status.WARNED, reason);
         }
+        if (outcome == null) return new Outcome(Stage.MASKS, Status.SKIPPED, "no data-quality masks");
+        if (outcome.areas() == null) {
+            String reason = outcome.message() != null ? outcome.message()
+                    : "Data-quality masks were found but could not be applied.";
+            if (policy == DetectionPolicies.OnMaskError.STOP) throw new StoppedException(Stage.MASKS, reason, null);
+            LOG.warning(reason);
+            return new Outcome(Stage.MASKS, Status.WARNED, reason);
+        }
+        LOG.info(outcome.message());
+        return new Outcome(Stage.MASKS, Status.COMPLETED, outcome.message());
     }
 
     /** The shared Auto-Tune stage on the run's frames and excluded areas; a tuner without settings fails the stage. */

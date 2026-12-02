@@ -28,4 +28,23 @@ public class DetectionOperationTest {
         assertEquals(DetectionOperation.Stage.MASKS, stopped.stage());
         assertTrue(stopped.getMessage(), stopped.getMessage().startsWith("Data-quality masks were not applied: bad mask"));
     }
+
+    @Test public void anUnplaceableMaskWarnsByDefaultAndStopsWithStop() throws Exception {
+        DataQualityAreas.Outcome unplaceable = new DataQualityAreas.Outcome(null, 2, 2, "masks cannot be placed");
+        var warned = DetectionOperation.masks(() -> unplaceable, DetectionPolicies.OnMaskError.WARN);
+        assertEquals(DetectionOperation.Status.WARNED, warned.status());
+        assertEquals("masks cannot be placed", warned.message());
+
+        var stopped = assertThrows(DetectionOperation.StoppedException.class,
+                () -> DetectionOperation.masks(() -> unplaceable, DetectionPolicies.OnMaskError.STOP));
+        assertEquals(DetectionOperation.Stage.MASKS, stopped.stage());
+        assertEquals("masks cannot be placed", stopped.getMessage());
+    }
+
+    @Test public void anAppliedMaskCompletes() throws Exception {
+        DataQualityAreas.Outcome applied = new DataQualityAreas.Outcome(ExcludedAreas.none(100, 100), 2, 2, "applied masks");
+        var outcome = DetectionOperation.masks(() -> applied, DetectionPolicies.OnMaskError.STOP);
+        assertEquals(DetectionOperation.Status.COMPLETED, outcome.status());
+        assertEquals("applied masks", outcome.message());
+    }
 }
