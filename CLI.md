@@ -1,6 +1,6 @@
 # SpacePixels command line
 
-`spacepixels-cli` runs SpacePixels without the window — on a single observing-session folder or over a multi-session workspace — for a person working in a terminal, a script, or an AI agent. It handles single-folder detection (with automatic format conversion), full single-session workspaces, and multi-session batch searches for asteroids in survey data such as the calibrated DECam frames of the NOIRLab archive.
+`spacepixels-cli` runs SpacePixels without the window — on a single observing-session folder or over a multi-session workspace — for a person working in a terminal, a script, or an AI agent. It handles single-folder detection (with automatic format conversion), full single-session workspaces, and multi-session batch searches across nights.
 
 Each command does one step for every session (or the sessions you name), with the same services the window and the [Java API](API.md) use: the import and **Align with Siril**, plate solving, the Gaia catalogue and plate correction, the known asteroids and comets, the data-quality masks and detection. Every command:
 
@@ -16,13 +16,13 @@ The command line is new in 2026.12-01 ([feature request F04](FEATURE-REQUESTS.md
 A workspace is either a single session folder holding calibrated frames directly, or a parent folder whose subfolders each hold one **session** (the calibrated frames of one detector over one night or one block of a night). Single-folder detection (`detect --folder <dir>`) also runs directly on any aligned folder without creating a workspace.
 
 ```
-survey/                               the workspace (init survey)
+sessions/                             the workspace (init sessions)
   spacepixels_workspace.json          its settings, written by init
-  2022-08-28_B1i_VR_S13/              a session: calibrated frames (.fits, .fits.fz, .fit, .xisf)
-    c4d_220828_071440_ooi_VR_v1_S13.fits.fz
+  2026-08-28_field_A/                 a session: calibrated frames (.fits, .fits.fz, .fit, .xisf)
+    light_0001.fits.fz
     ...
     dq_masks/                         optional: each frame's data-quality mask
-  2022-08-24_B1m_VR_S29 aligned/      a session already prepared by SpacePixels (frame_*.fit)
+  2026-08-24_field_A_aligned/         a session already prepared by SpacePixels (frame_*.fit)
 ```
 
 What SpacePixels assumes:
@@ -72,12 +72,12 @@ Lists every session: its images (time span, exposure, filter, instrument, detect
 
 ```json
 {
-  "name": "2022-08-28_B1i_VR_S13",
+  "name": "2026-08-28_field_A",
   "images": 65,
-  "start": "2022-08-28T07:14:40.709650",
+  "start": "2026-08-28T07:14:40.000000",
   "exposureSeconds": 120.0,
-  "detector": "S13",
-  "fieldCentre": { "decDegrees": -2.1976, "raDegrees": 356.5406 },
+  "detector": "CCD1",
+  "fieldCentre": { "decDegrees": 12.5000, "raDegrees": 180.2500 },
   "dataQualityMasks": 65,
   "prepared": "_16bit_converted/spacepixels_prepared_20261129_222243/aligned",
   "frames": 65,
@@ -104,11 +104,11 @@ spacepixels-cli prepare [<session>...] [--siril <siril-cli>] [--negative-values 
                         [--outliers stop|clip|preserve] [--workspace <folder>]
 ```
 
-Converts each session's supported frames (XISF, compressed `.fits.fz`, 32-bit FITS, signed/scaled 16-bit and RGB colour FITS) to unsigned 16-bit monochrome FITS when needed and aligns them with Siril, as the window's import does when **Align with Siril** is chosen. Survey frames are always aligned: the import's sampled check can miss a shift. Raw Bayer colour frames are refused. `--negative-values offset|clip` (default: `offset`) and `--outliers stop|clip|preserve` (default: `stop`) control pixel scaling during conversion, matching the Java API. The output lists every decision taken and any frames Siril's registration left out. Siril's path comes from your settings unless `--siril` gives it. Sessions already prepared are left as they are; sessions with fewer images than the minimum are prepared only when named.
+Converts each session's supported frames (XISF, compressed `.fits.fz`, 32-bit FITS, signed/scaled 16-bit and RGB colour FITS) to unsigned 16-bit monochrome FITS when needed and aligns them with Siril, as the window's import does when **Align with Siril** is chosen. Unprepared sessions are always aligned during `prepare`: the import's sampled check can miss a shift. Raw Bayer colour frames are refused. `--negative-values offset|clip` (default: `offset`) and `--outliers stop|clip|preserve` (default: `stop`) control pixel scaling during conversion, matching the Java API. The output lists every decision taken and any frames Siril's registration left out. Siril's path comes from your settings unless `--siril` gives it. Sessions already prepared are left as they are; sessions with fewer images than the minimum are prepared only when named.
 
 ```json
 {
-  "name": "vk2",
+  "name": "2026-08-28_field_A",
   "status": "prepared",
   "prepared": "_16bit_converted/spacepixels_prepared_20261130_112436/aligned",
   "frames": 8,
@@ -134,7 +134,7 @@ For each prepared session: plate solves one frame, fetches the Gaia catalogue an
 
 ```json
 {
-  "name": "vk2",
+  "name": "2026-08-28_field_A",
   "steps": {
     "plateSolution": "solved frame_000005.fit with astrometry-net in 17 s",
     "skyCatalogue": "fetched: 41 stars · 0 deep-sky · 3 variables",
@@ -186,7 +186,7 @@ Each session's report is saved as soon as its run finishes. Running `detect` aga
 
 ```json
 {
-  "name": "vk2",
+  "name": "2026-08-28_field_A",
   "dataQualityMasks": "Data-quality masks were found for 8 of 8 frames and placed through the alignment's registration. Excluded from detection: the chip edges (left 22, right 31, bottom 45, top 27 pixels, ...) and 7 saturated stars and bleed trails, ...",
   "status": "detected",
   "runs": [
@@ -227,7 +227,7 @@ Tracks are measured frame by frame. A faint mover's path is fitted, not measured
 ```json
 { "report": "detections_20261130_112249", "id": "FM17", "kind": "faint mover", "status": "check", "frames": 59,
   "speedArcsecPerHour": 6.8, "score": 12.4801, "observationSource": "sub-stacks", "flags": [],
-  "observations": [ { "time": "2022-08-28T07:39:10.728Z", "raDegrees": 356.5406816, "decDegrees": -2.177378,
+  "observations": [ { "time": "2026-08-28T07:39:10.728Z", "raDegrees": 180.2512000, "decDegrees": 12.481000,
                       "raSigmaArcsec": 0.0901, "decSigmaArcsec": 0.0901, "frame": 10, "x": 749.7726, "y": 2068.1529, "notes": "K" }, ... ] }
 ```
 
@@ -252,8 +252,8 @@ spacepixels-cli itf [<session>...] [--report <detections folder>] [--refresh] [-
 Looks every object of the sessions' reports up in the MPC's Isolated Tracklet File, in one scan of the archive, as **Check MPC ITF…** does: tracklets of the same night within 30″ (with similar rate and direction), and tracklets of nights up to 15 days away near the object's straight-line path. Uses the copy SpacePixels keeps in your home folder, downloading it (about 130 MB) when it is missing or with `--refresh`; `itfSnapshot` gives its date.
 
 ```json
-{ "session": "2022-08-28_B1i_VR_S13", "report": "detections_20261130_112249", "id": "T6",
-  "sameNight": [ { "tracklet": "Iv9j1Q3", "observatory": "W84", "observations": 4, "deltaDays": 0.0, "offsetArcsec": 0.0316, ... } ],
+{ "session": "2026-08-28_field_A", "report": "detections_20261130_112249", "id": "T6",
+  "sameNight": [ { "tracklet": "Trk0001", "observatory": "500", "observations": 4, "deltaDays": 0.0, "offsetArcsec": 0.0316, ... } ],
   "nearbyNights": [ ... ] }
 ```
 
@@ -264,18 +264,18 @@ spacepixels-cli link [<session>...] [--max-days <d>] [--max-rms <arcsec>] [--con
                      [--workspace <folder>]
 ```
 
-Follows the objects of the sessions' latest reports across nights, all against all. Each object's one-night orbit (SpacePixels' built-in solver) is predicted to the time of every object of the other sessions. A pair is fitted together when the nights are at most `--max-days` apart (10), the prediction is within 0.5′ plus 0.35′ per day (for objects slower than 15″/h, a straight-line prediction counts too, since a one-night orbit of a distant object is nearly unconstrained), the rates agree within 6″/h or 35 %, and the directions within 25° (for objects moving 2″/h or more). Objects slower than 1″/h are not linked: over one night they cannot be told from fixed residuals, and on the DECam test data such pairs linked as often in the control as without it. Links whose joint fit has an RMS within `--max-rms` (0.35″) and that are each side's best are kept, and links sharing an object form groups across several nights. Faint movers without measured positions use three positions along their fitted path (`"positions": "fitted path"`); faint movers flagged stationary are left out.
+Follows the objects of the sessions' latest reports across nights, all against all. Each object's one-night orbit (SpacePixels' built-in solver) is predicted to the time of every object of the other sessions. A pair is fitted together when the nights are at most `--max-days` apart (10), the prediction is within 0.5′ plus 0.35′ per day (for objects slower than 15″/h, a straight-line prediction counts too, since a one-night orbit of a distant object is nearly unconstrained), the rates agree within 6″/h or 35 %, and the directions within 25° (for objects moving 2″/h or more). Objects slower than 1″/h are not linked: over one night they cannot be told reliably from fixed residuals and produce mostly chance links. Links whose joint fit has an RMS within `--max-rms` (0.35″) and that are each side's best are kept, and links sharing an object form groups across several nights. Faint movers without measured positions use three positions along their fitted path (`"positions": "fitted path"`); faint movers flagged stationary are left out.
 
-`--control <session>` repeats the linking with that session's objects moved to the opposite side of its field (each mirrored about the session's mean position, keeping its motion): the links that remain are chance alignments. `--all-pairs` adds every gated pair with its joint RMS. The limits were measured on DECam survey data at 0.26″ per pixel; other telescopes may need others.
+`--control <session>` repeats the linking with that session's objects moved to the opposite side of its field (each mirrored about the session's mean position, keeping its motion): the links that remain are chance alignments. `--all-pairs` adds every gated pair with its joint RMS. The default limits are tuned for sub-arcsecond pixel scales; other telescopes or cadences may need different values.
 
-A group from the 2022 DECam test data, with the control on one session:
+An example multi-night group, with the chance-link control on one session:
 
 ```json
-"groups": [ { "nights": ["2022-08-23", "2022-08-24", "2022-08-28"], "known": false, "names": [],
-              "members": [ { "key": "2022-08-23_B1m_VR_S29/detections_20261130_083551#T2", "kind": "track", "status": "no-known-match" },
-                           { "key": "2022-08-24_B1m_VR_S29 aligned/detections_20261126_211115#T9", ... },
-                           { "key": "2022-08-28_B1i_VR_S24/detections_20261130_113455#T6", ... } ] }, ... ],
-"control": { "session": "2022-08-28_B1i_VR_S13", "linksWithItsObjects": 7, "chanceLinks": 0, "chance": [] }
+"groups": [ { "nights": ["2026-08-23", "2026-08-24", "2026-08-28"], "known": false, "names": [],
+              "members": [ { "key": "2026-08-23_field_A/detections_20261130_083551#T2", "kind": "track", "status": "no-known-match" },
+                           { "key": "2026-08-24_field_A_aligned/detections_20261126_211115#T9", ... },
+                           { "key": "2026-08-28_field_A/detections_20261130_113455#T6", ... } ] }, ... ],
+"control": { "session": "2026-08-28_field_A", "linksWithItsObjects": 7, "chanceLinks": 0, "chance": [] }
 ```
 
 ### `orbit`
@@ -287,8 +287,8 @@ spacepixels-cli orbit <session/report#id>... [--at <time,time,...>] [--workspace
 Fits one orbit to the named objects together (their keys as `link` and `objects` give them) and predicts it at the UTC times given (ISO 8601) for the workspace's site, with the motion and the uncertainty ellipse.
 
 ```json
-"orbit": { "epoch": "2022-08-25T19:20:15.966Z", "aAu": 3.1453, "e": 0.0973, "iDegrees": 8.0673, "rmsArcsec": 0.0477 },
-"predictions": [ { "time": "2022-08-26T07:00:00Z", "raDegrees": 356.707568, "decDegrees": -1.837065, "motionArcsecPerHour": 26.178,
+"orbit": { "epoch": "2026-08-25T19:20:15.966Z", "aAu": 3.1453, "e": 0.0973, "iDegrees": 8.0673, "rmsArcsec": 0.0477 },
+"predictions": [ { "time": "2026-08-26T07:00:00Z", "raDegrees": 180.412500, "decDegrees": 12.615000, "motionArcsecPerHour": 26.178,
                    "positionAngleDegrees": 261.5983, "uncertainty": { "semiMajorArcmin": 0.0141, "semiMinorArcmin": 0.012, "paDegrees": 109.3291 } } ]
 ```
 
@@ -308,13 +308,13 @@ spacepixels-cli recover <session/report#id>... --session <name> [--radius <arcse
 
 Looks for the named objects in one session along their joint orbit, for a session where they were not detected, for example a short visit of three frames. The object's path is predicted in every frame, and JTransient's [path search](../JTransient/ALGORITHM.md#22-path-search), the faint-mover search narrowed to that one path, looks along it: the frames are prepared exactly as for the faint-mover search (when the frames' transparency varies more than the profile's `faintMoverCloudSpread`, the static sky scaled to each frame's transparency, so clouds leave no faint stars behind; each frame's local background and noise; star cores; the excluded areas and a 25 px border masked; a filter of the star width), and the path is stacked at every whole-pixel offset within the radius (the prediction's uncertainty plus 3″, between 5″ and 60″, unless `--radius` gives it). The score is the stack over the noise of the same path stacked across the region, with no frame counting more than the path's typical frame plus three frame noises, so a residual in one frame cannot make a detection. The same search runs at up to four control places 400 px away on the same frames.
 
-The output gives the signal-to-noise (`snr`), the controls' (`controlSnr`), the offset from the prediction, and the position found (pixel, sky position and time of the middle frame), which can be added to the object's observations. `verdict` is `found` at 5 or more and at least 2 above every control, `possible` at 4 or more and 1 above, else `not found`; the path must lie in at least three frames. The controls measure what noise reaches over the offsets tried: on 53 searches in DECam sessions the highest control was 3.1 (median), 2 to 5 in most, and up to 12 with a 50″ radius. On the 2022 DECam test data, T9 was found on a 3-frame visit (8.8, controls up to 2.8, 0.3″ from the prediction), the orbit of T2, T9 and T6 found it on another 3-frame visit that the earlier version had missed (15.9, controls up to 3.2), and the known 754106 was found on 23 May 2023 through cloud (82, controls up to 3.6). A bright object scores lower than its signal-to-noise in a single frame suggests, since each frame is clipped at 5 noise units, as in the faint-mover search.
+The output gives the signal-to-noise (`snr`), the controls' (`controlSnr`), the offset from the prediction, and the position found (pixel, sky position and time of the middle frame), which can be added to the object's observations. `verdict` is `found` at 5 or more and at least 2 above every control, `possible` at 4 or more and 1 above, else `not found`; the path must lie in at least three frames. The controls measure the background noise peak over the offsets tried, which grows with the search radius. A bright object scores lower than its signal-to-noise in a single frame suggests, since each frame is clipped at 5 noise units, as in the faint-mover search.
 
 ```json
-{ "session": "2022-08-27_B1i_VR_S24", "framesOnPath": 3, "searchRadiusArcsec": 5.0, "uncertaintySemiMajorArcsec": 0.8517,
+{ "session": "2026-08-27_field_A", "framesOnPath": 3, "searchRadiusArcsec": 5.0, "uncertaintySemiMajorArcsec": 0.8517,
   "starWidthPixels": 4.6187, "snr": 8.778, "offsetArcsec": 0.263, "controlSnr": [2.837, 2.8478, 1.9667], "verdict": "found",
-  "position": { "frame": "frame_000002.fit", "time": "2022-08-27T09:58:01.865Z", "x": 1006.7107, "y": 3935.8645,
-                "raDegrees": 356.518015, "decDegrees": -1.866604 } }
+  "position": { "frame": "frame_000002.fit", "time": "2026-08-27T09:58:01.865Z", "x": 1006.7107, "y": 3935.8645,
+                "raDegrees": 180.340015, "decDegrees": 12.582604 } }
 ```
 
 ### `stamps`
@@ -350,10 +350,10 @@ Writes and reads an [agent board](#agent-boards): `boards/<name>.board.json` in 
 - **Otherwise**, lists the board's panels with the user's marks and comments, whether a panel changed after it was marked, the marks of removed panels, and what cannot be shown (a missing session, frame or picture, a centre outside its frame). The exit code is 2 when something cannot be shown. `--remove` takes a panel off, and its mark stays in the review file; `--title` sets the board's title.
 
 ```json
-{ "board": ".../boards/candidates-2026-12-01.board.json", "title": "DECam candidates", "marked": 1, "unmarked": 1,
-  "panels": [ { "id": "2022-T9", "title": "T9 over four nights", "kind": "blink", "cutouts": 12, "mark": "real",
+{ "board": ".../boards/candidates-2026-12-01.board.json", "title": "Candidate review", "marked": 1, "unmarked": 1,
+  "panels": [ { "id": "cand-T9", "title": "T9 over four nights", "kind": "blink", "cutouts": 12, "mark": "real",
                 "comment": "stays centred on all four nights", "markedAtUtc": "2026-12-01T14:02:31Z", "changedSinceMarked": false },
-              { "id": "2024-FM19", "title": "FM19 + FM16", "kind": "blink", "cutouts": 9 } ],
+              { "id": "cand-FM19", "title": "FM19 + FM16", "kind": "blink", "cutouts": 9 } ],
   "marksOfRemovedPanels": [], "problems": [] }
 ```
 
@@ -368,14 +368,14 @@ A board is how an agent shows its results to the user in SpacePixels, and how th
 ```json
 {
   "version": 1,
-  "title": "DECam candidates, 2026-12-01",
+  "title": "Candidate review, 2026-12-01",
   "workspace": null,
   "panels": [
-    { "id": "2022-T9", "title": "T9 over four nights", "note": "Linked on 23, 24 and 28 Aug; found again on 27 Aug at SNR 35.",
+    { "id": "cand-T9", "title": "T9 over four nights", "note": "Linked on 23, 24 and 28 Aug; found again on 27 Aug at SNR 35.",
       "blink": { "size": 64, "frameMillis": 500,
-                 "cutouts": [ { "session": "2022-08-23_B1m_VR_S29", "frame": "frame_000004.fit", "x": 1021.4, "y": 3502.7,
+                 "cutouts": [ { "session": "2026-08-23_field_A", "frame": "frame_000004.fit", "x": 1021.4, "y": 3502.7,
                                 "label": "23 Aug · detected as T2" },
-                              { "session": "2022-08-27_B1i_VR_S24", "frame": 2, "x": 1006.7, "y": 3936.9, "size": 96 } ] } },
+                              { "session": "2026-08-27_field_A", "frame": 2, "x": 1006.7, "y": 3936.9, "size": 96 } ] } },
     { "id": "lightcurve", "title": "T9 brightness", "picture": "t9_lightcurve.png" }
   ]
 }
@@ -403,7 +403,7 @@ Every cut-out, single or stacked, has the same fixed stretch, from 2σ below to 
   "version": 1,
   "board": "candidates-2026-12-01.board.json",
   "marks": {
-    "2022-T9": { "mark": "real", "comment": "stays centred on all four nights", "markedAtUtc": "2026-12-01T14:02:31.120Z",
+    "cand-T9": { "mark": "real", "comment": "stays centred on all four nights", "markedAtUtc": "2026-12-01T14:02:31.120Z",
                  "panelTitle": "T9 over four nights", "panelFingerprint": "5d41a0c2" }
   }
 }
@@ -427,21 +427,21 @@ Every document has `schemaVersion` (1), `command`, `version`, and `exitCode`; co
 ## A whole search
 
 ```
-spacepixels-cli init survey
-spacepixels-cli prepare --workspace survey
-spacepixels-cli solve --workspace survey
-spacepixels-cli detect --workspace survey
-spacepixels-cli inventory --workspace survey
-spacepixels-cli link --workspace survey --control <one session>
-spacepixels-cli itf --workspace survey
-spacepixels-cli objects <session> --ids <id,...> --measure-faint-movers --workspace survey
-spacepixels-cli coverage <session/report#id>... --workspace survey
-spacepixels-cli stamps <session> --ids <id,...> --workspace survey
-spacepixels-cli board candidates <session/report#id>... --panel <id> --workspace survey
-spacepixels-cli board candidates --workspace survey
-spacepixels-cli export <session/report#id>... --out candidates.psv --workspace survey
+spacepixels-cli init sessions
+spacepixels-cli prepare --workspace sessions
+spacepixels-cli solve --workspace sessions
+spacepixels-cli detect --workspace sessions
+spacepixels-cli inventory --workspace sessions
+spacepixels-cli link --workspace sessions --control <one session>
+spacepixels-cli itf --workspace sessions
+spacepixels-cli objects <session> --ids <id,...> --measure-faint-movers --workspace sessions
+spacepixels-cli coverage <session/report#id>... --workspace sessions
+spacepixels-cli stamps <session> --ids <id,...> --workspace sessions
+spacepixels-cli board candidates <session/report#id>... --panel <id> --workspace sessions
+spacepixels-cli board candidates --workspace sessions
+spacepixels-cli export <session/report#id>... --out candidates.psv --workspace sessions
 ```
 
 `link` finds the objects seen on several nights; `itf` says which of them the MPC already has as unidentified tracklets, and the status says which are known asteroids; `coverage` shows where a linked object's orbit falls in other sessions, for example a short visit where it was too faint to be detected on its own; `stamps` gives pictures to judge a candidate by eye; `board` puts the candidates in front of the user as blinks that follow each orbit, and reads back the user's verdicts; `export` writes the observations to report.
 
-Run one command at a time per workspace: detection uses a lot of memory, and two commands writing the same session would compete. The launcher's memory limit is set like the batch detection launcher's.
+Run one command at a time per workspace: detection uses a lot of memory, and two commands writing the same session would compete. With the Gradle task, set a fixed JVM heap with `-PcliMaxHeap=8g` (see [README.md](README.md#headless-command-line-spacepixels-cli)).
