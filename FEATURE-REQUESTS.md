@@ -588,7 +588,7 @@ A handover note for whoever continues. Remove it when F39 is finished.
   - **Both** gives the point run's and the trail run's candidates, and the same ordinary findings;
   - only m5-reg has a trailed candidate (FT1). Its Both HTML report has both sections, the navigation counts and the `trailed_faint_movers/` files.
 - The JTransient release note's placeholder is filled in.
-- **Next:** the GUI mechanics test on the overlay and report-dialog edits (run after the commit, at the maintainer's request).
+- The GUI mechanics test passed after the commit: 79 tests, 0 failures; one opt-in real-data test was skipped because no test-data root was given.
 
 **F39, step 3 of 3: entry points. Not started.**
 - A mode selector (Off, Point, Trail, Both) on the **Faint Movers** page and in **Analyses in This Run**. It replaces the two checkboxes (`FaintMoversSettings`, `DetectionConfigurationPanel` lines that read `enableTrailedFaintMoverSearch`, `AnalysisScopeText`).
