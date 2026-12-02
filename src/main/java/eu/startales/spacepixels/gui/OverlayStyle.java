@@ -197,6 +197,11 @@ final class OverlayStyle {
                     g2.setStroke(new BasicStroke(1.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 10, new float[]{2.5f, 2.5f}, 0));
                     g2.draw(ring(c, c, 5.5));
                 }
+                case TRAILED_FAINT_MOVERS -> {
+                    g2.setColor(FindingCategory.TRAILED_FAINT_MOVER.color());
+                    g2.setStroke(new BasicStroke(1.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 10, new float[]{2.5f, 2.5f}, 0));
+                    g2.draw(ring(c, c, 5.5));
+                }
                 case MOVING_TRACKS -> track(g2, trackColour(false));
                 case STREAK_TRACKS -> track(g2, trackColour(true));
                 case SINGLE_FRAME -> halves(g2, FindingCategory.SINGLE_STREAK.color(), FindingCategory.ANOMALY.color());

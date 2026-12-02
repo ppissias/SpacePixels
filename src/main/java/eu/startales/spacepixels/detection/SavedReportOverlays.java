@@ -78,7 +78,7 @@ public final class SavedReportOverlays {
         var findings = data.getAsJsonArray("findings");
         var included = new HashSet<String>();
         for (var value : findings) included.add(value.getAsJsonObject().get("id").getAsString());
-        if (data.has("faintMovers")) for (var value : data.getAsJsonArray("faintMovers")) {
+        for (String faintKey : List.of("faintMovers", "trailedFaintMovers")) if (data.has(faintKey)) for (var value : data.getAsJsonArray(faintKey)) {
             var entry = value.getAsJsonObject();String id = entry.get("id").getAsString();
             if (!included.contains(id) || !entry.has("fittedPositions")) continue;
             var candidateTimes = new LinkedHashMap<String, Long>();boolean valid = true;
@@ -150,12 +150,15 @@ public final class SavedReportOverlays {
 
     /** The star size the saved run's faint-mover search measured, or NaN when it is absent, a fallback or invalid. */
     private static double measuredStarSize(JsonObject data) {
-        if (!data.has("faintMoverSearch") || !data.get("faintMoverSearch").isJsonObject()) return Double.NaN;
-        var search = data.getAsJsonObject("faintMoverSearch");
-        if (!search.has("fwhmPixels") || !search.has("fwhmFromStars") || search.get("fwhmPixels").isJsonNull()
-                || !search.get("fwhmFromStars").getAsBoolean()) return Double.NaN;
-        double size = search.get("fwhmPixels").getAsDouble();
-        return Double.isFinite(size) && size > 0 ? size : Double.NaN;
+        for (String key : List.of("faintMoverSearch", "trailedFaintMoverSearch")) {
+            if (!data.has(key) || !data.get(key).isJsonObject()) continue;
+            var search = data.getAsJsonObject(key);
+            if (!search.has("fwhmPixels") || !search.has("fwhmFromStars") || search.get("fwhmPixels").isJsonNull()
+                    || !search.get("fwhmFromStars").getAsBoolean()) continue;
+            double size = search.get("fwhmPixels").getAsDouble();
+            if (Double.isFinite(size) && size > 0) return size;
+        }
+        return Double.NaN;
     }
 
     /** Refuses nonfinite display coordinates or rates rather than creating a misleading visible marker. */

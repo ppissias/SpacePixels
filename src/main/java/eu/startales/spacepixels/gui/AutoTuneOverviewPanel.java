@@ -405,6 +405,53 @@ public class AutoTuneOverviewPanel extends JPanel {
         analysesGrid.add(descriptionLabel, c);
     }
 
+    /**
+     * Adds an analysis row whose mode is chosen from a few labelled options. The selector shares {@code choice} with
+     * the control on the detailed tab, so both stay in step.
+     */
+    void addAnalysis(String title, String description, ComboBoxModel<Integer> choice, String[] labels, String tabTitle) {
+        JLabel titleLabel = new JLabel(title);
+        titleLabel.setFont(titleLabel.getFont().deriveFont(Font.BOLD));
+        JComboBox<Integer> combo = new JComboBox<>(choice);
+        combo.setRenderer(new DefaultListCellRenderer() {
+            @Override
+            public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean selected,
+                                                          boolean focused) {
+                Object label = value instanceof Integer item && item >= 0 && item < labels.length ? labels[item] : value;
+                return super.getListCellRendererComponent(list, label, index, selected, focused);
+            }
+        });
+        UiStyle.inputWidth(combo, 100);
+        AccessibleControls.label(titleLabel, combo, description);
+
+        JPanel head = new JPanel(new FlowLayout(FlowLayout.LEFT, UiStyle.space(8), 0));
+        head.setOpaque(false);
+        head.add(titleLabel);
+        head.add(combo);
+
+        JLabel descriptionLabel = new WrappingHelpLabel(description, 360);
+        JButton settingsLink = AccessibleControls.link("Settings ›", "Open " + tabTitle + " settings",
+                () -> host.showSettingsTab(tabTitle));
+        settingsLink.setToolTipText("Open the " + tabTitle + " tab.");
+
+        GridBagConstraints c = new GridBagConstraints();
+        c.anchor = GridBagConstraints.WEST;
+        c.gridy = analysisRowCount++;
+        c.insets = new Insets(analysisRowCount == 1 ? 0 : 8, 6, 0, 12);
+        c.gridx = 0;
+        analysesGrid.add(head, c);
+        c.gridx = 1;
+        c.weightx = 1;
+        analysesGrid.add(settingsLink, c);
+
+        c.gridy = analysisRowCount++;
+        c.gridx = 0;
+        c.gridwidth = 2;
+        c.weightx = 0;
+        c.insets = new Insets(0, 30, 0, 0);
+        analysesGrid.add(descriptionLabel, c);
+    }
+
     // ==========================================
     // EVENTS FROM THE SETTINGS PANEL
     // ==========================================

@@ -45,8 +45,8 @@ final class ObjectSteps {
     static final int EDGE_PIXELS = 25;
 
     /**
-     * The reports a command reads: the one named, or the latest of each search (point and short-trail) of the
-     * prepared session.
+     * The reports a command reads: the one named, or the latest report covering the point search and the latest
+     * covering the short-trail search (a single {@code both} report covers both and supersedes older separate reports).
      */
     static List<File> reports(WorkspaceSession session, String named) {
         List<File> all = session.reports();
@@ -56,12 +56,25 @@ final class ObjectSteps {
         }
         File point = null, trailed = null;
         for (File report : all) {
-            if ("trailed".equals(ReportSummary.of(report).get("search"))) trailed = report; else point = report;
+            Object search = ReportSummary.of(report).get("search");
+            if ("both".equals(search)) { point = report; trailed = report; }
+            else if ("trailed".equals(search)) trailed = report;
+            else point = report;
         }
         List<File> chosen = new ArrayList<>();
         if (point != null) chosen.add(point);
-        if (trailed != null) chosen.add(trailed);
+        if (trailed != null && !trailed.equals(point)) chosen.add(trailed);
         return chosen;
+    }
+
+    /**
+     * Whether {@code trailed} object should be skipped when reading {@code report} among {@code reports}: when two
+     * separate reports cover a session, the first contributes tracks and point faint movers and the second only
+     * trailed faint movers.
+     */
+    static boolean skipForReport(List<File> reports, File report, boolean trailed) {
+        if (reports.size() <= 1) return false;
+        return report.equals(reports.get(1)) ? !trailed : trailed;
     }
 
     /**
@@ -185,11 +198,10 @@ final class ObjectSteps {
                 Set<String> trailLines = trailLines(night.report());
                 int width = night.report().frames().isEmpty() ? 0 : night.report().frames().get(0).width();
                 int height = night.report().frames().isEmpty() ? 0 : night.report().frames().get(0).height();
-                boolean trailedReport = "trailed".equals(ReportSummary.of(folder).get("search"));
                 for (ReportedObjects.ReportedObject o : night.report().objects()) {
                     if (!ids.isEmpty() && !ids.contains(o.id())) continue;
-                    // A short-trail report repeats the point report's tracks: only its trailed faint movers are its own.
-                    if (trailedReport && reports.size() > 1 && !o.trailed()) continue;
+                    // When two separate reports cover the session, the first gives tracks and point movers, the second trailed movers.
+                    if (skipForReport(reports, folder, o.trailed())) continue;
                     Map<String, Object> obj = new LinkedHashMap<>();
                     obj.put("report", folder.getName());
                     obj.put("id", o.id());
@@ -337,11 +349,10 @@ final class ObjectSteps {
             if (solution == null) continue;
             for (File folder : folders) {
                 NightLinks.Night night = NightLinks.open(folder, settings.latitude, settings.longitude, settings.altitude);
-                boolean trailedReport = folders.size() > 1 && "trailed".equals(ReportSummary.of(folder).get("search"));
                 Set<String> trailedIds = new java.util.HashSet<>();
                 for (var o : night.report().objects()) if (o.trailed()) trailedIds.add(o.id());
                 for (var q : MpcItfCatalog.queries(night.report(), solution.getTransformer())) {
-                    if (trailedReport && !trailedIds.contains(q.id())) continue;
+                    if (skipForReport(folders, folder, trailedIds.contains(q.id()))) continue;
                     String key = session.name() + "/" + folder.getName() + "#" + q.id();
                     owner.put(key, q.id());
                     queries.add(new MpcItfCatalog.FindingQuery(key, q.epochMillis(), q.raDegrees(), q.decDegrees(),

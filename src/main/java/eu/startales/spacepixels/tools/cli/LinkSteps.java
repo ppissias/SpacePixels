@@ -39,10 +39,14 @@ final class LinkSteps {
             if (session.duplicateOf() != null) continue;
             List<File> reports = ObjectSteps.reports(session, null);
             for (File report : reports) {
-                boolean trailedOnly = reports.size() > 1 && "trailed".equals(ReportSummary.of(report).get("search"));
+                boolean trailedOnly = reports.size() > 1 && report.equals(reports.get(1));
+                boolean skipTrailed = reports.size() > 1 && report.equals(reports.get(0));
                 NightLinks.Night night = NightLinks.open(report, s.latitude, s.longitude, s.altitude);
                 List<NightLinker.Candidate> found = NightLinker.candidates(night, session.name(), report.getName(),
                         ObjectSteps.scores(report), trailedOnly);
+                if (skipTrailed) {
+                    found = found.stream().filter(c -> !eu.startales.spacepixels.mpc.ReportedObjects.TRAILED_FAINT_MOVER.equals(c.kind())).toList();
+                }
                 log.println(session.name() + "/" + report.getName() + ": " + found.size() + " objects");
                 all.addAll(found);
             }

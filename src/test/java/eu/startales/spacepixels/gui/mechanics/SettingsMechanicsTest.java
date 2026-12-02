@@ -34,12 +34,12 @@ public class SettingsMechanicsTest extends MechanicsTestCase {
         window().tabbedPane().selectTab("Detection Settings");
         window().checkBox(VisibleText.checkBox("Show expert settings")).check();
         showPage("Faint Movers (experimental)");
-        var checkbox = window().checkBox(VisibleText.checkBox("Search for faint movers")).target();
-        int origin = inputX(checkbox);
-        window().checkBox(VisibleText.checkBox("Search for faint movers")).uncheck();
-        waitFor("a checkbox change preserves the input edge", () -> inputX(checkbox) == origin);
+        var mode = window().comboBox(VisibleText.comboBox("Faint-mover search")).target();
+        int origin = inputX(mode);
+        GuiActionRunner.execute(() -> mode.setSelectedIndex(0));
+        waitFor("a mode change preserves the input edge", () -> inputX(mode) == origin);
         window().button(VisibleText.button("Reset")).click();
-        assertEquals(origin, inputX(checkbox));
+        assertEquals(origin, inputX(mode));
         assertEquals(origin, inputX(spinner("Fastest motion")));
         showPage("Streak Detection");
         assertEquals(origin, inputX(spinner(WHOLE)));
@@ -66,7 +66,7 @@ public class SettingsMechanicsTest extends MechanicsTestCase {
         requireVisible("Track Linking", "Reject Camera-Fixed Sources");
         requireVisible("Anomaly Detection", "Enable Anomaly Rescue");
         requireVisible("Slow Movers", "Enable Slow-Mover Detection");
-        requireVisible("Faint Movers (experimental)", "Search for faint movers");
+        requireVisible("Faint Movers (experimental)", "Faint-mover search");
         requireVisible("Residual Analysis", "Enable Residual Transient Analysis");
         requireVisible("Variable Stars", "Enable Variable-Star Detection");
         requireVisible("Report Visualization", "Auto Stretch Black Sigma");
@@ -122,7 +122,17 @@ public class SettingsMechanicsTest extends MechanicsTestCase {
         importSyntheticSequence();
         window().tabbedPane().selectTab("Detection Settings");
         showPage("Faint Movers (experimental)");
-        window().checkBox(VisibleText.checkBox("Search for faint movers")).requireSelected();
+        var mode = window().comboBox(VisibleText.comboBox("Faint-mover search")).target();
+        assertEquals(Integer.valueOf(io.github.ppissias.jtransient.config.DetectionConfig.FAINT_MOVERS_POINT),
+                GuiActionRunner.execute(mode::getSelectedItem));
+        var speed = window().comboBox(VisibleText.comboBox("Search speed")).target();
+        assertTrue(GuiActionRunner.execute(speed::isEnabled));
+        // Trailed disables Search speed; Both keeps Search speed enabled.
+        GuiActionRunner.execute(() -> mode.setSelectedItem(io.github.ppissias.jtransient.config.DetectionConfig.FAINT_MOVERS_TRAIL));
+        waitFor("Search speed disabled in Trailed mode", () -> !GuiActionRunner.execute(speed::isEnabled));
+        GuiActionRunner.execute(() -> mode.setSelectedItem(io.github.ppissias.jtransient.config.DetectionConfig.FAINT_MOVERS_BOTH));
+        waitFor("Search speed re-enabled in Both mode", () -> GuiActionRunner.execute(speed::isEnabled));
+        GuiActionRunner.execute(() -> mode.setSelectedItem(io.github.ppissias.jtransient.config.DetectionConfig.FAINT_MOVERS_POINT));
         window().checkBox(VisibleText.checkBox("Automatic fastest motion")).requireSelected();
         assertFalse(GuiActionRunner.execute(() -> spinner("Fastest motion").isEnabled()));
         assertTrue(motionInfo("Automatic fastest motion status").contains("The run chooses the final speed"));
@@ -146,22 +156,28 @@ public class SettingsMechanicsTest extends MechanicsTestCase {
                 eu.startales.spacepixels.config.SpacePixelsDetectionProfileIO.DEFAULT_FILENAME))) {
             var profile = eu.startales.spacepixels.config.SpacePixelsDetectionProfileIO.load(reader);
             var config = profile.getDetectionConfig();
-            assertTrue(config.enableFaintMoverSearch);
+            assertEquals(io.github.ppissias.jtransient.config.DetectionConfig.FAINT_MOVERS_POINT, config.faintMoverMode);
             assertFalse(config.faintMoverAutoMaxSpeed);
             assertEquals(30, config.faintMoverMaxSeconds, 1e-9);
             assertEquals(123.123 / originalScale, config.faintMoverMaxSpeedPixelsPerMinute, 1e-9);
         }
         showPage("Overview");
-        window().checkBox(VisibleText.checkBox("Faint movers (experimental)")).requireSelected().uncheck();
+        var overviewMode = window().comboBox(VisibleText.comboBox("Faint movers (experimental)")).target();
+        assertEquals(Integer.valueOf(io.github.ppissias.jtransient.config.DetectionConfig.FAINT_MOVERS_POINT),
+                GuiActionRunner.execute(overviewMode::getSelectedItem));
+        GuiActionRunner.execute(() -> overviewMode.setSelectedItem(io.github.ppissias.jtransient.config.DetectionConfig.FAINT_MOVERS_OFF));
         showPage("Faint Movers (experimental)");
-        window().checkBox(VisibleText.checkBox("Search for faint movers")).requireNotSelected();
+        assertEquals(Integer.valueOf(io.github.ppissias.jtransient.config.DetectionConfig.FAINT_MOVERS_OFF),
+                GuiActionRunner.execute(() -> window().comboBox(VisibleText.comboBox("Faint-mover search")).target().getSelectedItem()));
         window().button(VisibleText.button("Revert")).click();
-        window().checkBox(VisibleText.checkBox("Search for faint movers")).requireSelected();
+        assertEquals(Integer.valueOf(io.github.ppissias.jtransient.config.DetectionConfig.FAINT_MOVERS_POINT),
+                GuiActionRunner.execute(() -> window().comboBox(VisibleText.comboBox("Faint-mover search")).target().getSelectedItem()));
         reopenWindow();
         importSyntheticSequence();
         window().tabbedPane().selectTab("Detection Settings");
         showPage("Faint Movers (experimental)");
-        window().checkBox(VisibleText.checkBox("Search for faint movers")).requireSelected();
+        assertEquals(Integer.valueOf(io.github.ppissias.jtransient.config.DetectionConfig.FAINT_MOVERS_POINT),
+                GuiActionRunner.execute(() -> window().comboBox(VisibleText.comboBox("Faint-mover search")).target().getSelectedItem()));
         window().checkBox(VisibleText.checkBox("Automatic fastest motion")).requireNotSelected();
         assertTrue(GuiActionRunner.execute(() -> spinner("Fastest motion").isEnabled()));
         assertEquals(0.5, number(spinner("Time limit (minutes)")), 1e-9);
@@ -197,7 +213,7 @@ public class SettingsMechanicsTest extends MechanicsTestCase {
     @Test(timeout = 180_000)
     public void unchangedConvertedControlsRetainPreciseCanonicalValues() throws Exception {
         var precise = new io.github.ppissias.jtransient.config.DetectionConfig();
-        precise.enableFaintMoverSearch = true;
+        precise.faintMoverMode = io.github.ppissias.jtransient.config.DetectionConfig.FAINT_MOVERS_POINT;
         precise.faintMoverMaxSpeedPixelsPerMinute = 123.1234567890123;
         precise.faintMoverMaxSeconds = 1;
         try (var writer = java.nio.file.Files.newBufferedWriter(java.nio.file.Path.of(System.getProperty("user.home"),
@@ -209,7 +225,8 @@ public class SettingsMechanicsTest extends MechanicsTestCase {
         window().tabbedPane().selectTab("Detection Settings");
         showPage("Faint Movers (experimental)");
         double expectedMotion = precise.faintMoverMaxSpeedPixelsPerMinute * faintMoverDisplayScale();
-        window().checkBox(VisibleText.checkBox("Search for faint movers")).requireSelected();
+        assertEquals(Integer.valueOf(io.github.ppissias.jtransient.config.DetectionConfig.FAINT_MOVERS_POINT),
+                GuiActionRunner.execute(() -> window().comboBox(VisibleText.comboBox("Faint-mover search")).target().getSelectedItem()));
         assertEquals(expectedMotion, number(spinner("Fastest motion")), expectedMotion * 0.000005);
         assertEquals(0.0166667, number(spinner("Time limit (minutes)")), 0);
         window().button(VisibleText.button("Save")).click();
@@ -217,7 +234,7 @@ public class SettingsMechanicsTest extends MechanicsTestCase {
         try (var reader = java.nio.file.Files.newBufferedReader(java.nio.file.Path.of(System.getProperty("user.home"),
                 eu.startales.spacepixels.config.SpacePixelsDetectionProfileIO.DEFAULT_FILENAME))) {
             var config = eu.startales.spacepixels.config.SpacePixelsDetectionProfileIO.load(reader).getDetectionConfig();
-            assertTrue(config.enableFaintMoverSearch);
+            assertEquals(io.github.ppissias.jtransient.config.DetectionConfig.FAINT_MOVERS_POINT, config.faintMoverMode);
             assertEquals(precise.faintMoverMaxSpeedPixelsPerMinute, config.faintMoverMaxSpeedPixelsPerMinute, 0);
             assertEquals(precise.faintMoverMaxSeconds, config.faintMoverMaxSeconds, 0);
         }

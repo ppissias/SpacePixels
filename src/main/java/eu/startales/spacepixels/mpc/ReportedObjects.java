@@ -156,7 +156,6 @@ public final class ReportedObjects {
         // trail-only run's candidates under "faintMovers" with a trail-scoring search.
         JsonObject pointSearch = object(data, "faintMoverSearch");
         JsonObject trailedSearch = object(data, "trailedFaintMoverSearch");
-        JsonObject search = pointSearch != null ? pointSearch : trailedSearch;
         for (String key : List.of("faintMovers", "trailedFaintMovers")) {
             boolean trailSearch = key.equals("trailedFaintMovers")
                     || pointSearch != null && flag(pointSearch, "trailScoring");
@@ -185,8 +184,12 @@ public final class ReportedObjects {
                 }
             }
         }
-        return new Report(folder, List.copyOf(frames), List.copyOf(objects), search == null ? null : optional(search, "fwhmPixels"),
-                Map.copyOf(knownBodies), Map.copyOf(faintMoverAssets), search == null ? null : optional(search, "exposureMinutes"));
+        Double fwhm = optional(pointSearch, "fwhmPixels");
+        if (fwhm == null) fwhm = optional(trailedSearch, "fwhmPixels");
+        Double exposure = optional(pointSearch, "exposureMinutes");
+        if (exposure == null) exposure = optional(trailedSearch, "exposureMinutes");
+        return new Report(folder, List.copyOf(frames), List.copyOf(objects), fwhm,
+                Map.copyOf(knownBodies), Map.copyOf(faintMoverAssets), exposure);
     }
 
     /** One object with the report's identification, or "not compared" when the report had no predictions. */
@@ -222,7 +225,7 @@ public final class ReportedObjects {
     }
 
     private static Double optional(JsonObject object, String key) {
-        return object.has(key) && object.get(key).isJsonPrimitive() ? object.get(key).getAsDouble() : null;
+        return object != null && object.has(key) && object.get(key).isJsonPrimitive() ? object.get(key).getAsDouble() : null;
     }
 
     private static boolean flag(JsonObject object, String key) {

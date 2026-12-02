@@ -92,7 +92,8 @@ public class DetectionConfigurationPanel extends JPanel {
 
     private JSpinner spinDetectionSigma, spinMinPixels, spinGrowSigma;
     private JCheckBox chkEnableSlowMovers;
-    private JCheckBox chkEnableFaintMovers;
+    private JComboBox<Integer> cmbFaintMoverMode;
+    private JComboBox<Integer> cmbFaintMoverSpeed;
     private JCheckBox chkFaintMoverAutoMaxSpeed;
     private JSpinner spinFaintMoverMinMotion, spinFaintMoverMaxSpeed, spinFaintMoverTimeLimit;
     private WrappingHelpLabel faintMoverMinInfo, faintMoverAutoInfo, faintMoverMaxInfo, faintMoverTimeInfo;
@@ -427,8 +428,8 @@ public class DetectionConfigurationPanel extends JPanel {
                 null, "Track Linking");
         overview.addAnalysis("Slow movers", "objects that barely move during the session (comets, distant asteroids), found in the stacked frames",
                 chkEnableSlowMovers.getModel(), "Slow Movers");
-        overview.addAnalysis("Faint movers (experimental)", "independent digital tracking of point-like movers too faint in individual frames; adds search time",
-                chkEnableFaintMovers.getModel(), "Faint Movers (experimental)");
+        overview.addAnalysis("Faint movers (experimental)", "independent digital tracking of point-like or short-trail movers too faint in individual frames; adds search time",
+                cmbFaintMoverMode.getModel(), FaintMoversSettings.MODE_NAMES, "Faint Movers (experimental)");
         overview.addAnalysis("Anomaly rescue", "bright or large events seen in a single frame (flashes, glints)",
                 chkEnableAnomalyRescue.getModel(), "Anomaly Detection");
         overview.addAnalysis("Residual analysis", "a last look at leftover detections for weak candidates and local activity",
@@ -1404,10 +1405,15 @@ public class DetectionConfigurationPanel extends JPanel {
 
     /** Shows the rows of {@code inputs} only while {@code toggle} is on. */
     private void showOnlyWhen(AbstractButton toggle, JComponent... inputs) {
+        showOnlyWhen(toggle::isSelected, inputs);
+    }
+
+    /** Shows the rows of {@code inputs} only while {@code condition} holds. */
+    private void showOnlyWhen(java.util.function.BooleanSupplier condition, JComponent... inputs) {
         for (SettingRow row : settingRows) {
             for (JComponent input : inputs) {
                 if (row.input == input) {
-                    row.applies = toggle::isSelected;
+                    row.applies = condition;
                 }
             }
         }
@@ -1576,9 +1582,8 @@ public class DetectionConfigurationPanel extends JPanel {
         panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
         panel.setBorder(new EmptyBorder(10, 20, 20, 20));
         panel.add(createTabIntro("Digital tracking adds weak signals along trial motions across the kept frames. "
-                + "It searches independently of known-object predictions and reports unverified FM candidates."));
-        chkEnableFaintMovers = addTypedCheckbox(panel, FaintMoversSettings.ENABLE);
-        JCheckBox trails = addTypedCheckbox(panel, FaintMoversSettings.TRAILS);
+                + "It searches independently of known-object predictions and reports unverified FM (point) and FT (trailed) candidates."));
+        cmbFaintMoverMode = addTypedChoice(panel, FaintMoversSettings.MODE, FaintMoversSettings.MODE_NAMES);
         spinFaintMoverMinMotion = createSpinner(doubleSpinnerModel(faintMoverDisplayNumber(jTransientConfig.faintMoverMinDisplacementFwhm), 2, Double.MAX_VALUE, 0.001));
         registerTypedBinding(FaintMoversSettings.MIN_DISPLACEMENT, spinFaintMoverMinMotion, () -> {
             double displayed = ((Number) spinFaintMoverMinMotion.getValue()).doubleValue();
@@ -1602,7 +1607,7 @@ public class DetectionConfigurationPanel extends JPanel {
         JSpinner score = addTypedDouble(panel, FaintMoversSettings.MIN_SCORE, Double.MIN_VALUE, Double.MAX_VALUE, 0.5);
         JCheckBox frameLimit = addTypedCheckbox(panel, FaintMoversSettings.FRAME_LIMIT);
         JSpinner cloudSpread = addTypedDouble(panel, FaintMoversSettings.CLOUD_SPREAD, 0.0, Double.MAX_VALUE, 0.01);
-        JComboBox<Integer> speed = addTypedChoice(panel, FaintMoversSettings.SEARCH_SPEED, FAINT_MOVER_SPEEDS);
+        cmbFaintMoverSpeed = addTypedChoice(panel, FaintMoversSettings.SEARCH_SPEED, FAINT_MOVER_SPEEDS);
         spinFaintMoverTimeLimit = createSpinner(doubleSpinnerModel(faintMoverDisplayNumber(jTransientConfig.faintMoverMaxSeconds / 60), Double.MIN_VALUE, Double.MAX_VALUE, 0.01));
         registerTypedBinding(FaintMoversSettings.TIME_LIMIT, spinFaintMoverTimeLimit, () -> {
             double displayed = ((Number) spinFaintMoverTimeLimit.getValue()).doubleValue();
@@ -1611,10 +1616,13 @@ public class DetectionConfigurationPanel extends JPanel {
         }, value -> setSpinnerValueClamped(spinFaintMoverTimeLimit, faintMoverDisplayNumber(value / 60)));
         addSettingRow(panel, FaintMoversSettings.TIME_LIMIT.id(), FaintMoversSettings.TIME_LIMIT.title(), FaintMoversSettings.TIME_LIMIT.help(), false, spinFaintMoverTimeLimit);
         faintMoverTimeInfo = addFaintMoverMotionInfo(spinFaintMoverTimeLimit, "Time limit warning");
-        showOnlyWhen(chkEnableFaintMovers, trails, spinFaintMoverMinMotion, chkFaintMoverAutoMaxSpeed, spinFaintMoverMaxSpeed, score, frameLimit, cloudSpread, speed, spinFaintMoverTimeLimit);
-        speed.setEnabled(!jTransientConfig.enableTrailedFaintMoverSearch);
-        trails.addItemListener(e -> {
-            speed.setEnabled(!trails.isSelected());
+        showOnlyWhen(() -> selectedFaintMoverMode() != DetectionConfig.FAINT_MOVERS_OFF,
+                spinFaintMoverMinMotion, chkFaintMoverAutoMaxSpeed, spinFaintMoverMaxSpeed, score, frameLimit, cloudSpread, cmbFaintMoverSpeed, spinFaintMoverTimeLimit);
+        cmbFaintMoverSpeed.setEnabled(jTransientConfig.runsPointFaintMoverSearch());
+        cmbFaintMoverMode.addItemListener(e -> {
+            if (e.getStateChange() != java.awt.event.ItemEvent.SELECTED) return;
+            int mode = selectedFaintMoverMode();
+            cmbFaintMoverSpeed.setEnabled(mode == DetectionConfig.FAINT_MOVERS_POINT || mode == DetectionConfig.FAINT_MOVERS_BOTH);
             refreshFaintMoverContext();
         });
         faintMoverGpuStatus = new WrappingHelpLabel("", 560).fillParentWidth();
@@ -1717,6 +1725,15 @@ public class DetectionConfigurationPanel extends JPanel {
         faintMoverMinInfo.setText("<html>" + (session.hasSpan() ? rateUnit + " (est.)<br>"
                 + faintMoverRate(minimumRate, "px/min", true) : "FWHM/session<br>Session times unavailable")
                 + "<br>Minimum: 2 FWHM/session</html>");
+        int mode = selectedFaintMoverMode();
+        if (cmbFaintMoverSpeed != null) {
+            cmbFaintMoverSpeed.setEnabled(mode == DetectionConfig.FAINT_MOVERS_POINT || mode == DetectionConfig.FAINT_MOVERS_BOTH);
+        }
+        if (mode == DetectionConfig.FAINT_MOVERS_OFF) {
+            if (faintMoverGpuStatus != null) faintMoverGpuStatus.setHtml("");
+            faintMoverEstimate.setText("<html>Faint-mover search is off.</html>");
+            return;
+        }
         GpuDiagnostics.ResolvedStatus gpuStatus = resolveFaintMoverGpuStatus();
         int maxMotions = effectiveFaintMoverMaxMotions(gpuStatus);
         double timeLimitSeconds = jTransientConfig.faintMoverMaxSeconds;
@@ -1725,7 +1742,7 @@ public class DetectionConfigurationPanel extends JPanel {
 
         boolean autoEnabled = jTransientConfig.faintMoverAutoMaxSpeed;
         spinFaintMoverMaxSpeed.setEnabled(!autoEnabled);
-        if (jTransientConfig.enableTrailedFaintMoverSearch) {
+        if (mode == DetectionConfig.FAINT_MOVERS_TRAIL) {
             var trailEst = FaintMoverRuntimeEstimate.trailEstimate(files, jTransientConfig, starSize, maxMotions, gpuSpeedup);
             if (trailEst.unavailableReason() != null) {
                 faintMoverMinInfo.setText("<html>At least two star widths per exposure</html>");
@@ -1852,7 +1869,23 @@ public class DetectionConfigurationPanel extends JPanel {
             spinFaintMoverTimeLimit.getAccessibleContext().setAccessibleDescription(FaintMoversSettings.TIME_LIMIT.help()
                     + " " + faintMoverTimeInfo.getText().replaceAll("<[^>]*>", " "));
         }
-        faintMoverEstimate.setText(faintMoverEstimateText(files, effectiveConfig, starSize, maxMotions, timeLimitSeconds, gpuSpeedup));
+        if (mode == DetectionConfig.FAINT_MOVERS_BOTH) {
+            var trailEst = FaintMoverRuntimeEstimate.trailEstimate(files, jTransientConfig, starSize, maxMotions, gpuSpeedup);
+            String pointEstimate = FaintMoverRuntimeEstimate.describe(files, effectiveConfig, starSize, maxMotions, timeLimitSeconds, gpuSpeedup);
+            String trailEstimate = FaintMoverRuntimeEstimate.describeTrail(trailEst, files, timeLimitSeconds);
+            String scaleNote = !Double.isFinite(faintMoverAngularScale) ? "No usable WCS (using pixel rates)."
+                    : String.format(java.util.Locale.ROOT, "WCS scale: %.4f″/px.", faintMoverAngularScale);
+            faintMoverEstimate.setText("<html><b>Point search:</b> " + pointEstimate
+                    + "<br><br><b>Trailed search:</b> " + trailEstimate + " " + scaleNote + "</html>");
+        } else {
+            faintMoverEstimate.setText(faintMoverEstimateText(files, effectiveConfig, starSize, maxMotions, timeLimitSeconds, gpuSpeedup));
+        }
+    }
+
+    /** The faint-mover mode currently selected in the mode chooser, or the configuration's effective mode before construction. */
+    private int selectedFaintMoverMode() {
+        Object selected = cmbFaintMoverMode == null ? null : cmbFaintMoverMode.getSelectedItem();
+        return selected instanceof Integer mode ? mode : jTransientConfig.effectiveFaintMoverMode();
     }
 
     /** Re-evaluates faint-mover compute status and runtime estimates after Astrometry/GPU config changes. */

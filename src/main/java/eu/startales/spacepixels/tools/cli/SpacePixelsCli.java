@@ -115,12 +115,12 @@ public final class SpacePixelsCli {
                         : SessionSteps.solve(s, config, solvers, log));
             }
             case "detect": {
-                List<String> searches = searches(a.option("search"));
+                String search = searchMode(a.option("search"));
                 AutoTuneProfile tune = autoTune(a.option("auto-tune"));
                 boolean again = a.flag("again");
                 eu.startales.spacepixels.config.DetectionPolicies policies = detectionPolicies(a);
                 eu.startales.spacepixels.tools.RunArguments.Report report = reportChoice(a);
-                return each(workspace, a, document, s -> SessionSteps.detect(s, workspace, searches, tune, report, a::option,
+                return each(workspace, a, document, s -> SessionSteps.detect(s, workspace, search, tune, report, a::option,
                         again, policies, log));
             }
             case "objects": {
@@ -272,10 +272,13 @@ public final class SpacePixelsCli {
         return solvers;
     }
 
-    private static List<String> searches(String value) {
-        if (value == null || value.equalsIgnoreCase("both")) return List.of("point", "trailed");
-        if (value.equalsIgnoreCase("point") || value.equalsIgnoreCase("trailed")) return List.of(value.toLowerCase(Locale.ROOT));
-        throw new CliException(CliException.INVALID_INPUT, "--search is point, trailed or both, not " + value + ".");
+    /** The explicit faint-mover search mode ({@code off}, {@code point}, {@code trailed}, {@code both}), or null to follow the profile. */
+    static String searchMode(String value) {
+        if (value == null) return null;
+        return switch (value.trim().toLowerCase(Locale.ROOT)) {
+            case "off", "point", "trailed", "both" -> value.trim().toLowerCase(Locale.ROOT);
+            default -> throw new CliException(CliException.INVALID_INPUT, "--search is off, point, trailed or both, not " + value + ".");
+        };
     }
 
     /**

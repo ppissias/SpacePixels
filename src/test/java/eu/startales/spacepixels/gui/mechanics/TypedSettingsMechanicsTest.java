@@ -42,8 +42,8 @@ public class TypedSettingsMechanicsTest extends MechanicsTestCase {
         try (FileReader reader = new FileReader(profileFile)) {
             var saved = SpacePixelsDetectionProfileIO.load(reader).getDetectionConfig();
             assertEquals(11.5, saved.localActivityClusterRadiusPixels, 0);
-            assertTrue("The faint-mover search, on by default, cannot block an unrelated save on a short session",
-                    saved.enableFaintMoverSearch);
+            assertEquals("The faint-mover search defaults to Point and cannot block an unrelated save on a short session",
+                    DetectionConfig.FAINT_MOVERS_POINT, saved.effectiveFaintMoverMode());
             assertEquals("Imported timing must not rewrite a saved speed", new DetectionConfig().faintMoverMaxSpeedPixelsPerMinute,
                     saved.faintMoverMaxSpeedPixelsPerMinute, 0);
         }

@@ -21,6 +21,7 @@ enum ViewerLayer {
     REPORT_FINDINGS("Report findings", null, true, false, false),
     VARIABLE_STARS("Variable stars", REPORT_FINDINGS, true, true, true),
     FAINT_MOVERS("Faint movers", REPORT_FINDINGS, true, true, true),
+    TRAILED_FAINT_MOVERS("Trailed faint movers", REPORT_FINDINGS, true, true, true),
     MOVING_TRACKS("Moving object tracks", REPORT_FINDINGS, true, true, true),
     STREAK_TRACKS("Streak tracks", REPORT_FINDINGS, true, true, true),
     OTHER_FINDINGS("Other findings", REPORT_FINDINGS, true, false, false),
@@ -61,7 +62,8 @@ enum ViewerLayer {
             case MOVING_TARGET -> MOVING_TRACKS;
             case STREAK_TRACK -> STREAK_TRACKS;
             case VARIABLE_STAR -> VARIABLE_STARS;
-            case FAINT_MOVER, TRAILED_FAINT_MOVER -> FAINT_MOVERS;
+            case FAINT_MOVER -> FAINT_MOVERS;
+            case TRAILED_FAINT_MOVER -> TRAILED_FAINT_MOVERS;
         };
     }
 

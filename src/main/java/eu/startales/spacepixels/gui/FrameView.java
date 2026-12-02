@@ -81,6 +81,7 @@ final class FrameView extends JComponent implements javax.accessibility.Accessib
                     + (layers.shows(ViewerLayer.MOVING_TRACKS) && overlay != null ? "Moving object tracks on. " : "")
                     + (layers.shows(ViewerLayer.STREAK_TRACKS) && overlay != null ? "Streak tracks on. " : "")
                     + (layers.shows(ViewerLayer.FAINT_MOVERS) && faintMoverOverlay != null ? "Faint movers on. " : "")
+                    + (layers.shows(ViewerLayer.TRAILED_FAINT_MOVERS) && faintMoverOverlay != null ? "Trailed faint movers on. " : "")
                     + (layers.shows(ViewerLayer.OTHER_FINDINGS) && findingOverlay != null ? "Other findings on. " : "")
                     + (layers.shows(ViewerLayer.VARIABLE_STARS) && variableStarOverlay != null ? "Variable candidates on." : ""));
         }
@@ -863,7 +864,9 @@ final class FrameView extends JComponent implements javax.accessibility.Accessib
             }
             if (overlay != null) drawOverlay(g2);
             if (hasVariableStars()) drawVariableStars(g2);
-            if (layers.shows(ViewerLayer.FAINT_MOVERS) && faintMoverOverlay != null) drawFaintMovers(g2);
+            if (faintMoverOverlay != null && (layers.shows(ViewerLayer.FAINT_MOVERS) || layers.shows(ViewerLayer.TRAILED_FAINT_MOVERS))) {
+                drawFaintMovers(g2);
+            }
             // Each marker follows its own layer: older reports give tracks as reference markers here too.
             if (findingOverlay != null) drawFindings(g2);
             drawZoomLabel(g2);
@@ -1358,12 +1361,13 @@ final class FrameView extends JComponent implements javax.accessibility.Accessib
         g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         g2.setFont(UiStyle.bodyFont().deriveFont(Font.BOLD));
         g2.setStroke(OverlayStyle.faintMoverStroke());
-        boolean labels = layers.labels(ViewerLayer.FAINT_MOVERS);
         for (var candidate : faintMoverOverlay.candidates()) {
-            // FM# point-like, FT# trailed: each in its category's colour.
-            Color color = (eu.startales.spacepixels.report.FindingCategory.fromId(candidate.id())
-                    == eu.startales.spacepixels.report.FindingCategory.TRAILED_FAINT_MOVER
-                    ? eu.startales.spacepixels.report.FindingCategory.TRAILED_FAINT_MOVER
+            // FM# point-like, FT# trailed: each follows its own layer and category colour.
+            boolean trailed = candidate.trailed();
+            ViewerLayer layer = trailed ? ViewerLayer.TRAILED_FAINT_MOVERS : ViewerLayer.FAINT_MOVERS;
+            if (!layers.shows(layer)) continue;
+            boolean labels = layers.labels(layer);
+            Color color = (trailed ? eu.startales.spacepixels.report.FindingCategory.TRAILED_FAINT_MOVER
                     : eu.startales.spacepixels.report.FindingCategory.FAINT_MOVER).color();
             double[] start = candidate.positionAt(times.getFirst()), end = candidate.positionAt(times.getLast());
             g2.setColor(OverlayStyle.faint(color));

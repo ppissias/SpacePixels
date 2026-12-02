@@ -35,22 +35,23 @@ final class Help {
                       Astrometry.net API) or astap, or several comma-separated, tried in that order until one solves
                       the frame, for example --solver astap,astrometry-net.""";
             case "detect": return """
-                    detect [<session>...] [--search point|trailed|both] [--auto-tune low|medium|high|maximum|off]
+                    detect [<session>...] [--search off|point|trailed|both] [--auto-tune low|medium|high|maximum|off]
                            [--report html|data|none] [--html] [--again] [--on-quality-warning warn|stop]
                            [--on-mask-error warn|stop] [--on-auto-tune-error use-profile|stop]
                            [--gpu auto|gpu|cpu] [--gpu-device <id>] [--max-category-items <n>]
                            [--visualization <file>] [--site <IAU code>] [--latitude <deg>] [--longitude <deg>]
                            [--altitude <m>] [--workspace <folder>]
                       Detects with the workspace's profile, as the window and the Java API do (data-quality masks,
-                      quality check, Auto-Tune, detection, report): the point faint-mover search, the short-trail one,
-                      or both (default), auto-tuned (default maximum). The policies say in advance what a quality
-                      warning, an unreadable mask or a failed Auto-Tune does (defaults: warn, warn, use the profile as
-                      given); each run lists its stages' outcomes. Writes report data only unless --report html
-                      (or --html); --report none writes no report. --gpu, --gpu-device, --max-category-items,
-                      --visualization and the site options apply to this run only, over your settings and the
-                      workspace's site. Sessions with fewer frames than the workspace's minimum are skipped. A search whose
-                      latest report is newer than the profile, excluded areas, catalogue, plate correction and
-                      predictions is not run again (so a stopped run resumes), unless --again.""";
+                      quality check, Auto-Tune, detection, report), auto-tuned (default maximum). --search chooses
+                      the faint-mover search (off, point, trailed, or both in one run; default: the profile's mode,
+                      point for a new profile). The policies say in advance what a quality warning, an unreadable
+                      mask or a failed Auto-Tune does (defaults: warn, warn, use the profile as given); each run
+                      lists its stages' outcomes. Writes report data only unless --report html (or --html);
+                      --report none writes no report. --gpu, --gpu-device, --max-category-items, --visualization
+                      and the site options apply to this run only, over your settings and the workspace's site.
+                      Sessions with fewer frames than the workspace's minimum are skipped. A run whose latest report
+                      is newer than the profile, excluded areas, catalogue, plate correction and predictions is not
+                      run again (so a stopped run resumes), unless --again.""";
             case "objects": return """
                     objects [<session>...] [--report <detections folder>] [--ids <id,id,...>] [--measure-faint-movers]
                             [--workspace <folder>]

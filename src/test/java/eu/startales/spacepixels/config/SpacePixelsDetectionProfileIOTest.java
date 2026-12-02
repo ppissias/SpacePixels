@@ -81,11 +81,52 @@ public class SpacePixelsDetectionProfileIOTest {
                 continue;
             }
             assertTrue("missing from the shipped profile: " + field.getName(), keys.has(field.getName()));
-            assertEquals("differs from the engine default: " + field.getName(), field.get(defaults), field.get(shipped.getDetectionConfig()));
+            Object expected = field.getName().equals("faintMoverMode") ? defaults.effectiveFaintMoverMode() : field.get(defaults);
+            assertEquals("differs from the engine default: " + field.getName(), expected, field.get(shipped.getDetectionConfig()));
         }
         assertEquals(SpacePixelsDetectionProfile.DEFAULT_AUTO_TUNE_MAX_CANDIDATE_FRAMES, shipped.getAutoTuneMaxCandidateFrames());
         assertEquals(VariableStarReportOptions.DEFAULT, shipped.getVariableStarReportOptions());
         assertFalse(SpacePixelsDetectionProfileIO.needsMigration(new StringReader(json)));
+    }
+
+    /** Older profiles map their enable/trail switches into faintMoverMode on load and migration; invalid modes are refused. */
+    @Test
+    public void faintMoverModeMigratesFromLegacySwitchesAndValidates() throws Exception {
+        var off = SpacePixelsDetectionProfileIO.load(new StringReader("{\"enableFaintMoverSearch\":false,\"enableTrailedFaintMoverSearch\":true}"));
+        assertEquals(DetectionConfig.FAINT_MOVERS_OFF, off.getDetectionConfig().faintMoverMode);
+
+        var point = SpacePixelsDetectionProfileIO.load(new StringReader("{\"enableFaintMoverSearch\":true,\"enableTrailedFaintMoverSearch\":false}"));
+        assertEquals(DetectionConfig.FAINT_MOVERS_POINT, point.getDetectionConfig().faintMoverMode);
+
+        var trailed = SpacePixelsDetectionProfileIO.load(new StringReader("{\"enableFaintMoverSearch\":true,\"enableTrailedFaintMoverSearch\":true}"));
+        assertEquals(DetectionConfig.FAINT_MOVERS_TRAIL, trailed.getDetectionConfig().faintMoverMode);
+
+        var both = SpacePixelsDetectionProfileIO.load(new StringReader("{\"faintMoverMode\":3,\"enableFaintMoverSearch\":false}"));
+        assertEquals(DetectionConfig.FAINT_MOVERS_BOTH, both.getDetectionConfig().faintMoverMode);
+
+        // A profile saved with the sentinel -1 still requests migration and writes the explicit mode.
+        StringWriter sentinelOut = new StringWriter();
+        SpacePixelsDetectionProfileIO.write(sentinelOut, new SpacePixelsDetectionProfile(new DetectionConfig(), 30));
+        assertTrue(sentinelOut.toString().contains("\"faintMoverMode\": 1"));
+        assertFalse(SpacePixelsDetectionProfileIO.needsMigration(new StringReader(sentinelOut.toString())));
+        String withSentinel = sentinelOut.toString().replace("\"faintMoverMode\": 1", "\"faintMoverMode\": -1");
+        assertTrue(SpacePixelsDetectionProfileIO.needsMigration(new StringReader(withSentinel)));
+
+        File profileFile = temporaryFolder.newFile("legacy_trailed.json");
+        String legacyTrailed = "{\"enableFaintMoverSearch\":true,\"enableTrailedFaintMoverSearch\":true}";
+        Files.writeString(profileFile.toPath(), legacyTrailed, StandardCharsets.UTF_8);
+        assertTrue(SpacePixelsDetectionProfileIO.needsMigration(new StringReader(legacyTrailed)));
+        SpacePixelsDetectionProfile migratedProfile = SpacePixelsDetectionProfileIO.load(new StringReader(legacyTrailed));
+        SpacePixelsDetectionProfileIO.migrate(profileFile, profileFile, migratedProfile);
+        String migratedJson = Files.readString(profileFile.toPath(), StandardCharsets.UTF_8);
+        assertTrue(migratedJson.contains("\"faintMoverMode\": 2"));
+        assertFalse(SpacePixelsDetectionProfileIO.needsMigration(new StringReader(migratedJson)));
+
+        for (String invalid : new String[]{"{\"faintMoverMode\":4}", "{\"faintMoverMode\":-2}",
+                "{\"faintMoverMode\":\"point\"}", "{\"faintMoverMode\":1.5}"}) {
+            try { SpacePixelsDetectionProfileIO.load(new StringReader(invalid)); org.junit.Assert.fail("Invalid mode accepted: " + invalid); }
+            catch (java.io.IOException expected) { }
+        }
     }
 
     /**

@@ -49,9 +49,8 @@ final class StampSteps {
             File folder = new File(session.prepared(), "stamps");
             for (File r : reports) {
                 ReportedObjects.Report rep = ReportedObjects.load(r);
-                boolean trailedOnly = reports.size() > 1 && "trailed".equals(ReportSummary.of(r).get("search"));
                 for (ReportedObjects.ReportedObject o : rep.objects()) {
-                    if (!ids.contains(o.id()) || o.positions().isEmpty() || (trailedOnly && !o.trailed())) continue;
+                    if (!ids.contains(o.id()) || o.positions().isEmpty() || ObjectSteps.skipForReport(reports, r, o.trailed())) continue;
                     log.println(session.name() + ": picture of " + o.id());
                     BufferedImage image = picture(o, files, size);
                     Files.createDirectories(folder.toPath());

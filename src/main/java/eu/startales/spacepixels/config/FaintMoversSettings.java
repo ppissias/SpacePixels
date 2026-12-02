@@ -1,21 +1,21 @@
 package eu.startales.spacepixels.config;
 
+import io.github.ppissias.jtransient.config.DetectionConfig;
+
 import java.util.List;
 
 /** Visible controls for the optional digital-tracking stage; scientific rules belong to JTransient. */
 public final class FaintMoversSettings {
-    public static final DetectionSetting<Boolean> ENABLE = new DetectionSetting<>(
-            "enableFaintMoverSearch", "Search for faint movers", "",
-            "Add an experimental digital-tracking search for point-like movers too faint in individual frames. "
-                    + "Needs at least 8 kept frames with capture times in one session. Results are unverified candidates; "
-                    + "the search can add several minutes. Known-object predictions are used only for comparisons.",
-            false, Boolean.class, c -> c.enableFaintMoverSearch, (c, v) -> c.enableFaintMoverSearch = v);
-    public static final DetectionSetting<Boolean> TRAILS = new DetectionSetting<>(
-            "enableTrailedFaintMoverSearch", "Search short trails (experimental)", "",
-            "Use line-shaped templates for movers that trail by two to six star widths during an exposure. "
-                    + "This selects the short-trail search for this run. Automatic fastest motion uses the measured trail length "
-                    + "and trial count. Confirm any candidates independently.",
-            false, Boolean.class, c -> c.enableTrailedFaintMoverSearch, (c, v) -> c.enableTrailedFaintMoverSearch = v);
+    /** Display labels for {@link DetectionConfig#faintMoverMode} values 0 to 3. */
+    public static final String[] MODE_NAMES = {"Off", "Point", "Trailed", "Both"};
+
+    public static final DetectionSetting<Integer> MODE = new DetectionSetting<>(
+            "faintMoverMode", "Faint-mover search", "",
+            "Choose which experimental digital-tracking searches run (needs at least 8 kept frames with capture times in one session): "
+                    + "Off skips digital tracking; Point searches point-like movers (up to about 2 star widths per exposure); "
+                    + "Trailed searches short trails (about 2 to 6 star widths per exposure, about five times slower); "
+                    + "Both runs Point and then Trailed in the same run. Results are unverified candidates; known-object predictions are used only for comparisons.",
+            false, Integer.class, DetectionConfig::effectiveFaintMoverMode, (c, v) -> c.faintMoverMode = v);
     public static final DetectionSetting<Double> MIN_DISPLACEMENT = new DetectionSetting<>(
             "faintMoverMinDisplacementFwhm", "Slowest motion", "",
             "Smallest rate searched, in arcsec/min when WCS and session times are available. The lower bound is 2 star widths over the session; "
@@ -49,12 +49,12 @@ public final class FaintMoversSettings {
             true, Boolean.class, c -> c.enableFaintMoverFrameLimit, (c, v) -> c.enableFaintMoverFrameLimit = v);
     public static final DetectionSetting<Double> CLOUD_SPREAD = new DetectionSetting<>(
             "faintMoverCloudSpread", "Allow for clouds above", "",
-            "How much the frames' transparency may vary before the search allows for clouds, as the standard deviation "
+            "How much the frames' transparency may vary before the point search allows for clouds, as the standard deviation "
                     + "of the share of starlight each frame shows over its median. Through clouds, faint stars and galaxies "
-                    + "change brightness between frames and leave false slow candidates; above this the search scales the "
+                    + "change brightness between frames and leave false slow candidates; above this the point search scales the "
                     + "static sky to each frame's transparency and weights cloudy frames less, which takes 1.2 to 2 times as "
                     + "long. Clear sessions measure below 0.05, hazy ones up to about 0.2; false candidates appeared from "
-                    + "0.24. 0 always allows for clouds.",
+                    + "0.24. 0 always allows for clouds. The trailed search does not use cloud correction.",
             true, Double.class, c -> c.faintMoverCloudSpread, (c, v) -> c.faintMoverCloudSpread = v);
     public static final DetectionSetting<Integer> SEARCH_SPEED = new DetectionSetting<>(
             "faintMoverSearchSpeed", "Search speed", "",
@@ -74,6 +74,6 @@ public final class FaintMoversSettings {
 
     /** Returns all bindings in display order; Auto-Tune preserves these values. */
     public static List<DetectionSetting<?>> all() {
-        return List.of(ENABLE, TRAILS, MIN_DISPLACEMENT, AUTO_MAX_SPEED, MAX_SPEED, MIN_SCORE, FRAME_LIMIT, CLOUD_SPREAD, SEARCH_SPEED, TIME_LIMIT);
+        return List.of(MODE, MIN_DISPLACEMENT, AUTO_MAX_SPEED, MAX_SPEED, MIN_SCORE, FRAME_LIMIT, CLOUD_SPREAD, SEARCH_SPEED, TIME_LIMIT);
     }
 }

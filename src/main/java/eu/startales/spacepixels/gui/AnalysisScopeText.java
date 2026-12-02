@@ -14,7 +14,12 @@ final class AnalysisScopeText {
         List<String> enabled = new ArrayList<>();
         enabled.add("moving objects and streaks");
         if (config.enableSlowMoverDetection) enabled.add("slow movers");
-        if (config.enableFaintMoverSearch) enabled.add("faint movers (experimental)");
+        switch (config.effectiveFaintMoverMode()) {
+            case DetectionConfig.FAINT_MOVERS_POINT -> enabled.add("faint movers (point, experimental)");
+            case DetectionConfig.FAINT_MOVERS_TRAIL -> enabled.add("faint movers (trailed, experimental)");
+            case DetectionConfig.FAINT_MOVERS_BOTH -> enabled.add("faint movers (point and trailed, experimental)");
+            default -> { }
+        }
         if (config.enableAnomalyRescue) enabled.add("anomaly rescue");
         if (config.enableResidualTransientAnalysis && config.enableLocalRescueCandidates) enabled.add("local rescue");
         if (config.enableResidualTransientAnalysis && config.enableLocalActivityClusters) enabled.add("activity clusters");

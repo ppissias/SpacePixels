@@ -144,9 +144,9 @@ public class SpacePixelsCliTest {
     }
 
     /**
-     * A search counts as done when the session has a report of it newer than the profile and the session's products,
-     * recorded by a run that asked for the same (search, Auto-Tune, settings, compute, a report at least as full), with
-     * a completed faint-mover search; newer predictions make it out of date again.
+     * A run counts as done when the session has a report newer than the profile and the session's products, recorded
+     * by a run that asked for the same (search, Auto-Tune, settings, compute, a report at least as full), with its
+     * requested faint-mover search(es) completed; newer predictions make it out of date again.
      */
     @Test public void detectResumesFromUpToDateReports() throws Exception {
         File root = workspace();
@@ -158,46 +158,146 @@ public class SpacePixelsCliTest {
         long t = System.currentTimeMillis() - 60_000;
         profile.setLastModified(t - 30_000);
         var data = eu.startales.spacepixels.tools.RunArguments.Report.DATA;
+        var html = eu.startales.spacepixels.tools.RunArguments.Report.HTML;
         var options = eu.startales.spacepixels.config.DetectionRunOptions.defaults();
         java.util.function.BiFunction<String, eu.startales.spacepixels.tools.RunArguments.Report, SessionSteps.RunRecord> record =
                 (search, kind) -> {
                     var config = new io.github.ppissias.jtransient.config.DetectionConfig();
-                    config.enableTrailedFaintMoverSearch = search.equals("trailed");
+                    config.faintMoverMode = SessionSteps.faintMoverMode(search);
                     return SessionSteps.RunRecord.of(search, io.github.ppissias.jtransient.engine.AutoTuneProfile.MAXIMUM, config, options, kind);
                 };
-        Map<String, SessionSteps.RunRecord> request = Map.of("point", record.apply("point", data), "trailed", record.apply("trailed", data));
-        File point = report(prepared, "detections_20261130_100000", "completed", t);
+        File point = report(prepared, "detections_20261130_100000", "{\"faintMoverSearch\":{\"status\":\"completed\"}}", t);
         record.apply("point", data).write(point);
-        File trailed = report(prepared, "detections_20261130_100100", "completed", t + 1_000);
-        record.apply("trailed", eu.startales.spacepixels.tools.RunArguments.Report.HTML).write(trailed);
-        assertEquals(Map.of("point", point.getName(), "trailed", trailed.getName()), SessionSteps.upToDate(session, workspace, request));
+        File trailed = report(prepared, "detections_20261130_100100", "{\"trailedFaintMoverSearch\":{\"status\":\"completed\"}}", t + 1_000);
+        record.apply("trailed", html).write(trailed);
+        File both = report(prepared, "detections_20261130_100200",
+                "{\"faintMoverSearch\":{\"status\":\"completed\"},\"trailedFaintMoverSearch\":{\"status\":\"completed\"}}", t + 2_000);
+        record.apply("both", data).write(both);
+        File off = report(prepared, "detections_20261130_100250", "{}", t + 2_500);
+        record.apply("off", data).write(off);
 
-        // A data-only report does not stand for an HTML request; an HTML one does.
-        var html = eu.startales.spacepixels.tools.RunArguments.Report.HTML;
-        assertEquals(Map.of("trailed", trailed.getName()), SessionSteps.upToDate(session, workspace,
-                Map.of("point", record.apply("point", html), "trailed", record.apply("trailed", html))));
+        assertEquals(point.getName(), SessionSteps.upToDate(session, workspace, record.apply("point", data)));
+        assertEquals(trailed.getName(), SessionSteps.upToDate(session, workspace, record.apply("trailed", data)));
+        assertEquals(both.getName(), SessionSteps.upToDate(session, workspace, record.apply("both", data)));
+        assertEquals(off.getName(), SessionSteps.upToDate(session, workspace, record.apply("off", data)));
+
+        // A data-only report does not stand for an HTML request; an HTML one stands for both.
+        assertEquals(null, SessionSteps.upToDate(session, workspace, record.apply("point", html)));
+        assertEquals(trailed.getName(), SessionSteps.upToDate(session, workspace, record.apply("trailed", html)));
         // Another Auto-Tune level is another run.
         var config = new io.github.ppissias.jtransient.config.DetectionConfig();
-        assertEquals(Map.of("trailed", trailed.getName()), SessionSteps.upToDate(session, workspace, Map.of("point",
-                SessionSteps.RunRecord.of("point", null, config, options, data), "trailed", record.apply("trailed", data))));
-        // A report without a record, or whose faint-mover search did not complete, is done again.
-        File old = report(prepared, "detections_20261130_100200", "completed", t + 2_000);
-        File truncated = report(prepared, "detections_20261130_100300", "truncated", t + 3_000);
-        record.apply("point", data).write(truncated);
-        assertEquals(Map.of("point", point.getName(), "trailed", trailed.getName()), SessionSteps.upToDate(session, workspace, request));
+        config.faintMoverMode = io.github.ppissias.jtransient.config.DetectionConfig.FAINT_MOVERS_POINT;
+        assertEquals(null, SessionSteps.upToDate(session, workspace, SessionSteps.RunRecord.of("point", null, config, options, data)));
+        // A report without a record, or where either search in 'both' did not complete, is done again.
+        report(prepared, "detections_20261130_100300", "{\"faintMoverSearch\":{\"status\":\"completed\"}}", t + 3_000);
+        File truncatedBoth = report(prepared, "detections_20261130_100400",
+                "{\"faintMoverSearch\":{\"status\":\"completed\"},\"trailedFaintMoverSearch\":{\"status\":\"truncated\"}}", t + 4_000);
+        record.apply("both", data).write(truncatedBoth);
+        assertEquals(both.getName(), SessionSteps.upToDate(session, workspace, record.apply("both", data)));
 
         File predictions = new File(prepared, "solar_system.json");
         Files.writeString(predictions.toPath(), "{}");
         predictions.setLastModified(t + 500);
-        assertEquals(Map.of("trailed", trailed.getName()), SessionSteps.upToDate(session, workspace, request));
+        assertEquals(null, SessionSteps.upToDate(session, workspace, record.apply("point", data)));
+        assertEquals(trailed.getName(), SessionSteps.upToDate(session, workspace, record.apply("trailed", data)));
     }
 
-    private static File report(File prepared, String name, String faintMoverStatus, long time) throws Exception {
+    /** A single 'both' report supersedes older separate point/trailed reports; stamps and export handle FT# candidates. */
+    @Test public void bothReportSupersedesSeparateReportsAndHandlesFtInStampsAndExport() throws Exception {
+        File root = temporary.newFolder("ft_root");
+        Path sessionDir = SyntheticDatasetFactory.createSolvedMono16FitsSequence(root.toPath(), "s1", 6);
+        assertEquals(0, run("init", root.getPath(), "--site", "W84", "--latitude", "-30.1", "--longitude", "-70.8", "--altitude", "2200").exitCode);
+        Workspace workspace = Workspace.find(root);
+        WorkspaceSession session = workspace.sessions(List.of("s1")).getFirst();
+        File prepared = session.prepared();
+        long t = System.currentTimeMillis() - 60_000;
+        File oldPoint = report(prepared, "detections_20261130_100000", "{}", t);
+        Files.writeString(oldPoint.toPath().resolve("detection_config.json"), "{\"faintMoverMode\":1}");
+        File oldTrailed = report(prepared, "detections_20261130_100100", "{}", t + 1_000);
+        Files.writeString(oldTrailed.toPath().resolve("detection_config.json"), "{\"faintMoverMode\":2}");
+        assertEquals(List.of(oldPoint, oldTrailed), ObjectSteps.reports(session, null));
+
+        // Write a newer 'both' report containing FM1 and FT1 on the real synthetic frames.
+        var files = new eu.startales.spacepixels.fits.FitsImportService(prepared, null).readFiles();
+        var framesJson = new StringBuilder();
+        var ftPos = new StringBuilder();
+        var fmPos = new StringBuilder();
+        for (int i = 0; i < files.length; i++) {
+            if (i > 0) { framesJson.append(','); ftPos.append(','); fmPos.append(','); }
+            framesJson.append(String.format(java.util.Locale.US,
+                    "{\"fileName\":\"%s\",\"width\":%d,\"height\":%d,\"timestampMillis\":%d,\"exposureMillis\":%d}",
+                    files[i].getFileName(), files[i].getSizeWidth(), files[i].getSizeHeight(),
+                    files[i].getObservationTimestamp(), files[i].getExposureDurationMillis()));
+            fmPos.append(String.format(java.util.Locale.US, "{\"frameNumber\":%d,\"x\":%.1f,\"y\":40.0}", i + 1, 20.0 + 2 * i));
+            ftPos.append(String.format(java.util.Locale.US, "{\"frameNumber\":%d,\"x\":%.1f,\"y\":50.0}", i + 1, 25.0 + 4 * i));
+        }
+        String bothData = "{\"inputFrames\":[" + framesJson + "],\"findings\":[],"
+                + "\"faintMovers\":[{\"id\":\"FM1\",\"x\":20,\"y\":40,\"referenceTimeMillis\":" + files[0].getObservationTimestamp()
+                + ",\"vxPixelsPerMinute\":0.5,\"vyPixelsPerMinute\":0,\"fittedPositions\":[" + fmPos + "]}],"
+                + "\"trailedFaintMovers\":[{\"id\":\"FT1\",\"x\":25,\"y\":50,\"referenceTimeMillis\":" + files[0].getObservationTimestamp()
+                + ",\"vxPixelsPerMinute\":1.0,\"vyPixelsPerMinute\":0,\"fittedPositions\":[" + ftPos + "]}],"
+                + "\"faintMoverSearch\":{\"status\":\"completed\",\"fwhmPixels\":2.5},"
+                + "\"trailedFaintMoverSearch\":{\"status\":\"completed\",\"fwhmPixels\":2.5}}";
+        File bothReport = report(prepared, "detections_20261130_100200", bothData, t + 2_000);
+        Files.writeString(bothReport.toPath().resolve("detection_config.json"), "{\"faintMoverMode\":3}");
+        assertEquals(List.of(bothReport), ObjectSteps.reports(session, null));
+
+        // stamps writes a cutout PNG for FT1.
+        Run stamps = run("stamps", "s1", "--ids", "FT1", "--size", "32", "--workspace", root.getPath());
+        assertEquals(stamps.log + stamps.json, 0, stamps.exitCode);
+        var pics = stamps.json.getAsJsonArray("sessions").get(0).getAsJsonObject().getAsJsonArray("pictures");
+        assertEquals(1, pics.size());
+        assertEquals("FT1", pics.get(0).getAsJsonObject().get("id").getAsString());
+        assertTrue(new File(pics.get(0).getAsJsonObject().get("file").getAsString()).isFile());
+
+        // export reads saved sub-stack observations for FT1 and writes an ADES PSV file.
+        var entry = new eu.startales.spacepixels.mpc.SavedMeasurements.Entry();
+        entry.id = "FT1";
+        entry.subStacks = new java.util.ArrayList<>();
+        for (int idx : new int[]{0, 2, 4}) {
+            var sub = new eu.startales.spacepixels.mpc.SavedMeasurements.SavedSubStack();
+            sub.firstCutout = idx; sub.lastCutout = idx + 1; sub.frames = 2;
+            sub.midpointMillis = files[idx].getObservationTimestamp() + 15_000L;
+            sub.exposureMillis = 30_000L;
+            sub.x = 25 + 4 * idx; sub.y = 50; sub.snr = 12.0;
+            var obs = new eu.startales.spacepixels.mpc.SavedMeasurements.SavedObservation();
+            obs.frameNumber = idx + 1; obs.midpointMillis = sub.midpointMillis; obs.exposureMillis = 30_000L;
+            obs.x = sub.x; obs.y = sub.y; obs.raDegrees = 150.0 + idx * 0.005; obs.decDegrees = 20.0;
+            obs.rmsRaArcsec = 0.2; obs.rmsDecArcsec = 0.2; obs.astCat = "Gaia3"; obs.notes = "K";
+            sub.observation = obs;
+            entry.subStacks.add(sub);
+        }
+        eu.startales.spacepixels.mpc.SavedMeasurements.save(bothReport, Map.of("FT1", entry));
+        File psv = new File(temporary.getRoot(), "ft1.psv");
+        Run exported = run("export", "s1/" + bothReport.getName() + "#FT1", "--out", psv.getPath(), "--workspace", root.getPath());
+        assertEquals(exported.log + exported.json, 0, exported.exitCode);
+        assertTrue(psv.isFile());
+        String psvText = Files.readString(psv.toPath(), StandardCharsets.UTF_8);
+        assertTrue(psvText, psvText.contains("|K"));
+        assertTrue(exported.json.toString(), exported.json.toString().contains("FT1"));
+    }
+
+    /** --search accepts off, point, trailed and both (or null to follow the profile) and refuses anything else. */
+    @Test public void searchModesAreValidated() {
+        assertEquals(null, SpacePixelsCli.searchMode(null));
+        assertEquals("off", SpacePixelsCli.searchMode("OFF"));
+        assertEquals("point", SpacePixelsCli.searchMode("point"));
+        assertEquals("trailed", SpacePixelsCli.searchMode("trailed"));
+        assertEquals("both", SpacePixelsCli.searchMode("both"));
+        try {
+            SpacePixelsCli.searchMode("trail");
+            org.junit.Assert.fail("Unexpected mode accepted");
+        } catch (CliException expected) {
+            assertEquals(CliException.INVALID_INPUT, expected.exitCode());
+        }
+    }
+
+    private static File report(File prepared, String name, String reportDataJson, long time) throws Exception {
         File report = new File(prepared, name);
         assertTrue(report.mkdir());
         Files.writeString(report.toPath().resolve("detection_config.json"), "{}");
         File data = new File(report, "report-data.json");
-        Files.writeString(data.toPath(), "{\"faintMoverSearch\": {\"status\": \"" + faintMoverStatus + "\"}}");
+        Files.writeString(data.toPath(), reportDataJson);
         assertTrue(data.setLastModified(time));
         return report;
     }

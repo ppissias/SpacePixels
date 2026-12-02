@@ -44,10 +44,10 @@ final class StartupTips {
                     + "clusters and variable stars of your field. Switch on <b>Catalog annotations</b> (A) in <b>Preview "
                     + "Frame</b> or <b>Blink</b> to draw them on the frames.",
                     "annotate-stars-deep-sky-objects-and-variable-stars"),
-            new Tip("SpacePixels searches for moving objects too faint to see in a single frame: <b>Search for faint "
-                    + "movers</b> under <b>Detection Settings → Faint Movers (experimental)</b>. It adds up the frames along "
-                    + "many trial motions, so a faint mover builds up while the noise does not. It is on by default, takes "
-                    + "extra time, and its candidates are unverified; switch it off there for quicker runs.", FAINT_MOVERS),
+            new Tip("SpacePixels searches for moving objects too faint to see in a single frame: <b>Faint-mover "
+                    + "search</b> under <b>Detection Settings → Faint Movers (experimental)</b>. It adds up the frames along "
+                    + "many trial motions, so a faint mover builds up while the noise does not. Point mode is on by default, "
+                    + "takes extra time, and its candidates are unverified; choose Off for quicker runs, or Trailed / Both for faster trailed movers.", FAINT_MOVERS),
             new Tip("You can let <b>Automatic fastest motion</b> size the faint-mover search to your exposures, or set "
                     + "<b>Slowest motion</b>, <b>Fastest motion</b> and a <b>Time limit</b> yourself. As a guide, main-belt "
                     + "asteroids typically move about 0.2 to 0.7 arcsec/min, Jupiter Trojans about 0.2 to 0.3, Kuiper belt "

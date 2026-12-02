@@ -61,5 +61,14 @@ public class AnalysisScopeTextTest {
         assertTrue(text.contains("readiness checked during run"));
         config.enableResidualTransientAnalysis = true;
         assertTrue(AnalysisScopeText.analyses(config).contains("local rescue"));
+
+        config.faintMoverMode = DetectionConfig.FAINT_MOVERS_OFF;
+        assertFalse(AnalysisScopeText.analyses(config).contains("faint movers"));
+        config.faintMoverMode = DetectionConfig.FAINT_MOVERS_POINT;
+        assertTrue(AnalysisScopeText.analyses(config).contains("faint movers (point, experimental)"));
+        config.faintMoverMode = DetectionConfig.FAINT_MOVERS_TRAIL;
+        assertTrue(AnalysisScopeText.analyses(config).contains("faint movers (trailed, experimental)"));
+        config.faintMoverMode = DetectionConfig.FAINT_MOVERS_BOTH;
+        assertTrue(AnalysisScopeText.analyses(config).contains("faint movers (point and trailed, experimental)"));
     }
 }

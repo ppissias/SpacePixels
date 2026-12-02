@@ -89,6 +89,9 @@ public class ViewerLayerStateTest {
         }
         assertEquals(ViewerLayer.MOVING_TRACKS, ViewerLayer.of(FindingCategory.MOVING_TARGET));
         assertEquals(ViewerLayer.STREAK_TRACKS, ViewerLayer.of(FindingCategory.STREAK_TRACK));
+        assertEquals(ViewerLayer.FAINT_MOVERS, ViewerLayer.of(FindingCategory.FAINT_MOVER));
+        assertEquals(ViewerLayer.TRAILED_FAINT_MOVERS, ViewerLayer.of(FindingCategory.TRAILED_FAINT_MOVER));
+        assertEquals(ViewerLayer.REPORT_FINDINGS, ViewerLayer.of(FindingCategory.TRAILED_FAINT_MOVER).parent);
         assertEquals(ViewerLayer.REPORT_FINDINGS, ViewerLayer.of(FindingCategory.MOVING_TARGET).parent);
         assertEquals(ViewerLayer.OTHER_FINDINGS, ViewerLayer.of(FindingCategory.ANOMALY).parent);
         assertEquals(ViewerLayer.CATALOGUE, ViewerLayer.of(SkyMark.Kind.NAMED_STAR).parent);
@@ -138,6 +141,46 @@ public class ViewerLayerStateTest {
             assertTrue(section.isAvailable(ViewerLayer.MOVING_TRACKS));
             assertFalse("a run without streak tracks has nothing to switch", section.isAvailable(ViewerLayer.STREAK_TRACKS));
             assertEquals("none in report", section.row(ViewerLayer.STREAK_TRACKS).countText());
+        });
+    }
+
+    /** Point and trailed faint movers have separate rows with independent counts and switches. */
+    @Test public void pointAndTrailedFaintMoversAreSeparate() throws Exception {
+        FitsFileInformation[] files = {
+                new FitsFileInformation("a.fit", "a.fit", true, 100, 80, java.util.Map.of("DATE-OBS", "2026-03-10T02:00:00")),
+                new FitsFileInformation("b.fit", "b.fit", true, 100, 80, java.util.Map.of("DATE-OBS", "2026-03-10T02:10:00"))};
+        var t = new io.github.ppissias.jtransient.telemetry.FaintMoverSearchTelemetry();
+        t.searchedFrameIndices = List.of(0, 1);
+        var tt = new io.github.ppissias.jtransient.telemetry.FaintMoverSearchTelemetry();
+        tt.searchedFrameIndices = List.of(0, 1);
+        var telemetry = new io.github.ppissias.jtransient.telemetry.PipelineTelemetry();
+        telemetry.faintMoverSearchTelemetry = t;
+        telemetry.trailedFaintMoverSearchTelemetry = tt;
+        var gson = new com.google.gson.Gson();
+        var fm = gson.fromJson("{\"x\":20,\"y\":20,\"vx\":1,\"vy\":0,\"referenceTimeMillis\":" + files[0].getObservationTimestamp() + "}",
+                io.github.ppissias.jtransient.core.FaintMoverCandidate.class);
+        var ft = gson.fromJson("{\"x\":60,\"y\":40,\"vx\":3,\"vy\":0,\"referenceTimeMillis\":" + files[0].getObservationTimestamp() + "}",
+                io.github.ppissias.jtransient.core.FaintMoverCandidate.class);
+        var both = eu.startales.spacepixels.detection.FaintMoverOverlay.from(PipelineResult.builder()
+                .telemetry(telemetry).faintMoverCandidates(List.of(fm)).trailedFaintMoverCandidates(List.of(ft)).build(), files);
+        var pointOnly = eu.startales.spacepixels.detection.FaintMoverOverlay.from(PipelineResult.builder()
+                .telemetry(telemetry).faintMoverCandidates(List.of(fm)).build(), files);
+        SwingUtilities.invokeAndWait(() -> {
+            ViewerLayerState state = new ViewerLayerState(null);
+            FindingsSection section = new FindingsSection(state);
+            section.setFaintMovers(both, true);
+            assertEquals("1", section.row(ViewerLayer.FAINT_MOVERS).countText());
+            assertEquals("1", section.row(ViewerLayer.TRAILED_FAINT_MOVERS).countText());
+            assertTrue(section.isAvailable(ViewerLayer.FAINT_MOVERS));
+            assertTrue(section.isAvailable(ViewerLayer.TRAILED_FAINT_MOVERS));
+            section.row(ViewerLayer.TRAILED_FAINT_MOVERS).eye().doClick();
+            assertFalse(state.isVisible(ViewerLayer.TRAILED_FAINT_MOVERS));
+            assertTrue(state.isVisible(ViewerLayer.FAINT_MOVERS));
+
+            section.setFaintMovers(pointOnly, true);
+            assertTrue(section.isAvailable(ViewerLayer.FAINT_MOVERS));
+            assertFalse(section.isAvailable(ViewerLayer.TRAILED_FAINT_MOVERS));
+            assertEquals("none in report", section.row(ViewerLayer.TRAILED_FAINT_MOVERS).countText());
         });
     }
 

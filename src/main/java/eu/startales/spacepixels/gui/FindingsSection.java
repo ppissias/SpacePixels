@@ -58,8 +58,8 @@ final class FindingsSection {
         captionRow.setOpaque(false);
         captionRow.add(caption, BorderLayout.EAST);
         add(body, captionRow);
-        for (ViewerLayer layer : List.of(ViewerLayer.VARIABLE_STARS, ViewerLayer.FAINT_MOVERS, ViewerLayer.MOVING_TRACKS,
-                ViewerLayer.STREAK_TRACKS)) {
+        for (ViewerLayer layer : List.of(ViewerLayer.VARIABLE_STARS, ViewerLayer.FAINT_MOVERS,
+                ViewerLayer.TRAILED_FAINT_MOVERS, ViewerLayer.MOVING_TRACKS, ViewerLayer.STREAK_TRACKS)) {
             add(body, row(layer, state, null, 0));
         }
         expand.putClientProperty("JButton.buttonType", "borderless");
@@ -165,15 +165,24 @@ final class FindingsSection {
     }
 
     private void updateFaintMovers() {
-        int candidates = faintMovers == null ? 0 : faintMovers.candidates().size();
-        int referenced = references.getOrDefault(ViewerLayer.FAINT_MOVERS, 0);
-        boolean available = faintMoversAvailable || referenced > 0;
-        rows.get(ViewerLayer.FAINT_MOVERS).setAvailable(available,
-                available ? String.valueOf((faintMoversAvailable ? candidates : 0) + referenced) : reason(faintMovers != null, candidates),
-                available ? "Experimental FM candidates: faint dashed fitted paths and rings at each frame's exposure midpoint. These are unverified."
-                        + (referenced > 0 ? " Dashed squares marked ref are report reference positions without a fitted path." : "")
-                        : "Run Detect Moving Targets with the faint-mover search enabled on this session to see its candidates here.");
+        updateFaintMoverRow(ViewerLayer.FAINT_MOVERS, false,
+                "Experimental FM candidates: faint dashed fitted paths and rings at each frame's exposure midpoint. These are unverified.",
+                "Run Detect Moving Targets with point faint-mover search enabled on this session to see its candidates here.");
+        updateFaintMoverRow(ViewerLayer.TRAILED_FAINT_MOVERS, true,
+                "Experimental FT candidates (short trails): faint dashed fitted paths and rings at each frame's exposure midpoint. These are unverified.",
+                "Run Detect Moving Targets with trailed faint-mover search enabled on this session to see its candidates here.");
         updateSwitch();
+    }
+
+    private void updateFaintMoverRow(ViewerLayer layer, boolean trailed, String description, String unavailableHint) {
+        int candidates = faintMovers == null ? 0 : faintMovers.count(trailed);
+        int referenced = references.getOrDefault(layer, 0);
+        boolean available = (faintMoversAvailable && candidates > 0) || referenced > 0;
+        rows.get(layer).setAvailable(available,
+                available ? String.valueOf((faintMoversAvailable ? candidates : 0) + referenced) : reason(faintMovers != null, candidates),
+                available ? description
+                        + (referenced > 0 ? " Dashed squares marked ref are report reference positions without a fitted path." : "")
+                        : unavailableHint);
     }
 
     void setFindings(FindingOverlay overlay, boolean available) {
@@ -184,7 +193,8 @@ final class FindingsSection {
             }
         }
         references.clear();
-        for (ViewerLayer layer : List.of(ViewerLayer.MOVING_TRACKS, ViewerLayer.STREAK_TRACKS, ViewerLayer.FAINT_MOVERS)) {
+        for (ViewerLayer layer : List.of(ViewerLayer.MOVING_TRACKS, ViewerLayer.STREAK_TRACKS,
+                ViewerLayer.FAINT_MOVERS, ViewerLayer.TRAILED_FAINT_MOVERS)) {
             if (available && counts.containsKey(layer)) references.put(layer, counts.get(layer));
         }
         updateTracks();

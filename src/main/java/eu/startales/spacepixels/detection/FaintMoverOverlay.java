@@ -13,6 +13,11 @@ import java.util.Map;
 public final class FaintMoverOverlay {
     /** One unverified path, numbered in engine/report order, with motion in pixels per minute. */
     public record Candidate(String id, double x, double y, double vx, double vy, long referenceTimeMillis) {
+        /** Whether this candidate came from the short-trail faint-mover search ({@code FT#}). */
+        public boolean trailed() {
+            return FindingCategory.fromId(id) == FindingCategory.TRAILED_FAINT_MOVER;
+        }
+
         /** Evaluates the fitted path at an exposure midpoint in UTC milliseconds. */
         public double[] positionAt(long midpoint) {
             double minutes = (midpoint - referenceTimeMillis) / 60000.0;
@@ -53,11 +58,21 @@ public final class FaintMoverOverlay {
                 ? null : midpoints.get(new File(file.getFilePath()).getAbsolutePath());
     }
 
+    /** How many candidates of one search kind (point-like or short-trail) this overlay holds. */
+    public int count(boolean trailed) {
+        return (int) candidates.stream().filter(c -> c.trailed() == trailed).count();
+    }
+
     /** Whether these viewer files include a searched frame and the run found candidates. */
     public boolean coversAnyOf(FitsFileInformation[] files) {
         if (candidates.isEmpty() || files == null) return false;
         for (var file : files) if (midpoint(file) != null) return true;
         return false;
+    }
+
+    /** Whether these viewer files include a searched frame and the run found candidates of one search kind. */
+    public boolean coversAnyOf(FitsFileInformation[] files, boolean trailed) {
+        return count(trailed) > 0 && coversAnyOf(files);
     }
 
     /** Returns searched exposure midpoints in UTC milliseconds, for drawing the fitted path. */

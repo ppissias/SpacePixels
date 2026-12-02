@@ -38,6 +38,7 @@ public final class SpacePixelsDetectionProfileIO {
     private static final String VARIABLE_CARD_LIMIT_FIELD = "variableStarMaxCandidateCards";
     private static final String VARIABLE_SORT_ORDER_FIELD = "variableStarSortOrder";
     private static final String FAINT_MOVER_AUTO_MAX_SPEED_FIELD = "faintMoverAutoMaxSpeed";
+    private static final String FAINT_MOVER_MODE_FIELD = "faintMoverMode";
     private static final String QUALITY_GROW_SIGMA_MULTIPLIER_FIELD = "qualityGrowSigmaMultiplier";
     private static final String QUALITY_MAX_ELONGATION_FOR_FWHM_FIELD = "qualityMaxElongationForFwhm";
     private static final String LEGACY_GROW_SIGMA_MULTIPLIER_FIELD = "growSigmaMultiplier";
@@ -59,6 +60,20 @@ public final class SpacePixelsDetectionProfileIO {
                 && (!autoMaxElement.isJsonPrimitive() || !autoMaxElement.getAsJsonPrimitive().isBoolean())) {
             throw new IOException("Invalid value for " + FAINT_MOVER_AUTO_MAX_SPEED_FIELD + ".");
         }
+        JsonElement modeElement = root.get(FAINT_MOVER_MODE_FIELD);
+        if (modeElement != null && !modeElement.isJsonNull()) {
+            try {
+                if (!modeElement.isJsonPrimitive() || !modeElement.getAsJsonPrimitive().isNumber()) {
+                    throw new IOException("Invalid value for " + FAINT_MOVER_MODE_FIELD + ".");
+                }
+                int mode = modeElement.getAsBigDecimal().intValueExact();
+                if (mode < -1 || mode > DetectionConfig.FAINT_MOVERS_BOTH) {
+                    throw new IOException("Invalid value for " + FAINT_MOVER_MODE_FIELD + ".");
+                }
+            } catch (RuntimeException ex) {
+                throw new IOException("Invalid value for " + FAINT_MOVER_MODE_FIELD + ".", ex);
+            }
+        }
         DetectionConfig detectionConfig = GSON.fromJson(root, DetectionConfig.class);
         if (detectionConfig == null) {
             throw new IOException("Configuration file did not contain a DetectionConfig object.");
@@ -68,6 +83,8 @@ public final class SpacePixelsDetectionProfileIO {
         } catch (DetectionConfigRules.InvalidConfigurationException failure) {
             throw new IOException("Invalid detection profile: " + failure.getMessage(), failure);
         }
+        // Profiles resolve the legacy enable/trail switch pair into an explicit mode (defaulting to Point for new profiles).
+        detectionConfig.faintMoverMode = detectionConfig.effectiveFaintMoverMode();
 
         int autoTuneMaxCandidateFrames = SpacePixelsDetectionProfile.DEFAULT_AUTO_TUNE_MAX_CANDIDATE_FRAMES;
         JsonElement autoTuneElement = root.get(AUTO_TUNE_MAX_CANDIDATE_FRAMES_FIELD);
@@ -99,7 +116,19 @@ public final class SpacePixelsDetectionProfileIO {
         current.addProperty(AUTO_TUNE_MAX_CANDIDATE_FRAMES_FIELD, SpacePixelsDetectionProfile.DEFAULT_AUTO_TUNE_MAX_CANDIDATE_FRAMES);
         current.addProperty(VARIABLE_CARD_LIMIT_FIELD, VariableStarReportOptions.DEFAULT_MAX_CANDIDATE_CARDS);
         current.addProperty(VARIABLE_SORT_ORDER_FIELD, VariableStarReportOptions.DEFAULT.sortOrder().name());
-        return !saved.keySet().equals(current.keySet());
+        if (!saved.keySet().equals(current.keySet())) {
+            return true;
+        }
+        JsonElement modeElement = saved.get(FAINT_MOVER_MODE_FIELD);
+        if (modeElement == null || !modeElement.isJsonPrimitive() || !modeElement.getAsJsonPrimitive().isNumber()) {
+            return true;
+        }
+        try {
+            int mode = modeElement.getAsBigDecimal().intValueExact();
+            return mode < DetectionConfig.FAINT_MOVERS_OFF || mode > DetectionConfig.FAINT_MOVERS_BOTH;
+        } catch (RuntimeException ex) {
+            return true;
+        }
     }
 
     public static File migrate(File sourceFile, File targetFile, SpacePixelsDetectionProfile detectionProfile) throws IOException {
@@ -143,6 +172,7 @@ public final class SpacePixelsDetectionProfileIO {
     public static void write(Writer writer, DetectionConfig detectionConfig, int autoTuneMaxCandidateFrames,
                              VariableStarReportOptions options) {
         JsonObject root = GSON.toJsonTree(detectionConfig).getAsJsonObject();
+        root.addProperty(FAINT_MOVER_MODE_FIELD, detectionConfig.effectiveFaintMoverMode());
         root.addProperty(
                 AUTO_TUNE_MAX_CANDIDATE_FRAMES_FIELD,
                 SpacePixelsDetectionProfile.normalizeAutoTuneMaxCandidateFrames(autoTuneMaxCandidateFrames));

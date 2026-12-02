@@ -192,6 +192,73 @@ public class FrameViewFindingsTest {
         });
     }
 
+    /** Point (FM#) and trailed (FT#) faint movers follow their own layers, and saved reports restore both fitted paths. */
+    @Test public void pointAndTrailedFaintMoversFollowTheirOwnLayers() throws Exception {
+        FitsFileInformation first = timed("a.fit", "2026-03-10T02:00:00");
+        FitsFileInformation second = timed("b.fit", "2026-03-10T02:10:00");
+        var telemetry = new io.github.ppissias.jtransient.telemetry.PipelineTelemetry();
+        telemetry.faintMoverSearchTelemetry = new io.github.ppissias.jtransient.telemetry.FaintMoverSearchTelemetry();
+        telemetry.faintMoverSearchTelemetry.searchedFrameIndices = List.of(0, 1);
+        telemetry.trailedFaintMoverSearchTelemetry = new io.github.ppissias.jtransient.telemetry.FaintMoverSearchTelemetry();
+        telemetry.trailedFaintMoverSearchTelemetry.searchedFrameIndices = List.of(0, 1);
+        var gson = new com.google.gson.Gson();
+        var fm = gson.fromJson("{\"x\":50,\"y\":40,\"vx\":2,\"vy\":0,\"referenceTimeMillis\":" + first.getObservationTimestamp() + "}",
+                io.github.ppissias.jtransient.core.FaintMoverCandidate.class);
+        var ft = gson.fromJson("{\"x\":120,\"y\":100,\"vx\":4,\"vy\":0,\"referenceTimeMillis\":" + first.getObservationTimestamp() + "}",
+                io.github.ppissias.jtransient.core.FaintMoverCandidate.class);
+        FaintMoverOverlay overlay = FaintMoverOverlay.from(PipelineResult.builder().telemetry(telemetry)
+                .faintMoverCandidates(List.of(fm)).trailedFaintMoverCandidates(List.of(ft)).build(), new FitsFileInformation[]{first, second});
+        SwingUtilities.invokeAndWait(() -> {
+            FrameView view = new FrameView();
+            view.setSize(WIDTH * SCALE, HEIGHT * SCALE);
+            view.setFaintMoverOverlay(overlay);
+            view.showFrame(BlinkSequence.fromMono(first, new short[HEIGHT][WIDTH]), new byte[1][65536], false);
+            Color fmColor = FindingCategory.FAINT_MOVER.color(), ftColor = FindingCategory.TRAILED_FAINT_MOVER.color();
+            assertTrue(peak(view, fmColor, 50, 40, 22) >= VIVID);
+            assertTrue(peak(view, ftColor, 120, 100, 22) >= VIVID);
+
+            view.setLayers(without(ViewerLayer.TRAILED_FAINT_MOVERS));
+            assertTrue(peak(view, fmColor, 50, 40, 22) >= VIVID);
+            assertEquals("trailed layer hidden", 0, peak(view, ftColor, 120, 100, 22));
+
+            view.setLayers(without(ViewerLayer.FAINT_MOVERS));
+            assertEquals("point layer hidden", 0, peak(view, fmColor, 50, 40, 22));
+            assertTrue(peak(view, ftColor, 120, 100, 22) >= VIVID);
+
+            view.setLayers(without(ViewerLayer.REPORT_FINDINGS));
+            assertEquals(0, peak(view, fmColor, 50, 40, 22));
+            assertEquals(0, peak(view, ftColor, 120, 100, 22));
+        });
+
+        // Saved reports restore trailedFaintMovers fitted paths and trailedFaintMoverSearch star size.
+        Path folder = Files.createTempDirectory("saved-trailed-overlays");
+        try {
+            FitsFileInformation f1 = new FitsFileInformation(folder.resolve("a.fit").toString(), "a.fit", true, WIDTH, HEIGHT,
+                    Map.of("DATE-OBS", "2026-03-10T02:00:00", "EXPTIME", "60"));
+            FitsFileInformation f2 = new FitsFileInformation(folder.resolve("b.fit").toString(), "b.fit", true, WIDTH, HEIGHT,
+                    Map.of("DATE-OBS", "2026-03-10T02:10:00", "EXPTIME", "60"));
+            long m1 = f1.getObservationTimestamp() + 30_000, m2 = f2.getObservationTimestamp() + 30_000;
+            String reportJson = "{\"schemaVersion\":1,\"frameCount\":2,"
+                    + "\"inputFrames\":[{\"fileName\":\"a.fit\",\"width\":" + WIDTH + ",\"height\":" + HEIGHT + ",\"timestampMillis\":" + f1.getObservationTimestamp() + ",\"exposureMillis\":60000},"
+                    + "{\"fileName\":\"b.fit\",\"width\":" + WIDTH + ",\"height\":" + HEIGHT + ",\"timestampMillis\":" + f2.getObservationTimestamp() + ",\"exposureMillis\":60000}],"
+                    + "\"findings\":[{\"id\":\"FT1\",\"x\":120,\"y\":100,\"frames\":[1,2]}],"
+                    + "\"trailedFaintMovers\":[{\"id\":\"FT1\",\"x\":120,\"y\":100,\"vxPixelsPerMinute\":4,\"vyPixelsPerMinute\":0,\"referenceTimeMillis\":" + m1
+                    + ",\"fittedPositions\":[{\"frameNumber\":1,\"x\":120,\"y\":100,\"midpointMillis\":" + m1 + "},{\"frameNumber\":2,\"x\":160,\"y\":100,\"midpointMillis\":" + m2 + "}]}],"
+                    + "\"trailedFaintMoverSearch\":{\"fwhmPixels\":3.75,\"fwhmFromStars\":true}}";
+            Files.writeString(folder.resolve("report-data.json"), reportJson);
+            Files.writeString(folder.resolve("detection_report.html"), "report");
+            var loaded = SavedReportOverlays.read(folder.resolve("detection_report.html").toFile(), new FitsFileInformation[]{f1, f2});
+            assertEquals(1, loaded.overlays().faintMovers().count(true));
+            assertEquals("FT1", loaded.overlays().faintMovers().candidates().getFirst().id());
+            assertEquals(3.75, loaded.overlays().faintMovers().starSizePixels(), 1e-9);
+            assertTrue("FT1 restored as fitted path, not reference marker", loaded.overlays().findings().markers().isEmpty());
+        } finally {
+            try (var paths = Files.walk(folder)) {
+                paths.sorted(Comparator.reverseOrder()).forEach(path -> path.toFile().delete());
+            }
+        }
+    }
+
     private static FitsFileInformation timed(String name, String date) {
         return new FitsFileInformation(name, name, true, WIDTH, HEIGHT, Map.of("DATE-OBS", date));
     }

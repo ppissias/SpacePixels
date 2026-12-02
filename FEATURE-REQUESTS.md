@@ -16,7 +16,7 @@ A request is a proposal until the maintainer decides on it. A settled choice is 
 | [F35](#f35-raw-colour-frames-in-the-viewers) | Raw colour frames in the viewers | Left for later (2026-11-24); the rest of the Bayer-metadata request is implemented |
 | [F37](#f37-data-quality-masks-and-a-session-exclusion-mask) | Data-quality masks and a session exclusion mask | First version implemented 2026-11-30 (DECam masks); download and other formats remain |
 | [F38](#f38-agent-board-the-agent-shows-results-and-the-user-reviews-them) | Agent board: the agent shows results and the user reviews them | Step 1 implemented 2026-12-01: board and review files, Board window (Agent ▾), `spacepixels-cli board` with orbit-following blinks; later steps proposed |
-| [F39](#f39-faint-mover-modes-off-point-trail-or-both-in-one-run) | Faint-mover modes: off, point, trail or both in one run | Decided 2026-12-02: four modes, Both in one run, two categories, default Point, trailed `FT#`; after F41 and F42 |
+| [F39](#f39-faint-mover-modes-off-point-trail-or-both-in-one-run) | Faint-mover modes: off, point, trail or both in one run | Done 2026-12-02: engine mode, separate FT# category and report, GUI selector, profile migration, FT viewer layer, single-run CLI `--search` |
 | [F40](#f40-sessions-with-changing-transparency-and-seeing) | Sessions with changing transparency and seeing | Noted 2026-12-02 from the DECam nights of 22–24 May 2023; proposals, not decided |
 | [F41](#f41-one-way-to-the-engine-for-the-gui-api-and-cli) | One way to the engine for the GUI, API and CLI | Done 2026-12-02: rules in DEVELOPER.md, one detection operation, shared Auto-Tune, preparation and quality stages; workspace operations command-line-only by decision |
 | [F42](#f42-the-same-capabilities-and-policies-in-the-api-and-the-cli) | The same capabilities and policies in the API and the CLI | Done 2026-12-02: policies, stage outcomes, strict options, shared run options, conversion in batchDetect, JSON summary, reuse by recorded settings |
@@ -547,60 +547,3 @@ The same explicit policy should give the same result in Java, `spacepixels-cli d
 **Done (2026-12-02), with [F41](#f41-one-way-to-the-engine-for-the-gui-api-and-cli) step 2:** `--on-quality-warning`, `--on-mask-error` and `--on-auto-tune-error` in both command lines and `DetectionPolicies` in the API; the workspace command line's broad retry is gone; each run's stage outcomes in the API result and the workspace JSON. **Found on the way:** the workspace command line accepts options it does not know (a mistyped `--on-quality-warnng stop` is silently ignored), which rule 3 forbids; fixed 2026-12-02: a command refuses an option its help does not list (exit code 2), and a test checks that every option a command reads is in its help.
 
 **Done (2026-12-02), second slice:** `--report html|data|none` (with `--html` and `--data-only` as aliases), `--gpu`, `--gpu-device`, `--max-category-items`, `--visualization <file>` and the site options in both command lines (`RunArguments`, shared), the conversion options `--input-preparation strict|convert`, `--negative-values offset|clip` and `--outliers stop|clip|preserve` in `batchDetect` (`ConversionArguments`), and its opt-in `--json` summary from the stage outcomes. `spacepixels-cli detect` keeps strict input: converting a workspace session belongs to `prepare` (F04). Reuse by recorded settings in `spacepixels-cli detect` done 2026-12-02 (`run.json` beside each report).
-
-## Current work: status and next steps (2026-12-02)
-
-A handover note for whoever continues. Remove it when F39 is finished.
-
-**F39, step 1 of 3: engine (JTransient). Done, committed and pushed (JTransient f239cd5).**
-- `DetectionConfig.faintMoverMode`: -1 (the default) reads the older switches; constants `FAINT_MOVERS_OFF`, `POINT`, `TRAIL` and `BOTH` are 0 to 3.
-- `effectiveFaintMoverMode()`, `runsPointFaintMoverSearch()` and `runsTrailedFaintMoverSearch()`; `enableFaintMoverSearch` and `enableTrailedFaintMoverSearch` are deprecated.
-- `JTransientEngine` runs the point search, then the trail search, each on its own copy of the settings.
-- `PipelineResult.trailedFaintMoverCandidates` and `PipelineTelemetry.trailedFaintMoverSearchTelemetry` hold the trail search's results.
-- In **Both**, a failed trail search is recorded as `skippedReason` "failed: …" and the point results are kept.
-- `FaintMoverSearch.trailSearch(config)` replaces direct reads of the old switch.
-- New test `FaintMoverModeTest`; the full JTransient suite passes.
-- CONFIG.md, ALGORITHM.md and PIPELINE.md are updated. RELEASE_NOTES 1.1.3 has a "Faint-mover mode" bullet whose *Effect* is still the placeholder `EFFECT_MODE`: fill it from the regression below.
-
-**F39, step 2 of 3: SpacePixels reports and data. Done, committed and pushed with step 1.**
-- New category `FindingCategory.TRAILED_FAINT_MOVER` with IDs `FT#`, folder `trailed_faint_movers/`, colour (255, 160, 90) and CSS role `--sp-finding-ft`, also listed in `report-custom-example.css`.
-- `ReportInclusion.trailedFaintMovers`: the 8-argument constructor sets it to the faint-mover choice.
-- `DetectionSummary.trailedFaintMoverCandidates`.
-- `FaintMoverFindings` holds one search's category, telemetry, candidates, frames and presentation. `DetectionReportContext.faintMoverFindings` lists the point search first.
-- `FaintMoverPresentation` and `FaintMoverSectionWriter` work per search. Sections are `faint-movers` and `trailed-faint-movers`.
-- Report data adds `trailedFaintMovers`, `trailedFaintMoverSearch` and `includedGroups.trailedFaintMovers`. A trail-only run now has only the trailed keys.
-- Also updated:
-  - navigation, Overview cards, maps, the session picture and the run log;
-  - Asteroids & Comets identification in the report;
-  - CLI `objects`/scores, `ReportedObjects` (reads old trail-only reports too), `FaintMoverReviewAssets` and the CLI report summary (`search`: off, point, trailed or both);
-  - the viewers' overlay, with colour by ID;
-  - the report-choice dialog, which has an FT row.
-- The shipped profile lists `faintMoverMode` -1.
-- API.md, MANUAL.md and RELEASE_NOTES (section "Faint movers and trailed faint movers") are updated.
-- New test `FaintMoverReportTest.bothSearchesReportPointAndTrailedCandidatesApart`. The full suite passed before the last GUI/dialog edits; the related tests pass after them.
-- Steps 1 and 2 belong together: step 1 alone moves trail candidates to a list that older SpacePixels does not read.
-
-**Regression (done).** The run uses a frozen install of this state and the scratch scripts `f39.sh`, `modes.sh` and `datadiff.py` (the scratch folder is in LOCAL-ENVIRONMENT.txt).
-- **Point mode must equal the F41 runs.** So far it does, apart from timing fields: the CLI workspace sessions `all`, `may24` and `may22` (synthetic clouds). B1m used the settings saved with its F41 run, because its reference folder was deleted.
-- **Done:** klangwolke-2 and all batch datasets are identical to their `.f41` runs, except m101-reg. There the candidates are the same and only the search statistics that follow the time-limited speed differ (4.66 against 4.41 px/min; this speed varies from run to run, as seen before).
-- **Done: `modes.sh` on five datasets** (Flame-track-fm-hot-possible-fm, eagle-possible-fm-2, Integral-spacecraft-challenge, Apophis, m5-reg):
-  - trail-only candidates are the same before (FM# in `faintMovers`) and after (FT# in `trailedFaintMovers`);
-  - **Both** gives the point run's and the trail run's candidates, and the same ordinary findings;
-  - only m5-reg has a trailed candidate (FT1). Its Both HTML report has both sections, the navigation counts and the `trailed_faint_movers/` files.
-- The JTransient release note's placeholder is filled in.
-- The GUI mechanics test passed after the commit: 79 tests, 0 failures; one opt-in real-data test was skipped because no test-data root was given.
-
-**F39, step 3 of 3: entry points. Not started.**
-- A mode selector (Off, Point, Trail, Both) on the **Faint Movers** page and in **Analyses in This Run**. It replaces the two checkboxes (`FaintMoversSettings`, `DetectionConfigurationPanel` lines that read `enableTrailedFaintMoverSearch`, `AnalysisScopeText`).
-- The profile key and migration: write `faintMoverMode` from the old pair. The default is Point for new profiles.
-- `--search off|point|trail|both` in both CLIs. In the workspace CLI, `both` becomes one run (today it is two runs; `SessionSteps` sets the old switch). Also update RunRecord, the search labels and `ReportSummary` ("trailed" becomes "trail"?).
-- A separate viewer layer for FT; today it shares "Faint movers".
-- Asteroids & Comets window, `stamps` and `export` checks with FT.
-- CLI.md, MANUAL.md and the release notes. Run the GUI mechanics test (it moves the mouse; the maintainer allows it).
-
-**After F39:**
-- Prepare the B1m session 2022-08-24_B1m_VR_S29 again with the CLI (16-bit and Siril). As a one-off cleanup, keep only `<dataset>/aligned`. The code keeps its intermediate files, so the readers (for example PreparedFolders) must learn the `<dataset>/aligned` location.
-- Then run the new golden B1m as the maintainer runs it: their profile updated by the Auto-Tune result (Auto-Tune maximum), faint-mover mode **Both**.
-- The test-data shortcut `B1m` points to the deleted aligned folder: ask the maintainer before changing it.
-- Discuss the other DECam datasets with the maintainer before the new search for uncatalogued asteroids.
-- Later: [F40](#f40-sessions-with-changing-transparency-and-seeing) (a seeing-aware star mask first). Open question to the maintainer: may the synthetic cloud sessions in scratch (about 7 GB) be deleted?

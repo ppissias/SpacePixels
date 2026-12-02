@@ -71,6 +71,9 @@ final class SettingRow {
             ((AbstractButton) input).addItemListener(e -> refresh());
         } else if (input instanceof JComboBox) {
             ((JComboBox<?>) input).addActionListener(e -> refresh());
+            ((JComboBox<?>) input).addItemListener(e -> {
+                if (e.getStateChange() == java.awt.event.ItemEvent.SELECTED) refresh();
+            });
         } else if (input instanceof FileSettingField file) {
             file.addChangeListener(this::refresh);
         }

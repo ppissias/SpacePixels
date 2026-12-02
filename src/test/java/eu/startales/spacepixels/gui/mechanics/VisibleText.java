@@ -49,6 +49,16 @@ final class VisibleText {
         };
     }
 
+    @SuppressWarnings("unchecked")
+    static GenericTypeMatcher<javax.swing.JComboBox<?>> comboBox(String accessibleName) {
+        return new GenericTypeMatcher<javax.swing.JComboBox<?>>((Class<javax.swing.JComboBox<?>>) (Class<?>) javax.swing.JComboBox.class, true) {
+            @Override
+            protected boolean isMatching(javax.swing.JComboBox<?> component) {
+                return accessibleName.equals(component.getAccessibleContext().getAccessibleName());
+            }
+        };
+    }
+
     static GenericTypeMatcher<JRadioButton> radioButton(String text) {
         return new GenericTypeMatcher<>(JRadioButton.class, true) {
             @Override

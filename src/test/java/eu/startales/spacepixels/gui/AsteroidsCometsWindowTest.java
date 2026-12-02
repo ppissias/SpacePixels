@@ -538,6 +538,68 @@ public class AsteroidsCometsWindowTest {
         return files;
     }
 
+    /** A report with a trailed faint mover (FT1) opens in Asteroids & Comets with kind, trail length and review assets. */
+    @Test(timeout = 120_000)
+    public void displaysTrailedFaintMoverFtDetailsAndReviewAssets() throws Exception {
+        assumeFalse("needs a display", GraphicsEnvironment.isHeadless());
+        Path session = session(folder.newFolder("ft_session").toPath());
+        FitsFileInformation[] files = files(session);
+        WcsCoordinateTransformer wcs = WcsCoordinateTransformer.fromHeader(files[0].getFitsHeader());
+        File reportFolder = folder.newFolder("ft_report");
+        var frames = new StringBuilder();
+        var ft1 = new StringBuilder();
+        for (int k = 0; k < files.length; k++) {
+            String sep = k == 0 ? "" : ",";
+            frames.append(sep).append(String.format(java.util.Locale.US,
+                    "{\"fileName\":\"%s\",\"width\":96,\"height\":96,\"timestampMillis\":%d,\"exposureMillis\":30000}",
+                    files[k].getFileName(), files[k].getObservationTimestamp()));
+            ft1.append(sep).append(String.format(java.util.Locale.US, "{\"frameNumber\":%d,\"x\":%.1f,\"y\":50.0}", k + 1, 20.0 + 5 * k));
+        }
+        String json = "{\"inputFrames\":[" + frames + "],\"findings\":[],"
+                + "\"trailedFaintMovers\":[{\"id\":\"FT1\",\"x\":20,\"y\":50,\"referenceTimeMillis\":" + files[0].getObservationTimestamp()
+                + ",\"vxPixelsPerMinute\":10.0,\"vyPixelsPerMinute\":0,\"cutout\":\"trailed_faint_movers/ft1_stack.png\","
+                + "\"fittedPositions\":[" + ft1 + "]}],"
+                + "\"trailedFaintMoverSearch\":{\"fwhmPixels\":2.5,\"exposureMinutes\":0.5},"
+                + "\"knownSolarSystem\":{\"bodies\":[],\"identifications\":["
+                + "{\"id\":\"FT1\",\"status\":\"no-known-match\",\"names\":[],\"note\":\"No known object agrees.\"}]}}";
+        Files.writeString(new File(reportFolder, "report-data.json").toPath(), json, StandardCharsets.UTF_8);
+        File ftDir = new File(reportFolder, "trailed_faint_movers");
+        assertTrue(ftDir.mkdirs());
+        var stack = new java.awt.image.BufferedImage(15, 15, java.awt.image.BufferedImage.TYPE_BYTE_GRAY);
+        stack.getRaster().setSample(7, 7, 0, 230);
+        javax.imageio.ImageIO.write(stack, "png", new File(ftDir, "ft1_stack.png"));
+
+        var report = ReportedObjects.load(reportFolder);
+        assertEquals(1, report.objects().size());
+        assertEquals("FT1", report.objects().getFirst().id());
+        assertTrue(report.objects().getFirst().trailed());
+        assertEquals(Double.valueOf(2.5), report.faintMoverFwhm());
+        assertEquals(Double.valueOf(0.5), report.faintMoverExposureMinutes());
+
+        var settings = ApplicationSettings.inMemory(new AppConfig());
+        var window = onEdt(() -> {
+            var w = new AsteroidsCometsWindow(null, files, report, wcs, correction(wcs), settings, new ApplicationStorage(),
+                    VisualizationSettings.defaults(), new ObservingSite(-30, -70, 2000, ObservingSite.FROM_CONFIGURATION), null,
+                    () -> predictions(wcs, files[0].getObservationTimestamp()));
+            w.setFocusableWindowState(false);
+            w.setSize(1500, 950);
+            w.setLocation(-4000, -4000);
+            w.setVisible(true);
+            return w;
+        });
+        try {
+            JTable objects = onEdt(() -> tables(window).getFirst());
+            assertEquals(1, (int) onEdt(objects::getRowCount));
+            assertEquals("FT1", onEdt(() -> objects.getValueAt(0, 1)));
+            assertEquals("Trailed faint mover", onEdt(() -> objects.getValueAt(0, 5)));
+            JTable idTable = onEdt(() -> tables(window).get(2));
+            assertTrue("Identification table shows FT1 kind", onEdt(() -> tableContains(idTable, "FT1 · Trailed faint mover")));
+            assertTrue("Identification table shows trail per exposure", onEdt(() -> tableContains(idTable, "5.0 px (2.0 FWHM)")));
+        } finally {
+            onEdt(() -> { window.dispose(); return null; });
+        }
+    }
+
     /** A report with a known track (T1) and a faint mover marked Check (FM1), on these frames. */
     private static File report(File folder, FitsFileInformation[] files) throws Exception {
         var frames = new StringBuilder();

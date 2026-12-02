@@ -109,7 +109,8 @@
 
 ### Faint movers and trailed faint movers
 
-- **Trailed faint movers are numbered FT.** Candidates of the short-trail search are now **FT1, FT2, …** with their own report section, colour, map marks, CSV (`trailed_faint_movers/`) and report-data keys (`trailedFaintMovers`, `trailedFaintMoverSearch`), apart from the point-like **FM** ones. The command line's objects, links and MPC export read both. Reports made before keep their FM numbering. [API](API.md#detection-diagnostics)
+- **One mode for Off, Point, Trailed or Both in a single run.** **Faint-mover search** on the **Faint Movers (experimental)** page and under **Analyses in This Run** on Overview replaces the two checkboxes with **Off**, **Point** (default for new profiles), **Trailed**, and **Both**. **Both** runs the point search and then the short-trail search in the same detection run, writing one report with both categories; **Search speed** stays available whenever the point search runs. Existing profiles migrate their old switches into `faintMoverMode` without changing their selected search. In `spacepixels-cli detect`, `--search off|point|trailed|both` runs in a single pass and follows the profile when omitted. [Faint movers](MANUAL.md#faint-movers-experimental), [CLI](CLI.md#detect)
+- **Trailed faint movers are numbered FT and have their own viewer layer.** Candidates of the short-trail search are **FT1, FT2, …** with their own report section, colour, map marks, CSV (`trailed_faint_movers/`), report-data keys (`trailedFaintMovers`, `trailedFaintMoverSearch`), and a dedicated **Trailed faint movers** layer in **Preview Frame** and **Blink**, apart from the point-like **FM** ones. **Asteroids & Comets**, `objects`, `link`, `stamps` and `export` read both. Reports made before keep their FM numbering. [API](API.md#detection-diagnostics)
 
 ### Fixes
 

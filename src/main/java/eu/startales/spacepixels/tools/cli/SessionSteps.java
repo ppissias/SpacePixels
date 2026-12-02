@@ -239,15 +239,16 @@ final class SessionSteps {
     }
 
     /**
-     * Runs detection with the workspace's profile for each search (point faint movers, short-trail faint movers, or
-     * both), auto-tuned when asked, through the Java API and so the shared detection operation: it applies the frames'
-     * data-quality masks, the quality check and Auto-Tune under {@code policies}, and each run's {@code stages} list
-     * what every stage did (an Auto-Tune that failed under {@code USE_PROFILE} is a fallback with its reason). A run
-     * that a policy stops fails the session with status {@code stopped}. Sessions below the workspace's frame minimum
-     * are skipped. Unless {@code again}, a search is not run again when the session has a report of it newer than
-     * everything detection reads (see {@link #upToDate}), so an interrupted run resumes where it stopped.
+     * Runs detection with the workspace's profile in one pass ({@code off}, {@code point}, {@code trailed} or
+     * {@code both}; when {@code requestedSearch} is null, follows the profile's faint-mover mode), auto-tuned when
+     * asked, through the Java API and so the shared detection operation: it applies the frames' data-quality masks,
+     * the quality check and Auto-Tune under {@code policies}, and the run's {@code stages} list what every stage did
+     * (an Auto-Tune that failed under {@code USE_PROFILE} is a fallback with its reason). A run that a policy stops
+     * fails the session with status {@code stopped}. Sessions below the workspace's frame minimum are skipped. Unless
+     * {@code again}, the run is skipped when the session has a report newer than everything detection reads (see
+     * {@link #upToDate}), so an interrupted run resumes where it stopped.
      */
-    static Map<String, Object> detect(WorkspaceSession session, Workspace workspace, List<String> searches,
+    static Map<String, Object> detect(WorkspaceSession session, Workspace workspace, String requestedSearch,
                                       AutoTuneProfile autoTune, eu.startales.spacepixels.tools.RunArguments.Report report,
                                       java.util.function.Function<String, String> runOptions, boolean again,
                                       eu.startales.spacepixels.config.DetectionPolicies policies, PrintStream log) {
@@ -266,52 +267,45 @@ final class SessionSteps {
             SpacePixelsDetectionProfile profile = workspace.profile();
             AppConfig config = workspace.config();
             DetectionRunOptions options = runOptions(profile, config, runOptions);
-            Map<String, RunRecord> requested = new LinkedHashMap<>();
-            for (String search : searches) requested.put(search, RunRecord.of(search, autoTune, detectionFor(profile, search), options, report));
-            Map<String, String> done = again ? Map.of() : upToDate(session, workspace, requested);
-            Map<String, String> kept = new LinkedHashMap<>();
-            for (String search : searches) if (done.containsKey(search)) kept.put(search, done.get(search));
-            if (!kept.isEmpty()) entry.put("upToDate", kept);
-            if (kept.size() == searches.size()) {
+            String search = requestedSearch != null ? requestedSearch : searchName(profile.getDetectionConfig().effectiveFaintMoverMode());
+            DetectionConfig detection = detectionFor(profile, search);
+            RunRecord requested = RunRecord.of(search, autoTune, detection, options, report);
+            String existing = again ? null : upToDate(session, workspace, requested);
+            if (existing != null) {
+                entry.put("upToDate", Map.of(search, existing));
                 entry.put("status", "already detected");
                 return entry;
             }
-            List<Map<String, Object>> runs = new java.util.ArrayList<>();
-            for (String search : searches) {
-                if (kept.containsKey(search)) continue;
-                DetectionConfig detection = detectionFor(profile, search);
-                log.println(session.name() + ": detecting (" + search + ", Auto-Tune " + (autoTune == null ? "off" : autoTune) + ")");
-                Map<String, Object> run = new LinkedHashMap<>();
-                run.put("search", search);
-                SpacePixelsPipelineResult result = runPipeline(prepared, detection, profile, options, autoTune, report, policies);
-                if (result.getExportDirectory() != null) requested.get(search).write(result.getExportDirectory());
-                var tuneOutcome = result.getStageOutcome("auto-tune");
-                if (tuneOutcome != null && tuneOutcome.status().equals("fallback")) {
-                    log.println("  Auto-Tune failed (" + tuneOutcome.message() + "); detected with the profile as given");
-                    run.put("autoTune", "failed, ran with the profile as given: " + tuneOutcome.message());
-                } else {
-                    run.put("autoTune", autoTune == null ? "off" : autoTune.name().toLowerCase(Locale.ROOT));
-                }
-                var masks = result.getStageOutcome("masks");
-                if (masks != null && masks.message() != null && !masks.status().equals("skipped")) {
-                    entry.put("dataQualityMasks", masks.message());
-                }
-                if (result.hasCalibrationWarning()) run.put("warning", result.getCalibrationWarning());
-                List<Map<String, Object>> stages = new java.util.ArrayList<>();
-                for (var stage : result.getStageOutcomes()) {
-                    Map<String, Object> item = new LinkedHashMap<>();
-                    item.put("stage", stage.stage());
-                    item.put("status", stage.status());
-                    if (stage.message() != null) item.put("message", stage.message());
-                    stages.add(item);
-                }
-                run.put("stages", stages);
-                if (result.getExportDirectory() != null) run.putAll(ReportSummary.of(result.getExportDirectory()));
-                else run.put("report", null);
-                runs.add(run);
+            log.println(session.name() + ": detecting (" + search + ", Auto-Tune " + (autoTune == null ? "off" : autoTune) + ")");
+            Map<String, Object> run = new LinkedHashMap<>();
+            run.put("search", search);
+            SpacePixelsPipelineResult result = runPipeline(prepared, detection, profile, options, autoTune, report, policies);
+            if (result.getExportDirectory() != null) requested.write(result.getExportDirectory());
+            var tuneOutcome = result.getStageOutcome("auto-tune");
+            if (tuneOutcome != null && tuneOutcome.status().equals("fallback")) {
+                log.println("  Auto-Tune failed (" + tuneOutcome.message() + "); detected with the profile as given");
+                run.put("autoTune", "failed, ran with the profile as given: " + tuneOutcome.message());
+            } else {
+                run.put("autoTune", autoTune == null ? "off" : autoTune.name().toLowerCase(Locale.ROOT));
             }
+            var masks = result.getStageOutcome("masks");
+            if (masks != null && masks.message() != null && !masks.status().equals("skipped")) {
+                entry.put("dataQualityMasks", masks.message());
+            }
+            if (result.hasCalibrationWarning()) run.put("warning", result.getCalibrationWarning());
+            List<Map<String, Object>> stages = new java.util.ArrayList<>();
+            for (var stage : result.getStageOutcomes()) {
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("stage", stage.stage());
+                item.put("status", stage.status());
+                if (stage.message() != null) item.put("message", stage.message());
+                stages.add(item);
+            }
+            run.put("stages", stages);
+            if (result.getExportDirectory() != null) run.putAll(ReportSummary.of(result.getExportDirectory()));
+            else run.put("report", null);
             entry.put("status", "detected");
-            entry.put("runs", runs);
+            entry.put("runs", List.of(run));
             return entry;
         } catch (Exception failure) {
             if (failure.getCause() instanceof eu.startales.spacepixels.detection.DetectionOperation.StoppedException stopped) {
@@ -324,36 +318,55 @@ final class SessionSteps {
         }
     }
 
-    /** The profile's settings for one search: the point or the short-trail faint-mover search. */
-    private static DetectionConfig detectionFor(SpacePixelsDetectionProfile profile, String search) {
+    /** The CLI search name for a {@link DetectionConfig#faintMoverMode} value. */
+    static String searchName(int faintMoverMode) {
+        return switch (faintMoverMode) {
+            case DetectionConfig.FAINT_MOVERS_OFF -> "off";
+            case DetectionConfig.FAINT_MOVERS_TRAIL -> "trailed";
+            case DetectionConfig.FAINT_MOVERS_BOTH -> "both";
+            default -> "point";
+        };
+    }
+
+    /** The {@link DetectionConfig#faintMoverMode} value for a CLI search name. */
+    static int faintMoverMode(String search) {
+        return switch (search) {
+            case "off" -> DetectionConfig.FAINT_MOVERS_OFF;
+            case "trailed" -> DetectionConfig.FAINT_MOVERS_TRAIL;
+            case "both" -> DetectionConfig.FAINT_MOVERS_BOTH;
+            default -> DetectionConfig.FAINT_MOVERS_POINT;
+        };
+    }
+
+    /** The profile's settings with its faint-mover mode set to {@code search}. */
+    static DetectionConfig detectionFor(SpacePixelsDetectionProfile profile, String search) {
         DetectionConfig detection = profile.getDetectionConfig().clone();
-        detection.enableTrailedFaintMoverSearch = "trailed".equals(search);
+        detection.faintMoverMode = faintMoverMode(search);
         return detection;
     }
 
     /**
-     * The searches ({@code point}, {@code trailed}) whose latest report can stand for the requested run: newer than
-     * everything detection reads (the detection profile, and the session's excluded areas, sky catalogue, plate
-     * correction and known-object predictions, when they were fetched: objects added later by {@code identify} do not
-     * make reports out of date, since those reports have their identifications already), recorded by a run that asked
-     * for the same ({@link RunRecord}: search, Auto-Tune level, profile settings, compute, and a report at least as
-     * full), and whose faint-mover search completed. Each maps to that report's folder name.
+     * The latest report folder name that can stand for {@code requested} (or null): newer than everything detection
+     * reads (the detection profile, and the session's excluded areas, sky catalogue, plate correction and known-object
+     * predictions, when they were fetched: objects added later by {@code identify} do not make reports out of date,
+     * since those reports have their identifications already), recorded by a run that asked for the same
+     * ({@link RunRecord}: search, Auto-Tune level, profile settings, compute, and a report at least as full), and
+     * whose requested faint-mover searches completed.
      */
-    static Map<String, String> upToDate(WorkspaceSession session, Workspace workspace, Map<String, RunRecord> requested) {
+    static String upToDate(WorkspaceSession session, Workspace workspace, RunRecord requested) {
         File prepared = session.prepared();
         long inputs = workspace.profileFile().lastModified();
         for (String name : new String[]{ExcludedAreas.FILE_NAME, SkyCatalogue.FILE_NAME, PlateSolutionCorrection.FILE_NAME})
             inputs = Math.max(inputs, new File(prepared, name).lastModified());
         inputs = Math.max(inputs, predictionsFetched(prepared));
-        Map<String, String> done = new LinkedHashMap<>();
+        String latest = null;
         for (File report : session.reports()) {
             if (new File(report, "report-data.json").lastModified() <= inputs) continue;
             RunRecord recorded = RunRecord.read(report);
             if (recorded == null || !recorded.searchCompleted(report)) continue;
-            RunRecord request = requested.get(recorded.search());
-            if (request != null && recorded.satisfies(request)) done.put(recorded.search(), report.getName());   // oldest first: the latest wins
+            if (recorded.satisfies(requested)) latest = report.getName();   // oldest first: the latest wins
         }
-        return done;
+        return latest;
     }
 
     /**
@@ -383,17 +396,27 @@ final class SessionSteps {
                     && gpuMode.equals(request.gpuMode()) && gpuDevice.equals(request.gpuDevice());
         }
 
-        /** Whether the report's faint-mover search completed (or was off): a skipped or partial search is done again. */
+        /** Whether the report's requested faint-mover search(es) completed (or were off): a skipped or partial search runs again. */
         boolean searchCompleted(File reportFolder) {
+            if ("off".equals(search)) return true;
             try {
                 var data = com.google.gson.JsonParser.parseString(java.nio.file.Files.readString(
                         new File(reportFolder, "report-data.json").toPath(), java.nio.charset.StandardCharsets.UTF_8)).getAsJsonObject();
-                if (!data.has("faintMoverSearch") || data.get("faintMoverSearch").isJsonNull()) return true;
-                var status = data.getAsJsonObject("faintMoverSearch").get("status");
-                return status != null && status.getAsString().equals("completed");
+                return switch (search) {
+                    case "both" -> completed(data, "faintMoverSearch") && completed(data, "trailedFaintMoverSearch");
+                    case "trailed" -> data.has("trailedFaintMoverSearch") && !data.get("trailedFaintMoverSearch").isJsonNull()
+                            ? completed(data, "trailedFaintMoverSearch") : completed(data, "faintMoverSearch");
+                    default -> completed(data, "faintMoverSearch");
+                };
             } catch (Exception unreadable) {
                 return false;
             }
+        }
+
+        private static boolean completed(com.google.gson.JsonObject data, String key) {
+            if (!data.has(key) || !data.get(key).isJsonObject()) return false;
+            var status = data.getAsJsonObject(key).get("status");
+            return status != null && status.getAsString().equals("completed");
         }
 
         void write(File reportFolder) throws java.io.IOException {
