@@ -9,6 +9,7 @@
  */
 package eu.startales.spacepixels.mpc;
 
+import eu.startales.spacepixels.util.HttpIdentity;
 import java.io.BufferedInputStream;
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -237,13 +238,10 @@ public final class MpcItfCatalog {
             throws IOException, InterruptedException {
         Files.createDirectories(destination.getParent());
         boolean exists = Files.isRegularFile(destination) && Files.size(destination) > 0;
-        HttpClient client = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(20))
-                .followRedirects(HttpClient.Redirect.NORMAL)
-                .build();
+        HttpClient client = HttpIdentity.sharedClient();
         HttpRequest.Builder reqBuilder = HttpRequest.newBuilder(uri)
                 .timeout(Duration.ofMinutes(15))
-                .header("User-Agent", "SpacePixels")
+                .header("User-Agent", HttpIdentity.userAgent())
                 .GET();
         if (exists && !forceRefresh) {
             Instant mtime = Files.getLastModifiedTime(destination).toInstant();

@@ -68,6 +68,10 @@ public class SkyCatalogueFetchStepTest {
         assertEquals("0 stars", step(catalogue, "Gaia via VizieR", "Stars").outcome);
         assertEquals(FetchStep.Status.NOT_ASKED, step(catalogue, "Gaia via VizieR", "Field depth").status);
         assertTrue(step(catalogue, "Gaia via VizieR", "Field depth").detail.contains("no stars"));
+        // Sent questions are timed, including failed ones; a question not sent is not.
+        assertTrue(vsx.elapsedMillis != null && vsx.elapsedMillis >= 0);
+        assertTrue(step(catalogue, "SIMBAD", "Large galaxies").elapsedMillis != null);
+        assertNull(step(catalogue, "Gaia via VizieR", "Field depth").elapsedMillis);
         assertTrue("the 503 is published before Gaia is asked", published.stream().anyMatch(list ->
                 list.stream().anyMatch(row -> "AAVSO VSX via VizieR".equals(row.service) && row.status == FetchStep.Status.FAILED)
                         && list.stream().noneMatch(row -> "Stars".equals(row.question))));

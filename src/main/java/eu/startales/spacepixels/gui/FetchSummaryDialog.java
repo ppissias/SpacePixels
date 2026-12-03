@@ -135,6 +135,16 @@ final class FetchSummaryDialog extends JDialog {
         }
     }
 
+    /** What came back, followed by how long the question took when it was timed. */
+    static String outcomeText(FetchStep step) {
+        String outcome = step.outcome == null ? "" : step.outcome;
+        String took = step.elapsedText();
+        if (took.isEmpty()) {
+            return outcome;
+        }
+        return outcome.isBlank() ? "took " + took : outcome + " · took " + took;
+    }
+
     /** The column titles. */
     private static void addHeader(JPanel table) {
         String[] titles = {"Step", "Result", "What came back", "Detail"};
@@ -155,7 +165,7 @@ final class FetchSummaryDialog extends JDialog {
         JLabel result = new JLabel(step.resultWord());
         result.setForeground(color(step));
         table.add(result, cell(row, 1, 8));
-        table.add(wrapped(step.outcome == null ? "" : step.outcome, null), cell(row, 2, 8));
+        table.add(wrapped(outcomeText(step), null), cell(row, 2, 8));
         table.add(wrapped(step.detail == null ? "" : step.detail, null), cell(row, 3, 16));
         JPanel actions = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
         actions.setOpaque(false);
@@ -243,7 +253,7 @@ final class FetchSummaryDialog extends JDialog {
             }
             text.append(step.service).append('|').append(step.question).append('|').append(step.status).append('|')
                     .append(step.outcome).append('|').append(step.detail).append('|').append(step.openUrl()).append('|')
-                    .append(step.query).append('\n');
+                    .append(step.query).append('|').append(step.elapsedMillis).append('\n');
         }
         return text.toString();
     }

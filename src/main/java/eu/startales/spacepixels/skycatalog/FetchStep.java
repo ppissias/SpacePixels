@@ -49,6 +49,11 @@ public final class FetchStep {
     public transient String liveUrl;
     /** ADQL of a TAP query. Null for a GET that is already a complete address. */
     public String query;
+    /**
+     * How long the question took, in milliseconds, including waits and repeated requests; for a summary row the
+     * total over its requests. Null when it was not sent or not timed (older files).
+     */
+    public Long elapsedMillis;
 
     /**
      * A finished or skipped step. The caller owns the returned object. {@code url} is stored as given, including
@@ -66,6 +71,50 @@ public final class FetchStep {
         step.url = url;
         step.query = query;
         return step;
+    }
+
+    /** Records how long the question took, from {@code startNanos} ({@link System#nanoTime()}) to now; returns this. */
+    public FetchStep timedFrom(long startNanos) {
+        elapsedMillis = Math.max(0, (System.nanoTime() - startNanos) / 1_000_000);
+        return this;
+    }
+
+    /** Records {@code millis} as the time the question took; returns this. */
+    public FetchStep elapsed(long millis) {
+        elapsedMillis = Math.max(0, millis);
+        return this;
+    }
+
+    /** The time taken as text, such as "4.2 s" or "3 min 05 s", or "" when not timed. */
+    public String elapsedText() {
+        if (elapsedMillis == null) {
+            return "";
+        }
+        long millis = elapsedMillis;
+        if (millis < 60_000) {
+            return String.format(java.util.Locale.US, "%.1f s", millis / 1000.0);
+        }
+        long seconds = Math.round(millis / 1000.0);
+        return String.format(java.util.Locale.US, "%d min %02d s", seconds / 60, seconds % 60);
+    }
+
+    /**
+     * The timed steps' seconds (to 0.1 s), keyed "service: question", in order; for scripts and the command line.
+     * Steps that were not timed are left out.
+     */
+    public static java.util.Map<String, Double> secondsByStep(List<FetchStep> steps) {
+        java.util.Map<String, Double> seconds = new java.util.LinkedHashMap<>();
+        if (steps == null) {
+            return seconds;
+        }
+        for (FetchStep step : steps) {
+            if (step == null || step.elapsedMillis == null) {
+                continue;
+            }
+            String key = (step.service == null ? "" : step.service) + ": " + (step.question == null ? "" : step.question);
+            seconds.merge(key, Math.round(step.elapsedMillis / 100.0) / 10.0, Double::sum);
+        }
+        return seconds;
     }
 
     /** The word shown in the summary. */

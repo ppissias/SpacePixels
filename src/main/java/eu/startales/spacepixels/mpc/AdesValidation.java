@@ -1,5 +1,6 @@
 package eu.startales.spacepixels.mpc;
 
+import eu.startales.spacepixels.util.HttpIdentity;
 import org.xml.sax.ErrorHandler;
 import org.xml.sax.SAXParseException;
 
@@ -112,10 +113,9 @@ public final class AdesValidation {
         for (String name : SCHEMA_FILES) {
             Path file = folder.resolve(name);
             if (Files.isRegularFile(file) && Files.size(file) > 0) continue;
-            if (client == null) client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(20))
-                    .followRedirects(HttpClient.Redirect.NORMAL).build();
+            if (client == null) client = HttpIdentity.sharedClient();
             HttpRequest request = HttpRequest.newBuilder(URI.create(SCHEMA_SOURCE + name)).timeout(Duration.ofSeconds(60))
-                    .header("User-Agent", "SpacePixels").GET().build();
+                    .header("User-Agent", HttpIdentity.userAgent()).GET().build();
             HttpResponse<byte[]> response = client.send(request, HttpResponse.BodyHandlers.ofByteArray());
             if (response.statusCode() != 200 || response.body().length == 0) {
                 throw new IOException("The ADES schema " + name + " could not be fetched (HTTP " + response.statusCode() + ").");

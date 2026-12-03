@@ -16,6 +16,7 @@ import eu.startales.spacepixels.fits.RedirectImportException;
 import eu.startales.spacepixels.fits.WcsSolutionResolver;
 import eu.startales.spacepixels.platesolve.PlateSolutionCorrection;
 import eu.startales.spacepixels.platesolve.PlateSolveService;
+import eu.startales.spacepixels.skycatalog.FetchStep;
 import eu.startales.spacepixels.skycatalog.PhotometryStars;
 import eu.startales.spacepixels.skycatalog.PlateCorrectionFitter;
 import eu.startales.spacepixels.skycatalog.SkyCatalogue;
@@ -319,6 +320,7 @@ final class SessionSteps {
                 SkyField field = SkyField.ofFrames(files);
                 log.println(session.name() + ": Gaia catalogue " + field.sizeText() + " to G " + config.skyCatalogueStarMagnitude());
                 catalogue = client.fetch(field, config.skyCatalogueStarMagnitude(), (n, total, text) -> log.println("  " + text));
+                if (catalogue != null) steps.put("skyCatalogueSeconds", FetchStep.secondsByStep(catalogue.fetchSteps));
                 if (catalogue == null || catalogue.isEmpty() || (catalogue.stars.isEmpty() && !catalogue.problems.isEmpty())) {
                     steps.put("skyCatalogue", "failed" + (catalogue == null ? "" : ": " + catalogue.problems));
                     return fail(entry, CliException.EXTERNAL, "The sky catalogue could not be fetched.");
@@ -347,6 +349,7 @@ final class SessionSteps {
             if (saved == null || savedFailed || saved.magnitudeLimit < query.magnitudeLimit() - 0.05) {
                 log.println(String.format(Locale.US, "%s: known asteroids and comets to V %.1f", session.name(), query.magnitudeLimit()));
                 SolarSystemObjects objects = new SolarSystemClient().fetch(query, text -> log.println("  " + text));
+                steps.put("solarSystemSeconds", FetchStep.secondsByStep(objects.fetchSteps));
                 if (objects.source == null || objects.source.isEmpty()) {
                     // As the window does: without the field search the list is incomplete, so the saved one is kept.
                     steps.put("solarSystem", "failed: " + (objects.problems.isEmpty() ? "JPL did not answer." : String.join(" ", objects.problems))

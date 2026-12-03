@@ -6,6 +6,9 @@ import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
+import eu.startales.spacepixels.solarsystem.HttpAnswerException;
+import eu.startales.spacepixels.solarsystem.JplRequestGate;
+import eu.startales.spacepixels.util.HttpIdentity;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -14,6 +17,7 @@ import java.net.HttpURLConnection;
 import java.net.URI;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.format.DateTimeFormatter;
 
@@ -27,6 +31,10 @@ public final class ReportLookupUpstreamClient {
     private static final int SKYBOT_READ_TIMEOUT_MS = 90_000;
     private static final int JPL_READ_TIMEOUT_MS = 300_000;
     private static final int MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
+    /** Wait before a JPL lookup is asked again after a temporary failure (HTTP 429 or 5xx), unless JPL asks for another. */
+    static final Duration JPL_RETRY_WAIT = Duration.ofSeconds(5);
+    /** The longest {@code Retry-After} honoured before the one repeated JPL lookup. */
+    static final Duration JPL_MAX_RETRY_AFTER = Duration.ofSeconds(30);
 
     /** VizieR TAP service hosting the AAVSO International Variable Star Index (VSX), which is queried as JSON. */
     public static final String VSX_TAP_HOST = "tapvizier.cds.unistra.fr";
@@ -43,8 +51,51 @@ public final class ReportLookupUpstreamClient {
         return proxyLookup(provider, targetUrl, null);
     }
 
-    /** Registers the current connection with its comparison so cancellation disconnects network I/O. */
+    /**
+     * Registers the current connection with its comparison so cancellation disconnects network I/O. A JPL lookup
+     * waits until no other JPL request of this process is in flight ({@link JplRequestGate}) and is asked once more
+     * after a temporary failure (HTTP 429 or 5xx), after {@link #JPL_RETRY_WAIT} or JPL's {@code Retry-After} (at most
+     * {@link #JPL_MAX_RETRY_AFTER}).
+     */
     static JsonObject proxyLookup(String provider, String targetUrl, SatCheckerTrackLookup.Control control) {
+        if (!"jpl".equals(provider)) {
+            return lookupOnce(provider, targetUrl, control);
+        }
+        try {
+            return JplRequestGate.send(() -> {
+                JsonObject first = lookupOnce(provider, targetUrl, control);
+                int status = first.has("upstreamStatus") ? first.get("upstreamStatus").getAsInt() : 0;
+                if (status != 429 && (status < 500 || status > 599)) {
+                    return first;
+                }
+                Duration asked = first.has("retryAfterSeconds") ? Duration.ofSeconds(first.get("retryAfterSeconds").getAsLong()) : null;
+                Duration wait = asked == null ? JPL_RETRY_WAIT : asked.compareTo(JPL_MAX_RETRY_AFTER) > 0 ? JPL_MAX_RETRY_AFTER : asked;
+                Thread.sleep(wait.toMillis());
+                return lookupOnce(provider, targetUrl, control);
+            });
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            JsonObject error = new JsonObject();
+            error.addProperty("ok", false);
+            error.addProperty("provider", provider);
+            error.addProperty("sourceUrl", targetUrl);
+            error.addProperty("cacheSource", "live");
+            error.addProperty("message", "Report lookup was cancelled.");
+            return error;
+        } catch (IOException unexpected) {
+            // lookupOnce reports failures in its answer; nothing else in the request throws.
+            JsonObject error = new JsonObject();
+            error.addProperty("ok", false);
+            error.addProperty("provider", provider);
+            error.addProperty("sourceUrl", targetUrl);
+            error.addProperty("cacheSource", "live");
+            error.addProperty("message", "Report lookup failed: " + unexpected.getMessage());
+            return error;
+        }
+    }
+
+    /** One lookup request; failures are reported in the answer. */
+    private static JsonObject lookupOnce(String provider, String targetUrl, SatCheckerTrackLookup.Control control) {
         HttpURLConnection connection = null;
         try {
             validateTarget(provider, targetUrl);
@@ -55,7 +106,7 @@ public final class ReportLookupUpstreamClient {
             connection.setReadTimeout(resolveReadTimeoutMillis(provider));
             connection.setRequestMethod("GET");
             connection.setRequestProperty("Accept", "application/json");
-            connection.setRequestProperty("User-Agent", "SpacePixels-ReportLookupProxy/1.0");
+            connection.setRequestProperty("User-Agent", HttpIdentity.userAgent());
 
             int upstreamStatus = connection.getResponseCode();
             InputStream upstreamStream = upstreamStatus >= 400 ? connection.getErrorStream() : connection.getInputStream();
@@ -67,6 +118,10 @@ public final class ReportLookupUpstreamClient {
             response.addProperty("fetchedAtUtc", DateTimeFormatter.ISO_INSTANT.format(Instant.now()));
             response.addProperty("upstreamStatus", upstreamStatus);
             response.addProperty("cacheSource", "live");
+            Duration retryAfter = HttpAnswerException.retryAfterSeconds(connection.getHeaderField("Retry-After"));
+            if (upstreamStatus >= 400 && retryAfter != null) {
+                response.addProperty("retryAfterSeconds", retryAfter.toSeconds());
+            }
 
             JsonElement payload = tryParseJson(body);
             if (payload == null) {
@@ -133,7 +188,7 @@ public final class ReportLookupUpstreamClient {
             connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
             connection.setReadTimeout(SATCHECKER_READ_TIMEOUT_MS);
             connection.setRequestMethod("GET");
-            connection.setRequestProperty("User-Agent", "SpacePixels-ReportLookupProxy/1.0");
+            connection.setRequestProperty("User-Agent", HttpIdentity.userAgent());
             int status = connection.getResponseCode();
             if (connection.getURL() == null || !expectedHost.equalsIgnoreCase(connection.getURL().getHost())) {
                 throw new IOException("The mirror redirected away from " + expectedHost + ".");

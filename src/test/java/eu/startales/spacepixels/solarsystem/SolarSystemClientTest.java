@@ -772,7 +772,7 @@ public class SolarSystemClientTest {
     }
 
     /** The recorded step for this service and question. */
-    private static FetchStep step(List<FetchStep> steps, String service, String question) {
+    static FetchStep step(List<FetchStep> steps, String service, String question) {
         return steps.stream()
                 .filter(row -> service.equals(row.service) && question.equals(row.question))
                 .findFirst()
@@ -802,7 +802,7 @@ public class SolarSystemClientTest {
         return sample;
     }
 
-    private static String row(String name, String ra, String dec, String magnitude, String raRate, String decRate) {
+    static String row(String name, String ra, String dec, String magnitude, String raRate, String decRate) {
         return "[" + String.join(",", quote(name), quote(ra), quote(dec), quote("1.E3"), quote("204."), quote("1087."),
                 quote(magnitude), quote(raRate), quote(decRate)) + "]";
     }
@@ -842,7 +842,7 @@ public class SolarSystemClientTest {
     }
 
     /** Answers SkyBoT with an empty field (its HTTP 204) and passes every other request to {@code jpl}. */
-    private static SolarSystemClient.Http emptySkybot(SolarSystemClient.Http jpl) {
+    static SolarSystemClient.Http emptySkybot(SolarSystemClient.Http jpl) {
         return (uri, timeout) -> uri.toString().startsWith(SolarSystemClient.SKYBOT) ? "" : jpl.get(uri, timeout);
     }
 

@@ -9,6 +9,7 @@
  */
 package eu.startales.spacepixels.skycatalog;
 
+import eu.startales.spacepixels.util.HttpIdentity;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -230,7 +231,7 @@ public final class SkyCatalogueClient {
         HttpRequest request = HttpRequest.newBuilder(URI.create(ESA_GAIA_LOGIN))
                 .timeout(QUICK_TIMEOUT)
                 .header("Content-Type", "application/x-www-form-urlencoded")
-                .header("User-Agent", "SpacePixels")
+                .header("User-Agent", HttpIdentity.userAgent())
                 .POST(HttpRequest.BodyPublishers.ofString(body))
                 .build();
         HttpResponse<String> response;
@@ -255,7 +256,7 @@ public final class SkyCatalogueClient {
         try {
             HttpRequest request = HttpRequest.newBuilder(URI.create(ESA_GAIA_LOGOUT))
                     .timeout(CONNECT_TIMEOUT)
-                    .header("User-Agent", "SpacePixels")
+                    .header("User-Agent", HttpIdentity.userAgent())
                     .POST(HttpRequest.BodyPublishers.noBody())
                     .build();
             http.send(request, HttpResponse.BodyHandlers.discarding());
@@ -1197,7 +1198,7 @@ public final class SkyCatalogueClient {
         HttpRequest request = HttpRequest.newBuilder(URI.create(service))
                 .timeout(timeout)
                 .header("Content-Type", "application/x-www-form-urlencoded")
-                .header("User-Agent", "SpacePixels")
+                .header("User-Agent", HttpIdentity.userAgent())
                 .POST(HttpRequest.BodyPublishers.ofString(body.toString()))
                 .build();
         HttpResponse<String> response;
@@ -1233,7 +1234,7 @@ public final class SkyCatalogueClient {
     static String httpGet(HttpClient http, String url, Duration timeout) throws IOException, InterruptedException {
         HttpRequest request = HttpRequest.newBuilder(URI.create(url))
                 .timeout(timeout)
-                .header("User-Agent", "SpacePixels")
+                .header("User-Agent", HttpIdentity.userAgent())
                 .GET()
                 .build();
         HttpResponse<String> response;
@@ -1526,6 +1527,11 @@ public final class SkyCatalogueClient {
         final SkyCatalogue catalogue = new SkyCatalogue();
         final Progress progress;
         final List<Planned> pending = new ArrayList<>();
+        /**
+         * When the previous step was recorded ({@link System#nanoTime()}): the questions are asked one after another,
+         * so a step's time runs from the previous step's end.
+         */
+        private long lastMark = System.nanoTime();
 
         /** Starts a catalogue for this field and the questions a complete fetch asks. */
         Attempt(SkyField field, double magnitudeLimit, Progress progress) {
@@ -1593,7 +1599,12 @@ public final class SkyCatalogueClient {
         private void record(FetchStep.Status status, String service, String question, String outcome, String detail,
                 String url, String query) {
             pending.remove(new Planned(service, question));
-            catalogue.fetchSteps.add(FetchStep.of(service, question, status, outcome, detail, url, query));
+            FetchStep step = FetchStep.of(service, question, status, outcome, detail, url, query);
+            if (status != FetchStep.Status.NOT_ASKED) {
+                step.timedFrom(lastMark);
+            }
+            lastMark = System.nanoTime();
+            catalogue.fetchSteps.add(step);
             progress.steps(List.copyOf(catalogue.fetchSteps));
         }
     }

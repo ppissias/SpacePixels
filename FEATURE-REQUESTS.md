@@ -22,7 +22,7 @@ A request is a proposal until the maintainer decides on it. A settled choice is 
 | [F42](#f42-the-same-capabilities-and-policies-in-the-api-and-the-cli) | The same capabilities and policies in the API and the CLI | Implemented 2026-12-02: policies, stage outcomes, shared run options, conversion, JSON and reuse; see F43 for review findings |
 | [F43](#f43-detection-alignment-follow-up) | Detection alignment follow-up | Open: mask revalidation, report reuse, prepared-folder compatibility, conversion metadata, and CLI documentation |
 | [F44](#f44-own-registration-when-siril-fails-in-crowded-fields) | Own registration when Siril fails in crowded fields | Requested 2026-12-03 after the DECam A1j session; trigger and acceptance rule decided, implementation proposed |
-| [F45](#f45-faster-and-more-resilient-solar-system-predictions) | Faster and more resilient solar-system predictions | Requested 2026-12-03; reviewed against the code, the DECam timings and JPL's Fair Use Policy; proposal, not decided |
+| [F45](#f45-faster-and-more-resilient-solar-system-predictions) | Faster and more resilient solar-system predictions | Requested 2026-12-03; stage 1 (User-Agent, one JPL request at a time, retries, timings) implemented 2026-12-03; stages 2–4 proposed |
 
 Registration quality is owned by JTransient: [registration quality](../JTransient/FEATURE-REQUESTS.md#pt-5-registration-quality-and-shared-jitter-tolerances). ST-7 is closed: the maintainer confirmed that the [existing single faint-streak retention](../JTransient/ALGORITHM.md#135-faint-streak-search), using the shared elongation/size and shape checks, meets the request; no separate threshold is needed. The requested [plain-English scientific photometry overview](../JTransient/ALGORITHM.md#photometry-in-plain-english) is now in the algorithm reference. Application settings, reports and callers must follow any agreed engine changes in the same work.
 
@@ -593,9 +593,20 @@ The pages document no HTTP 429 or `Retry-After`. SB-Ident's response codes inclu
 - **Orekit or JPARSEC:** JPARSEC is GPL, which is incompatible with SpacePixels' BSD 2-Clause licence. Orekit brings heavy dependencies and external data packs, conflicts with the lean runtime JAR set checked in `build.gradle`, and duplicates SpacePixels' own astrodynamics.
 - **Using the JPL Horizons `EMAIL_ADDR` parameter:** it is optional and would send the user's address with every request. The User-Agent's contact information is enough.
 
-### Proposals (not decided)
+### Proposals
 
 **Order:** Stage 1, measure again, then Stage 2, Stage 3 and Stage 4. Stage 4 is a larger feature and is deferred.
+
+**Stage 1 implemented (2026-12-03).** The maintainer agreed the stage ("Sounds good, please go ahead as you propose"), with the repository URL as the contact. Where it now lives:
+
+- `HttpIdentity` holds the User-Agent and the shared client.
+- `JplRequestGate` covers the known-object fetch, Identify all and the report's JPL lookups.
+- Horizons asks again after HTTP 429/5xx, waiting 5 s and then 20 s, or JPL's `Retry-After` up to 2 min. After five objects in a row fail for the service's sake, the rest are not asked, and a row and a problem say so.
+- The report's JPL lookup asks once more after 5 s, or after `Retry-After` up to 30 s.
+- `FetchStep.elapsedMillis` is shown in the fetch summary and written to `solar_system.json` and the sky catalogue. In the CLI JSON it is `solarSystemSeconds` and `skyCatalogueSeconds` (solve) and `fetchSeconds` (identify).
+- The rules are in [DEVELOPER.md](DEVELOPER.md#design-patterns-in-use) under "Online services".
+
+The DECam `identify` measurement with step times is still to be repeated. The stage as proposed:
 
 1. **Stage 1: identification, serialisation, retries and timing.**
    - **One User-Agent for every SpacePixels HTTP client:** `SpacePixels/<version> (+https://github.com/ppissias/SpacePixels)`, with the version from `BuildInfo.version("spacepixels")`. The form follows HTTP's `product/version (comment)` syntax (RFC 9110), and the repository URL is the contact information. A personal e-mail address is not added. The repository must stay public so the contact works. It covers `SolarSystemClient`, `ReportLookupUpstreamClient`, `SkyCatalogueClient`, `MpcItfCatalog`, `AdesValidation`, `MpcTestSubmission` and the release check. Keep `-from=SpacePixels` on all SkyBoT URLs.

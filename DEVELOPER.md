@@ -87,6 +87,15 @@ Reach for one of these before inventing a structure. JTransient's own patterns a
 | Staged publication | a file that others read is rewritten | `StagedFile`, `AtomicReportFile` |
 | One writer per report section | the report gets a section | the `…SectionWriter` classes |
 | Settings table | a detection setting gets a row | the `DetectionSetting` definitions, one table per settings page |
+| One identity and gate for online services | code sends an HTTP request | `HttpIdentity` (User-Agent, shared `HttpClient`), `JplRequestGate` (one JPL request at a time), `HttpAnswerException` (status and `Retry-After`) |
+
+**Online services.** JPL's Solar System Dynamics [Fair Use Policy](https://ssd-api.jpl.nasa.gov/) applies to SB-Ident and Horizons. Every request follows these rules:
+
+- **User-Agent.** Every request sends `HttpIdentity.userAgent()`: `SpacePixels/<version> (+https://github.com/ppissias/SpacePixels)`, the product, version and contact the policy asks for. `HttpIdentityTest` fails on any other User-Agent text in the sources.
+- **One JPL request at a time.** A request to a JPL host goes through `JplRequestGate`, whichever thread sends it. Separate processes are not covered.
+- **Shared client.** Use `HttpIdentity.sharedClient()` unless a client needs its own cookies (the ESA Gaia login).
+- **Back off.** Ask again only after a temporary failure (HTTP 429 or 5xx), after a wait or the service's `Retry-After`. Give up after a few attempts, and stop asking a failing service for further objects. Never retry in a tight loop.
+- **Time each question.** Fetch steps record their time in `FetchStep.elapsedMillis`, so slow services are measured.
 
 ## How to add
 

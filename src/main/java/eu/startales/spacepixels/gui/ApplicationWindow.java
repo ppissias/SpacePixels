@@ -9,6 +9,7 @@
  */
 package eu.startales.spacepixels.gui;
 
+import eu.startales.spacepixels.util.HttpIdentity;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import eu.startales.spacepixels.jobs.Job;
@@ -707,7 +708,7 @@ public class ApplicationWindow {
         connection.setReadTimeout(RELEASE_CHECK_TIMEOUT_MS);
         connection.setRequestMethod("GET");
         connection.setRequestProperty("Accept", "application/vnd.github+json");
-        connection.setRequestProperty("User-Agent", "SpacePixels/" + version);
+        connection.setRequestProperty("User-Agent", HttpIdentity.userAgent());
 
         int responseCode = connection.getResponseCode();
         if (responseCode != HttpURLConnection.HTTP_OK) {

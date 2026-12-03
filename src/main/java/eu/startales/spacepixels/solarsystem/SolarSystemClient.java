@@ -16,6 +16,7 @@ import com.google.gson.JsonParser;
 import eu.startales.spacepixels.fits.ObservingSite;
 import eu.startales.spacepixels.skycatalog.FetchStep;
 import eu.startales.spacepixels.skycatalog.SkyField;
+import eu.startales.spacepixels.util.HttpIdentity;
 import eu.startales.spacepixels.util.SkyMath;
 
 import java.io.IOException;
@@ -79,9 +80,17 @@ public final class SolarSystemClient {
         }
     }
 
-    /** One HTTP GET that returns the body of a successful answer; tests replace it with recorded answers. */
+    /**
+     * One HTTP GET that returns the body of a successful answer; tests replace it with recorded answers. An error
+     * status is thrown as {@link HttpAnswerException}.
+     */
     interface Http {
         String get(URI uri, Duration timeout) throws IOException, InterruptedException;
+    }
+
+    /** Waits before a request is sent again; tests record the waits instead of sleeping. */
+    interface Pause {
+        void sleep(Duration wait) throws InterruptedException;
     }
 
     /** Fastest motion allowed for when widening the field for all objects, in degrees per day (fast main-belt asteroids). */
@@ -109,7 +118,6 @@ public final class SolarSystemClient {
     private static final Duration SB_IDENT_TIMEOUT = Duration.ofMinutes(5);
     private static final Duration SKYBOT_TIMEOUT = Duration.ofSeconds(90);
     private static final Duration HORIZONS_TIMEOUT = Duration.ofSeconds(90);
-    private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(15);
     private static final DateTimeFormatter HORIZONS_INPUT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.US)
             .withZone(ZoneOffset.UTC);
     private static final DateTimeFormatter HORIZONS_OUTPUT = new DateTimeFormatterBuilder()
@@ -124,14 +132,29 @@ public final class SolarSystemClient {
      * 500, or 400 without a message) that it answers moments later. Timeouts and no connection are not asked again.
      */
     static final Duration[] RETRY_WAITS = {Duration.ofSeconds(10), Duration.ofSeconds(30), Duration.ofSeconds(60)};
+    /**
+     * Waits before asking Horizons again for an object after a temporary failure (HTTP 429 or 5xx). A timeout is not
+     * asked again: the wait was in the timeout.
+     */
+    static final Duration[] HORIZONS_RETRY_WAITS = {Duration.ofSeconds(5), Duration.ofSeconds(20)};
+    /**
+     * After this many objects in a row whose Horizons requests failed for the service's sake (temporary errors,
+     * timeouts, no connection), the remaining objects are not asked: JPL's Fair Use Policy asks clients to back off
+     * "rather than repeatedly retrying failed requests". They keep the field search's straight-line motion.
+     */
+    static final int HORIZONS_FAILURES_BEFORE_STOP = 5;
+    /** The longest wait a service's {@code Retry-After} may impose before the request is asked again. */
+    static final Duration MAX_RETRY_AFTER = Duration.ofMinutes(2);
 
     private final Http http;
     /** How many crossing objects are asked of Horizons. Production uses {@link #MAX_REFINED}. */
     private final int maxRefined;
     private final Duration[] retryWaits;
+    private final Duration[] horizonsRetryWaits;
+    private final Pause pause;
 
     public SolarSystemClient() {
-        this(defaultHttp(), MAX_REFINED, RETRY_WAITS);
+        this(defaultHttp(), MAX_REFINED, RETRY_WAITS, HORIZONS_RETRY_WAITS, wait -> Thread.sleep(wait.toMillis()));
     }
 
     /** A client whose HTTP GET is answered by {@code http}. The desktop uses {@link #SolarSystemClient()}. */
@@ -143,13 +166,23 @@ public final class SolarSystemClient {
      * A client with a test limit on how many objects Horizons is asked for. The desktop uses {@link #MAX_REFINED}.
      */
     SolarSystemClient(Http http, int maxRefined) {
-        this(http, maxRefined, java.util.Collections.nCopies(RETRY_WAITS.length, Duration.ZERO).toArray(new Duration[0]));
+        this(http, maxRefined, wait -> { });
     }
 
-    private SolarSystemClient(Http http, int maxRefined, Duration[] retryWaits) {
+    /**
+     * A test client whose waits before asking again go to {@code pause}, with the production waits, so a test can
+     * check them without sleeping.
+     */
+    SolarSystemClient(Http http, int maxRefined, Pause pause) {
+        this(http, maxRefined, RETRY_WAITS, HORIZONS_RETRY_WAITS, pause);
+    }
+
+    private SolarSystemClient(Http http, int maxRefined, Duration[] retryWaits, Duration[] horizonsRetryWaits, Pause pause) {
         this.http = http;
         this.maxRefined = maxRefined;
         this.retryWaits = retryWaits;
+        this.horizonsRetryWaits = horizonsRetryWaits;
+        this.pause = pause;
     }
 
     /** An object found by the field search: its position at {@code epochMillis} and its rates on the sky. */
@@ -255,6 +288,7 @@ public final class SolarSystemClient {
         int refined = 0;
         int nextHorizons = 0;
         int horizonsOk = 0;
+        long horizonsNanos = 0;
         List<FetchStep> objectFailures = new ArrayList<>();
         try {
             long middle = query.startMillis() + (query.endMillis() - query.startMillis()) / 2;
@@ -264,16 +298,17 @@ public final class SolarSystemClient {
             progress.stage("asteroids and comets in the field (JPL)");
             String fieldUrl = fieldSearchUrl(query, result.field, middle,
                     Math.max(MIN_MARGIN_DEG, GENERAL_RATE_DEG_PER_DAY * halfSpanDays), null);
+            long fieldStart = System.nanoTime();
             try {
                 Search search = loadField(fieldUrl, middle);
                 search.candidates().forEach(candidate -> found.add(candidate, candidate.name(), Candidate::withName));
                 fieldVersion = search.version();
                 addStep(result, progress, FetchStep.of("JPL SB-Ident", "Field search", FetchStep.Status.SUCCEEDED,
-                        count(search.candidates().size(), "object"), "", fieldUrl, null));
+                        count(search.candidates().size(), "object"), "", fieldUrl, null).timedFrom(fieldStart));
             } catch (IOException problem) {
                 // Without the main search the result would be incomplete: it is a failure, with no source.
                 addStep(result, progress, FetchStep.of("JPL SB-Ident", "Field search", FetchStep.Status.FAILED,
-                        "", problem.getMessage(), fieldUrl, null));
+                        "", problem.getMessage(), fieldUrl, null).timedFrom(fieldStart));
                 addStep(result, progress, FetchStep.of("JPL SB-Ident", "Near-Earth objects", FetchStep.Status.NOT_ASKED,
                         "", "Not sent, because the field search failed.", null, null));
                 addStep(result, progress, FetchStep.of("IMCCE SkyBoT", "Field search", FetchStep.Status.NOT_ASKED,
@@ -287,15 +322,16 @@ public final class SolarSystemClient {
             fieldDone = true;
             progress.stage("fast near-Earth objects that may cross the field (JPL)");
             String neoUrl = fieldSearchUrl(query, result.field, middle, NEO_MARGIN_DEG, "neo");
+            long neoStart = System.nanoTime();
             try {
                 Search search = loadField(neoUrl, middle);
                 search.candidates().forEach(candidate -> found.add(candidate, candidate.name(), Candidate::withName));
                 fieldVersion = fieldVersion == null ? search.version() : fieldVersion;
                 addStep(result, progress, FetchStep.of("JPL SB-Ident", "Near-Earth objects", FetchStep.Status.SUCCEEDED,
-                        count(search.candidates().size(), "object"), "", neoUrl, null));
+                        count(search.candidates().size(), "object"), "", neoUrl, null).timedFrom(neoStart));
             } catch (IOException problem) {
                 addStep(result, progress, FetchStep.of("JPL SB-Ident", "Near-Earth objects", FetchStep.Status.FAILED,
-                        "", problem.getMessage(), neoUrl, null));
+                        "", problem.getMessage(), neoUrl, null).timedFrom(neoStart));
                 result.problems.add("Near-Earth object search (JPL SB-Ident): " + problem.getMessage());
             }
             neoDone = true;
@@ -303,6 +339,7 @@ public final class SolarSystemClient {
             String skybotUrl = skybotUrl(query, result.field, middle,
                     Math.max(MIN_MARGIN_DEG, GENERAL_RATE_DEG_PER_DAY * halfSpanDays));
             boolean skybotAnswered = false;
+            long skybotStart = System.nanoTime();
             try {
                 List<Candidate> listed = parseSkybot(http.get(URI.create(skybotUrl), SKYBOT_TIMEOUT), middle, query.magnitudeLimit());
                 int added = 0;
@@ -313,10 +350,11 @@ public final class SolarSystemClient {
                 }
                 skybotAnswered = true;
                 addStep(result, progress, FetchStep.of("IMCCE SkyBoT", "Field search", FetchStep.Status.SUCCEEDED,
-                        count(listed.size(), "object") + (added > 0 ? ", " + added + " not found by JPL" : ""), "", skybotUrl, null));
+                        count(listed.size(), "object") + (added > 0 ? ", " + added + " not found by JPL" : ""), "", skybotUrl, null)
+                        .timedFrom(skybotStart));
             } catch (IOException problem) {
                 addStep(result, progress, FetchStep.of("IMCCE SkyBoT", "Field search", FetchStep.Status.FAILED,
-                        "", problem.getMessage() + " The JPL search is used alone.", skybotUrl, null));
+                        "", problem.getMessage() + " The JPL search is used alone.", skybotUrl, null).timedFrom(skybotStart));
                 result.problems.add("Field search (IMCCE SkyBoT): " + problem.getMessage());
             }
             skybotDone = true;
@@ -331,6 +369,8 @@ public final class SolarSystemClient {
             refined = near == null ? Math.min(maxRefined, crossing.size()) : crossing.size();
             String horizonsVersion = null;
             Map<String, Integer> bodyKeys = new HashMap<>();
+            int failuresInRow = 0;
+            int notAskedAfterFailures = 0;
             for (int i = 0; i < crossing.size(); i++) {
                 if (Thread.interrupted()) {
                     throw new InterruptedException();
@@ -338,16 +378,23 @@ public final class SolarSystemClient {
                 Candidate candidate = crossing.get(i);
                 SolarSystemObjects.Body body = null;
                 String targetName = null;
-                if (i < refined) {
+                if (i < refined && failuresInRow >= HORIZONS_FAILURES_BEFORE_STOP) {
+                    notAskedAfterFailures++;
+                    nextHorizons = i + 1;
+                } else if (i < refined) {
                     progress.stage(String.format(Locale.US, "positions of object %d of %d (JPL Horizons): %s", i + 1, refined, candidate.name()));
+                    long asked = System.nanoTime();
                     HorizonsReply reply = askHorizons(query, candidate);
+                    horizonsNanos += System.nanoTime() - asked;
                     if (reply.failure() == null) {
                         body = reply.body();
                         targetName = reply.targetName();
                         if (reply.version() != null) horizonsVersion = reply.version();
                         horizonsOk++;
+                        failuresInRow = 0;
                     } else {
-                        objectFailures.add(reply.failure());
+                        objectFailures.add(reply.failure().timedFrom(asked));
+                        failuresInRow = reply.serviceFailure() ? failuresInRow + 1 : 0;
                         publish(result, progress, objectFailures);
                     }
                     nextHorizons = i + 1;
@@ -360,12 +407,20 @@ public final class SolarSystemClient {
                     addUniqueBody(result.bodies, bodyKeys, body, candidate.name(), targetName);
                 }
             }
-            result.fetchSteps.add(horizonsSummary(horizonsOk, refined, false));
+            result.fetchSteps.add(horizonsSummary(horizonsOk, refined - notAskedAfterFailures, false).elapsed(horizonsNanos / 1_000_000));
             result.fetchSteps.addAll(objectFailures);
             if (!objectFailures.isEmpty()) {
                 result.problems.add(String.format(Locale.US, "JPL Horizons could not give positions for %d of %d objects; "
                         + "they use the field search's position and rate as straight-line motion, without an uncertainty.",
-                        objectFailures.size(), refined));
+                        objectFailures.size(), refined - notAskedAfterFailures));
+            }
+            if (notAskedAfterFailures > 0) {
+                String why = String.format(Locale.US, "JPL Horizons failed for %d objects in a row, so the remaining %d were not "
+                        + "asked; they use the field search's position and rate as straight-line motion, without an uncertainty. "
+                        + "Fetch again later.", HORIZONS_FAILURES_BEFORE_STOP, notAskedAfterFailures);
+                result.fetchSteps.add(FetchStep.of("JPL Horizons", "Remaining objects", FetchStep.Status.NOT_ASKED,
+                        count(notAskedAfterFailures, "object"), why, null, null));
+                result.problems.add(why);
             }
             if (crossing.size() > refined) {
                 result.problems.add(fainterThanLimit(refined, crossing.size()));
@@ -404,7 +459,7 @@ public final class SolarSystemClient {
                 addStep(result, progress, FetchStep.of("JPL Horizons", "Positions", FetchStep.Status.NOT_ASKED,
                         "", "Not sent.", null, null));
             } else if (!horizonsDone) {
-                result.fetchSteps.add(horizonsSummary(horizonsOk, nextHorizons, true));
+                result.fetchSteps.add(horizonsSummary(horizonsOk, nextHorizons, true).elapsed(horizonsNanos / 1_000_000));
                 result.fetchSteps.addAll(objectFailures);
                 int remaining = refined - nextHorizons;
                 if (remaining > 0) {
@@ -484,7 +539,9 @@ public final class SolarSystemClient {
         return false;
     }
 
-    private record HorizonsReply(SolarSystemObjects.Body body, String targetName, String version, FetchStep failure) {
+    /** A Horizons answer, or the failure step; {@code serviceFailure} when the service, not the question, failed. */
+    private record HorizonsReply(SolarSystemObjects.Body body, String targetName, String version, FetchStep failure,
+                                 boolean serviceFailure) {
     }
 
     /**
@@ -547,16 +604,86 @@ public final class SolarSystemClient {
 
     private HorizonsReply askHorizons(SolarSystemQuery query, Candidate candidate) throws InterruptedException {
         String url = horizonsUri(query, candidate).toString();
+        String answer;
         try {
-            String answer = http.get(URI.create(url), HORIZONS_TIMEOUT);
-            SolarSystemObjects.Body body = parseHorizons(answer, candidate);
-            return new HorizonsReply(body, parseHorizonsTargetName(answer), version(answer), null);
+            answer = getWithRetries(url, HORIZONS_TIMEOUT, horizonsRetryWaits, false, false);
         } catch (IOException problem) {
-            FetchStep failure = FetchStep.of("JPL Horizons", candidate.name(), FetchStep.Status.FAILED,
-                    "Kept with the field search's straight-line motion, without an uncertainty.",
-                    problem.getMessage(), url, null);
-            return new HorizonsReply(null, null, null, failure);
+            return new HorizonsReply(null, null, null, horizonsFailure(candidate, url, problem), serviceFailure(problem));
         }
+        try {
+            SolarSystemObjects.Body body = parseHorizons(answer, candidate);
+            return new HorizonsReply(body, parseHorizonsTargetName(answer), version(answer), null, false);
+        } catch (IOException problem) {
+            // Horizons answered, but not with positions for this object (for example an ambiguous designation).
+            return new HorizonsReply(null, null, null, horizonsFailure(candidate, url, problem), false);
+        }
+    }
+
+    private static FetchStep horizonsFailure(Candidate candidate, String url, IOException problem) {
+        return FetchStep.of("JPL Horizons", candidate.name(), FetchStep.Status.FAILED,
+                "Kept with the field search's straight-line motion, without an uncertainty.", problem.getMessage(), url, null);
+    }
+
+    /** Whether {@code problem} is the service failing (temporary error, timeout, no connection) rather than the question. */
+    private static boolean serviceFailure(IOException problem) {
+        int status = statusOf(problem);
+        if (status > 0) {
+            return temporaryStatus(status);
+        }
+        String message = problem.getMessage() == null ? "" : problem.getMessage();
+        return message.contains("did not answer within") || message.contains("cannot be reached");
+    }
+
+    /**
+     * GETs {@code url}, asking again after a temporary HTTP failure (429 or 5xx, or any error status when
+     * {@code anyStatus}): after the service's {@code Retry-After} when it gives one (at most {@link #MAX_RETRY_AFTER}),
+     * else after {@code waits}, one wait per further request. A timeout is asked again once, at once, when
+     * {@code repeatTimeout}.
+     */
+    private String getWithRetries(String url, Duration timeout, Duration[] waits, boolean repeatTimeout, boolean anyStatus)
+            throws IOException, InterruptedException {
+        boolean timedOutOnce = false;
+        for (int attempt = 0; ; attempt++) {
+            try {
+                return http.get(URI.create(url), timeout);
+            } catch (IOException problem) {
+                String message = problem.getMessage() == null ? "" : problem.getMessage();
+                if (repeatTimeout && !timedOutOnce && message.contains("did not answer within")) {
+                    timedOutOnce = true;
+                    attempt--;
+                    continue;
+                }
+                int status = statusOf(problem);
+                boolean repeat = status > 0 && (anyStatus || temporaryStatus(status));
+                if (!repeat || attempt >= waits.length) throw problem;
+                pause.sleep(problem instanceof HttpAnswerException answer ? waitBeforeRepeat(answer, waits[attempt]) : waits[attempt]);
+            }
+        }
+    }
+
+    private static final Pattern HTTP_STATUS = Pattern.compile("answered HTTP (\\d{3})");
+
+    /** The HTTP status of an error answer, or 0 when {@code problem} is not one. */
+    static int statusOf(IOException problem) {
+        if (problem instanceof HttpAnswerException answer) {
+            return answer.status();
+        }
+        Matcher matcher = HTTP_STATUS.matcher(problem.getMessage() == null ? "" : problem.getMessage());
+        return matcher.find() ? Integer.parseInt(matcher.group(1)) : 0;
+    }
+
+    /** A temporary failure worth asking again after a wait: HTTP 429 or 5xx. */
+    static boolean temporaryStatus(int status) {
+        return status == 429 || status >= 500 && status <= 599;
+    }
+
+    /** The service's {@code Retry-After} (at most {@link #MAX_RETRY_AFTER}) when it gave one, else {@code planned}. */
+    static Duration waitBeforeRepeat(HttpAnswerException answer, Duration planned) {
+        Duration asked = answer.retryAfter();
+        if (asked == null) {
+            return planned;
+        }
+        return asked.compareTo(MAX_RETRY_AFTER) > 0 ? MAX_RETRY_AFTER : asked;
     }
 
     // ==========================================
@@ -583,20 +710,7 @@ public final class SolarSystemClient {
         if (url == null) {
             throw new IOException("the search could not be formed from the field, time and observer.");
         }
-        boolean timedOutOnce = false;
-        for (int attempt = 0; ; attempt++) {
-            try {
-                return parseFieldSearch(http.get(URI.create(url), SB_IDENT_TIMEOUT), epochMillis);
-            } catch (IOException problem) {
-                String message = problem.getMessage() == null ? "" : problem.getMessage();
-                if (message.contains("did not answer within") && !timedOutOnce) {
-                    timedOutOnce = true;
-                    continue;
-                }
-                if (!message.contains("answered HTTP") || attempt >= retryWaits.length) throw problem;
-                Thread.sleep(retryWaits[attempt].toMillis());
-            }
-        }
+        return parseFieldSearch(getWithRetries(url, SB_IDENT_TIMEOUT, retryWaits, true, true), epochMillis);
     }
 
     /**
@@ -1092,12 +1206,17 @@ public final class SolarSystemClient {
     // HTTP AND PARSING HELPERS
     // ==========================================
 
+    /**
+     * The production GET: the shared HTTP client and SpacePixels' User-Agent, and one JPL request at a time in this
+     * process ({@link JplRequestGate}). An error status is an {@link HttpAnswerException} carrying any
+     * {@code Retry-After} in seconds.
+     */
     private static Http defaultHttp() {
-        HttpClient client = HttpClient.newBuilder().connectTimeout(CONNECT_TIMEOUT).followRedirects(HttpClient.Redirect.NORMAL).build();
-        return (uri, timeout) -> {
+        HttpClient client = HttpIdentity.sharedClient();
+        return (uri, timeout) -> JplRequestGate.send(uri, () -> {
             String service = uri.getHost() != null && uri.getHost().contains("imcce") ? "SkyBoT" : "JPL";
             HttpRequest request = HttpRequest.newBuilder(uri).timeout(timeout)
-                    .header("Accept", "application/json").header("User-Agent", "SpacePixels").GET().build();
+                    .header("Accept", "application/json").header("User-Agent", HttpIdentity.userAgent()).GET().build();
             HttpResponse<String> response;
             try {
                 response = client.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
@@ -1111,10 +1230,12 @@ public final class SolarSystemClient {
                 return "";
             }
             if (response.statusCode() != 200) {
-                throw new IOException(service + " answered HTTP " + response.statusCode() + messageOf(body));
+                throw new HttpAnswerException(service + " answered HTTP " + response.statusCode() + messageOf(body),
+                        response.statusCode(),
+                        HttpAnswerException.retryAfterSeconds(response.headers().firstValue("Retry-After").orElse(null)));
             }
             return body;
-        };
+        });
     }
 
     /** ": " and the message of a JPL error answer, or "." when it has none. */

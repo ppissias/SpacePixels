@@ -1,5 +1,7 @@
 package eu.startales.spacepixels.mpc;
 
+import eu.startales.spacepixels.util.HttpIdentity;
+
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.URI;
@@ -73,9 +75,9 @@ public final class MpcTestSubmission {
     /** Sends the file to the test service and returns its answer. */
     public static Reply send(String psv, String ack, String email, String objectType) throws IOException, InterruptedException {
         String boundary = "SpacePixels" + UUID.randomUUID().toString().replace("-", "");
-        HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(20)).followRedirects(HttpClient.Redirect.NORMAL).build();
+        HttpClient client = HttpIdentity.sharedClient();
         HttpRequest request = HttpRequest.newBuilder(URI.create(TEST_URL)).timeout(Duration.ofSeconds(90))
-                .header("Content-Type", "multipart/form-data; boundary=" + boundary).header("User-Agent", "SpacePixels")
+                .header("Content-Type", "multipart/form-data; boundary=" + boundary).header("User-Agent", HttpIdentity.userAgent())
                 .POST(HttpRequest.BodyPublishers.ofByteArray(body(fields(psv, ack, email, objectType), boundary))).build();
         HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         return new Reply(response.statusCode(), response.body() == null ? "" : response.body().strip());

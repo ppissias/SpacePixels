@@ -14,6 +14,7 @@ import eu.startales.spacepixels.mpc.NearbyKnown;
 import eu.startales.spacepixels.mpc.NightLinks;
 import eu.startales.spacepixels.mpc.ReportedObjects;
 import eu.startales.spacepixels.platesolve.PlateSolutionCorrection;
+import eu.startales.spacepixels.skycatalog.FetchStep;
 import eu.startales.spacepixels.solarsystem.SolarSystemClient;
 import eu.startales.spacepixels.solarsystem.SolarSystemObjects;
 import eu.startales.spacepixels.solarsystem.SolarSystemQuery;
@@ -172,6 +173,7 @@ final class ObjectSteps {
                         + " (JPL and SkyBoT, no magnitude limit)");
                 SolarSystemObjects fetched = new SolarSystemClient().fetchNear(search.query(), search.around(),
                         NearbyKnown.RADIUS_ARCSEC, text -> log.println("  " + text));
+                r.put("fetchSeconds", FetchStep.secondsByStep(fetched.fetchSteps));
                 if (fetched.source == null || fetched.source.isEmpty()) {
                     String why = fetched.problems.isEmpty() ? "JPL did not answer." : String.join(" ", fetched.problems);
                     entry.put("reports", out);
