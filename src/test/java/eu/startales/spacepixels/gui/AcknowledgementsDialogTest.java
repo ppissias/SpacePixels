@@ -61,8 +61,12 @@ public class AcknowledgementsDialogTest {
 
                 // Verify Tab 3 (Software & Utilities)
                 String tab3Text = extractEditorText(tabs.getComponentAt(2));
+                String tab3Normalized = tab3Text.replaceAll("\\s+", " ");
                 assertTrue(tab3Text.contains("ASTAP"));
                 assertTrue(tab3Text.contains("Siril"));
+                assertTrue(tab3Normalized.contains("C. Richard et al., Journal of Open Source Software, 2024, 9(102), 7242."));
+                assertTrue(tab3Normalized.contains("https://doi.org/10.21105/joss.07242"));
+                assertTrue(tab3Normalized.contains("DOI: 10.21105/joss.07242"));
                 assertTrue(tab3Text.contains("Stellarium"));
                 assertTrue(tab3Text.contains("FlatLaf"));
                 assertTrue(tab3Text.contains("JTransient"));

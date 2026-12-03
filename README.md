@@ -545,7 +545,7 @@ These optional tools are installed separately and used when configured:
 
 <img src="src/main/resources/eu/startales/spacepixels/gui/logos/siril.png" alt="Siril logo" width="40" height="40" />
 
-**Siril** by the Siril Development Team — The command-line backend for observing-session preparation: calibration, demosaicing, registration and optional reference stacking, according to the selected recipe ([Siril](https://siril.org/)).
+**Siril** by the Siril Development Team — The command-line backend for observing-session preparation: calibration, demosaicing, registration and optional reference stacking, according to the selected recipe ([Siril](https://siril.org/)). Reference: C. Richard et al., Journal of Open Source Software, 2024, 9(102), 7242. [DOI: 10.21105/joss.07242](https://doi.org/10.21105/joss.07242).
 
 <img src="src/main/resources/eu/startales/spacepixels/gui/logos/stellarium.png" alt="Stellarium logo" width="40" height="40" />
 
