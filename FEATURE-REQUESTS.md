@@ -23,6 +23,7 @@ A request is a proposal until the maintainer decides on it. A settled choice is 
 | [F43](#f43-detection-alignment-follow-up) | Detection alignment follow-up | Open: mask revalidation, report reuse, prepared-folder compatibility, conversion metadata, and CLI documentation |
 | [F44](#f44-own-registration-when-siril-fails-in-crowded-fields) | Own registration when Siril fails in crowded fields | Requested 2026-12-03 after the DECam A1j session; trigger and acceptance rule decided, implementation proposed |
 | [F45](#f45-faster-and-more-resilient-solar-system-predictions) | Faster and more resilient solar-system predictions | Requested 2026-12-03; stage 1 (User-Agent, one JPL request at a time, retries, timings) implemented 2026-12-03; stages 2–4 proposed |
+| [F46](#f46-prepared-import-layout-intermediate-cleanup-and-data-quality-mask-handling) | Prepared import layout, intermediate cleanup and data-quality mask handling | Requested and decided 2026-12-04: direct final folder in source, cleanup prompt, once-only masks with Preview refresh, CLI `prepare` parity |
 
 Registration quality is owned by JTransient: [registration quality](../JTransient/FEATURE-REQUESTS.md#pt-5-registration-quality-and-shared-jitter-tolerances). ST-7 is closed: the maintainer confirmed that the [existing single faint-streak retention](../JTransient/ALGORITHM.md#135-faint-streak-search), using the shared elongation/size and shape checks, meets the request; no separate threshold is needed. The requested [plain-English scientific photometry overview](../JTransient/ALGORITHM.md#photometry-in-plain-english) is now in the algorithm reference. Application settings, reports and callers must follow any agreed engine changes in the same work.
 
@@ -343,7 +344,7 @@ A short trend may remain useful even when no period is supported. Do not force a
 **Remaining.**
 - Downloading the masks: at first the user downloads them; a download could come with the [F04](#f04-command-line-for-asteroid-searches-by-ai-agents) command line.
 - Other mask formats (other pipelines, plain FITS masks with documented values).
-- Re-deriving when masks are added or change: today the user removes all areas and imports again.
+- Re-deriving when masks are added or change: today the user removes all areas and imports again (addressed by **Refresh from masks** in [F46](#f46-prepared-import-layout-intermediate-cleanup-and-data-quality-mask-handling)).
 
 ## F38. Agent board: the agent shows results and the user reviews them
 
@@ -650,3 +651,67 @@ The DECam `identify` measurement with step times is still to be repeated. The st
 - Whether the repository URL is the wanted contact in the User-Agent, or a project contact page or address.
 - How close in time and on the sky sessions must be to share a field search.
 - For Stage 4, MPC or JPL elements, and the epoch gap beyond which local predictions defer to SkyBoT and JPL.
+
+## F46. Prepared import layout, intermediate cleanup and data-quality mask handling
+
+**Request (2026-12-04).** Align GUI import and `spacepixels-cli prepare` for datasets with data-quality masks (`dq_masks/`, currently DECam Community Pipeline masks and ready for future formats using the same folder structure), both when a dataset needs format conversion and alignment (for example 32-bit FITS) and when an already-16-bit dataset needs no conversion.
+
+**Decisions (made, 2026-12-04):**
+
+- "After import, the GUI should ask if we would like to remove all intermediate files if conversion took place. and in case we click yes, it should only keep the final 16-bit files."
+- "The final directory with the 16 bit images, should be directly inside the source folder if a conversion was applied."
+- "1. Directly in the original folder. It should ask about the cleanup."
+- "2. There should be a button refresh from masks in the preview frame near the area where we can specify the exclusion mask."
+- "3. Yes it's a good idea, for consistency." (CLI `prepare` also derives `excluded_areas.json` right after publishing the prepared folder.)
+- "4. I don't have a format in mind, this is future work." (Additional mask formats remain deferred under [F37](#f37-data-quality-masks-and-a-session-exclusion-mask).)
+
+**Current gaps this fixes:**
+
+1. **Nested folders lose `dq_masks/` in the GUI.** GUI import chains each redirect inside the previous folder (`<source>/_16bit_converted/spacepixels_prepared_<ts>/aligned/`), placing `<source>/dq_masks/` at level 3 — the hard limit of [DataQualityAreas.maskFolders](src/main/java/eu/startales/spacepixels/detection/DataQualityAreas.java#L134-L142). One extra step (`.fz` decompression, XISF conversion, mixed exposure group, or a shared `dq_masks/` above `<source>/`) reaches depth 4–5 and silently misses the masks. Intermediate folders are also left behind on disk.
+2. **"Just once" re-triggers in two unconverted-folder cases.** [DataQualityAreas.apply](src/main/java/eu/startales/spacepixels/detection/DataQualityAreas.java#L65-L68) skips only when `existing.derivedCount() > 0`. If the user deletes or edits all derived mask areas in Preview Frame (`ExcludedAreas.replacing` turns edited boxes into drawn ones), or if masks match cleanly with zero derived areas, the next import re-derives all mask areas again.
+3. **No in-app refresh.** Preview Frame's **Excluded areas** panel ([ExcludedAreasSection](src/main/java/eu/startales/spacepixels/gui/ExcludedAreasSection.java)) has no way to re-derive from `dq_masks/` without deleting all areas and re-importing.
+4. **CLI `prepare` stops before masks.** `spacepixels-cli prepare` ([SessionSteps.prepare](src/main/java/eu/startales/spacepixels/tools/cli/SessionSteps.java#L59-L157)) publishes `<source>/prepared_<timestamp>/` with `preparation.json`, leaving `DataQualityAreas.apply` to `detect` instead of writing `excluded_areas.json` immediately as the GUI does at import.
+5. **Passive header survival through Siril.** [PreparedSequenceWriter.RESTORED_KEYS](src/main/java/eu/startales/spacepixels/preparation/PreparedSequenceWriter.java#L32-L41) does not explicitly restore `EXPNUM`, `DETPOS`, `CCDNUM` and `FWHM`, relying on Siril passing those cards through.
+
+### Proposed design
+
+1. **Final prepared directory directly inside the source folder (GUI import).**
+   - Anchor every conversion/alignment step started from GUI import to the original `<source>/` folder instead of nesting under the previous intermediate directory.
+   - When **Align with Siril** runs during import, publish the final aligned unsigned 16-bit monochrome frames and `preparation.json` atomically into `<source>/prepared_<timestamp>/` (sharing the layout and publication helper of [SessionSteps.publishPrepared](src/main/java/eu/startales/spacepixels/tools/cli/SessionSteps.java#L166)), so the folder is immediately compatible with `spacepixels-cli` and `<source>/dq_masks/` is always one level up.
+   - When only conversion or decompression runs without Siril (for example already-aligned 32-bit FITS, `.fz`, or XISF), place the final 16-bit directory directly inside `<source>/` as well, never nested inside an earlier `_uncompressed/` or `exposure_*s/` folder.
+   - Add `EXPNUM`, `DETPOS`, `CCDNUM` and `FWHM` to `PreparedSequenceWriter.RESTORED_KEYS` so mask matching and saturation widening do not depend on Siril's header pass-through.
+2. **Post-import intermediate cleanup prompt (GUI).**
+   - Record the pre-existing direct subdirectories of `<source>/` before import begins, and track every intermediate working/conversion directory created during the import chain (such as `_uncompressed/`, `_16bit_converted/`, `exposure_*s/`, and Siril's temporary `spacepixels_prepared_*` run folder once published into `prepared_<timestamp>/`).
+   - Only after the final 16-bit directory has been published, imported and had data-quality masks applied, if one or more intermediate directories were created, ask the user whether to delete those intermediate directories and keep only the original source files and the final 16-bit directory.
+   - Apply the same safety guards as [SessionSteps.cleanupIntermediates](src/main/java/eu/startales/spacepixels/tools/cli/SessionSteps.java#L209): never delete `<source>/`, original source files, pre-existing folders, anything outside `<source>/`, or the final imported 16-bit directory. If the user chooses **No**, or if import fails or is cancelled, leave all files untouched (except unfinished staging folders).
+3. **True once-only mask derivation for converted and unconverted datasets.**
+   - Persist an explicit provenance flag in `excluded_areas.json` (for example `"masksApplied": true`) whenever `DataQualityAreas.apply` completes on a folder — even when the masks produced zero derived rectangles, and preserved if the user later removes or edits derived areas in Preview Frame (`ExcludedAreas.save` keeps the minimal file with `masksApplied: true` rather than deleting it, while keeping `areas` empty).
+   - `DataQualityAreas.apply` skips whenever `masksApplied` is true (or `derivedCount() > 0` for older `excluded_areas.json` files written before this flag existed). On a dataset that needs no conversion, importing it creates the derived exclusion areas on the first import only; subsequent imports respect user edits/deletions and do not re-scan the masks.
+   - When masks are found but cannot be placed yet (no `preparation.json` and no plate solution), do **not** set `masksApplied`; keep the existing guidance message so masks can still be applied once a plate solution is written (either automatically after `WriteWcsTask` or via **Refresh from masks**).
+4. **Refresh from masks button in Preview Frame.**
+   - Add a **Refresh from masks** button to Preview Frame's **Excluded areas** section ([ExcludedAreasSection](src/main/java/eu/startales/spacepixels/gui/ExcludedAreasSection.java)), next to **Draw areas** and **Remove all**.
+   - Enabled when a session is open and no job is running (`editable`); runs `DataQualityAreas` off the EDT (forced refresh ignoring `masksApplied`) so reading FITS masks never blocks Swing, replaces previously derived (`mask`) areas while keeping all user-drawn areas, saves `excluded_areas.json` with `masksApplied: true`, updates the session and viewers, and reports what was excluded (or why no masks were found or could not be placed).
+5. **CLI `prepare` parity.**
+   - At the end of `spacepixels-cli prepare`, right after `publishPrepared` publishes `<source>/prepared_<timestamp>/`, run `DataQualityAreas.apply` on the prepared folder and include the mask summary in the `prepare` JSON output.
+   - `spacepixels-cli detect` continues calling `DataQualityAreas.apply`, which immediately skips because `masksApplied` is already recorded. `spacepixels-cli inventory` and GUI sessions opening a CLI-prepared folder see the derived `excluded_areas.json` immediately after `prepare`.
+6. **Future general mask formats.**
+   - New mask formats remain future work under [F37](#f37-data-quality-masks-and-a-session-exclusion-mask); keep the mask-application contract cleanly separated from format parsing so future formats automatically inherit the once-only persistence, GUI import flow, Preview refresh and CLI `prepare` parity.
+
+**Verification.**
+
+- Unit tests covering:
+  - Chained conversions + Siril alignment publishing the final 16-bit directory directly inside `<source>/` and locating `<source>/dq_masks/`.
+  - Intermediate cleanup removing only tracked newly created intermediate directories (never original files, pre-existing folders, or the final imported folder; untouched on decline or failure).
+  - Once-only `masksApplied` persistence in `excluded_areas.json`: skipped on re-import after derived areas exist, after the user deletes or edits all derived areas, and when masks produce zero derived areas; backward compatibility with older `excluded_areas.json` files without `masksApplied`.
+  - Forced refresh replacing only derived areas while preserving user-drawn areas.
+  - `PreparedSequenceWriter` preserving `EXPNUM`, `DETPOS`, `CCDNUM` and `FWHM`.
+  - `spacepixels-cli prepare` writing `excluded_areas.json` immediately and `spacepixels-cli detect` reusing it without re-deriving.
+- GUI mechanics tests for the post-import cleanup prompt and Preview Frame's **Refresh from masks** button.
+- Real-data check on a scratch copy of a 32-bit DECam session with `dq_masks/` (GUI import with cleanup, Preview refresh, and CLI `prepare`).
+
+**Open points to confirm before implementation:**
+
+- **Originals always kept on cleanup:** confirm that "only keep the final 16-bit files" refers to removing SpacePixels-created intermediate directories (such as `_uncompressed/`, `_16bit_converted/`, `exposure_*s/` and Siril working folders) while always keeping the original source files in `<source>/` untouched — and that when only a single conversion step ran (no Siril, no extra intermediate folder), there are no intermediates to ask about deleting.
+- **Auto-apply after GUI plate solving:** whether writing a WCS header (`WriteWcsTask`) on an already-16-bit session whose masks could not be placed at import should automatically derive masks right away, or wait for the user to click **Refresh from masks**.
+- **Mask read error in `spacepixels-cli prepare`:** whether an unreadable mask during `prepare` should warn and leave strict stopping to `detect --on-mask-error stop`, or fail `prepare` directly.
+- **Button visibility when no `dq_masks/` exists:** whether **Refresh from masks** should stay hidden/disabled unless a `dq_masks/` folder is reachable, or stay visible and explain when none is found.
