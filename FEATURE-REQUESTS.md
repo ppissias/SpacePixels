@@ -22,7 +22,7 @@ A request is a proposal until the maintainer decides on it. A settled choice is 
 | [F42](#f42-the-same-capabilities-and-policies-in-the-api-and-the-cli) | The same capabilities and policies in the API and the CLI | Implemented 2026-12-02: policies, stage outcomes, shared run options, conversion, JSON and reuse; see F43 for review findings |
 | [F43](#f43-detection-alignment-follow-up) | Detection alignment follow-up | Open: mask revalidation, report reuse, prepared-folder compatibility, conversion metadata, and CLI documentation |
 | [F44](#f44-own-registration-when-siril-fails-in-crowded-fields) | Own registration when Siril fails in crowded fields | Requested 2026-12-03 after the DECam A1j session; trigger and acceptance rule decided, implementation proposed |
-| [F45](#f45-faster-and-more-resilient-solar-system-predictions) | Faster and more resilient solar-system predictions | Requested 2026-12-03; proposal, not decided |
+| [F45](#f45-faster-and-more-resilient-solar-system-predictions) | Faster and more resilient solar-system predictions | Requested 2026-12-03; reviewed against the code, the DECam timings and JPL's Fair Use Policy; proposal, not decided |
 
 Registration quality is owned by JTransient: [registration quality](../JTransient/FEATURE-REQUESTS.md#pt-5-registration-quality-and-shared-jitter-tolerances). ST-7 is closed: the maintainer confirmed that the [existing single faint-streak retention](../JTransient/ALGORITHM.md#135-faint-streak-search), using the shared elongation/size and shape checks, meets the request; no separate threshold is needed. The requested [plain-English scientific photometry overview](../JTransient/ALGORITHM.md#photometry-in-plain-english) is now in the algorithm reference. Application settings, reports and callers must follow any agreed engine changes in the same work.
 
@@ -558,60 +558,84 @@ The number of stars decides whether this happens. With the same frames cut to 10
 
 ## F45. Faster and more resilient solar-system predictions
 
-**Request (2026-12-03).** Improve the speed, reliability and offline capability of known asteroid and comet lookups and ephemerides. Unlike the ESA Gaia Archive (which offers registered Cosmos accounts), NASA JPL Solar System Dynamics (SSD) services have no user registration tier, API key system or priority queue: every external client shares the same public pool, so gains have to come from client-side architecture, caching and service resilience.
+**Request (2026-12-03).** Improve the speed, reliability and offline capability of known asteroid and comet lookups and ephemerides. Unlike the ESA Gaia Archive (which offers registered Cosmos accounts), NASA JPL Solar System Dynamics (SSD) services have no user registration tier, API key system or priority queue. Every external client shares the same public pool, so gains have to come from how the client is built, from caching and from coping with service failures.
 
-**Current state and bottlenecks.**
+**JPL's Fair Use Policy** (on the [SSD API home page](https://ssd-api.jpl.nasa.gov/), checked 2026-12-03; the individual API pages do not repeat it):
 
-SpacePixels already implements several of the standard client-side practices:
+- "You agree to submit *only* one API request at a time (no simultaneous requests)."
+- "Applications making automated connections must provide a valid, application-specific User-Agent request header that includes correct product name, version, and contact information."
+- "Automated processes must not make unnecessarily frequent, repetitive, or redundant requests. Where practical, applications should cache and reuse results rather than repeatedly requesting unchanged or predictably changing data."
+- "You agree to configure automated processes to appropriately handle errors, rate limits, and service unavailability, including by backing off or reducing request rates rather than repeatedly retrying failed requests."
+- "JPL may rate-limit, throttle, or block access that places an unreasonable load on the service or is inconsistent with this Fair Use Policy."
 
-- Field searches use cone/box queries via JPL `sb_ident.api` (main field plus a 5° NEO sweep) merged with IMCCE SkyBoT (`ssp.imcce.fr/webservices/skybot/api/conesearch.php`, not the legacy `vo.imcce.fr` host).
-- JPL Horizons (`horizons.api`) is already queried once per crossing object — not once per frame — using `START_TIME`/`STOP_TIME`/`STEP_SIZE` (10 min normal, 2 min fast) over the session span plus ±14 h for clock review, with cubic Lagrange interpolation to each frame's exposure midpoint.
-- SpacePixels already has clean-room BSD Java 21 astrodynamics (`EarthEphemeris`, `OrbitGeometry`, `OrbitDetermination` RK4 N-body, `RecoveryEphemeris` with light-time and IAU H–G magnitudes) and a conditional-refresh bulk-catalogue cache pattern (`MpcItfCatalog`).
+The pages document no HTTP 429 or `Retry-After`. SB-Ident's response codes include 503, which they explain as temporary overload or maintenance, "which will likely be alleviated after some delay". IMCCE SkyBoT's `-from` parameter is "the name of the caller application" (a short string without spaces). SkyBoT's conesearch documentation describes `-observer` as an observatory or location code, default `500` (geocentre). It does not say that geographic coordinates are accepted.
 
-The real bottlenecks and gaps in the current code are:
+**Current state.** SpacePixels already follows several of the usual client-side practices:
 
-1. **JPL `sb_ident.api` is slow, intermittent and blocks SkyBoT.** On busy or failing evenings (2026-11-30/12-01), `sb_ident.api` returned frequent HTTP 500/400 errors or hit the 5-minute timeout (up to 10 minutes with one retry). Because [SolarSystemClient](src/main/java/eu/startales/spacepixels/solarsystem/SolarSystemClient.java#L264-L286) treats a failed main `sb_ident` call as a hard failure, it aborts immediately without calling IMCCE SkyBoT, even though SkyBoT serves precomputed numerically integrated ephemerides (1889–2060) in a few seconds.
-2. **Serial Horizons refinement without retries or caching.** [SolarSystemClient](src/main/java/eu/startales/spacepixels/solarsystem/SolarSystemClient.java#L331-L362) calls `horizons.api` serially for up to 300 crossing objects (unlimited in **Identify all**), which takes minutes in deep wide fields. Unlike `sb_ident`, `askHorizons` has no retry/backoff on transient HTTP 429/500/503 responses, creates a fresh `HttpClient` per client instance, and caches nothing across sessions from the same night or field. In addition, **Identify all** ([KnownObjectIdentification](src/main/java/eu/startales/spacepixels/mpc/KnownObjectIdentification.java#L102-L120)) asks `sb_ident` for the entire frame without a magnitude limit even when checking only a handful of findings.
-3. **Inconsistent client identification and JPL concurrency guard.** All SkyBoT requests already pass `-from=SpacePixels`, but HTTP `User-Agent` headers differ across callers (`"SpacePixels"` in `SolarSystemClient`, `SkyCatalogueClient`, `MpcItfCatalog`, `AdesValidation` and `MpcTestSubmission`; `"SpacePixels-ReportLookupProxy/1.0"` in `ReportLookupUpstreamClient`; `"SpacePixels/<version>"` in `ApplicationWindow`), and none include a repository/contact URL as requested by JPL's Fair Use Policy. While `SolarSystemClient` itself is strictly sequential, rapid clicks in the HTML report (`ReportLookupProxyServer`'s cached thread pool) or overlapping GUI actions (e.g., station check during a fetch) can still send simultaneous requests to JPL.
-4. **Unused SkyBoT capabilities.** [SolarSystemClient](src/main/java/eu/startales/spacepixels/solarsystem/SolarSystemClient.java#L668-L731) assumes SkyBoT accepts only IAU observatory codes (falling back to geocentre `500` when only site coordinates exist) and ignores SkyBoT's `Err (arcsec)` positional uncertainty field.
+- Field searches use box queries via JPL `sb_ident.api` (main field plus a 5° near-Earth-object sweep), merged with IMCCE SkyBoT (`ssp.imcce.fr/webservices/skybot/api/conesearch.php`).
+- JPL Horizons (`horizons.api`) is asked once per crossing object, not once per frame. It uses `START_TIME`/`STOP_TIME`/`STEP_SIZE` (10 min normal, 2 min fast) over the session span plus ±14 h for the clock review, with cubic Lagrange interpolation to each frame's exposure midpoint.
+- SpacePixels has its own BSD-licensed astrodynamics (`EarthEphemeris`, `OrbitGeometry`, `OrbitDetermination` with RK4 N-body integration, `RecoveryEphemeris` with light-time and IAU H–G magnitudes). It also has a conditional-refresh cache for bulk catalogues (`MpcItfCatalog`).
+- `SolarSystemClient` sends its requests one after another, so it alone never sends two at once.
 
-**Evaluated and rejected approaches (out of scope):**
+**Bottlenecks and gaps** (checked against the code, 2026-12-03):
 
-- **Concurrent JPL requests (`Semaphore(2)` / `Semaphore(3)`):** violates NASA/JPL SSD's official Fair Use Policy ("one request at a time; no simultaneous requests") and risks IP throttling or blocking.
-- **Switching Horizons to `TLIST` / `horizons_file.api`:** Horizons still accepts only one target `COMMAND` per HTTP request. SpacePixels already fetches one multi-epoch table per object with `START_TIME`/`STOP_TIME`/`STEP_SIZE`, so `TLIST` saves no requests and complicates ±14 h clock-offset interpolation.
-- **Adding Orekit or JPARSEC:** JPARSEC is GPL (incompatible with SpacePixels' BSD 2-Clause licence); Orekit pulls heavy dependencies and external data packs, conflicts with the lean runtime JAR set checked in `build.gradle`, and duplicates SpacePixels' own clean-room astrodynamics.
-- **Replacing online services with pure two-body local propagation alone:** flat element files (`MPCORB.DAT`, `ELEMENTS.NUMBR`/`UNNUM`) give osculating elements at a current epoch. Over multi-year archive spans (e.g., 2021–2025 archive datasets), unperturbed two-body motion drifts by arcminutes for main-belt asteroids and by degrees for NEOs; flat files also lack formal 3σ sky-plane uncertainties required for report tolerances and the Clock check.
+1. **A failed JPL field search ends the whole fetch.** When `sb_ident.api` fails (HTTP 500/400, or the 5-minute timeout, up to 10 minutes with one retry), [SolarSystemClient](src/main/java/eu/startales/spacepixels/solarsystem/SolarSystemClient.java#L273-L286) records the failure and returns without asking SkyBoT or Horizons. This is deliberate ("Without the main search the result would be incomplete"). For a search for new objects, incomplete predictions turn known objects into "no known match", the route to a false discovery. On 2026-12-03 it left two DECam sessions (2025-10-26 g and r) with no predictions at all: one HTTP 500 and one 300 s timeout. SkyBoT fails too: on the A1j session the same day, it "answered without a list of objects" while JPL worked.
+2. **The JPL field searches dominate the time, not Horizons.** `identify` over 17 DECam sessions on 2026-12-03 took about 90 minutes, 5–17 minutes per session. Each session asked Horizons for only 0–10 objects: B1i S19 took about 17 minutes with 3 Horizons requests. The time went into `sb_ident`: the field search and the 5° near-Earth-object sweep without a magnitude limit (**Identify all**, [KnownObjectIdentification](src/main/java/eu/startales/spacepixels/mpc/KnownObjectIdentification.java#L102-L120)), plus any silent timeout and retry. The log does not show which of the two searches is slow, because the fetch steps record no elapsed time.
+3. **Neighbouring sessions repeat the same searches.** Sessions from the same night and exposures, such as the 8 DECam B1i CCDs of 28 August 2022, each send their own `sb_ident` searches for adjacent fields. Their Horizons requests are often for the same bodies. A run over all of a mosaic's CCDs, about 60 for DECam, would repeat them 60 times. The Fair Use Policy asks clients to cache and reuse results.
+4. **Horizons requests have no retry.** [askHorizons](src/main/java/eu/startales/spacepixels/solarsystem/SolarSystemClient.java#L548-L560) keeps the field search's straight-line motion for an object whose request fails, with no wait and second try. The field search (`loadField`) retries after HTTP errors and once after a timeout.
+5. **The User-Agent does not meet the Fair Use Policy.** It needs the product name, version and contact information. SpacePixels sends `SpacePixels` (`SolarSystemClient`, `SkyCatalogueClient`, `MpcItfCatalog`, `AdesValidation`, `MpcTestSubmission`), `SpacePixels-ReportLookupProxy/1.0` (`ReportLookupUpstreamClient`) or `SpacePixels/<version>` (`ApplicationWindow`'s release check). None has a version and contact together.
+6. **Several JPL callers can overlap.** `SolarSystemClient` alone is sequential. Requests from the HTML report's lookup proxy (`ReportLookupProxyServer`, a cached thread pool), a station check during a fetch, or a second SpacePixels process (the GUI and a CLI batch) can still reach JPL at the same time.
+
+**Evaluated and rejected approaches:**
+
+- **Concurrent JPL requests (`Semaphore(2)` / `Semaphore(3)`):** against the Fair Use Policy ("only one API request at a time"), and they risk throttling or blocking.
+- **Switching Horizons to `TLIST` / `horizons_file.api`:** Horizons still accepts only one target `COMMAND` per request. SpacePixels already fetches one multi-epoch table per object, so `TLIST` saves no requests and complicates the ±14 h clock-offset interpolation.
+- **Orekit or JPARSEC:** JPARSEC is GPL, which is incompatible with SpacePixels' BSD 2-Clause licence. Orekit brings heavy dependencies and external data packs, conflicts with the lean runtime JAR set checked in `build.gradle`, and duplicates SpacePixels' own astrodynamics.
+- **Using the JPL Horizons `EMAIL_ADDR` parameter:** it is optional and would send the user's address with every request. The User-Agent's contact information is enough.
 
 ### Proposals (not decided)
 
-1. **Stage 1 — HTTP hygiene, consistent SpacePixels identity and JPL serialization.**
-   - Introduce one shared `User-Agent` helper used by every SpacePixels HTTP client (`SolarSystemClient`, `ReportLookupUpstreamClient`, `SkyCatalogueClient`, `MpcItfCatalog`, `AdesValidation`, `MpcTestSubmission`, release check): `SpacePixels/<version> (+https://github.com/ppissias/SpacePixels)` using `BuildInfo.version("spacepixels")`. Keep `-from=SpacePixels` on all SkyBoT URLs.
-   - Enforce a shared JVM-wide `Semaphore(1)` across all JPL SSD endpoints (`SolarSystemClient`, `ReportLookupProxyServer`, station checks) so simultaneous requests cannot violate JPL's "one request at a time" rule.
-   - Reuse a shared `HttpClient` for connection keep-alive / HTTP/2.
-   - Add polite exponential backoff (honouring `Retry-After` on HTTP 429/503) to `askHorizons` and `ReportLookupUpstreamClient` JPL calls, matching the existing retry discipline on `sb_ident`.
-2. **Stage 2 — Decouple IMCCE SkyBoT from JPL `sb_ident` (parallelism and fallback).**
-   - Run IMCCE SkyBoT concurrently with JPL `sb_ident` (two independent hosts/organisations, still at most one in-flight request per host) to reduce wall-clock latency.
-   - Allow SkyBoT to carry the field search when JPL `sb_ident` times out or returns 5xx, rather than aborting the fetch with no predictions. Record the degraded provenance explicitly in `fetchSteps`, `problems` and `source` (never silent), and keep the NEO limitation clear when `sb_ident`'s 5° NEO sweep did not run.
-   - Verify live SkyBoT support for topocentric geographic coordinates (`-observer=lat,lon,alt` in WGS84) so sites without an IAU observatory code do not fall back to geocentre `500`.
-   - Evaluate parsing SkyBoT's `Err (arcsec)` (ASTORB 1σ CEU — distinct from Horizons' 3σ) for diagnostics or conservative fallback tolerances where Horizons is unavailable, without conflating 1σ and 3σ in the report.
-3. **Stage 3 — Smarter Horizons usage and caching.**
-   - **Tighter `Identify all` search boxes:** when `fetchNear` checks only a small number of findings in a wide field, shrink the `sb_ident` / SkyBoT query area to the findings' bounding box (or small per-cluster boxes) plus margin instead of querying the entire frame without a magnitude limit.
-   - **Cross-session Horizons cache:** cache Horizons ephemerides keyed by canonical designation, observer and time window so workspace batches or neighbouring sessions on the same night reuse already-fetched paths instead of re-querying Horizons for the same bodies.
-   - **Optional fast / deferred Horizons mode:** allow a mode that refines only fast/bright objects or objects near actual findings up front, deferring full 300-body Horizons queries unless needed for complete field overlays or deep inventories.
-4. **Stage 4 — Optional local offline orbital-elements engine (clean-room Java 21).**
-   - Download and cache daily bulk orbital elements (`MPCORB.DAT.gz` plus comet elements, or JPL `ELEMENTS.NUMBR` + `ELEMENTS.UNNUM` + `ELEMENTS.COMET`) using the `MpcItfCatalog` pattern (`If-Modified-Since`, atomic staging, optional compact binary index so loading ~1.4 million records takes tens to hundreds of milliseconds rather than reparsing text).
-   - Screen the full catalogue in memory with two-body Keplerian propagation over a generous sky box, then refine near-field candidates using SpacePixels' existing `EarthEphemeris`, `OrbitDetermination` RK4 N-body propagator and `RecoveryEphemeris` (topocentric parallax, iterated light-time and IAU H–G magnitudes) — with zero new external dependencies.
-   - Scope explicitly to **near-epoch and offline sessions** (within a documented epoch window of the catalogue, e.g., a few months) or as a fast local candidate pre-filter before targeted Horizons calls. Clearly mark local-only predictions as lacking formal 3σ covariance uncertainties (disabling the Clock check and noting the limitation in the report), while keeping SkyBoT / JPL authoritative for multi-year archive frames and high-precision O−C checks.
+**Order:** Stage 1, measure again, then Stage 2, Stage 3 and Stage 4. Stage 4 is a larger feature and is deferred.
+
+1. **Stage 1: identification, serialisation, retries and timing.**
+   - **One User-Agent for every SpacePixels HTTP client:** `SpacePixels/<version> (+https://github.com/ppissias/SpacePixels)`, with the version from `BuildInfo.version("spacepixels")`. The form follows HTTP's `product/version (comment)` syntax (RFC 9110), and the repository URL is the contact information. A personal e-mail address is not added. The repository must stay public so the contact works. It covers `SolarSystemClient`, `ReportLookupUpstreamClient`, `SkyCatalogueClient`, `MpcItfCatalog`, `AdesValidation`, `MpcTestSubmission` and the release check. Keep `-from=SpacePixels` on all SkyBoT URLs.
+   - **One request at a time to JPL SSD** across the process: one shared gate for `SolarSystemClient`, `ReportLookupProxyServer` and the station checks. Separate SpacePixels processes are not covered. Document that, and consider a lock file only if overlapping processes turn out to matter.
+   - **A shared `HttpClient`**, for connection reuse.
+   - **Backoff on Horizons and the report's lookups:** a wait and a second try on HTTP 500/503 and timeouts, with growing waits, as the field search already does. Honour `Retry-After` if JPL ever sends it. Never retry in a tight loop.
+   - **Elapsed time per fetch step** in `fetchSteps` and the CLI JSON, so slow searches are measured, not guessed. Then repeat the DECam `identify` measurement before choosing among the stages below.
+2. **Stage 2: SkyBoT as the fallback, with partial predictions marked.**
+   - **When JPL's field search fails, ask SkyBoT, and still refine its objects with Horizons.** This gives nearly the full result: only the 5° near-Earth-object sweep is lost. The reverse also holds: when SkyBoT fails, JPL's result is kept as now.
+   - **Mark such predictions as partial** in `fetchSteps`, `problems`, `source` and the session's predictions file, and name what is missing: the near-Earth-object sweep, or JPL's or SkyBoT's list. `identify`, `objects`, the report and the agent board must respect it. No object of such a session is classed as new on that basis. The next `solve` or `identify` asks the failed service again.
+   - SkyBoT can run at the same time as `sb_ident`, since they are different hosts and organisations, with one request in flight per host. The gain is small, because SkyBoT answers in seconds. The fallback is the important part.
+   - Check live whether SkyBoT accepts geographic coordinates for `-observer`; its documentation describes only location codes. Until then, sites without an IAU code keep the geocentre fallback for SkyBoT.
+   - Evaluate SkyBoT's `Err (arcsec)` field (a 1σ uncertainty from ASTORB, unlike Horizons' 3σ) for diagnostics, or as a conservative tolerance when Horizons is unavailable. Never mix 1σ and 3σ in the report.
+3. **Stage 3: share and reuse results.**
+   - **Group sessions of the same night (first).** In a workspace run (`solve`, `identify`), sessions with overlapping times whose fields lie close together, such as the CCDs of one mosaic exposure, share one `sb_ident` search over their combined footprint. Each session keeps the objects that cross its own field. For DECam B1i that is 8 times fewer field searches; for an all-CCD night, about 60 times fewer.
+   - **Horizons cache across sessions,** keyed by designation, observer and time window, so neighbouring sessions and repeated runs reuse paths already fetched. It belongs in the user cache directory, with an expiry. A newly fitted orbit changes a path, so a cached path should carry the solution date Horizons reported.
+   - **Tighter search areas for Identify all:** when only a few findings are checked in a wide field, search a box around them, or around clusters of them, instead of the whole frame without a magnitude limit. The margin must still allow for poorly known objects, which can be arcminutes off their predictions. `identify` adds what it finds to the session's predictions, so a smaller area changes that file. Document that.
+   - **Optional deferred Horizons mode:** first refine only fast or bright objects and objects near findings, and leave the rest of the up to 300 bodies for full field overlays or deep inventories.
+4. **Stage 4 (deferred): a local orbital-elements engine.**
+   - Download and cache daily bulk orbital elements (`MPCORB.DAT.gz` plus comet elements, or JPL `ELEMENTS.NUMBR`/`UNNUM`/`COMET`), using the `MpcItfCatalog` pattern (`If-Modified-Since`, atomic staging). An optional compact binary index would load about 1.4 million records in tens to hundreds of milliseconds.
+   - Screen the catalogue with two-body propagation over a generous sky box, then refine the candidates near the field with `OrbitDetermination`'s N-body integration and `RecoveryEphemeris` (parallax, light-time, H–G magnitudes), with no new dependencies.
+   - **Not only near the catalogue's epoch.** Two-body motion alone drifts by arcminutes over years for main-belt asteroids and by degrees for near-Earth objects. Integrating with the planets back a few years is accurate to arcseconds for well-observed orbits, so archive sessions can be covered once this is measured. MPC's uncertainty parameter `U` can give a coarse tolerance. Local-only predictions have no formal 3σ uncertainty: they are marked as such, the Clock check is disabled, and JPL and SkyBoT stay authoritative for O−C checks.
 
 **Verification.**
 
-- Unit tests with local mock HTTP servers for: shared `User-Agent` across all clients, strict single-flight serialization on JPL hosts, `askHorizons` retry/`Retry-After` backoff, SkyBoT-in-parallel and SkyBoT-fallback behaviour (including `fetchSteps` and `problems`), tightened `Identify all` boxes, and Horizons cache hits/invalidation.
-- Live verification of SkyBoT custom coordinates and `Err` field semantics before relying on them.
-- For Stage 4, benchmark scan/propagation time and peak memory on the full ~1.4M-object catalogue, and validate sky positions and magnitudes against JPL Horizons on both a current-epoch session and a multi-year archive session (to verify the epoch-cutoff policy).
+- Unit tests with local mock HTTP servers for:
+  - the shared User-Agent on every client;
+  - one JPL request at a time;
+  - Horizons retries and backoff;
+  - the SkyBoT fallback and its partial marking, including that a partial session never yields a new object;
+  - grouped field searches returning the same per-session objects as separate searches;
+  - Horizons cache hits and expiry;
+  - the tighter Identify all areas.
+- Live checks of SkyBoT's `-observer` coordinates and `Err` field before relying on them.
+- The DECam workspace as the speed benchmark: `identify` over all sessions before and after Stages 1 and 3, with elapsed time per step.
+- For Stage 4: scan time and peak memory on the full catalogue, and positions and magnitudes compared with Horizons on a current session and on a multi-year archive session.
 
 **Open questions:**
 
-- Which stages to prioritise first (Stages 1 and 2 give immediate reliability and latency wins with low complexity; Stage 4 is a larger feature).
-- Whether SkyBoT fallback on `sb_ident` failure should be automatic (recorded in `problems` and `fetchSteps`) or controlled by a policy/setting, and whether a user-selectable "Fast (SkyBoT only / SkyBoT first)" option is wanted alongside the combined JPL + SkyBoT fetch.
-- Where the Stage 3 Horizons ephemeris cache should live (workspace-local vs user cache directory) and its retention/expiry policy.
-- For Stage 4, whether to source MPC `MPCORB.DAT.gz` (+ MPC comet elements) or JPL `ELEMENTS.NUMBR`/`UNNUM`/`COMET`, and what maximum epoch gap (`|obsEpoch - catEpoch|`) should automatically defer to SkyBoT/JPL.
+- Whether the SkyBoT fallback is automatic (recorded in `problems` and `fetchSteps`), as proposed, or a policy, and whether a "SkyBoT first" fast mode is wanted.
+- Whether the repository URL is the wanted contact in the User-Agent, or a project contact page or address.
+- How close in time and on the sky sessions must be to share a field search.
+- For Stage 4, MPC or JPL elements, and the epoch gap beyond which local predictions defer to SkyBoT and JPL.
