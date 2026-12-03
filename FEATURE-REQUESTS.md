@@ -21,7 +21,7 @@ A request is a proposal until the maintainer decides on it. A settled choice is 
 | [F41](#f41-one-way-to-the-engine-for-the-gui-api-and-cli) | One way to the engine for the GUI, API and CLI | Done 2026-12-02: rules in DEVELOPER.md, one detection operation, shared Auto-Tune, preparation and quality stages; workspace operations command-line-only by decision |
 | [F42](#f42-the-same-capabilities-and-policies-in-the-api-and-the-cli) | The same capabilities and policies in the API and the CLI | Implemented 2026-12-02: policies, stage outcomes, shared run options, conversion, JSON and reuse; see F43 for review findings |
 | [F43](#f43-detection-alignment-follow-up) | Detection alignment follow-up | Open: mask revalidation, report reuse, prepared-folder compatibility, conversion metadata, and CLI documentation |
-| [F44](#f44-own-registration-when-siril-fails-in-crowded-fields) | Own registration when Siril fails in crowded fields | Requested 2026-12-03 after the DECam A1j session; proposal, not decided |
+| [F44](#f44-own-registration-when-siril-fails-in-crowded-fields) | Own registration when Siril fails in crowded fields | Requested 2026-12-03 after the DECam A1j session; trigger and acceptance rule decided, implementation proposed |
 
 Registration quality is owned by JTransient: [registration quality](../JTransient/FEATURE-REQUESTS.md#pt-5-registration-quality-and-shared-jitter-tolerances). ST-7 is closed: the maintainer confirmed that the [existing single faint-streak retention](../JTransient/ALGORITHM.md#135-faint-streak-search), using the shared elongation/size and shape checks, meets the request; no separate threshold is needed. The requested [plain-English scientific photometry overview](../JTransient/ALGORITHM.md#photometry-in-plain-english) is now in the algorithm reference. Application settings, reports and callers must follow any agreed engine changes in the same work.
 
@@ -522,13 +522,35 @@ What separates the two groups is the order of the very brightest stars. The 15 r
 
 The number of stars decides whether this happens. With the same frames cut to 1024 × 1024 (285–685 stars each, same star density), all 84 registered. With 2046 × 2400 cuts (most frames at 2000 stars), 17 registered; with 2046 × 3200 cuts, 11. A selection box (`boxselect`) is ignored by script registration, single-pass or two-pass.
 
-**Proposals (not decided):**
+**Decision (made, 2026-12-03).** The maintainer asked: "How can we identify that we fall into this Siril issue with good certainty? Because there may also be legit reasons for Siril failing." They agreed to the rule below: "Yes sounds good, this should also work for the GUI when we use Siril."
 
-1. **Recognise the failure.** Treat a registration that keeps less than a set share of the input (for example half) as a failed preparation stage rather than a quality warning, and name the cause when Siril's log shows it (star limit reached, star matching failed). Under the [F41](#f41-one-way-to-the-engine-for-the-gui-api-and-cli) rules this is a named policy (`stop`, `use-kept-frames`, `register-ourselves`), and the outcome records which way was taken.
-2. **Register the frames ourselves as the fallback.** A cheap first option keeps Siril: register a central crop that holds fewer than 2000 stars, which worked on every A1j frame. Then apply its transforms to the full frames; the crop offset only changes the translation. Otherwise, two ways, possibly both:
-   - **From the frames' own WCS**, when every frame has one (archive products such as the NOIRLab DECam frames do). Resample each frame onto the reference frame's grid with the same interpolation Siril uses (`seqapplyreg -interp=linear`). There are no stars to match, so crowding does not matter. The archive WCS is accurate to a fraction of a pixel, and the plate solve and plate correction afterwards check the result.
-   - **From our own star matching**, for frames without WCS: use JTransient's star extraction, but match on a limited, evenly spread set of the brightest unsaturated stars (for example the brightest few per grid cell). A crowded frame then gives the same stars in every frame instead of a different 2000 near the threshold. Fit a similarity or affine transform per frame to the reference, and resample as above.
-3. **Same output and checks as Siril.** The fallback writes the same `prepared_<timestamp>` layout and `preparation.json`, with the engine recorded (for example `WCS` or `SPACEPIXELS`). It is then subject to the same registration quality check (JTransient [registration quality](../JTransient/FEATURE-REQUESTS.md#pt-5-registration-quality-and-shared-jitter-tolerances)) and the same frame rejection. The report and the CLI JSON say that the fallback was used.
-4. **Test data.** A1j, at full length and with the clear frames only. A dense field from the reference datasets, to show that frames Siril registers come out the same within a small fraction of a pixel. A non-crowded DECam session, to compare WCS-based against Siril registration.
+- **Siril's log only decides whether to try the fallback; our own match decides whether to accept a frame.** Log messages can change between Siril versions, and a share-of-frames threshold such as "more than half left out" cannot tell crowding from cloud. On the full A1j night, cloud alone would drop about half the frames. A crowded field that loses only a fifth of its frames would never reach that threshold.
+- **Every entry point.** The fallback is part of the shared preparation stage ([F41](#f41-one-way-to-the-engine-for-the-gui-api-and-cli) rule 1). The GUI's Siril alignment, the API and `spacepixels-cli prepare` get it alike.
 
-**Open questions:** whether the fallback should run automatically or only with the policy chosen; the share of kept frames that counts as a failure; whether WCS-based registration should also be offered when Siril succeeds, since it is faster for archive data.
+**The rule:**
+
+1. **Trigger.** Siril left out at least one frame with a star-matching reason: "Cannot perform star matching" or "Not enough star pairs". Reasons such as too few stars found are not a trigger. Siril's star limit being reached ("The number of stars has capped", "Found 2000 … stars") supports the diagnosis but is not required. Only the left-out frames are matched again, which costs seconds per frame.
+2. **Accept a frame only on an unambiguous fit.** All of these must hold:
+   - many matched stars, for example at least 100 and at least a quarter of the frame's stars;
+   - small residuals, for example an RMS of 0.3 px or less;
+   - a transform consistent with the session: scale within 1 %, and rotation and scale close to those of the frames Siril registered.
+
+   On A1j, the frames Siril failed matched 1800–1950 of their 2000 brightest stars. The one bad clear frame matched 13. Cloud, trailing or a different field cannot produce hundreds of consistent matches, so frames dropped for those reasons stay dropped.
+3. **Agree with Siril first.** Our matcher is also run on a few frames Siril registered. Its transforms must agree with Siril's within about 0.1 px. If they do not, the fallback is not used for that session, and the outcome says why.
+4. **Frame quality stays separate.** Registration only places a frame. Quality control and the [Transparency Check](MANUAL.md#transparency-check) decide whether a cloudy or trailed frame is used, as they do for frames Siril registers.
+5. **Never silent.** `preparation.json`, the GUI, the report and the CLI JSON list each recovered frame with Siril's reason and the match statistics (matched stars, RMS, transform), and record the registration engine.
+
+**Proposals for the implementation (not decided):**
+
+1. **Matching.** Detect stars with JTransient's star extraction. Find the offset (and rotation) by voting over pairs of bright, unsaturated, well-spread stars, then refine with a least-squares similarity or affine fit over all matches. Unlike Siril's triangles, this does not depend on the order of the brightest stars. In a Python check on A1j, offset voting found the shift for 82 of the 83 clear frames. Resample onto the reference frame's grid with the interpolation Siril uses (`seqapplyreg -interp=linear`). Scope: frames of one session, scale near 1, small rotation. A meridian flip (180°) and wide-field distortion beyond an affine fit are declined and reported, not solved.
+2. **Alternatives.**
+   - Siril on a central crop with fewer than 2000 stars, which registered every A1j frame, with its transforms applied to the full frames. Cheaper, but it relies on reading Siril's sequence file and fails where even a crop is too crowded.
+   - Registration from the frames' own WCS, for archive data whose frames all carry one. Crowding does not matter, and the plate solve and plate correction afterwards check it.
+3. **Same output and checks as Siril.** The same `prepared_<timestamp>` layout and `preparation.json`, the same registration quality check (JTransient [registration quality](../JTransient/FEATURE-REQUESTS.md#pt-5-registration-quality-and-shared-jitter-tolerances)) and frame rejection. The engine part belongs in JTransient beside the registration quality check, and the preparation stage in SpacePixels calls it.
+4. **Test data.**
+   - A1j, at full length and with the clear frames only.
+   - The reference datasets that Siril registers: forcing the fallback must give transforms within a few hundredths of a pixel of Siril's.
+   - A cloudy session (DECam 23–24 May 2023): frames dropped for cloud must stay dropped or fail quality control.
+   - A non-crowded DECam session.
+
+**Open questions:** the exact acceptance limits (matched stars, RMS), to be set from the test data; whether WCS-based registration should also be offered when Siril succeeds, since it is faster for archive data.
