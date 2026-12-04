@@ -40,13 +40,25 @@ public final class DetectionInputPreparation {
         private final File preparedInputDirectory;
         private final boolean inputWasPrepared;
         private final File createdDirectory;
+        private final File intermediateDirectory;
 
         private PreparedDirectory(File originalInputDirectory, File preparedInputDirectory, boolean inputWasPrepared,
                                   File createdDirectory) {
+            this(originalInputDirectory, preparedInputDirectory, inputWasPrepared, createdDirectory, null);
+        }
+
+        private PreparedDirectory(File originalInputDirectory, File preparedInputDirectory, boolean inputWasPrepared,
+                                  File createdDirectory, File intermediateDirectory) {
             this.originalInputDirectory = originalInputDirectory;
             this.preparedInputDirectory = preparedInputDirectory;
             this.inputWasPrepared = inputWasPrepared;
             this.createdDirectory = createdDirectory;
+            this.intermediateDirectory = intermediateDirectory;
+        }
+
+        /** The XISF conversion folder a further FITS conversion started from, or null: also created by this preparation. */
+        public File getIntermediateDirectory() {
+            return intermediateDirectory;
         }
 
         /**
@@ -90,20 +102,60 @@ public final class DetectionInputPreparation {
     /** Applies an explicit outlier decision; null rejects extremes before any converted sequence is written. */
     public static PreparedDirectory prepareInputDirectory(File inputDirectory, boolean autoPrepare, boolean keepNegativeValues,
                                                           ProgressListener progressListener, ImageScaling.Decision decision) throws Exception {
+        if (!autoPrepare) {
+            Objects.requireNonNull(inputDirectory, "inputDirectory");
+            if (!inputDirectory.exists() || !inputDirectory.isDirectory()) {
+                throw new IOException("Input path is not a directory: " + inputDirectory.getAbsolutePath());
+            }
+            FitsInput.validateDirectoryExtensions(inputDirectory);
+            return new PreparedDirectory(inputDirectory, inputDirectory, false, null);
+        }
+        return prepareInputDirectory(inputDirectory, null, Questions.fixed(keepNegativeValues), progressListener, decision);
+    }
+
+    /**
+     * What a conversion asks before it writes anything. The window asks the observer; the command lines and the API
+     * answer from their options.
+     */
+    public interface Questions {
+        /** Whether to write converted copies of the sequence whose first frame is {@code reference}. */
+        boolean convert(FitsInput.Input reference);
+
+        /** For frames with values below zero: true adds one offset to every frame, false sets them to 0, null cancels. */
+        Boolean keepNegativeValues(ImageScaling.Summary scan);
+
+        /** The negative-value choice for XISF conversion, which is not asked. */
+        boolean keepNegativeValuesInXisf();
+
+        /** Converts without asking, with a fixed negative-value choice. */
+        static Questions fixed(boolean keepNegativeValues) {
+            return new Questions() {
+                @Override public boolean convert(FitsInput.Input reference) { return true; }
+                @Override public Boolean keepNegativeValues(ImageScaling.Summary scan) { return keepNegativeValues; }
+                @Override public boolean keepNegativeValuesInXisf() { return keepNegativeValues; }
+            };
+        }
+    }
+
+    /**
+     * Converts the frames of {@code inputDirectory} to unsigned 16-bit monochrome FITS when they are not already, in a
+     * new folder inside {@code outputParent} (null: beside the frames), asking {@code questions} first. A declined
+     * question writes nothing and throws {@link ImageScaling.DecisionCancelledException}.
+     */
+    public static PreparedDirectory prepareInputDirectory(File inputDirectory, File outputParent, Questions questions,
+                                                          ProgressListener progressListener, ImageScaling.Decision decision) throws Exception {
         Objects.requireNonNull(inputDirectory, "inputDirectory");
+        Objects.requireNonNull(questions, "questions");
         if (!inputDirectory.exists() || !inputDirectory.isDirectory()) {
             throw new IOException("Input path is not a directory: " + inputDirectory.getAbsolutePath());
         }
         FitsInput.validateDirectoryExtensions(inputDirectory);
 
-        if (!autoPrepare) {
-            return new PreparedDirectory(inputDirectory, inputDirectory, false, null);
-        }
-
         emitProgress(progressListener, 0, "Inspecting input directory...");
 
         File workingDirectory = XisfImageConverter.prepareDirectoryForFitsImport(inputDirectory,
-                (percentage, message) -> emitProgress(progressListener, scaleProgress(percentage, 5, 70), message), decision, keepNegativeValues);
+                (percentage, message) -> emitProgress(progressListener, scaleProgress(percentage, 5, 70), message), decision,
+                questions.keepNegativeValuesInXisf());
         boolean inputWasPrepared = !inputDirectory.equals(workingDirectory);
         File[] fitsFiles = FitsInput.list(workingDirectory);
 
@@ -113,12 +165,23 @@ public final class DetectionInputPreparation {
             emitProgress(progressListener, 100, "Input directory is already ready for 16-bit monochrome detection.");
             return new PreparedDirectory(inputDirectory, workingDirectory, inputWasPrepared, inputWasPrepared ? workingDirectory : null);
         }
+        if (inputs.length > 0 && inputs[0].format() == FitsInput.FitsFormat.UNSUPPORTED) {
+            throw new IOException("Unsupported FITS format in " + inputs[0].information().getFileName()
+                    + ". SpacePixels supports 16-bit and 32-bit FITS files.");
+        }
+        if (!questions.convert(inputs[0])) {
+            throw new ImageScaling.DecisionCancelledException("The conversion to 16-bit monochrome was declined.");
+        }
 
         ImageScaling.Summary inspection = ImageScaling.inspect(fitsFiles,
                 percentage -> emitProgress(progressListener, scaleProgress(percentage, 73, 75), "Inspecting sequence intensity range..."));
+        Boolean keepNegativeValues = inspection.negativePixels() > 0 ? questions.keepNegativeValues(inspection) : Boolean.TRUE;
+        if (keepNegativeValues == null) {
+            throw new ImageScaling.DecisionCancelledException("The conversion was cancelled at the choice for values below zero.");
+        }
         ImageScaling.Plan scaling = ImageScaling.plan(inspection, keepNegativeValues, decision);
 
-        File preparedOutputDirectory = createPreparedOutputDirectory(workingDirectory);
+        File preparedOutputDirectory = createPreparedOutputDirectory(outputParent != null ? outputParent : workingDirectory);
         try {
             for (int fileIndex = 0; fileIndex < fitsFiles.length; fileIndex++) {
                 File fitsFile = fitsFiles[fileIndex];
@@ -135,7 +198,8 @@ public final class DetectionInputPreparation {
         }
 
         emitProgress(progressListener, 100, "Prepared a 16-bit monochrome FITS directory for detection.");
-        return new PreparedDirectory(inputDirectory, preparedOutputDirectory, true, preparedOutputDirectory);
+        return new PreparedDirectory(inputDirectory, preparedOutputDirectory, true, preparedOutputDirectory,
+                inputWasPrepared ? workingDirectory : null);
     }
 
     private static File createPreparedOutputDirectory(File workingDirectory) throws IOException {

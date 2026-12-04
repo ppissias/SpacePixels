@@ -645,8 +645,8 @@ public class SpacePixelsCliTest {
 
     /**
      * init works on a single session folder directly; PreparedFolders resolves prepared_<timestamp> (newest completed
-     * mono16 wins) and direct mono16 frame_*.fit, while rejecting non-mono16 frame_*.fit so prepare runs first;
-     * publishPrepared + cleanupIntermediates cleanly removes or retains intermediate folders.
+     * mono16 wins) and direct mono16 frame_*.fit, while rejecting non-mono16 frame_*.fit so prepare runs first.
+     * Publishing and removing working folders is tested in SessionPreparationTest.
      */
     @Test public void initSupportsASingleSessionFolderAndPreparedSubfolderLayout() throws Exception {
         Path single = SyntheticDatasetFactory.createMono16FitsSequence(temporary.newFolder("single_parent").toPath(), "single_night", 5);
@@ -682,35 +682,6 @@ public class SpacePixelsCliTest {
         }
         assertEquals(null, eu.startales.spacepixels.preparation.PreparedFolders.latest(floatNamedAsFrame));
 
-        // publishPrepared + cleanupIntermediates moves frames + preparation.json into prepared_<timestamp> and removes intermediates.
-        File cleanSession = temporary.newFolder("clean_publish");
-        File convIntermediate = new File(cleanSession, "_spacepixels_prepared_mono16_20261202_120000");
-        assertTrue(convIntermediate.mkdirs());
-        Files.writeString(new File(convIntermediate, "temp.fit").toPath(), "tmp");
-        File sirilRun = new File(cleanSession, "spacepixels_prepared_20261202_120001");
-        Path aligned = SyntheticDatasetFactory.createMono16FitsSequence(sirilRun.toPath(), "aligned", 3);
-        Files.writeString(new File(sirilRun, "preparation.json").toPath(), "{\"outcome\":\"COMPLETED\",\"frames\":[]}");
-
-        File published = SessionSteps.publishPrepared(cleanSession, aligned.toFile(), sirilRun, false);
-        SessionSteps.cleanupIntermediates(cleanSession, List.of(convIntermediate, sirilRun), java.util.Set.of(), published, null);
-        assertTrue(published.getName().startsWith("prepared_"));
-        assertEquals(cleanSession, published.getParentFile());
-        assertEquals(3, eu.startales.spacepixels.preparation.PreparedFolders.frames(published).length);
-        assertTrue(new File(published, "preparation.json").isFile());
-        assertFalse("conversion intermediate deleted", convIntermediate.exists());
-        assertFalse("Siril run folder deleted", sirilRun.exists());
-        assertEquals(published, eu.startales.spacepixels.preparation.PreparedFolders.latest(cleanSession));
-
-        // With keepIntermediates=true, published folder gets copies and intermediates stay intact.
-        File keepSession = temporary.newFolder("keep_publish");
-        File keepSiril = new File(keepSession, "spacepixels_prepared_20261202_120002");
-        Path keepAligned = SyntheticDatasetFactory.createMono16FitsSequence(keepSiril.toPath(), "aligned", 3);
-        Files.writeString(new File(keepSiril, "preparation.json").toPath(), "{\"outcome\":\"COMPLETED\",\"frames\":[]}");
-        File keepPublished = SessionSteps.publishPrepared(keepSession, keepAligned.toFile(), keepSiril, true);
-        assertEquals(3, eu.startales.spacepixels.preparation.PreparedFolders.frames(keepPublished).length);
-        assertTrue(new File(keepPublished, "preparation.json").isFile());
-        assertEquals("intermediates kept", 3, eu.startales.spacepixels.preparation.PreparedFolders.frames(keepAligned.toFile()).length);
-        assertTrue(new File(keepSiril, "preparation.json").isFile());
     }
 
     /**

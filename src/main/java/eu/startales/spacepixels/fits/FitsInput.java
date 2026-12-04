@@ -289,7 +289,7 @@ public final class FitsInput {
     public record Input(FitsFileInformation information, int[] axes, int bitpix, double bzero, double bscale,
                  boolean compressed) {
         /** Returns the format classification of the captured axes and bit depth. */
-        FitsInput.FitsFormat format() {
+        public FitsInput.FitsFormat format() {
             return FitsInput.format(bitpix, axes != null && axes.length == 3);
         }
 

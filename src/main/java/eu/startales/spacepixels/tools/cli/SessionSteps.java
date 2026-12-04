@@ -11,11 +11,10 @@ import eu.startales.spacepixels.detection.DataQualityAreas;
 import eu.startales.spacepixels.detection.ExcludedAreas;
 import eu.startales.spacepixels.fits.FitsFileInformation;
 import eu.startales.spacepixels.fits.FitsImportService;
-import eu.startales.spacepixels.fits.MixedExposureException;
-import eu.startales.spacepixels.fits.RedirectImportException;
 import eu.startales.spacepixels.fits.WcsSolutionResolver;
 import eu.startales.spacepixels.platesolve.PlateSolutionCorrection;
 import eu.startales.spacepixels.platesolve.PlateSolveService;
+import eu.startales.spacepixels.preparation.SessionPreparation;
 import eu.startales.spacepixels.skycatalog.FetchStep;
 import eu.startales.spacepixels.skycatalog.PhotometryStars;
 import eu.startales.spacepixels.skycatalog.PlateCorrectionFitter;
@@ -70,170 +69,42 @@ final class SessionSteps {
         }
         if (siril == null) return fail(entry, CliException.NEEDS_OPTION,
                 "Siril is needed to align the frames: set it in SpacePixels (Prepare Frames) or give --siril <siril-cli>.");
-        CliImportInteraction interaction = new CliImportInteraction(siril, session.source().toPath(), negativeValues, outliers, log);
-        File folder = session.source();
-        java.util.Set<Path> existingDirs = directSubdirs(session.source());
-        List<File> intermediates = new ArrayList<>();
+        CliImportInteraction interaction = new CliImportInteraction(siril, negativeValues, outliers, log);
         try {
-            var rawColour = eu.startales.spacepixels.fits.BayerMosaic.firstIn(folder);
+            var rawColour = eu.startales.spacepixels.fits.BayerMosaic.firstIn(session.source());
             if (rawColour != null) {
                 interaction.record("Raw colour frames (" + rawColour.pattern() + "): not supported on the command line");
                 entry.put("decisions", interaction.decisions());
                 return fail(entry, CliException.INVALID_INPUT, rawColour.rawColourExplanation()
                         + " Prepare them first, for example with Prepare Observing Session in the SpacePixels window.");
             }
-            boolean keepNegative = negativeValues != eu.startales.spacepixels.api.NegativeValueHandling.CLIP_TO_ZERO;
-            boolean converted = false;
-            for (int round = 0; round < 8; round++) {
-                try {
-                    if (!converted) {
-                        var preparedInput = eu.startales.spacepixels.detection.DetectionInputPreparation.prepareInputDirectory(
-                                folder, true, keepNegative,
-                                (pct, msg) -> { if (pct % 25 == 0) log.println(session.name() + ": " + msg); },
-                                eu.startales.spacepixels.fits.ImageScaling.policy(outliers));
-                        converted = true;
-                        if (preparedInput.getCreatedDirectory() != null) {
-                            intermediates.add(preparedInput.getCreatedDirectory());
-                        }
-                        if (preparedInput.isInputWasPrepared()) {
-                            folder = preparedInput.getPreparedInputDirectory();
-                            interaction.record("Converted to 16-bit monochrome: " + folder.getName());
-                        }
-                    }
-                    try (FitsImportService importer = new FitsImportService(folder, interaction)) {
-                        FitsFileInformation[] files = importer.readFiles();
-                        if (files.length == 0) {
-                            if (!keepIntermediates) cleanupIntermediates(session.source(), intermediates, existingDirs, null, null);
-                            entry.put("decisions", interaction.decisions());
-                            return fail(entry, CliException.INVALID_INPUT, "The frames could not be imported; see the decisions.");
-                        }
-                        if (!interaction.aligned()) {
-                            // Survey frames are aligned whatever the sampled check says: it can miss shifts.
-                            folder = interaction.alignFrames(files);
-                            if (interaction.alignment() != null) {
-                                intermediates.add(interaction.alignment().directory().toFile());
-                            }
-                            continue;
-                        }
-                        File sirilRunDir = interaction.alignment() == null ? null : interaction.alignment().directory().toFile();
-                        File finalPrepared = publishPrepared(session.source(), folder, sirilRunDir, keepIntermediates);
-                        if (!keepIntermediates) {
-                            cleanupIntermediates(session.source(), intermediates, existingDirs, finalPrepared, interaction);
-                        } else if (!intermediates.isEmpty()) {
-                            interaction.record("Kept intermediate preparation folders (--keep-intermediates)");
-                        }
-                        entry.put("status", "prepared");
-                        entry.put("prepared", finalPrepared.getName());
-                        entry.put("frames", files.length);
-                        var alignment = interaction.alignment();
-                        if (alignment != null && !alignment.excluded().isEmpty()) {
-                            entry.put("leftOutByRegistration", alignment.excluded().stream().map(p -> p.getFileName().toString()).toList());
-                        }
-                        entry.put("decisions", interaction.decisions());
-                        return entry;
-                    }
-                } catch (RedirectImportException redirect) {
-                    File redirected = redirect.getNewDirectory();
-                    if (redirected != null) intermediates.add(redirected);
-                    folder = redirected;
-                    converted = false;
-                } catch (MixedExposureException mixed) {
-                    File largest = FitsImportService.offerToImportLargestExposureGroup(mixed, interaction);
-                    if (largest == null) {
-                        if (!keepIntermediates) cleanupIntermediates(session.source(), intermediates, existingDirs, null, null);
-                        return fail(entry, CliException.INVALID_INPUT, "Mixed exposure times: " + mixed.getMessage());
-                    }
-                    intermediates.add(largest);
-                    folder = largest;
-                    converted = false;
-                }
+            SessionPreparation.Result result = SessionPreparation.prepare(session.source(), interaction,
+                    SessionPreparation.Options.commandLine(keepIntermediates),
+                    (pct, msg) -> { if (pct % 25 == 0) log.println(session.name() + ": " + msg); });
+            if (!result.prepared()) {
+                entry.put("decisions", interaction.decisions());
+                return fail(entry, CliException.INVALID_INPUT, "The frames could not be prepared: " + result.declined());
             }
-            if (!keepIntermediates) cleanupIntermediates(session.source(), intermediates, existingDirs, null, null);
-            return fail(entry, CliException.INTERNAL, "The import kept redirecting; stopped after 8 folders.");
+            if (!keepIntermediates) {
+                int removed = SessionPreparation.removeIntermediates(result.source(), result.intermediates(),
+                        result.existingFolders(), result.folder());
+                if (removed > 0) interaction.record("Removed " + removed + " intermediate preparation folder" + (removed == 1 ? "" : "s"));
+            } else if (!result.intermediates().isEmpty()) {
+                interaction.record("Kept intermediate preparation folders (--keep-intermediates)");
+            }
+            entry.put("status", "prepared");
+            entry.put("prepared", result.folder().getName());
+            entry.put("frames", result.files().length);
+            var alignment = interaction.alignment();
+            if (alignment != null && !alignment.excluded().isEmpty()) {
+                entry.put("leftOutByRegistration", alignment.excluded().stream().map(p -> p.getFileName().toString()).toList());
+            }
+            entry.put("decisions", interaction.decisions());
+            return entry;
         } catch (Exception failure) {
-            if (!keepIntermediates) cleanupIntermediates(session.source(), intermediates, existingDirs, null, null);
             entry.put("decisions", interaction.decisions());
             return fail(entry, CliException.EXTERNAL, "Preparation failed: " + failure.getMessage());
         }
-    }
-
-    /**
-     * Publishes aligned unsigned 16-bit monochrome frames and {@code preparation.json} into a fresh
-     * {@code prepared_<timestamp>} folder directly inside {@code sessionSource}. Stages inside a temporary
-     * {@code _preparing_<timestamp>} folder first and renames it once complete so an interrupted run can never be
-     * mistaken for a completed prepared folder. Moves files when intermediates will be cleaned up, or copies them
-     * when {@code keepIntermediates} is true.
-     */
-    static File publishPrepared(File sessionSource, File alignedFolder, File sirilRunDir, boolean keepIntermediates)
-            throws java.io.IOException {
-        File staging = eu.startales.spacepixels.util.RunDirectories.create(sessionSource.toPath(), "_preparing_").toFile();
-        try {
-            File[] alignedFrames = eu.startales.spacepixels.preparation.PreparedFolders.frames(alignedFolder);
-            if (alignedFrames.length == 0) {
-                throw new java.io.IOException("Alignment produced no frame_*.fit files in " + alignedFolder);
-            }
-            for (File frame : alignedFrames) {
-                Path dest = staging.toPath().resolve(frame.getName());
-                if (keepIntermediates) {
-                    java.nio.file.Files.copy(frame.toPath(), dest, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                } else {
-                    java.nio.file.Files.move(frame.toPath(), dest, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                }
-            }
-            if (sirilRunDir != null) {
-                File manifest = new File(sirilRunDir, "preparation.json");
-                if (manifest.isFile()) {
-                    Path dest = staging.toPath().resolve("preparation.json");
-                    if (keepIntermediates) {
-                        java.nio.file.Files.copy(manifest.toPath(), dest, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                    } else {
-                        java.nio.file.Files.move(manifest.toPath(), dest, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                    }
-                }
-            }
-            String baseName = eu.startales.spacepixels.preparation.PreparedFolders.PREFIX
-                    + staging.getName().substring("_preparing_".length());
-            Path target = sessionSource.toPath().resolve(baseName);
-            for (int n = 2; java.nio.file.Files.exists(target); n++) {
-                target = sessionSource.toPath().resolve(baseName + "_" + n);
-            }
-            java.nio.file.Files.move(staging.toPath(), target);
-            return target.toFile();
-        } catch (Exception failure) {
-            eu.startales.spacepixels.detection.OutputFolders.deleteUnfinished(staging);
-            if (failure instanceof java.io.IOException io) throw io;
-            throw new java.io.IOException("Could not finalize prepared folder: " + failure.getMessage(), failure);
-        }
-    }
-
-    /** Deletes intermediate directories created under {@code sessionSource} during this run, never touching pre-existing or final folders. */
-    static void cleanupIntermediates(File sessionSource, List<File> intermediates, java.util.Set<Path> existingDirs,
-                                     File finalPrepared, CliImportInteraction interaction) {
-        if (intermediates == null || intermediates.isEmpty()) return;
-        Path root = sessionSource.toPath().toAbsolutePath().normalize();
-        Path keep = finalPrepared == null ? null : finalPrepared.toPath().toAbsolutePath().normalize();
-        int removed = 0;
-        for (int i = intermediates.size() - 1; i >= 0; i--) {
-            File dir = intermediates.get(i);
-            if (dir == null || !dir.isDirectory()) continue;
-            Path path = dir.toPath().toAbsolutePath().normalize();
-            if (!path.startsWith(root) || path.equals(root) || path.equals(keep)) continue;
-            if (existingDirs != null && existingDirs.contains(path)) continue;
-            eu.startales.spacepixels.detection.OutputFolders.deleteUnfinished(dir);
-            if (!dir.exists()) removed++;
-        }
-        if (removed > 0 && interaction != null) {
-            interaction.record("Removed " + removed + " intermediate preparation folder" + (removed == 1 ? "" : "s"));
-        }
-    }
-
-    private static java.util.Set<Path> directSubdirs(File folder) {
-        java.util.Set<Path> dirs = new java.util.HashSet<>();
-        File[] children = folder == null ? null : folder.listFiles(File::isDirectory);
-        if (children != null) {
-            for (File child : children) dirs.add(child.toPath().toAbsolutePath().normalize());
-        }
-        return dirs;
     }
 
     /** A failure's message, with its type when the message alone would not say what happened. */

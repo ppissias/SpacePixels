@@ -367,6 +367,7 @@ The GUI, the Java API and the command lines are different ways into the same wor
 | Dataset folder | `sky_catalogue.json`, `plate_correction.json`, `auto_tune.json`, `solar_system.json`, `excluded_areas.json` (drawn and mask-derived areas); read only: data-quality masks in a `dq_masks` folder beside the frames or up to three folders above |
 | Run output folder | `detection_report.html`, `report.css`, `report.js`, `report-custom.css`, `detection_config.json`, `report-data.json`, CSVs, images and GIFs; iterative runs add per-pass folders, `index.html`, `run-data.json` and input manifests |
 | Selected preparation output parent | A unique `spacepixels_prepared_…` folder with private working copies, `aligned/`, optional reference stack, generated instructions, log and versioned preparation manifest |
+| Imported or prepared source folder (`SessionPreparation`, window import and `spacepixels-cli prepare`) | `prepared_<timestamp>/` with the frames (`frame_NNNNNN.fit`), `preparation.json` and, after Siril, `preparation.log`; staged as `_preparing_<timestamp>`. Working folders beside it until removed: `_spacepixels_prepared_mono16_…`, `_spacepixels_xisf_mono16…`, `_exposure_…`, `spacepixels_prepared_…` |
 
 Saving the profile and the visualization preferences stages both files, but replaces them independently; an error names the file that was not saved. A cancelled run removes its unfinished output folder; a cancelled iterative run keeps the passes it finished.
 

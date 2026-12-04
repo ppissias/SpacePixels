@@ -32,6 +32,7 @@ public final class PreparedSequenceWriter {
     private static List<String> restoredKeys() {
         LinkedHashSet<String> keys = new LinkedHashSet<>(List.of("DATE-OBS", "TIME-OBS", "EXPTIME", "EXPOSURE", "FILTER",
                 "SITELAT", "SITELONG", "LIVETIME", "EXPSTART", "EXPEND", "STACKCNT", "INSTRUME", "TELESCOP", "GAIN", "OFFSET",
+                "EXPNUM", "DETPOS", "CCDNUM", "FWHM",
                 "XBINNING", "YBINNING", "XPIXSZ", "YPIXSZ", "CCD-TEMP", "SET-TEMP", "OBSERVER", "OBJECT", "FOCALLEN"));
         keys.addAll(FitsFileInformation.FALLBACK_TIME_KEYS);
         keys.addAll(ObservingSite.LATITUDE_KEYS);

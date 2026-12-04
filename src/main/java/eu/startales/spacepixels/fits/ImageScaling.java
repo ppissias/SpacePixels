@@ -84,6 +84,9 @@ public final class ImageScaling {
     public static final class DecisionCancelledException extends CancellationException {
         /** Identifies a declined conversion without consulting or changing job state. */
         public DecisionCancelledException() { super("Image conversion cancelled at the outlier choice."); }
+
+        /** A declined conversion question other than the outlier choice. */
+        public DecisionCancelledException(String message) { super(message); }
     }
 
     /**

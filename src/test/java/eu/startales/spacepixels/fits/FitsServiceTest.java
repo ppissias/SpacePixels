@@ -21,7 +21,6 @@ import eu.startales.spacepixels.fits.FitsImportService;
 import eu.startales.spacepixels.fits.FitsInput;
 import eu.startales.spacepixels.fits.FitsPixelConverter;
 import eu.startales.spacepixels.fits.FitsVisualizationRenderer;
-import eu.startales.spacepixels.fits.RedirectImportException;
 import eu.startales.spacepixels.fits.StretchAlgorithm;
 import eu.startales.spacepixels.platesolve.PlateSolveService;
 
@@ -33,8 +32,7 @@ public class FitsServiceTest {
     public void readyImportsReturnIndependentArraysAndTheSessionOwnsItsArray() throws Exception {
         File input = SyntheticDatasetFactory.createSolvedMono16FitsSequence(folder.getRoot().toPath(), "frames", 3).toFile();
         Interaction interaction = new Interaction();
-        FitsBatchService batch = new FitsBatchService(input, new FitsVisualizationRenderer());
-        try (FitsImportService importer = new FitsImportService(input, batch, interaction);
+        try (FitsImportService importer = new FitsImportService(input, interaction);
              FitsImportService strict = new FitsImportService(input, null)) {
             FitsFileInformation[] interactive = importer.readFiles();
             FitsFileInformation[] headless = strict.readFiles();
@@ -135,23 +133,17 @@ public class FitsServiceTest {
         }
     }
 
-    /** The import delegates conversions to the caller's interaction rather than constructing Swing adapters. */
+    /** Preparation asks the caller's interaction, never Swing, and publishes the converted frames in a prepared folder. */
     @Test
-    public void importUsesExplicitInteractionForConversionAndRedirect() throws Exception {
+    public void preparationAsksTheInteractionAndPublishesThePreparedFolder() throws Exception {
         File input = folder.newFolder("facade-float");
         write(input, "float.fit", new float[][]{{0.1f, 0.2f}, {0.3f, 4}}, false);
         Interaction interaction = new Interaction();
-        File converted;
-        try (FitsImportService importer = new FitsImportService(input, interaction)) {
-            try {
-                importer.readFiles();
-                throw new AssertionError("Expected the accepted conversion to redirect import");
-            } catch (RedirectImportException redirect) {
-                converted = redirect.getNewDirectory();
-            }
-        }
-        assertEquals(List.of("Format Conversion Required", "Extreme pixel values", "Success"), interaction.questions);
+        File converted = prepare(input, interaction);
+        assertEquals(List.of("Format Conversion Required", "Extreme pixel values"), interaction.conversionQuestions());
         assertEquals(0, interaction.openProgress);
+        assertTrue(converted.getName().startsWith("prepared_"));
+        assertEquals(input, converted.getParentFile());
         try (FitsImportService importer = new FitsImportService(converted, null)) {
             assertEquals(1, importer.readFiles().length);
         }
@@ -163,12 +155,9 @@ public class FitsServiceTest {
         File input = folder.newFolder("float-adu");
         File original = write(input, "adu.fit", new float[][]{{240, 300.5f}, {310, 60_000}}, false);
         Interaction interaction = new Interaction();
-        File converted;
-        try (FitsImportService importer = new FitsImportService(input, interaction)) {
-            converted = assertThrows(RedirectImportException.class, importer::readFiles).getNewDirectory();
-        }
-        assertEquals(List.of("Format Conversion Required", "Success"), interaction.questions);
-        try (Fits source = new Fits(original); Fits result = new Fits(new File(converted, "adu_16bit.fit"))) {
+        File converted = prepare(input, interaction);
+        assertEquals(List.of("Format Conversion Required"), interaction.conversionQuestions());
+        try (Fits source = new Fits(original); Fits result = new Fits(new File(converted, "frame_000001.fit"))) {
             float[][] sourcePixels = (float[][]) FitsInput.getImageHDU(source).getKernel();
             BasicHDU<?> after = FitsInput.getImageHDU(result);
             short[][] output = (short[][]) after.getKernel();
@@ -197,15 +186,10 @@ public class FitsServiceTest {
         File input = folder.newFolder("negative");
         File original = write(input, "sample.fit", new float[][]{{0, -0.012f, 0.100f}, {0.045f, 0.300f, 0.800f}}, false);
         Interaction interaction = new Interaction();
-        FitsBatchService batch = new FitsBatchService(input, new FitsVisualizationRenderer());
-        int offset = FitsPixelConverter.scanNegativeValues(new File[]{original}, ignored -> {}).offsetToKeepNegativeValues();
-        try (FitsImportService importer = new FitsImportService(input, batch, interaction)) {
-            RedirectImportException redirect = assertThrows(RedirectImportException.class,
-                    importer::readFiles);
-            assertEquals("_16bit_converted", redirect.getNewDirectory().getName());
-        }
+        File prepared = prepare(input, interaction);
+        assertTrue(prepared.getName().startsWith("prepared_"));
         assertTrue(interaction.questions.contains("Pixel Values Below Zero"));
-        File converted = new File(input, "_16bit_converted/sample_16bit.fit");
+        File converted = new File(prepared, "frame_000001.fit");
         try (Fits source = new Fits(original); Fits result = new Fits(converted)) {
             BasicHDU<?> before = FitsInput.getImageHDU(source);
             BasicHDU<?> after = FitsInput.getImageHDU(result);
@@ -233,10 +217,8 @@ public class FitsServiceTest {
         File original = write(input, "sample.fit", new short[][]{{0, -5, 100}, {3, 9, 20}}, false);
         Interaction interaction = new Interaction();
         interaction.negativeChoice = 1;
-        try (FitsImportService importer = importer(input, interaction)) {
-            assertThrows(RedirectImportException.class, importer::readFiles);
-        }
-        try (Fits source = new Fits(original); Fits result = new Fits(new File(input, "_16bit_converted/sample_16bit.fit"))) {
+        File prepared = prepare(input, interaction);
+        try (Fits source = new Fits(original); Fits result = new Fits(new File(prepared, "frame_000001.fit"))) {
             BasicHDU<?> before = FitsInput.getImageHDU(source);
             BasicHDU<?> after = FitsInput.getImageHDU(result);
             assertRows(FitsPixelConverter.standardizeTo16BitMono(before.getKernel(), before.getHeader(), 0),
@@ -251,10 +233,9 @@ public class FitsServiceTest {
         write(input, "sample.fit", new float[][]{{0, -5, 100}, {3, 9, 20}}, false);
         Interaction interaction = new Interaction();
         interaction.negativeChoice = 2;
-        try (FitsImportService importer = importer(input, interaction)) {
-            assertEquals(0, importer.readFiles().length);
-        }
-        assertFalse(new File(input, "_16bit_converted").exists());
+        assertFalse(eu.startales.spacepixels.preparation.SessionPreparation.prepare(input, interaction,
+                eu.startales.spacepixels.preparation.SessionPreparation.Options.window(), null).prepared());
+        assertEquals("nothing is written", 1, input.listFiles().length);
         assertEquals(0, interaction.openProgress);
     }
 
@@ -264,15 +245,13 @@ public class FitsServiceTest {
                 SyntheticDatasetFactory.createColor32FloatFitsSequence(folder.getRoot().toPath(), "color32", 2).toFile(),
                 SyntheticDatasetFactory.createColor16FitsSequence(folder.getRoot().toPath(), "color16", 2).toFile()}) {
             Interaction interaction = new Interaction();
-            try (FitsImportService importer = importer(input, interaction)) {
-                var redirect = assertThrows(RedirectImportException.class, importer::readFiles);
-                assertEquals("_16bit_mono", redirect.getNewDirectory().getName());
-            }
+            File prepared = prepare(input, interaction);
+            assertTrue(prepared.getName().startsWith("prepared_"));
             assertFalse("no dual 16-bit colour copy is written", new File(input, "_16bit_color").exists());
+            java.util.Map<String, String> outputs = outputsBySource(prepared);
             for (File original : FitsInput.list(input)) {
-                String stem = original.getName().replace(".fit", "");
                 try (Fits source = new Fits(original);
-                     Fits mono = new Fits(new File(input, "_16bit_mono/" + stem + "_16bit_mono.fit"))) {
+                     Fits mono = new Fits(new File(prepared, outputs.get(original.getName())))) {
                     BasicHDU<?> image = FitsInput.getImageHDU(source);
                     short[][][] expectedColor = FitsPixelConverter.standardizeTo16BitColor(image.getKernel(), image.getHeader(), 0);
                     short[][] colorMean = FitsPixelConverter.extractLuminance(expectedColor);
@@ -286,11 +265,10 @@ public class FitsServiceTest {
         File declined = SyntheticDatasetFactory.createColor16FitsSequence(folder.getRoot().toPath(), "color16-declined", 2).toFile();
         Interaction decline = new Interaction();
         decline.confirmAnswer = 1;
-        try (FitsImportService importer = importer(declined, decline)) {
-            assertEquals(0, importer.readFiles().length);
-        }
-        assertFalse(new File(declined, "_16bit_mono").exists());
-        assertEquals(List.of("Color Format Conversion Required"), decline.questions);
+        assertFalse(eu.startales.spacepixels.preparation.SessionPreparation.prepare(declined, decline,
+                eu.startales.spacepixels.preparation.SessionPreparation.Options.window(), null).prepared());
+        assertEquals(0, declined.listFiles(File::isDirectory).length);
+        assertEquals(List.of("Format Conversion Required"), decline.conversionQuestions());
     }
 
     @Test
@@ -307,14 +285,12 @@ public class FitsServiceTest {
             output.addHDU(compressed);
             output.write(new File(input, "sample.fit.fz"));
         }
-        try (FitsImportService importer = importer(input, new Interaction())) {
-            var redirect = assertThrows(RedirectImportException.class, importer::readFiles);
-            assertEquals("_uncompressed", redirect.getNewDirectory().getName());
-        }
-        try (Fits converted = new Fits(new File(input, "_uncompressed/sample.fit"))) {
+        File prepared = prepare(input, new Interaction());
+        assertTrue(prepared.getName().startsWith("prepared_"));
+        try (Fits converted = new Fits(new File(prepared, "frame_000001.fit"))) {
             assertRows(pixels, (short[][]) FitsInput.getImageHDU(converted).getKernel());
         }
-        try (FitsImportService importer = new FitsImportService(new File(input, "_uncompressed"), null)) {
+        try (FitsImportService importer = new FitsImportService(prepared, null)) {
             assertEquals(1, importer.readFiles().length);
         }
     }
@@ -339,9 +315,22 @@ public class FitsServiceTest {
         assertArrayEquals(untouched, Files.readAllBytes(original.toPath()));
     }
 
-    private FitsImportService importer(File input, Interaction interaction) {
-        return new FitsImportService(input,
-                new FitsBatchService(input, new FitsVisualizationRenderer()), interaction);
+    /** Prepares {@code input} as the window does and returns the folder of its frames. */
+    private static File prepare(File input, Interaction interaction) throws Exception {
+        var result = eu.startales.spacepixels.preparation.SessionPreparation.prepare(input, interaction,
+                eu.startales.spacepixels.preparation.SessionPreparation.Options.window(), null);
+        assertTrue(result.declined(), result.prepared());
+        return result.folder();
+    }
+
+    /** A prepared folder's frame names by original file name, from its preparation.json. */
+    private static java.util.Map<String, String> outputsBySource(File prepared) throws Exception {
+        java.util.Map<String, String> outputs = new java.util.HashMap<>();
+        var root = com.google.gson.JsonParser.parseString(Files.readString(new File(prepared, "preparation.json").toPath())).getAsJsonObject();
+        for (var frame : root.getAsJsonArray("frames")) {
+            outputs.put(frame.getAsJsonObject().get("source").getAsString(), frame.getAsJsonObject().get("output").getAsString());
+        }
+        return outputs;
     }
 
     private static File write(File directory, String name, Object pixels, boolean unsigned) throws Exception {
@@ -372,7 +361,16 @@ public class FitsServiceTest {
         private int negativeChoice;
         private int openProgress;
         @Override public int confirm(String message, String title) { questions.add(title); return confirmAnswer; }
-        @Override public int choose(String message, String title, String[] options) { questions.add(title); return negativeChoice; }
+        @Override public int choose(String message, String title, String[] options) {
+            questions.add(title);
+            if (title.equals("Dataset Quality Warning")) return java.util.Arrays.asList(options).indexOf("Proceed Anyway");
+            if (title.equals("Alignment Not Checked")) return 0;
+            return negativeChoice;
+        }
+        /** The questions about converting, without the import's quality and alignment checks. */
+        List<String> conversionQuestions() {
+            return questions.stream().filter(t -> !t.equals("Dataset Quality Warning") && !t.equals("Alignment Not Checked")).toList();
+        }
         @Override public void error(String message, String title) { throw new AssertionError(title + ": " + message); }
         @Override public Progress progress(String title) {
             openProgress++;

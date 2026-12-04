@@ -22,7 +22,6 @@ import java.util.List;
  */
 final class CliImportInteraction implements FitsImportInteraction {
     private final Path siril;
-    private final Path outputParent;
     private final eu.startales.spacepixels.api.NegativeValueHandling negativeValues;
     private final ImageScaling.OutlierHandling outliers;
     private final PrintStream log;
@@ -31,10 +30,9 @@ final class CliImportInteraction implements FitsImportInteraction {
     private FramePreparationService.Result alignment;
 
     /** Answers for one session; {@code siril} null means alignment is not available. */
-    CliImportInteraction(Path siril, Path outputParent, eu.startales.spacepixels.api.NegativeValueHandling negativeValues,
+    CliImportInteraction(Path siril, eu.startales.spacepixels.api.NegativeValueHandling negativeValues,
                          ImageScaling.OutlierHandling outliers, PrintStream log) {
         this.siril = siril;
-        this.outputParent = outputParent;
         this.negativeValues = negativeValues == null ? eu.startales.spacepixels.api.NegativeValueHandling.ADD_OFFSET : negativeValues;
         this.outliers = outliers == null ? ImageScaling.OutlierHandling.REQUIRE_DECISION : outliers;
         this.log = log;
@@ -85,7 +83,7 @@ final class CliImportInteraction implements FitsImportInteraction {
         return !aligned && siril != null && BayerMosaic.firstOf(frames) == null;
     }
 
-    @Override public File alignFrames(FitsFileInformation[] frames) throws Exception {
+    @Override public File alignFrames(FitsFileInformation[] frames, Path outputParent) throws Exception {
         aligned = true;
         Path source = Path.of(frames[0].getFilePath()).toAbsolutePath().getParent();
         Path parent = outputParent != null ? outputParent : source;
@@ -100,6 +98,8 @@ final class CliImportInteraction implements FitsImportInteraction {
                 : ", " + alignment.excluded().size() + " left out by registration"));
         return alignment.aligned().toFile();
     }
+
+    @Override public ImageScaling.Decision scalingDecision() { return ImageScaling.policy(outliers); }
 
     @Override public Progress progress(String title) {
         log.println(title + "...");

@@ -4,7 +4,6 @@ import io.github.ppissias.jtransient.engine.TransientEngineProgressListener;
 import nom.tam.fits.*;
 import java.io.File;
 import java.io.IOException;
-import java.nio.file.Files;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import eu.startales.spacepixels.util.DebugOutput;
@@ -65,130 +64,6 @@ public final class FitsBatchService {
             newDirFile.mkdirs();
         }
         return newDirFile.getAbsolutePath() + File.separator + currentFile.getName();
-    }
-
-    File batchDecompress(File[] files, TransientEngineProgressListener progress) throws Exception {
-        File targetDir = null;
-        for (int fileIndex = 0; fileIndex < files.length; fileIndex++) {
-            File file = files[fileIndex];
-            final int percent = (int) (((float) fileIndex / files.length) * 100);
-            if (progress != null) progress.onProgressUpdate(percent, "Decompressing " + file.getName() + "...");
-
-            try (Fits originalFits = new Fits(file)) {
-                BasicHDU<?> imageHDU = FitsInput.getImageHDU(originalFits);
-
-                if (imageHDU != null) {
-                    Fits decompressedFits = new Fits();
-                    decompressedFits.addHDU(imageHDU);
-
-                    String outName = addDirectory(file, "_uncompressed");
-                    if (outName.toLowerCase().endsWith(".fz")) {
-                        outName = outName.substring(0, outName.length() - 3);
-                    }
-
-                    if (targetDir == null) targetDir = new File(outName).getParentFile();
-                    StagedFile.write(new File(outName), staged -> decompressedFits.write(staged.toFile()));
-                }
-            }
-        }
-        return targetDir;
-    }
-
-    File batchStandardizeTo16Bit(File[] files, boolean isColor, int addedOffset, TransientEngineProgressListener progress) throws Exception {
-        ImageScaling.Summary scan = ImageScaling.inspect(files, null);
-        return batchStandardizeTo16Bit(files, isColor, ImageScaling.fixedPedestal(scan, addedOffset), progress);
-    }
-
-    /** Uses one already-approved scaling plan to write unsigned 16-bit monochrome copies. */
-    File batchStandardizeTo16Bit(File[] files, boolean isColor, ImageScaling.Plan scaling, TransientEngineProgressListener progress) throws Exception {
-        if (files.length == 0) return null;
-        File parent = files[0].getAbsoluteFile().getParentFile();
-        File monoDirectory = newConversionDirectory(parent, isColor ? "_16bit_mono" : "_16bit_converted");
-        for (int fileIndex = 0; fileIndex < files.length; fileIndex++) {
-            File file = files[fileIndex];
-            int percent = (int) (((float) fileIndex / files.length) * 100);
-            if (progress != null) progress.onProgressUpdate(percent, "Converting " + file.getName() + "...");
-            LOGGER.info("Converting file to standard 16-bit monochrome: " + file.getName());
-            printFitsDebugInfo("ORIGINAL", file);
-
-            File monoOutput = new File(monoDirectory,
-                    FitsPreparation.preparedFilename(file, isColor ? "_16bit_mono" : "_16bit"));
-            FitsPreparation.standardizeFile(file, scaling, monoOutput, null);
-            printFitsDebugInfo(isColor ? "CONVERTED 16-BIT LUMINANCE" : "CONVERTED 16-BIT MONO", monoOutput);
-        }
-        return monoDirectory;
-    }
-
-    /** Preserves an earlier conversion when a caller tries another scale or negative-value policy. */
-    private File newConversionDirectory(File parent, String name) throws IOException {
-        try { return Files.createDirectory(parent.toPath().resolve(name)).toFile(); }
-        catch (java.nio.file.FileAlreadyExistsException existing) {
-            return eu.startales.spacepixels.util.RunDirectories.create(parent.toPath(), name + "_").toFile();
-        }
-    }
-
-    private void printFitsDebugInfo(String label, File fitsFile) {
-        if (!DebugOutput.isEnabled()) {
-            return;
-        }
-        try (Fits fits = new Fits(fitsFile)) {
-            BasicHDU<?> hdu = FitsInput.getImageHDU(fits);
-            Header header = hdu.getHeader();
-            Object kernel = hdu.getKernel();
-
-            int bitpix = header.getIntValue("BITPIX", 0);
-            double bzero = header.getDoubleValue("BZERO", 0.0);
-            double bscale = header.getDoubleValue("BSCALE", 1.0);
-
-            double min = Double.MAX_VALUE;
-            double max = -Double.MAX_VALUE;
-
-            // Scan 2D arrays (Mono)
-            if (kernel instanceof float[][]) {
-                float[][] data = (float[][]) kernel;
-                for (float[] row : data) {
-                    for (float val : row) {
-                        if (val < min) min = val;
-                        if (val > max) max = val;
-                    }
-                }
-            } else if (kernel instanceof short[][]) {
-                short[][] data = (short[][]) kernel;
-                for (short[] row : data) {
-                    for (short val : row) {
-                        if (val < min) min = val;
-                        if (val > max) max = val;
-                    }
-                }
-            } else if (kernel instanceof int[][]) {
-                int[][] data = (int[][]) kernel;
-                for (int[] row : data) {
-                    for (int val : row) {
-                        if (val < min) min = val;
-                        if (val > max) max = val;
-                    }
-                }
-            }
-
-            DebugOutput.println("\n--- DEBUG: " + label + " ---");
-            DebugOutput.println("File:   " + fitsFile.getName());
-            DebugOutput.println("BITPIX: " + bitpix);
-            DebugOutput.println("BZERO:  " + bzero);
-            DebugOutput.println("BSCALE: " + bscale);
-            if (min != Double.MAX_VALUE) {
-                DebugOutput.println("Raw Min Value: " + min);
-                DebugOutput.println("Raw Max Value: " + max);
-                // Calculate what the true value is after BZERO/BSCALE are applied by a viewer
-                DebugOutput.println("True Visual Min: " + ((min * bscale) + bzero));
-                DebugOutput.println("True Visual Max: " + ((max * bscale) + bzero));
-            } else {
-                DebugOutput.println("(3D Color array, skipping min/max scan for brevity)");
-            }
-            DebugOutput.println("-----------------------------------");
-
-        } catch (Exception failure) {
-            LOGGER.log(Level.WARNING, "Debug read failed for " + fitsFile.getName(), failure);
-        }
     }
 
     /** Stretches one opened image in place with this service's renderer. */

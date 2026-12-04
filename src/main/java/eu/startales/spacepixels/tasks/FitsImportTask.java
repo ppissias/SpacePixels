@@ -18,8 +18,6 @@ import eu.startales.spacepixels.jobs.JobOutcome;
 import eu.startales.spacepixels.fits.FitsFileInformation;
 import eu.startales.spacepixels.fits.FitsImportInteraction;
 import eu.startales.spacepixels.fits.FitsImportService;
-import eu.startales.spacepixels.fits.MixedExposureException;
-import eu.startales.spacepixels.fits.RedirectImportException;
 import eu.startales.spacepixels.report.SessionReports;
 import eu.startales.spacepixels.fits.XisfImageConverter;
 import io.github.ppissias.jtransient.execution.CancellationScope;
@@ -43,7 +41,11 @@ public class FitsImportTask implements Job<FitsImportTask.Result> {
      */
     public record Result(FitsFileInformation[] files, File lastReport, SessionMetadata metadata,
                          eu.startales.spacepixels.detection.DetectionOverlays overlays, String overlayNotice,
-                         String dataQualityNotice) {
+                         String dataQualityNotice, eu.startales.spacepixels.preparation.SessionPreparation.Result preparation) {
+        /** The working folders the preparation left in the source folder, for the window to offer removing. */
+        public java.util.List<File> intermediates() {
+            return preparation == null ? java.util.List.of() : preparation.intermediates();
+        }
     }
 
     private static final Logger LOGGER = Logger.getLogger(FitsImportTask.class.getName());
@@ -93,57 +95,46 @@ public class FitsImportTask implements Job<FitsImportTask.Result> {
         }
     }
 
-    /** Runs import and its pixel inspection under the job's cooperative cancellation scope. */
+    /**
+     * Runs import and its pixel inspection under the job's cooperative cancellation scope. With an interaction the
+     * frames go through {@link eu.startales.spacepixels.preparation.SessionPreparation}, as for the command line's
+     * prepare; a strict headless import reads detection-ready frames (or converts XISF) in place.
+     */
     private JobOutcome<Result> runCancellable(JobContext context) throws Exception {
-        File folder = directory;
-        while (true) {
-            try {
-                File importDirectory = XisfImageConverter.prepareDirectoryForFitsImport(folder, context::progress,
-                        eu.startales.spacepixels.fits.ImageScaling.interactive(interaction), true);
-                if (!folder.equals(importDirectory)) {
-                    LOGGER.info("Redirecting import to converted XISF directory: " + importDirectory.getAbsolutePath());
-                    context.progress(90, "Loading generated FITS metadata...");
-                }
-
-                FitsFileInformation[] filesInfo;
-                try (FitsImportService importer = new FitsImportService(importDirectory, interaction)) {
+        FitsFileInformation[] filesInfo;
+        eu.startales.spacepixels.preparation.SessionPreparation.Result preparation = null;
+        try {
+            if (interaction != null) {
+                preparation = eu.startales.spacepixels.preparation.SessionPreparation.prepare(directory, interaction,
+                        eu.startales.spacepixels.preparation.SessionPreparation.Options.window(),
+                        (percent, message) -> context.progress(Math.min(89, percent * 9 / 10), message));
+                if (!preparation.prepared()) return JobOutcome.declined(preparation.declined());
+                filesInfo = preparation.files();
+            } else {
+                File importDirectory = XisfImageConverter.prepareDirectoryForFitsImport(directory, context::progress,
+                        eu.startales.spacepixels.fits.ImageScaling.interactive(null), true);
+                try (FitsImportService importer = new FitsImportService(importDirectory, null)) {
                     filesInfo = importer.readFiles();
                 }
-                context.progress(90, "FITS metadata loaded.");
-                if (filesInfo.length == 0) {
-                    return JobOutcome.declined("No frames were imported.");
-                }
-                File sessionFolder = new File(filesInfo[0].getFilePath()).getParentFile();
-                context.progress(92, "Checking for data-quality masks...");
-                String dataQualityNotice = applyDataQualityMasks(sessionFolder, filesInfo);
-                File lastReport = SessionReports.latest(sessionFolder);
-                context.progress(95, "Loading saved session metadata...");
-                SessionMetadata metadata = storage == null
-                        ? SessionMetadataStore.filesystem().load(sessionFolder, filesInfo)
-                        : storage.submit(() -> storage.store().load(sessionFolder, filesInfo)).get();
-                var overlays = eu.startales.spacepixels.detection.SavedReportOverlays.latest(sessionFolder, filesInfo);
-                context.progress(100, "Import complete.");
-                return JobOutcome.completed(new Result(filesInfo, lastReport, metadata, overlays.overlays(), overlays.notice(),
-                        dataQualityNotice));
-
-            } catch (eu.startales.spacepixels.fits.ImageScaling.DecisionCancelledException declined) {
-                return JobOutcome.declined("The import was cancelled.");
-            } catch (RedirectImportException e) {
-                // The user opted to automatically load the newly converted directory!
-                LOGGER.info("Redirecting import to newly created directory: " + e.getNewDirectory().getAbsolutePath());
-                folder = e.getNewDirectory();
-            } catch (MixedExposureException e) {
-                // Only the window can ask; the API and batch runs reject the folder with the exception's message.
-                if (interaction == null || !e.canImportLargestGroup()) {
-                    throw e;
-                }
-                File largestGroup = FitsImportService.offerToImportLargestExposureGroup(e, interaction);
-                if (largestGroup == null) {
-                    return JobOutcome.declined("The import was cancelled.");
-                }
-                LOGGER.info("Redirecting import to the images of one exposure time: " + largestGroup.getAbsolutePath());
-                folder = largestGroup;
             }
+        } catch (eu.startales.spacepixels.fits.ImageScaling.DecisionCancelledException declined) {
+            return JobOutcome.declined("The import was cancelled.");
         }
+        context.progress(90, "FITS metadata loaded.");
+        if (filesInfo.length == 0) {
+            return JobOutcome.declined("No frames were imported.");
+        }
+        File sessionFolder = new File(filesInfo[0].getFilePath()).getParentFile();
+        context.progress(92, "Checking for data-quality masks...");
+        String dataQualityNotice = applyDataQualityMasks(sessionFolder, filesInfo);
+        File lastReport = SessionReports.latest(sessionFolder);
+        context.progress(95, "Loading saved session metadata...");
+        SessionMetadata metadata = storage == null
+                ? SessionMetadataStore.filesystem().load(sessionFolder, filesInfo)
+                : storage.submit(() -> storage.store().load(sessionFolder, filesInfo)).get();
+        var overlays = eu.startales.spacepixels.detection.SavedReportOverlays.latest(sessionFolder, filesInfo);
+        context.progress(100, "Import complete.");
+        return JobOutcome.completed(new Result(filesInfo, lastReport, metadata, overlays.overlays(), overlays.notice(),
+                dataQualityNotice, preparation));
     }
 }

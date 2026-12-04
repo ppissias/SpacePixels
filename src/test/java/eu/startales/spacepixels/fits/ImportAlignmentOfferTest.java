@@ -122,7 +122,7 @@ public class ImportAlignmentOfferTest {
             rawColourAsked = mosaic.pattern();
             return rawColourChoice;
         }
-        @Override public File alignFrames(FitsFileInformation[] frames) { alignedFrames = frames.length; return temporary.getRoot(); }
+        @Override public File alignFrames(FitsFileInformation[] frames, java.nio.file.Path outputParent) { alignedFrames = frames.length; return temporary.getRoot(); }
         @Override public int choose(String message, String title, String[] options) {
             offered = java.util.Arrays.asList(options).contains("Align with Siril");
             this.title = title;

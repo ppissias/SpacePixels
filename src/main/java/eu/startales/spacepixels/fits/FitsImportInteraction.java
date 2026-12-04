@@ -34,12 +34,16 @@ public interface FitsImportInteraction {
     default boolean canAlignFrames(FitsFileInformation[] frames) { return false; }
 
     /**
-     * Aligns admitted single-plane frames on the import worker and returns the new folder; raw colour frames are
-     * debayered first. Never edits source frames.
+     * Aligns admitted single-plane frames on the import worker and returns the new folder of aligned frames, inside a
+     * run folder written into {@code outputParent} (null: beside the frames); raw colour frames are debayered first.
+     * Never edits source frames.
      */
-    default java.io.File alignFrames(FitsFileInformation[] frames) throws Exception {
+    default java.io.File alignFrames(FitsFileInformation[] frames, java.nio.file.Path outputParent) throws Exception {
         throw new UnsupportedOperationException("Siril alignment is unavailable.");
     }
+
+    /** How conversion treats extreme pixel values; the window asks, a command line answers from its options. */
+    default ImageScaling.Decision scalingDecision() { return ImageScaling.interactive(this); }
 
     interface Progress extends TransientEngineProgressListener, AutoCloseable {
         @Override void close();

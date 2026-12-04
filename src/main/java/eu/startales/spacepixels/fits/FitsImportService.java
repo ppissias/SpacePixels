@@ -19,24 +19,35 @@ public final class FitsImportService implements AutoCloseable {
     private static final DateTimeFormatter TRACE_TIMESTAMP_FORMAT =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS 'UTC'").withZone(ZoneOffset.UTC);
     private final File directory;
-    private final FitsBatchService batch;
     private final FitsImportInteraction interaction;
+    private final java.nio.file.Path alignmentParent;
     private final ExecutorService executor = Executors.newFixedThreadPool(
             Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors())));
 
     /**
-     * Reads {@code directory}. With {@code interaction} it may offer conversions and redirect the import
+     * Reads {@code directory}. With {@code interaction} it may offer alignment and redirect the import
      * ({@link RedirectImportException}); null rejects input that is not detection-ready, without dialogs or copies.
      */
     public FitsImportService(File directory, FitsImportInteraction interaction) {
-        this(directory, new FitsBatchService(directory, new FitsVisualizationRenderer()), interaction);
+        this(directory, interaction, null);
     }
 
-    /** Owns metadata-reading workers; returned frame arrays belong to the caller and are never retained here. */
-    public FitsImportService(File directory, FitsBatchService batch, FitsImportInteraction interaction) {
+    /**
+     * As {@link #FitsImportService(File, FitsImportInteraction)}, with the folder an offered alignment writes its run
+     * folder into: the session's source folder (null: beside the frames).
+     */
+    public FitsImportService(File directory, FitsImportInteraction interaction, java.nio.file.Path alignmentParent) {
         this.directory = directory;
-        this.batch = batch;
         this.interaction = interaction;
+        this.alignmentParent = alignmentParent;
+    }
+
+    /**
+     * The validated metadata of a folder of detection-ready frames, in frame order, without the sampled calibration
+     * check: for frames that were checked before they were moved into their prepared folder.
+     */
+    public static FitsFileInformation[] readMetadata(File directory) throws Exception {
+        return metadata(FitsInput.inspect(FitsInput.list(directory), null, true), "Prepared folder");
     }
 
     @Override public void close() { executor.shutdown(); }
@@ -54,110 +65,14 @@ public final class FitsImportService implements AutoCloseable {
             LOGGER.info("Raw colour exposures were not imported: " + directory);
             return new FitsFileInformation[0];
         }
+        // Conversion is the preparation's work (SessionPreparation): what reaches the importer is ready, or refused.
         FitsInput.Input reference = inputs[0];
-        if (reference.compressed()) {
-            FitsInput.FitsFormat compressedFormat = reference.format();
-            boolean color = reference.axes().length == 3;
-            boolean conversionRequired = color || Math.abs(reference.bitpix()) == 32
-                    || (reference.bitpix() == 16 && !reference.unsigned16Bit());
-            if (conversionRequired && compressedFormat != FitsInput.FitsFormat.UNSUPPORTED) {
-                int choice = interaction.confirm(
-                        "These compressed images also need conversion to standard unsigned 16-bit monochrome pixels.\n\n"
-                                + "Would you like to decompress and convert this sequence in one operation?\n"
-                                + "Uncompressed 16-bit monochrome copies will be saved.\n"
-                                + "The original compressed files will be kept.",
-                        "Combined FITS Preparation");
-                if (choice == FitsImportInteraction.YES) {
-                    return standardizeAndOfferToLoad(files, color);
-                }
-                return new FitsFileInformation[0];
-            }
-            int choice = interaction.confirm(
-                    "These images appear to be compressed (.fz format).\nSpacePixels requires uncompressed FITS files for optimal tracking and plate-solving.\n\n"
-                            + "Would you like to automatically decompress this sequence into a new directory?",
-                    "Decompression Required");
-            if (choice == FitsImportInteraction.YES) {
-                File newDir;
-                try (FitsImportInteraction.Progress progress = interaction.progress("Decompressing FITS files...")) {
-                    newDir = batch.batchDecompress(files, progress);
-                }
-                int loadChoice = interaction.confirm(
-                        "Decompression Complete!\n\nWould you like to automatically load the new uncompressed directory?", "Success");
-                if (loadChoice == FitsImportInteraction.YES && newDir != null) {
-                    throw new RedirectImportException(newDir);
-                }
-            }
+        if (!reference.detectionReady()) {
+            interaction.error("These images are not unsigned 16-bit monochrome FITS files (" + reference.format()
+                    + (reference.compressed() ? ", compressed" : "") + "). Import the folder of the original images:"
+                    + " SpacePixels converts them first.", "Import Error");
             return new FitsFileInformation[0];
         }
-
-        // --- THE GATEKEEPER: Check the format of the first file ---
-        FitsInput.FitsFormat format = reference.format();
-
-        if (format == FitsInput.FitsFormat.COLOR_16BIT) {
-            int choice = interaction.confirm(
-                    "These images are 16-bit Color.\nSpacePixels requires unsigned 16-bit monochrome FITS files.\n\n"
-                            + "Would you like to convert this sequence to 16-bit monochrome in a new folder?\n"
-                            + "The original files will be kept.",
-                    "Color Format Conversion Required");
-
-            if (choice == FitsImportInteraction.YES) {
-                LOGGER.info("Starting 16-bit Color to 16-bit Mono conversion...");
-                return standardizeAndOfferToLoad(files, true);
-            }
-
-            LOGGER.info("User declined 16-bit color to monochrome conversion. Clearing the active import.");
-            return new FitsFileInformation[0];
-
-        } else if (format == FitsInput.FitsFormat.MONO_16BIT && !reference.unsigned16Bit()) {
-            int choice = interaction.confirm(
-                    dialogParagraphs("These 16-bit images store their pixels with BZERO " + headerNumber(reference.bzero())
-                                    + " and BSCALE " + headerNumber(reference.bscale()) + ". "
-                                    + "SpacePixels reads 16-bit images as unsigned values (BZERO 32768, BSCALE 1), so it would read these "
-                                    + "at the wrong brightness level, which breaks the saturation, padding and void checks.",
-                            "Would you like to convert this sequence to standard 16-bit images in a new folder?"),
-                    "Format Conversion Required");
-
-            if (choice == FitsImportInteraction.YES) {
-                LOGGER.info("Starting signed/scaled 16-bit to standard 16-bit conversion...");
-                return standardizeAndOfferToLoad(files, false);
-            }
-
-            LOGGER.info("User declined 16-bit standardization. Clearing the active import.");
-            return new FitsFileInformation[0];
-
-        } else if (format == FitsInput.FitsFormat.MONO_32BIT_FLOAT || format == FitsInput.FitsFormat.MONO_32BIT_INT) {
-            int choice = interaction.confirm(
-                    "These images appear to be 32-bit.\nSpacePixels' transient detection engine is highly optimized for 16-bit monochrome files.\n\n" +
-                            "Would you like to automatically standardize this sequence to 16-bit Mono?",
-                    "Format Conversion Required");
-
-            if (choice == FitsImportInteraction.YES) {
-                LOGGER.info("Starting 32-bit Mono to 16-bit Mono conversion...");
-                return standardizeAndOfferToLoad(files, false);
-            }
-
-            LOGGER.info("User declined 32-bit mono standardization. Clearing the active import.");
-            return new FitsFileInformation[0];
-
-        } else if (format == FitsInput.FitsFormat.COLOR_32BIT_FLOAT || format == FitsInput.FitsFormat.COLOR_32BIT_INT) {
-            int choice = interaction.confirm(
-                    "These images are 32-bit Color.\nSpacePixels requires unsigned 16-bit monochrome FITS files.\n\n"
-                            + "Would you like to convert this sequence to 16-bit monochrome in a new folder?\n"
-                            + "The original files will be kept.",
-                    "Color Format Conversion Required");
-
-            if (choice == FitsImportInteraction.YES) {
-                LOGGER.info("Starting 32-bit Color to 16-bit Mono conversion...");
-                return standardizeAndOfferToLoad(files, true);
-            }
-
-            LOGGER.info("User declined 32-bit color standardization. Clearing the active import.");
-            return new FitsFileInformation[0];
-        } else if (format == FitsInput.FitsFormat.UNSUPPORTED) {
-            interaction.error( "Unsupported FITS format detected. SpacePixels supports 16-bit and 32-bit FITS files.", "Import Error");
-            return new FitsFileInformation[0];
-        }
-
 
         return checkCalibration(metadata(inputs, "Interactive import"));
     }
@@ -189,7 +104,7 @@ public final class FitsImportService implements AutoCloseable {
             int choice = interaction.choose(inspection.alignmentUncheckedDialogText(), "Alignment Not Checked",
                     new String[]{"Import As Is", "Align with Siril"});
             if (choice == 1) {
-                File aligned = interaction.alignFrames(metadata.clone());
+                File aligned = interaction.alignFrames(metadata.clone(), alignmentParent);
                 if (aligned == null) return new FitsFileInformation[0];
                 throw new RedirectImportException(aligned);
             }
@@ -211,7 +126,7 @@ public final class FitsImportService implements AutoCloseable {
                         + "It does not correct hot pixels or replace dark/bias calibration. Originals are kept.</p></body>");
                 int choice = interaction.choose(message, "Dataset Quality Warning", options);
                 if (alignment && choice == 2) {
-                    File aligned = interaction.alignFrames(metadata.clone());
+                    File aligned = interaction.alignFrames(metadata.clone(), alignmentParent);
                     if (aligned == null) return new FitsFileInformation[0];
                     throw new RedirectImportException(aligned);
                 }
@@ -226,41 +141,6 @@ public final class FitsImportService implements AutoCloseable {
             }
         }
         return metadata;
-    }
-
-    private static String headerNumber(double value) {
-        return value == Math.rint(value) && Math.abs(value) < 1e15 ? Long.toString((long) value) : Double.toString(value);
-    }
-
-    /** Writes 16-bit monochrome copies directly from either compressed or plain images, then offers import. */
-    private FitsFileInformation[] standardizeAndOfferToLoad(File[] files, boolean isColor) throws Exception {
-        ImageScaling.Summary scan;
-        try (FitsImportInteraction.Progress progress = interaction.progress("Checking pixel values...")) {
-            scan = ImageScaling.inspect(files, percent -> progress.onProgressUpdate(percent, "Inspecting sequence intensity range..."));
-        }
-        boolean keepNegative = true;
-        if (scan.negativePixels() > 0) {
-            int choice = interaction.choose("This sequence contains values below zero. Add a common offset to preserve the background and its noise.\n"
-                    + "Setting negative values to zero discards the low side of that noise; registration margins remain zero in either case.",
-                    "Pixel Values Below Zero", new String[]{"Add an Offset (Recommended)", "Set to 0", "Cancel"});
-            if (choice < 0 || choice > 1) return new FitsFileInformation[0];
-            keepNegative = choice == 0;
-        }
-        ImageScaling.Plan scaling;
-        try { scaling = ImageScaling.plan(scan, keepNegative, ImageScaling.interactive(interaction)); }
-        catch (ImageScaling.DecisionCancelledException declined) { return new FitsFileInformation[0]; }
-        File newDir;
-        try (FitsImportInteraction.Progress progress = interaction.progress("Converting to standard 16-bit monochrome...")) {
-            newDir = batch.batchStandardizeTo16Bit(files, isColor, scaling, progress);
-        }
-
-        int loadChoice = interaction.confirm(
-                "Conversion Complete!\n\nWould you like to automatically load the newly created 16-bit monochrome directory?",
-                "Success");
-        if (loadChoice == FitsImportInteraction.YES && newDir != null) {
-            throw new RedirectImportException(newDir);
-        }
-        return new FitsFileInformation[0]; // Stop the current import
     }
 
     /**

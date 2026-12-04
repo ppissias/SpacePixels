@@ -76,13 +76,13 @@ public final class GuiFitsImportInteraction implements FitsImportInteraction {
     }
 
     /** Runs the existing private-copy preparation recipe under the import's cancellation scope, then redirects import. */
-    @Override public java.io.File alignFrames(FitsFileInformation[] frames) throws Exception {
+    @Override public java.io.File alignFrames(FitsFileInformation[] frames, java.nio.file.Path outputParent) throws Exception {
         alignmentAttempted = true;
         Interpretation interpretation = interpretation(frames);
         if (interpretation == null) throw new java.io.IOException("The row order of these raw colour exposures is unknown. Use Prepare observing session.");
         var source = java.nio.file.Path.of(frames[0].getFilePath()).toAbsolutePath().getParent();
         var request = PreparationRequest.importAlignment(java.nio.file.Path.of(sirilPath), source,
-                interpretation.sensor(), interpretation.rowOrder(), interpretation.preset());
+                outputParent != null ? outputParent : source, interpretation.sensor(), interpretation.rowOrder(), interpretation.preset());
         try (Progress progress = progress("Aligning frames with Siril...")) {
             var result = new eu.startales.spacepixels.preparation.FramePreparationService().prepare(request,
                     () -> { io.github.ppissias.jtransient.execution.CancellationScope.check(); return false; },

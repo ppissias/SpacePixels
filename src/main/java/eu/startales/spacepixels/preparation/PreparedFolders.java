@@ -18,23 +18,31 @@ import java.util.Arrays;
 public final class PreparedFolders {
     /** Prefix of prepared session folders written directly inside a session folder. */
     public static final String PREFIX = "prepared_";
+    /** The manifest of a prepared folder: what made it, and whether it completed. */
+    public static final String MANIFEST = "preparation.json";
 
     private PreparedFolders() { }
 
     /** The detection-ready unsigned 16-bit monochrome folder of a session folder, or null before preparation. */
     public static File latest(File source) {
+        File prepared = latestCompleted(source);
+        if (prepared != null) return prepared;
+        if (source != null && source.isDirectory() && hasReadyFrames(source)) return source;
+        return null;
+    }
+
+    /** The newest completed {@code prepared_<timestamp>} folder directly inside {@code source} with ready frames, or null. */
+    public static File latestCompleted(File source) {
         if (source == null || !source.isDirectory()) return null;
         File[] preparedDirs = source.listFiles(f -> f.isDirectory() && f.getName().startsWith(PREFIX));
-        if (preparedDirs != null && preparedDirs.length > 0) {
-            Arrays.sort(preparedDirs);
-            for (int i = preparedDirs.length - 1; i >= 0; i--) {
-                File candidate = preparedDirs[i];
-                File manifest = new File(candidate, "preparation.json");
-                if (!manifest.isFile() || !"COMPLETED".equals(outcome(manifest))) continue;
-                if (hasReadyFrames(candidate)) return candidate;
-            }
+        if (preparedDirs == null) return null;
+        Arrays.sort(preparedDirs);
+        for (int i = preparedDirs.length - 1; i >= 0; i--) {
+            File candidate = preparedDirs[i];
+            File manifest = new File(candidate, MANIFEST);
+            if (!manifest.isFile() || !"COMPLETED".equals(outcome(manifest))) continue;
+            if (hasReadyFrames(candidate)) return candidate;
         }
-        if (hasReadyFrames(source)) return source;
         return null;
     }
 

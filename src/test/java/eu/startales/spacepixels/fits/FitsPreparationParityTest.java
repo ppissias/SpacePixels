@@ -18,8 +18,13 @@ import java.util.TreeMap;
 
 import static org.junit.Assert.*;
 import eu.startales.spacepixels.detection.DetectionInputPreparation;
+import eu.startales.spacepixels.preparation.SessionPreparation;
 
-/** Compares interactive and automatic preparation pixels, metadata and preservation of original inputs. */
+/**
+ * Compares the window's preparation ({@link SessionPreparation}, asking its questions) with the API's automatic
+ * preparation: pixels, metadata and preservation of original inputs. The window's converted frames are published as
+ * {@code frame_NNNNNN.fit} in frame order, so the earlier frame is {@code frame_000001.fit}.
+ */
 public class FitsPreparationParityTest {
     @Rule public TemporaryFolder folder = new TemporaryFolder();
 
@@ -48,8 +53,8 @@ public class FitsPreparationParityTest {
             write(input, "later.fit", new short[][]{{0, -10, 10, 100, 0}}, 100, 10, "2026-10-22T01:00:02", false);
             write(input, "earlier.fit", new short[][]{{0, -20, 10, 100, 0}}, 100, 10, "2026-10-22T01:00:01", false);
             File interactive = assertParity(input, keepNegative);
-            try (Fits later = new Fits(new File(interactive, "later_16bit.fit"));
-                 Fits earlier = new Fits(new File(interactive, "earlier_16bit.fit"))) {
+            try (Fits later = new Fits(new File(interactive, "frame_000002.fit"));
+                 Fits earlier = new Fits(new File(interactive, "frame_000001.fit"))) {
                 BasicHDU<?> laterImage = FitsInput.getImageHDU(later);
                 BasicHDU<?> earlierImage = FitsInput.getImageHDU(earlier);
                 int expectedOffset = keepNegative ? 100 : 0;
@@ -68,21 +73,22 @@ public class FitsPreparationParityTest {
         short[][] unsigned = {{-32768, -30000, 0}, {-32768, -20000, 1000}};
         write(ready, "frame.fit.fz", unsigned, 32768, 1, "2026-10-22T01:00:01", true);
         File decompressed = assertParity(ready, true);
-        assertEquals("_uncompressed", decompressed.getName());
-        try (Fits result = new Fits(new File(decompressed, "frame.fit"))) {
+        assertTrue(decompressed.getName().startsWith("prepared_"));
+        assertEquals(ready, decompressed.getParentFile());
+        try (Fits result = new Fits(new File(decompressed, "frame_000001.fit"))) {
             assertRows(unsigned, (short[][]) FitsInput.getImageHDU(result).getKernel());
         }
 
         File integer = folder.newFolder();
         write(integer, "frame.fit.fz", new int[][]{{0, -10, 100, 0}}, 0, 1, "2026-10-22T01:00:01", true);
         File normalized = assertParity(integer, true);
-        assertEquals("_16bit_converted", normalized.getName());
+        assertTrue(normalized.getName().startsWith("prepared_"));
         assertEquals(integer, normalized.getParentFile());
         assertFalse(new File(integer, "_uncompressed").exists());
     }
 
-    /** Compressed integer/float mono/color sequences match API preparation and the previous two-step pixels. */
-    @Test public void combinedCompressedPreparationMatchesDecompressThenConvert() throws Exception {
+    /** Compressed integer/float mono/color sequences are decompressed and converted in one step, as by the API. */
+    @Test public void combinedCompressedPreparationMatchesTheApi() throws Exception {
         for (Object kernel : List.of(new int[][]{{0, -10, 100, 0}, {0, 5, 20, 0}},
                 new float[][]{{0, -0.001f, 0.01f, 0}, {0, 0.0005f, 0.002f, 0}})) {
             for (boolean color : new boolean[]{false, true}) {
@@ -93,18 +99,7 @@ public class FitsPreparationParityTest {
                     File direct = assertParity(input, keepNegative);
                     assertEquals(input, direct.getParentFile());
                     assertFalse(new File(input, "_uncompressed").exists());
-                    int offset = keepNegative ? FitsPixelConverter.scanNegativeValues(
-                            FitsInput.list(input), null).offsetToKeepNegativeValues() : 0;
-                    FitsBatchService batch = new FitsBatchService(input, new FitsVisualizationRenderer());
-                    File plain = batch.batchDecompress(FitsInput.list(input), null);
-                    ImageScaling.Plan scaling = ImageScaling.plan(ImageScaling.inspect(FitsInput.list(plain), null), keepNegative,
-                            ImageScaling.policy(ImageScaling.OutlierHandling.PRESERVE_ALL));
-                    File previous = batch.batchStandardizeTo16Bit(FitsInput.list(plain), color, scaling, null);
-                    String filename = color ? "frame_16bit_mono.fit" : "frame_16bit.fit";
-                    assertSamePreparedImage(new File(previous, filename), new File(direct, filename));
-                    if (color) {
-                        assertFalse(new File(input, "_16bit_color").exists());
-                    }
+                    assertFalse(new File(input, "_16bit_color").exists());
                 }
             }
         }
@@ -120,13 +115,13 @@ public class FitsPreparationParityTest {
             Interaction interaction = new Interaction(true);
             interaction.confirm = decline ? 1 : 0;
             interaction.negativeChoice = 2;
-            try (FitsImportService importer = importer(input, interaction)) {
-                assertEquals(0, importer.readFiles().length);
-            }
+            SessionPreparation.Result result = SessionPreparation.prepare(input, interaction, SessionPreparation.Options.window(), null);
+            assertFalse(result.prepared());
+            assertEquals(0, result.files().length);
             try (FitsImportService strict = new FitsImportService(input, null, null)) {
                 assertThrows(Exception.class, strict::readFiles);
             }
-            assertEquals(List.of("Combined FITS Preparation"), interaction.confirmationTitles);
+            assertEquals(List.of("Format Conversion Required"), interaction.confirmationTitles);
             assertEquals(1, input.listFiles().length);
             assertArrayEquals(bytes, Files.readAllBytes(original.toPath()));
             assertEquals(0, interaction.openProgress);
@@ -139,8 +134,8 @@ public class FitsPreparationParityTest {
         write(input, "later.fit.fz", new int[][]{{0, -10, 100, 0}}, 0, 1, "2026-10-22T01:00:02", true);
         write(input, "earlier.fit.fz", new int[][]{{0, -20, 100, 0}}, 0, 1, "2026-10-22T01:00:01", true);
         File output = assertParity(input, true);
-        try (Fits later = new Fits(new File(output, "later_16bit.fit"));
-             Fits earlier = new Fits(new File(output, "earlier_16bit.fit"))) {
+        try (Fits later = new Fits(new File(output, "frame_000002.fit"));
+             Fits earlier = new Fits(new File(output, "frame_000001.fit"))) {
             BasicHDU<?> laterImage = FitsInput.getImageHDU(later);
             BasicHDU<?> earlierImage = FitsInput.getImageHDU(earlier);
             assertEquals(20, laterImage.getHeader().getIntValue("SPOFFSET"));
@@ -153,9 +148,8 @@ public class FitsPreparationParityTest {
         write(mixed, "first.fit.fz", new int[][]{{0, -10, 100, 0}}, 0, 1, "2026-10-22T01:00:01", true);
         write(mixed, "second.fit.fz", new float[][]{{0, -10, 100, 0}}, 0, 1, "2026-10-22T01:00:02", true);
         Interaction interaction = new Interaction(true);
-        try (FitsImportService importer = importer(mixed, interaction)) {
-            assertThrows(java.io.IOException.class, importer::readFiles);
-        }
+        assertThrows(java.io.IOException.class,
+                () -> SessionPreparation.prepare(mixed, interaction, SessionPreparation.Options.window(), null));
         assertTrue(interaction.confirmationTitles.isEmpty());
         assertEquals(2, mixed.listFiles().length);
     }
@@ -188,7 +182,9 @@ public class FitsPreparationParityTest {
         File ready = SyntheticDatasetFactory.createSolvedMono16FitsSequence(folder.getRoot().toPath(), "ready", 3).toFile();
         assertEquals(ready, assertParity(ready, true));
         File xisf = SyntheticDatasetFactory.createGrayFloatXisfSequence(folder.getRoot().toPath(), "xisf", 3).toFile();
-        assertEquals("_spacepixels_xisf_mono16", assertParity(xisf, true).getName());
+        File converted = assertParity(xisf, true);
+        assertTrue(converted.getName().startsWith("prepared_"));
+        assertEquals(xisf, converted.getParentFile());
     }
 
     @Test
@@ -211,10 +207,7 @@ public class FitsPreparationParityTest {
         write(input, "frame.fit", new int[][]{{0, -10, 100, 0}}, 0, 1, "2026-10-22T01:00:01", false);
         Interaction interaction = new Interaction(true);
         interaction.confirm = 1;
-        try (FitsImportService importer = new FitsImportService(input,
-                new FitsBatchService(input, new FitsVisualizationRenderer()), interaction)) {
-            assertEquals(0, importer.readFiles().length);
-        }
+        assertFalse(SessionPreparation.prepare(input, interaction, SessionPreparation.Options.window(), null).prepared());
         assertEquals(1, input.listFiles().length);
         assertEquals(0, interaction.openProgress);
     }
@@ -226,11 +219,9 @@ public class FitsPreparationParityTest {
                 32768, 1, "2026-10-22T01:00:01", true);
         byte[] originalBytes = Files.readAllBytes(original.toPath());
         Interaction interaction = new Interaction(true);
-        interaction.cancelProgress = true;
-        try (FitsImportService importer = new FitsImportService(input,
-                new FitsBatchService(input, new FitsVisualizationRenderer()), interaction)) {
-            assertThrows(java.util.concurrent.CancellationException.class, importer::readFiles);
-        }
+        assertThrows(java.util.concurrent.CancellationException.class,
+                () -> SessionPreparation.prepare(input, interaction, SessionPreparation.Options.window(),
+                        (percent, message) -> { throw new java.util.concurrent.CancellationException(); }));
         assertEquals(0, interaction.openProgress);
         assertEquals(1, input.listFiles().length);
         assertArrayEquals(originalBytes, Files.readAllBytes(original.toPath()));
@@ -241,15 +232,9 @@ public class FitsPreparationParityTest {
         Map<File, byte[]> originalBytes = new TreeMap<>();
         for (File original : originals) originalBytes.put(original, Files.readAllBytes(original.toPath()));
         Interaction interaction = new Interaction(keepNegative);
-        File interactive = XisfImageConverter.prepareDirectoryForFitsImport(input);
-        for (int attempt = 0; attempt < 4; attempt++) {
-            try (FitsImportService importer = importer(interactive, interaction)) {
-                importer.readFiles();
-                break;
-            } catch (RedirectImportException redirect) {
-                interactive = redirect.getNewDirectory();
-            }
-        }
+        SessionPreparation.Result prepared = SessionPreparation.prepare(input, interaction, SessionPreparation.Options.window(), null);
+        assertTrue(prepared.declined(), prepared.prepared());
+        File interactive = prepared.folder();
         File automatic = DetectionInputPreparation.prepareInputDirectory(input, true, keepNegative, null,
                 ImageScaling.policy(ImageScaling.OutlierHandling.PRESERVE_ALL)).getPreparedInputDirectory();
         FitsFileInformation[] interactiveFiles;
@@ -279,10 +264,6 @@ public class FitsPreparationParityTest {
         }
         assertEquals(0, interaction.openProgress);
         return interactive;
-    }
-
-    private FitsImportService importer(File input, Interaction interaction) {
-        return new FitsImportService(input, new FitsBatchService(input, new FitsVisualizationRenderer()), interaction);
     }
 
     private static Object color(Object mono) {
@@ -340,6 +321,8 @@ public class FitsPreparationParityTest {
         /** Selects the requested offset policy or simulates cancelling the negative-value question. */
         @Override public int choose(String message, String title, String[] options) {
             if (title.equals("Extreme pixel values")) return 1;
+            if (title.equals("Dataset Quality Warning")) return java.util.Arrays.asList(options).indexOf("Proceed Anyway");
+            if (title.equals("Alignment Not Checked")) return 0;
             return negativeChoice >= 0 ? negativeChoice : keepNegative ? 0 : 1;
         }
         @Override public void error(String message, String title) { throw new AssertionError(title + ": " + message); }

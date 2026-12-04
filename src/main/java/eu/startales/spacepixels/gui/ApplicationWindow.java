@@ -481,6 +481,7 @@ public class ApplicationWindow {
                 if (dataQuality != null) EventQueue.invokeLater(() -> JOptionPane.showMessageDialog(frmIpodImage,
                         "<html><body style='width: 420px;'>" + dataQuality.replace("&", "&amp;").replace("<", "&lt;")
                                 + "</body></html>", "Data-Quality Masks", JOptionPane.INFORMATION_MESSAGE));
+                if (!completed.result().intermediates().isEmpty()) offerToRemoveWorkingFolders(completed.result().preparation());
             }
             return;
         }
@@ -495,6 +496,57 @@ public class ApplicationWindow {
             FailureDialog.show(frmIpodImage, "Import Error", "Error loading files: " + failed.reason(), failed.cause());
         }
         // The session is unchanged, and the end of the lock opened the session tabs only if there is one.
+    }
+
+    /**
+     * After an import that converted or aligned frames, names the working folders it left in the source folder, with
+     * what each holds and its size, and removes them when the observer agrees. The imported frames and the original
+     * images are never among them. Sizes are measured and folders removed off the event thread.
+     */
+    private void offerToRemoveWorkingFolders(eu.startales.spacepixels.preparation.SessionPreparation.Result preparation) {
+        Thread measure = new Thread(() -> {
+            StringBuilder list = new StringBuilder();
+            long total = 0;
+            for (File folder : preparation.intermediates()) {
+                long bytes = eu.startales.spacepixels.preparation.SessionPreparation.size(folder);
+                total += bytes;
+                list.append("<li><b>").append(html(folder.getName())).append("</b>: ")
+                        .append(eu.startales.spacepixels.preparation.SessionPreparation.describe(folder))
+                        .append(" (").append(sizeText(bytes)).append(")</li>");
+            }
+            String message = "<html><body style='width: 460px;'><p>The import made working folders in <b>"
+                    + html(preparation.source().getName()) + "</b> on the way to the imported frames:</p><ul>" + list
+                    + "</ul><p>The imported frames are in <b>" + html(preparation.folder().getName()) + "</b>, and the "
+                    + "original images stay where they are. Remove the working folders (" + sizeText(total) + ")?</p></body></html>";
+            EventQueue.invokeLater(() -> {
+                if (closing) return;
+                String[] options = {"Remove Working Folders", "Keep Them"};
+                int choice = JOptionPane.showOptionDialog(frmIpodImage, message, "Working Folders",
+                        JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, options, options[0]);
+                if (choice != 0) return;
+                Thread remove = new Thread(() -> {
+                    int removed = eu.startales.spacepixels.preparation.SessionPreparation.removeIntermediates(preparation.source(),
+                            preparation.intermediates(), preparation.existingFolders(), preparation.folder());
+                    int left = preparation.intermediates().size() - removed;
+                    EventQueue.invokeLater(() -> mainApplicationPanel.showStatus("Removed " + removed + " working folder"
+                            + (removed == 1 ? "" : "s") + (left > 0 ? "; " + left + " could not be removed (see the log)." : ".")));
+                }, "remove-working-folders");
+                remove.setDaemon(true);
+                remove.start();
+            });
+        }, "measure-working-folders");
+        measure.setDaemon(true);
+        measure.start();
+    }
+
+    private static String html(String text) {
+        return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+    }
+
+    private static String sizeText(long bytes) {
+        if (bytes >= 1L << 30) return String.format(java.util.Locale.ROOT, "%.1f GB", bytes / (double) (1L << 30));
+        if (bytes >= 1L << 20) return String.format(java.util.Locale.ROOT, "%.0f MB", bytes / (double) (1L << 20));
+        return String.format(java.util.Locale.ROOT, "%.0f kB", bytes / 1024.0);
     }
 
     /**
