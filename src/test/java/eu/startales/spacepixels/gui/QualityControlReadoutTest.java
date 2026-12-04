@@ -20,7 +20,7 @@ public class QualityControlReadoutTest {
             String key = QualityControlSnapshot.settingsKey(config);
             var metrics = List.of(frame(0, false), frame(1, true));
             var result = new FrameQualityResult(metrics, new FrameQualityResult.Thresholds(false,
-                    Double.NaN, Double.NaN, Double.NaN, Double.NaN, Double.NaN), 0.9, 0.95,
+                    Double.NaN, Double.NaN, Double.NaN, Double.NaN, Double.NaN, Double.NaN), 0.9, 0.95,
                     FrameQualityResult.RegistrationCheck.notMeasured("switched off"));
             var snapshot = new QualityControlSnapshot(QualityControlSnapshot.inputs(files), key, result);
             var model = new FitsFileTableModel(files);
@@ -73,9 +73,9 @@ public class QualityControlReadoutTest {
         SwingUtilities.invokeAndWait(() -> {
             var files = new FitsFileInformation[]{file("a.fit"), file("b.fit"), file("c.fit")};
             var fit = new FrameQualityResult.Registration(1.25, -0.5, 0, 0.125, true);
-            var frame = new FrameQualityResult.Frame(1, "b.fit", true, "Too few stars <60%", 1102.5, 56.5, 3.125, 1.25, 1.125, 812, 300, 12, 120, fit);
-            var metrics = List.of(frame(0, false), frame, new FrameQualityResult.Frame(2, "c.fit", false, "OK", 1100, 55, 3, 1.2, 1.1, 900, 310, 13, 125, fit));
-            var limits = new FrameQualityResult.Thresholds(true, 500, 300.5, 4.5, 1.6, 1.55);
+            var frame = new FrameQualityResult.Frame(1, "b.fit", true, "Too few stars <60%", 1102.5, 56.5, 3.125, 1.25, 1.125, 812, 300, 12, 120, fit, false, 0.5, false);
+            var metrics = List.of(frame(0, false), frame, new FrameQualityResult.Frame(2, "c.fit", false, "OK", 1100, 55, 3, 1.2, 1.1, 900, 310, 13, 125, fit, false, 0.5, false));
+            var limits = new FrameQualityResult.Thresholds(true, 500, 300.5, 4.5, 1.6, 1.55, 2.0);
             var result = new FrameQualityResult(metrics, limits, 0.983, 0.978,
                     FrameQualityResult.RegistrationCheck.notMeasured("switched off"));
             var snapshot = new QualityControlSnapshot(QualityControlSnapshot.inputs(files), QualityControlSnapshot.settingsKey(new DetectionConfig()), result);
@@ -114,6 +114,6 @@ public class QualityControlReadoutTest {
     /** Zero FWHM references must not display the engine's conservative fallback as a measured width. */
     private static FrameQualityResult.Frame frame(int index, boolean rejected) {
         return new FrameQualityResult.Frame(index, index == 0 ? "a.fit" : "b.fit", rejected, rejected ? "Too few stars" : "OK",
-                1000, 8, 999, 1.1, Double.NaN, 8, 8, 0, 0, null);
+                1000, 8, 999, 1.1, Double.NaN, 8, 8, 0, 0, null, false, Double.NaN, false);
     }
 }

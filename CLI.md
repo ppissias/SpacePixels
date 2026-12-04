@@ -68,7 +68,7 @@ Makes `<folder>` a workspace and lists its sessions, as `inventory` does. When `
 spacepixels-cli inventory [--workspace <folder>]
 ```
 
-Lists every session: its images (time span, exposure, filter, instrument, detector, field centre), its data-quality masks, where it was prepared and how many frames that kept, its products and their provenance (plate solution, catalogue depth, plate correction, known-object predictions with their depth and date), its excluded areas (drawn and derived from masks), its detection reports with their counts, and `next`: the step it needs (`prepare`, `solve`, `detect`, `done`, or `none: …` with the reason). An excerpt:
+Lists every session: its images (time span, exposure, filter, instrument, detector, field centre), its data-quality masks, where it was prepared and how many frames that kept, its products and their provenance (plate solution, catalogue depth, plate correction, known-object predictions with their depth and date), its excluded areas (drawn and derived from masks), the frames the user excluded (`excludedFrames`, when any), its detection reports with their counts, and `next`: the step it needs (`prepare`, `solve`, `detect`, `done`, or `none: …` with the reason). An excerpt:
 
 ```json
 {
@@ -181,7 +181,16 @@ Each run lists its `stages` in order (`preparation`, `masks`, `quality-warning`,
 
 When quality control finds frames that lost more than 1 mag of starlight against the session's clearest frames (clouds or haze), the run has a `transparencyWarning`; the frames are kept (see [the report's Transparency Check](MANUAL.md#transparency-check)).
 
-Each session's report is saved as soon as its run finishes. Running `detect` again resumes: a run is skipped when the session already has a report that can stand for the request. Each run leaves a version-2 `run.json` beside its report recording the search, Auto-Tune level and candidate-frame limit, fingerprints of the profile settings, compute mode/device, visualization/report options (`--max-category-items`, `--visualization`), observing site, and fast metadata fingerprints of the frames, `dq_masks/`, `preparation.json`, excluded areas, sky catalogue, plate correction, and when known-object predictions were fetched (so objects added later by `identify` do not invalidate reports), plus the policy-governed outcomes (`qualityWarned`, `maskWarned`, `autoTuneFallback`). A report is reused only when all settings and input fingerprints match, its report kind is at least as full (`data` is satisfied by `data` or `html`, `html` only by `html`, and `--report none` always runs), its requested faint-mover search(es) completed, and its recorded outcomes satisfy the requested policies (a clean run satisfies `stop`, whereas a warned quality/mask run or Auto-Tune fallback will not be reused under `stop`). Reports without a version-2 `run.json` are run again once. Up-to-date runs are listed in `upToDate` with their report and the status `already detected`. `--again` runs detection again.
+When kept frames produced far more single-frame detections than the session's usual (more than 10, more than 5 times the median and more than the median plus 10 robust standard deviations; detections along one straight line, a trail, count once), the run has a `frameCheck` and the log names the frames. Such frames usually have a glow, haze or banding of their own. Nothing is excluded: the run writes `frame-check.board.json` beside its report, with one panel per frame (the frame less the median stack, its detections circled), for the user to mark Exclude or Keep in SpacePixels; then [`exclude --board`](#exclude) leaves the marked frames out, and `detect` runs again.
+
+```json
+"frameCheck": { "usualPerFrame": 2.0, "limit": 12.0,
+  "flagged": [ { "frame": 63, "file": "Light_063.fit", "detections": 107, "events": 107, "skyStructure": 3.41, "unevenSky": true } ],
+  "board": ".../detections_20261204_182205/frame-check.board.json",
+  "excludeCommand": "spacepixels-cli exclude --folder \".../frames\" --board \".../frame-check.board.json\"" }
+```
+
+Each session's report is saved as soon as its run finishes. Running `detect` again resumes: a run is skipped when the session already has a report that can stand for the request. Each run leaves a version-2 `run.json` beside its report recording the search, Auto-Tune level and candidate-frame limit, fingerprints of the profile settings, compute mode/device, visualization/report options (`--max-category-items`, `--visualization`), observing site, and fast metadata fingerprints of the frames, `dq_masks/`, `preparation.json`, excluded areas and frames, sky catalogue, plate correction, and when known-object predictions were fetched (so objects added later by `identify` do not invalidate reports), plus the policy-governed outcomes (`qualityWarned`, `maskWarned`, `autoTuneFallback`). A report is reused only when all settings and input fingerprints match, its report kind is at least as full (`data` is satisfied by `data` or `html`, `html` only by `html`, and `--report none` always runs), its requested faint-mover search(es) completed, and its recorded outcomes satisfy the requested policies (a clean run satisfies `stop`, whereas a warned quality/mask run or Auto-Tune fallback will not be reused under `stop`). Reports without a version-2 `run.json` are run again once. Up-to-date runs are listed in `upToDate` with their report and the status `already detected`. `--again` runs detection again.
 
 ```json
 {
@@ -333,6 +342,27 @@ spacepixels-cli export <session/report#id>... --out <file.psv> [--all-observatio
 
 Writes the objects' observations as an MPC ADES PSV file: six observations spread over each object's arc, as the Asteroids & Comets window chooses them, or all with `--all-observations`. Faint movers are measured in sub-stacks when the window has not measured them. A known numbered or provisionally designated object is named so; any other gets a tracklet ID unique within its night. The submitter, observers, measurers and telescope come from your SpacePixels settings; `problems` lists what the MPC's checks would reject (for example a missing submitter), and the file is written as it is.
 
+### `exclude`
+
+```
+spacepixels-cli exclude [<session>] [--folder <dir>] [--frames <n or file,...>] [--board <frame-check board>]
+                        [--include] [--clear] [--workspace <folder>]
+```
+
+Leaves frames out of quality control, detection and Auto-Tune, as unticking **Use** in the window does ([feature request F48](FEATURE-REQUESTS.md#f48-excluding-frames-and-finding-frames-with-many-false-detections)). The frames stay in the session with their numbers and are listed as rejected with the reason "Excluded by the user"; they do not count towards the session's quality limits. The files are not changed. The list is saved as `excluded_frames.json` beside the frames: a workspace session's prepared frames, or the folder of `--folder`. Later runs, from the command line or the window, keep it, and a workspace `detect` runs again once it changes.
+
+- `--frames` names frames by number, as reports give them (1 is the first frame in time order), or by file name, comma-separated.
+- `--board` excludes the frames marked **Exclude** on a frame-check board (`frame-check.board.json`, which `detect` writes beside its report). The board names its frames' folder, so `--folder` is not needed.
+- `--include` takes the named frames back; `--clear` takes every frame back.
+- Without `--frames`, `--board` or `--clear`, lists the excluded frames.
+
+```json
+{ "folder": ".../frames", "frames": 92, "changed": true, "fromBoard": ["Light_063.fit"],
+  "excluded": [ { "frame": 63, "file": "Light_063.fit" } ] }
+```
+
+A direct `detect --folder` run that converts the frames into a new copy does not see exclusions saved in the original folder.
+
 ### `board`
 
 ```
@@ -389,6 +419,8 @@ A board is how an agent shows its results to the user in SpacePixels, and how th
 | `picture` | A PNG or JPEG file, absolute or relative to the board's folder. |
 | `blink.cutouts` | Squares cut from frames, shown one after another. `session` is a session folder name in the workspace or a path; its frames are the session's prepared frames (`frame_*.fit`), as `prepare` writes them. `frame` is a number (1 is the first frame in name order, as reports number them) or a file name. `x`, `y` are the centre in that frame's pixels, as reports, `coverage` and `recover` give positions. `size` is in pixels (16 to 512). `label` is shown with the cut-out. |
 | `cutouts[].stack` | Optional: a list of `{ "frame", "x", "y" }` in the same session. The cut-out is then the mean of those frames, each cut centred on its own position after subtracting its median, so an object moving along those positions adds up while the stars smear out. `frame`, `x` and `y` of the cut-out give the reference the centre ticks follow. |
+| `marks` | Optional: the marks the user chooses from, one to three words in the order of the keys 1 to 3. Without it: `real`, `artefact`, `unsure`. A frame-check board has `exclude` and `keep`. |
+| `frameCheck` | Optional: `{ "folder": ..., "report": ... }`, the folder of a session's frames that the board asks about, absolute or relative to the board's folder. Its panels name their `frame` (a file name); the Board window then offers **Exclude Marked Frames and Run Again**, and `exclude --board` excludes the frames marked `exclude`. |
 | `blink.size`, `blink.frameMillis` | The cut-outs' size when they give none (64), and how long each is shown (500 ms, 50 to 10000). |
 
 Every cut-out, single or stacked, has the same fixed stretch, from 2σ below to 8σ above its own median (σ from the median absolute deviation), with the frame's first row at the bottom, as FITS stores it; `stamps` uses the same. Nothing is resampled: cut-outs of frames with different pixel scales show different sky areas. Cut-outs are enlarged by whole factors, so pixels stay square. The window marks the centre with two ticks that leave it clear, and can show every cut-out side by side.
@@ -408,7 +440,7 @@ Every cut-out, single or stacked, has the same fixed stretch, from 2σ below to 
 }
 ```
 
-`mark` is `real`, `artefact`, `unsure`, or null when the user only commented. `panelFingerprint` is the CRC-32 of the panel's JSON when it was marked. If the agent changes the panel later, the mark is shown as out of date, and `board` reports `changedSinceMarked`. A mark stays when its panel is removed. In the window, the keys 1, 2 and 3 mark a panel, 0 clears the mark, N goes to the next unmarked panel, Up and Down move between panels, Left and Right step through the cut-outs, and Space plays or pauses.
+`mark` is one of the board's marks (`real`, `artefact`, `unsure` unless the board names its own), or null when the user only commented. `panelFingerprint` is the CRC-32 of the panel's JSON when it was marked. If the agent changes the panel later, the mark is shown as out of date, and `board` reports `changedSinceMarked`. A mark stays when its panel is removed. In the window, the keys 1, 2 and 3 mark a panel, 0 clears the mark, N goes to the next unmarked panel, Up and Down move between panels, Left and Right step through the cut-outs, and Space plays or pauses.
 
 ## Output and exit codes
 

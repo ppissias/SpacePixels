@@ -30,7 +30,7 @@ public class QualityControlMechanicsTest extends MechanicsTestCase {
         try (var fits = new Fits()) { fits.addHDU(hdu); fits.write(failed.toFile()); }
         byte[] original = Files.readAllBytes(failed);
         importFolder(directory);
-        window().table().selectRows(2);
+        selectFrames(2);
         window().button(VisibleText.button("Run quality control")).requireEnabled().click();
         waitFor("complete quality result", () -> GuiActionRunner.execute(() -> application().getSession().getQualityControl() != null));
         waitFor("controls unlocked", () -> window().button(VisibleText.button("Run quality control")).target().isEnabled());
@@ -60,7 +60,7 @@ public class QualityControlMechanicsTest extends MechanicsTestCase {
                 .getData(java.awt.datatransfer.DataFlavor.stringFlavor));
         assertTrue(copied.contains("All 5 imported frames assessed"));
         details.button(VisibleText.button("Close")).click();
-        window().table().showPopupMenuAt(org.assertj.swing.data.TableCell.row(1).column(0)).menuItemWithPath("Quality details…").click();
+        window().table().showPopupMenuAt(org.assertj.swing.data.TableCell.row(1).column(FitsFileTableModel.COL_FILENAME)).menuItemWithPath("Quality details…").click();
         var fromMenu = WindowFinder.findDialog(new GenericTypeMatcher<>(JDialog.class) {
             /** The right-clicked frame's details, not the frame selected before. */
             @Override protected boolean isMatching(JDialog dialog) { return dialog.isShowing() && dialog.getTitle().contains("frame_02"); }

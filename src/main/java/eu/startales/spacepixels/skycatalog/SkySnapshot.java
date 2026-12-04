@@ -23,20 +23,24 @@ import eu.startales.spacepixels.platesolve.PlateSolutionCorrection;
  * @param catalogue  the catalogue; null when there is none
  * @param solarSystem the saved or session-owned known-object predictions; null when unavailable
  * @param excludedAreas the rectangles the session leaves out of detection; null when there are none
+ * @param excludedFrames the frames the user left out; null when the snapshot does not carry them (a run then reads
+ *                       them from the frames' folder)
  */
 public record SkySnapshot(File folder, PlateSolutionCorrection correction, SkyCatalogue catalogue,
                           eu.startales.spacepixels.solarsystem.SolarSystemObjects solarSystem,
-                          eu.startales.spacepixels.detection.ExcludedAreas excludedAreas) {
+                          eu.startales.spacepixels.detection.ExcludedAreas excludedAreas,
+                          eu.startales.spacepixels.detection.FrameExclusions excludedFrames) {
 
-    /** A snapshot without excluded areas. */
+    /** A snapshot without excluded areas or frames. */
     public SkySnapshot(File folder, PlateSolutionCorrection correction, SkyCatalogue catalogue,
                        eu.startales.spacepixels.solarsystem.SolarSystemObjects solarSystem) {
-        this(folder, correction, catalogue, solarSystem, null);
+        this(folder, correction, catalogue, solarSystem, null, null);
     }
 
-    /** This snapshot with the session's excluded areas, which the session owns rather than the sky catalogue. */
-    public SkySnapshot withExcludedAreas(eu.startales.spacepixels.detection.ExcludedAreas areas) {
-        return new SkySnapshot(folder, correction, catalogue, solarSystem, areas);
+    /** This snapshot with the session's excluded areas and frames, which the session owns rather than the sky catalogue. */
+    public SkySnapshot withExclusions(eu.startales.spacepixels.detection.ExcludedAreas areas,
+                                      eu.startales.spacepixels.detection.FrameExclusions frames) {
+        return new SkySnapshot(folder, correction, catalogue, solarSystem, areas, frames);
     }
 
     /** Whether this is the sky data of {@code directory}, the folder of a run's frames. */

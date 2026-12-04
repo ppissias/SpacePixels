@@ -363,5 +363,6 @@ public class ApplicationStorageSessionTest {
         @Override public void saveCorrection(File directory, PlateSolutionCorrection correction) throws IOException {}
         @Override public void saveAutoTune(File directory, AutoTuneSessionStore.Document document) throws IOException {}
         @Override public void saveExcludedAreas(File directory, eu.startales.spacepixels.detection.ExcludedAreas areas) {}
+        @Override public void saveExcludedFrames(File directory, eu.startales.spacepixels.detection.FrameExclusions frames) {}
     }
 }

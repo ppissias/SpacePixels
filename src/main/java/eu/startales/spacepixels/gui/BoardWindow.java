@@ -61,7 +61,7 @@ import java.util.prefs.Preferences;
 
 /**
  * The Board window (F38): shows an agent board's panels, a picture or a blink each with the agent's note, and saves
- * the user's marks (real, artefact, unsure) and comments to the review file beside the board. The board is read
+ * the user's marks (real, artefact, unsure, or the board's own, such as exclude and keep on a frame check) and comments to the review file beside the board. The board is read
  * again when its file changes, so panels appear while the agent works; the review file is only ever written here.
  * Keys: 1 real, 2 artefact, 3 unsure, 0 clear, N next unmarked, Up/Down panels, Left/Right cut-outs, Space play.
  * Opened from the Agent menu with no session needed.
@@ -99,6 +99,30 @@ final class BoardWindow extends JFrame {
     private final JToggleButton artefactButton = new JToggleButton("Artefact (2)");
     private final JToggleButton unsureButton = new JToggleButton("Unsure (3)");
     private final ButtonGroup markGroup = new ButtonGroup();
+    /** The three mark buttons in key order; a board with fewer marks hides the rest. */
+    private final List<JToggleButton> markButtons = List.of(realButton, artefactButton, unsureButton);
+    /** The marks of the board shown, in key order. */
+    private List<String> boardMarks = BoardReview.MARKS;
+    /** Frame-check boards only: excludes the frames marked Exclude, and runs detection again. */
+    private final JButton excludeAndRun = new JButton("Exclude Marked Frames and Run Again");
+    private final JButton excludeOnly = new JButton("Exclude Marked Frames");
+    private final JPanel frameActions = new JPanel(new FlowLayout(FlowLayout.LEFT, UiStyle.space(6), 0));
+
+    /**
+     * What the main window does with a frame-check board's decision: excludes the frames in the session of that
+     * folder and, when asked, runs detection again. Returns what to tell the user, or null when the folder is not the
+     * open session (the board then saves the exclusions itself).
+     */
+    interface FrameCheckHandler {
+        String exclude(File folder, List<String> fileNames, boolean runAgain);
+    }
+
+    private static FrameCheckHandler frameCheckHandler;
+
+    /** Sets where frame-check decisions go; the main window sets itself. EDT. */
+    static void setFrameCheckHandler(FrameCheckHandler handler) {
+        frameCheckHandler = handler;
+    }
     private final JTextField comment = new JTextField();
     private final JLabel saved = new JLabel(" ");
     private final JLabel outOfDate = new JLabel(" ");
@@ -185,10 +209,10 @@ final class BoardWindow extends JFrame {
                 BoardReview.Mark m = review.marks.get(p.id);
                 String mark = m == null || m.mark == null ? "" : m.mark;
                 String badge = switch (mark) {
-                    case BoardReview.REAL -> "✓ ";
-                    case BoardReview.ARTEFACT -> "✗ ";
+                    case BoardReview.REAL, Board.KEEP -> "✓ ";
+                    case BoardReview.ARTEFACT, Board.EXCLUDE -> "✗ ";
                     case BoardReview.UNSURE -> "? ";
-                    default -> "• ";
+                    default -> mark.isEmpty() ? "• " : "◦ ";
                 };
                 String changed = BoardReview.outOfDate(m, p) ? " (changed)" : "";
                 label.setText(badge + (p.title == null || p.title.isBlank() ? p.id : p.title) + changed);
@@ -256,13 +280,14 @@ final class BoardWindow extends JFrame {
         marks.setLayout(new BoxLayout(marks, BoxLayout.Y_AXIS));
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEFT, UiStyle.space(6), 0));
         buttons.add(new JLabel("Your verdict:"));
-        for (JToggleButton b : List.of(realButton, artefactButton, unsureButton)) { markGroup.add(b); buttons.add(b); }
-        realButton.setForeground(REAL);
-        artefactButton.setForeground(ARTEFACT);
-        unsureButton.setForeground(UNSURE);
-        realButton.addActionListener(e -> mark(BoardReview.REAL));
-        artefactButton.addActionListener(e -> mark(BoardReview.ARTEFACT));
-        unsureButton.addActionListener(e -> mark(BoardReview.UNSURE));
+        for (int i = 0; i < markButtons.size(); i++) {
+            JToggleButton b = markButtons.get(i);
+            markGroup.add(b);
+            buttons.add(b);
+            int key = i;
+            b.addActionListener(e -> markKey(key));
+        }
+        configureMarks(BoardReview.MARKS);
         JButton clear = new JButton("Clear (0)");
         clear.addActionListener(e -> mark(null));
         buttons.add(clear);
@@ -287,12 +312,22 @@ final class BoardWindow extends JFrame {
         notes.add(saved);
         notes.add(outOfDate);
         marks.add(notes);
+        excludeAndRun.setToolTipText("Leave the frames you marked Exclude out of quality control, detection and Auto-Tune, "
+                + "and detect again with the current settings. The files are not changed.");
+        excludeOnly.setToolTipText("Leave the frames you marked Exclude out of quality control, detection and Auto-Tune, "
+                + "without running anything now.");
+        excludeAndRun.addActionListener(e -> excludeMarked(true));
+        excludeOnly.addActionListener(e -> excludeMarked(false));
+        frameActions.add(excludeAndRun);
+        frameActions.add(excludeOnly);
+        frameActions.setVisible(false);
+        marks.add(frameActions);
         commentTimer.setRepeats(false);
         root.add(marks, BorderLayout.SOUTH);
 
-        key("1", () -> mark(BoardReview.REAL));
-        key("2", () -> mark(BoardReview.ARTEFACT));
-        key("3", () -> mark(BoardReview.UNSURE));
+        key("1", () -> markKey(0));
+        key("2", () -> markKey(1));
+        key("3", () -> markKey(2));
         key("0", () -> mark(null));
         key("N", this::nextUnmarked);
         key("SPACE", () -> { play.setSelected(!play.isSelected()); applyPlayback(); });
@@ -341,6 +376,8 @@ final class BoardWindow extends JFrame {
             return;
         }
         board = read;
+        configureMarks(board.marks());
+        frameActions.setVisible(board.frameCheck != null);
         String keep = current == null ? null : current.id;
         updatingControls = true;
         panels.clear();
@@ -398,9 +435,60 @@ final class BoardWindow extends JFrame {
 
     private void showMark(String mark) {
         markGroup.clearSelection();
-        if (BoardReview.REAL.equals(mark)) realButton.setSelected(true);
-        if (BoardReview.ARTEFACT.equals(mark)) artefactButton.setSelected(true);
-        if (BoardReview.UNSURE.equals(mark)) unsureButton.setSelected(true);
+        int index = mark == null ? -1 : boardMarks.indexOf(mark);
+        if (index >= 0) markButtons.get(index).setSelected(true);
+    }
+
+    /** Labels the mark buttons with the board's marks, in key order, and hides the buttons it does not use. */
+    private void configureMarks(List<String> marks) {
+        boardMarks = List.copyOf(marks);
+        for (int i = 0; i < markButtons.size(); i++) {
+            JToggleButton b = markButtons.get(i);
+            boolean used = i < boardMarks.size();
+            b.setVisible(used);
+            if (!used) continue;
+            String word = boardMarks.get(i);
+            b.setText(Character.toUpperCase(word.charAt(0)) + word.substring(1) + " (" + (i + 1) + ")");
+            b.setForeground(color(word, UIManager.getColor("ToggleButton.foreground")));
+        }
+    }
+
+    /** Marks the current panel with the board's mark of this key (0 is key 1); nothing for an unused key. */
+    private void markKey(int index) {
+        if (index < boardMarks.size()) mark(boardMarks.get(index));
+    }
+
+    /**
+     * Excludes the frames of the panels marked Exclude from the frame-check board's session: through the main
+     * window when that session is open there (and runs detection again when asked), else saved beside the frames.
+     */
+    private void excludeMarked(boolean runAgain) {
+        saveComment();
+        if (board == null || board.frameCheck == null) return;
+        List<String> names = new java.util.ArrayList<>();
+        for (Board.Panel p : board.panels) {
+            BoardReview.Mark m = review.marks.get(p.id);
+            if (p.frame != null && m != null && Board.EXCLUDE.equals(m.mark)) names.add(p.frame);
+        }
+        if (names.isEmpty()) {
+            saved.setText("No panel is marked Exclude: mark the frames to leave out first (key 1).");
+            saved.setForeground(UNSURE);
+            return;
+        }
+        File folder = board.frameCheckFolder(file);
+        String told = frameCheckHandler == null ? null : frameCheckHandler.exclude(folder, names, runAgain);
+        if (told == null) {
+            try {
+                var exclusions = eu.startales.spacepixels.detection.FrameExclusions.load(folder).with(names, true);
+                eu.startales.spacepixels.detection.FrameExclusions.save(folder, exclusions);
+                told = (names.size() == 1 ? "1 frame" : names.size() + " frames") + " excluded in " + folder.getName()
+                        + ". The session is not open in the main window: open it there and detect again.";
+            } catch (IOException failure) {
+                told = "The exclusions could not be saved: " + failure.getMessage();
+            }
+        }
+        saved.setText(told);
+        saved.setForeground(UiStyle.helpColor());
     }
 
     /** Makes the panel's images off the event thread (cut-outs read their frames), then shows them. */
@@ -534,7 +622,7 @@ final class BoardWindow extends JFrame {
     private void mark(String mark) {
         if (current == null) return;
         commentTimer.stop();
-        review.set(current, mark, comment.getText());
+        review.set(current, mark, comment.getText(), boardMarks);
         showMark(mark);
         outOfDate.setText(" ");
         write();
@@ -550,7 +638,8 @@ final class BoardWindow extends JFrame {
         BoardReview.Mark m = review.marks.get(current.id);
         String before = m == null || m.comment == null ? "" : m.comment;
         if (before.equals(comment.getText().strip())) return;
-        review.set(current, m == null ? null : m.mark, comment.getText());
+        String kept = m == null || m.mark == null || !boardMarks.contains(m.mark) ? null : m.mark;
+        review.set(current, kept, comment.getText(), boardMarks);
         write();
     }
 
@@ -575,8 +664,8 @@ final class BoardWindow extends JFrame {
 
     private static Color color(String mark, Color otherwise) {
         return switch (mark == null ? "" : mark) {
-            case BoardReview.REAL -> REAL;
-            case BoardReview.ARTEFACT -> ARTEFACT;
+            case BoardReview.REAL, Board.KEEP -> REAL;
+            case BoardReview.ARTEFACT, Board.EXCLUDE -> ARTEFACT;
             case BoardReview.UNSURE -> UNSURE;
             default -> otherwise;
         };

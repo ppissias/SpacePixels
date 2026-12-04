@@ -36,6 +36,53 @@ public final class SpacePixelsPipelineResult {
     private final File reportFile;
     private final String calibrationWarning;
     private final java.util.List<PipelineStageOutcome> stageOutcomes;
+    private java.util.List<FlaggedFrame> flaggedFrames = java.util.List.of();
+    private double usualFrameDetections = Double.NaN;
+    private double frameDetectionLimit = Double.NaN;
+    private File frameCheckBoard;
+
+    /**
+     * A kept frame that produced far more single-frame detections than the session's usual, such as a frame with a
+     * glow or haze of its own; the user decides whether to exclude it and run again.
+     *
+     * @param number       the frame's number as reports give it (1 is the first)
+     * @param fileName     its file name
+     * @param detections   its single-frame detections
+     * @param events       the same, with detections along one straight line (a trail) counted once
+     * @param trails       the straight lines among them
+     * @param skyStructure quality control's uneven-sky measure, in noise units; NaN when not measured
+     * @param unevenSky    whether quality control flagged its sky as uneven
+     */
+    public record FlaggedFrame(int number, String fileName, int detections, int events, int trails,
+                               double skyStructure, boolean unevenSky) { }
+
+    /** Sets the frame check's result; called once by the pipeline before the result is returned. */
+    void frameCheck(java.util.List<FlaggedFrame> flagged, double usual, double limit, File board) {
+        flaggedFrames = java.util.List.copyOf(flagged);
+        usualFrameDetections = usual;
+        frameDetectionLimit = limit;
+        frameCheckBoard = board;
+    }
+
+    /** The frames with unusually many single-frame detections, most first; empty when none. */
+    public java.util.List<FlaggedFrame> getFlaggedFrames() {
+        return flaggedFrames;
+    }
+
+    /** The kept frames' median single-frame detections (trails counted once); NaN with too few frames. */
+    public double getUsualFrameDetections() {
+        return usualFrameDetections;
+    }
+
+    /** A frame is flagged above this many; NaN with too few frames. */
+    public double getFrameDetectionLimit() {
+        return frameDetectionLimit;
+    }
+
+    /** The board with the flagged frames' evidence ({@code frame-check.board.json} in the report folder), or null. */
+    public File getFrameCheckBoard() {
+        return frameCheckBoard;
+    }
 
     /** Captures a result with independent metadata/configuration containers and optional sampled quality evidence. */
     public SpacePixelsPipelineResult(File originalInputDirectory,

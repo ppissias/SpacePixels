@@ -37,7 +37,7 @@ public class ViewerMechanicsTest extends MechanicsTestCase {
         assertTrue(window().button(VisibleText.button("Fetch Sky Catalogue")).target().isEnabled());
         assertTrue("a solved session can ask JPL", window().button(VisibleText.button("Fetch Asteroids and Comets")).target().isEnabled());
 
-        window().table().selectRows(0);
+        selectFrames(0);
         window().button(VisibleText.button("Preview Frame")).click();
         FrameFixture preview = viewer("Preview Frame");
         waitForFrame(preview, "Frame 1 of 5", "detecting");
@@ -47,7 +47,7 @@ public class ViewerMechanicsTest extends MechanicsTestCase {
         waitForFrame(preview, "Frame 3 of 5", "detecting");
         closeViewer(preview);
 
-        window().table().selectRows(0, 1, 2);
+        selectFrames(0, 1, 2);
         window().button(VisibleText.button("Blink Selected")).click();
         FrameFixture blink = viewer("Blink");
         waitFor("the blink is playing", () -> blink.checkBox(VisibleText.checkBox("Show catalog annotations")).isEnabled());
@@ -82,7 +82,7 @@ public class ViewerMechanicsTest extends MechanicsTestCase {
     @Test(timeout = 180_000)
     public void blinkAndPreviewStayOpenForEachOther() throws Exception {
         importFolder(SolvedSession.create(folder.newFolder("solved").toPath()));
-        window().table().selectRows(0, 1, 2);
+        selectFrames(0, 1, 2);
         window().button(VisibleText.button("Blink Selected")).click();
         FrameFixture blink = viewer("Blink");
         waitFor("the blink is playing", () -> blink.checkBox(VisibleText.checkBox("Show catalog annotations")).isEnabled());
@@ -130,7 +130,7 @@ public class ViewerMechanicsTest extends MechanicsTestCase {
     @Test(timeout = 180_000)
     public void doubleClickShowsTheFrameInPreview() throws Exception {
         importFolder(SolvedSession.create(folder.newFolder("solved").toPath()));
-        window().table().cell(org.assertj.swing.data.TableCell.row(1).column(0)).doubleClick();
+        window().table().cell(org.assertj.swing.data.TableCell.row(1).column(eu.startales.spacepixels.gui.FitsFileTableModel.COL_FILENAME)).doubleClick();
         FrameFixture preview = viewer("Preview Frame");
         waitForFrame(preview, "Frame 2 of 5", "detecting");
         closeViewer(preview);
@@ -145,7 +145,7 @@ public class ViewerMechanicsTest extends MechanicsTestCase {
         Path session = SolvedSession.create(folder.newFolder("solved").toPath());
         java.io.File saved = session.resolve("excluded_areas.json").toFile();
         importFolder(session);
-        window().table().selectRows(0);
+        selectFrames(0);
         window().button(VisibleText.button("Preview Frame")).click();
         FrameFixture preview = viewer("Preview Frame");
         waitForFrame(preview, "Frame 1 of 5", "detecting");
@@ -169,7 +169,7 @@ public class ViewerMechanicsTest extends MechanicsTestCase {
         closeViewer(preview);
 
         importFolder(session);
-        window().table().selectRows(0);
+        selectFrames(0);
         window().button(VisibleText.button("Preview Frame")).click();
         FrameFixture reopened = viewer("Preview Frame");
         waitForFrame(reopened, "Frame 1 of 5", "detecting");

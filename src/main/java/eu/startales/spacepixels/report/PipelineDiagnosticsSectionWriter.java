@@ -592,11 +592,13 @@ final class PipelineDiagnosticsSectionWriter {
         report.println("<div class='config-item'><span>Max Allowed FWHM</span><span class='val'>" + ReportFormat.formatOptionalMetric(pipelineTelemetry.qualityThresholds.maxAllowedFwhm) + "</span></div>");
         report.println("<div class='config-item'><span>Max Allowed Eccentricity</span><span class='val'>" + ReportFormat.formatOptionalMetric(pipelineTelemetry.qualityThresholds.maxAllowedEccentricity) + "</span></div>");
         report.println("<div class='config-item'><span>Max Bright-Star Eccentricity</span><span class='val'>" + ReportFormat.formatOptionalMetric(pipelineTelemetry.qualityThresholds.maxAllowedBrightStarEccentricity) + "</span></div>");
+        report.println("<div class='config-item'><span>Uneven Sky Above</span><span class='val'>" + ReportFormat.formatOptionalMetric(pipelineTelemetry.qualityThresholds.skyStructureLimit) + "</span></div>");
         report.println("</div>");
+        report.println("<p class='compact-note'>Sky structure: how far a frame's smooth sky departs from the session's typical sky, in noise units. A glow, haze or banding only that frame has raises it; above the limit the frame is flagged as having an uneven sky. A flag only: no frame is rejected for it.</p>");
         report.println("<div class='scroll-box compact-table-box'>");
-        report.println("<table><thead><tr><th>Frame</th><th>Filename</th><th>Bg Median</th><th>Bg Sigma</th><th>Median FWHM</th><th>Median Ecc</th><th>Bright-Star Median Ecc</th><th>Stars</th><th>Shape Stars</th><th>Bright Shape Stars</th><th>FWHM Stars</th><th>Status</th><th>Rejection Reason</th></tr></thead><tbody>");
+        report.println("<table><thead><tr><th>Frame</th><th>Filename</th><th>Bg Median</th><th>Bg Sigma</th><th>Median FWHM</th><th>Median Ecc</th><th>Bright-Star Median Ecc</th><th>Stars</th><th>Shape Stars</th><th>Bright Shape Stars</th><th>FWHM Stars</th><th>Sky Structure</th><th>Status</th><th>Rejection Reason</th></tr></thead><tbody>");
         for (PipelineTelemetry.FrameQualityStat stat : pipelineTelemetry.frameQualityStats) {
-            String statusLabel = stat.rejected ? "Rejected" : "Kept";
+            String statusLabel = stat.excluded ? "Excluded" : stat.rejected ? "Rejected" : "Kept";
             String rejectionReason = (stat.rejectionReason == null || stat.rejectionReason.isBlank()) ? "-" : ReportFormat.escapeHtml(stat.rejectionReason);
             report.println("<tr><td>" + (stat.frameIndex + 1) + "</td>");
             report.println("<td>" + ReportFormat.escapeHtml(stat.filename) + "</td>");
@@ -609,6 +611,8 @@ final class PipelineDiagnosticsSectionWriter {
             report.println("<td>" + stat.usableShapeStarCount + "</td>");
             report.println("<td>" + stat.brightStarShapeStarCount + "</td>");
             report.println("<td>" + stat.fwhmStarCount + "</td>");
+            report.println("<td" + (stat.unevenSky ? " class='alert'" : "") + ">" + ReportFormat.formatOptionalMetric(stat.skyStructure)
+                    + (stat.unevenSky ? " uneven" : "") + "</td>");
             report.println("<td" + (stat.rejected ? " class='alert'" : "") + ">" + statusLabel + "</td>");
             report.println("<td" + (stat.rejected ? " class='alert'" : "") + ">" + rejectionReason + "</td></tr>");
         }

@@ -29,6 +29,10 @@ final class ReportData {
 
     final List<Finding> findings;
     final Set<Integer> rejectedFrames;
+    /** The frames the user excluded, zero-based; empty when none. */
+    private final List<Integer> userExcludedFrames = new ArrayList<>();
+    /** Quality control's uneven-sky measure: the limit and each frame's value (null when not measured). */
+    private Map<String, Object> skyStructure;
     final List<StarLightCurve> variableCandidates;
     final ReportInclusion inclusion;
     final String generatedAtUtc = Instant.now().toString();
@@ -77,6 +81,22 @@ final class ReportData {
         Set<Integer> rejected = new HashSet<>(UnclassifiedTransientSectionWriter.rejectedFrameIndices(telemetry));
         if (telemetry != null) for (var frame : telemetry.frameQualityStats) if (frame.rejected) rejected.add(frame.frameIndex);
         rejectedFrames = Set.copyOf(rejected);
+        if (telemetry != null) {
+            userExcludedFrames.addAll(telemetry.userExcludedFrames);
+            if (Double.isFinite(telemetry.qualityThresholds.skyStructureLimit)) {
+                var structure = new LinkedHashMap<String, Object>();
+                structure.put("limit", round2(telemetry.qualityThresholds.skyStructureLimit));
+                List<Double> values = new ArrayList<>();
+                List<Integer> uneven = new ArrayList<>();
+                for (var frame : telemetry.frameQualityStats) {
+                    values.add(Double.isFinite(frame.skyStructure) ? round2(frame.skyStructure) : null);
+                    if (frame.unevenSky) uneven.add(frame.frameIndex + 1);
+                }
+                structure.put("unevenFrames", uneven);
+                structure.put("perFrame", values);
+                skyStructure = structure;
+            }
+        }
         List<Finding> output = new ArrayList<>();
         tracks(output, context, context.movingTargets);
         tracks(output, context, context.streakTracks);
@@ -204,6 +224,10 @@ final class ReportData {
         return selected;
     }
 
+    private static double round2(double value) {
+        return Math.round(value * 100) / 100.0;
+    }
+
     void writeJson(File directory) throws IOException {
         var data = new LinkedHashMap<String, Object>();
         data.put("schemaVersion", 1); data.put("generatedAtUtc", generatedAtUtc);
@@ -213,6 +237,8 @@ final class ReportData {
         data.put("inputFrames", inputFrames);
         data.put("frameNumbering", "one-based; empty frames on stack candidates means per-frame evidence is unavailable");
         data.put("rejectedFrames", rejectedFrames.stream().sorted().map(i -> i + 1).toList());
+        if (!userExcludedFrames.isEmpty()) data.put("excludedFrames", userExcludedFrames.stream().sorted().map(i -> i + 1).toList());
+        if (skyStructure != null) data.put("skyStructure", skyStructure);
         if (!excludedAreas.isEmpty()) data.put("excludedAreas", excludedAreas);
         if (starWidth != null) data.put("starWidth", starWidth);
         if (registrationCheck != null) data.put("registrationCheck", registrationCheck);

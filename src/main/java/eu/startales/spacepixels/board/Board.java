@@ -44,6 +44,32 @@ public final class Board {
     public String workspace;
     /** The panels, in the order the user reviews them. */
     public List<Panel> panels = new ArrayList<>();
+    /**
+     * The marks the user chooses from, at most three, in the order of the keys 1 to 3; absent means
+     * {@link BoardReview#MARKS} (real, artefact, unsure). A frame check uses {@code exclude} and {@code keep}.
+     */
+    public List<String> marks;
+    /**
+     * Set when the board asks about whole frames of one session, as SpacePixels' frame check does after detection:
+     * panels name their {@link Panel#frame}, and the frames marked {@code exclude} can be excluded from the session.
+     */
+    public FrameCheck frameCheck;
+
+    /** The session a frame-check board is about. */
+    public static final class FrameCheck {
+        /** The folder of the session's frames (absolute, or relative to the board's folder). */
+        public String folder;
+        /** The report the check was made on, for reference; may be absent. */
+        public String report;
+    }
+
+    /** The mark a frame-check board uses for a frame to leave out, and for one to keep. */
+    public static final String EXCLUDE = "exclude", KEEP = "keep";
+
+    /** The marks of this board: its own, or {@link BoardReview#MARKS}. */
+    public List<String> marks() {
+        return marks == null || marks.isEmpty() ? BoardReview.MARKS : marks;
+    }
 
     /** One thing to review: a picture or a blink, with the agent's title and note. */
     public static final class Panel {
@@ -56,6 +82,8 @@ public final class Board {
         public String picture;
         /** A blink of cut-outs. */
         public Blink blink;
+        /** On a frame-check board: the file name of the frame the panel is about. */
+        public String frame;
     }
 
     /** Cut-outs shown one after another. */
@@ -128,6 +156,11 @@ public final class Board {
         List<String> problems = new ArrayList<>();
         if (version != 1) problems.add("Board format version " + version + " is not known (1 is).");
         if (panels == null) { problems.add("The board has no panels list."); return problems; }
+        if (marks != null && (marks.size() > 3 || marks.stream().anyMatch(Board::blank)
+                || new HashSet<>(marks).size() != marks.size())) {
+            problems.add("marks must be one to three different words.");
+        }
+        if (frameCheck != null && blank(frameCheck.folder)) problems.add("frameCheck needs the session's folder.");
         Set<String> ids = new HashSet<>();
         for (int i = 0; i < panels.size(); i++) {
             Panel p = panels.get(i);
@@ -160,6 +193,13 @@ public final class Board {
             }
         }
         return problems;
+    }
+
+    /** The folder of a frame-check board's session, resolved against the board's folder; null for other boards. */
+    public File frameCheckFolder(File boardFile) {
+        if (frameCheck == null || blank(frameCheck.folder)) return null;
+        File folder = new File(frameCheck.folder);
+        return folder.isAbsolute() ? folder : new File(boardFile.getAbsoluteFile().getParentFile(), frameCheck.folder);
     }
 
     /** The panel with this id, or null. */

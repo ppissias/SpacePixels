@@ -457,14 +457,15 @@ public class DetectionConfigurationPanel extends JPanel {
         }
         // The areas the session leaves out shape the stack, as in detection.
         var areas = owner.getExcludedAreas().areas();
-        String stackKey = eu.startales.spacepixels.detection.QualityControlSnapshot.withExcludedAreas(
-                masterStackKey(config), areas);
+        var excludedFrames = owner.getExcludedFrames();
+        String stackKey = eu.startales.spacepixels.detection.QualityControlSnapshot.withExclusions(
+                masterStackKey(config), areas, excludedFrames);
         if (owner != null && owner.getMasterStack(stackKey) != null) {
             showStarMaskExplorer(files, config, stackKey, areas);
             return;
         }
         JobCoordinator.Admission admission = jobs.start(JobKind.STAR_MASK_STACK, owner,
-                new StarMaskStackTask(files, config.clone(), areas), sessions.forCurrent((handle, outcome) -> {
+                new StarMaskStackTask(files, config.clone(), areas).withExcludedFrames(excludedFrames), sessions.forCurrent((handle, outcome) -> {
                     if (!(outcome instanceof JobOutcome.Completed<JTransientEngine.MasterStackResult> completed)) {
                         readout.showDetectionProblem(outcome);
                     } else if (sessions.isCurrent(handle.session())) {
@@ -703,7 +704,8 @@ public class DetectionConfigurationPanel extends JPanel {
                 settings,
                 autoTuneMaxCandidateFrames,
                 selectedProfile,
-                owner == null ? java.util.List.of() : owner.getExcludedAreas().areas())
+                owner == null ? java.util.List.of() : owner.getExcludedAreas().areas(),
+                owner == null ? eu.startales.spacepixels.detection.FrameExclusions.none() : owner.getExcludedFrames())
                 .showingPreviews(frames.previewSink(), visualizationSettings());
         JobCoordinator.Admission admission = jobs.start(JobKind.AUTO_TUNE,
                 sessions.current(), tuneTask,

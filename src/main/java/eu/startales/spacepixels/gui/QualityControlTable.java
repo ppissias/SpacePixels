@@ -16,15 +16,25 @@ final class QualityControlTable extends JTable {
     /** Resets reused renderers on every cell so stale/unmeasured rows never inherit a previous row's tint. */
     @Override public Component prepareRenderer(TableCellRenderer renderer, int row, int column) {
         Component component = super.prepareRenderer(renderer, row, column);
+        boolean excluded = getModel() instanceof FitsFileTableModel model && model.isExcluded(convertRowIndexToModel(row));
         if (!isCellSelected(row, column)) {
             Color base = getBackground();
-            if (getModel() instanceof FitsFileTableModel model && model.isQualityCurrent()) {
+            if (!excluded && getModel() instanceof FitsFileTableModel model && model.isQualityCurrent()) {
                 var quality = model.qualityAt(convertRowIndexToModel(row));
                 if (quality != null) base = blend(base, quality.rejected() ? REJECT_COLOUR : KEEP_COLOUR, 12);
             }
             component.setBackground(base);
+            // An excluded frame is shown greyed: it stays in the list, with its number, but takes no part.
+            Color disabled = javax.swing.UIManager.getColor("Label.disabledForeground");
+            if (excluded && disabled != null) component.setForeground(disabled);
         }
-        if (component instanceof JComponent cell && getModel() instanceof FitsFileTableModel model
+        if (component instanceof JComponent cell && excluded) {
+            cell.setToolTipText("Excluded by you: quality control, detection and Auto-Tune leave this frame out. "
+                    + "Tick Use to include it again.");
+        } else if (component instanceof JComponent cell && convertColumnIndexToModel(column) == FitsFileTableModel.COL_USE) {
+            cell.setToolTipText("Untick to leave this frame out of quality control, detection and Auto-Tune. "
+                    + "The file is not changed.");
+        } else if (component instanceof JComponent cell && getModel() instanceof FitsFileTableModel model
                 && convertColumnIndexToModel(column) >= FitsFileTableModel.COL_QUALITY) {
             var quality = model.qualityAt(convertRowIndexToModel(row));
             cell.setToolTipText(quality == null ? "Run quality control to measure every imported frame."

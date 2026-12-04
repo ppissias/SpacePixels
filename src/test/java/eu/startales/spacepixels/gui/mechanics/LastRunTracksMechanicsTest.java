@@ -50,7 +50,7 @@ public class LastRunTracksMechanicsTest extends MechanicsTestCase {
     @Test(timeout = 180_000)
     public void previewAndInspectionShowTheLastRunsTracks() throws Exception {
         importFrames();
-        window().table().selectRows(0);
+        selectFrames(0);
         window().button(VisibleText.button("Preview Frame")).click();
         FrameFixture preview = viewer("Preview Frame");
         waitFor("first preview frame", () -> caption(preview).contains("Frame 1 of") && !caption(preview).contains("detecting"));

@@ -165,6 +165,8 @@ final class WorkspaceSession {
             d.put("excludedAreas", areas == null ? Map.of("drawn", 0, "derived", 0)
                     : Map.of("drawn", areas.areas().size() - areas.derivedCount(), "derived", areas.derivedCount(),
                     "percentOfFrame", round(areas.fraction() * 100)));
+            var excludedFrames = eu.startales.spacepixels.detection.FrameExclusions.load(prepared);
+            if (!excludedFrames.isEmpty()) d.put("excludedFrames", List.copyOf(excludedFrames.names()));
             List<Map<String, Object>> reports = new ArrayList<>();
             for (File report : reports()) reports.add(ReportSummary.of(report));
             d.put("reports", reports);

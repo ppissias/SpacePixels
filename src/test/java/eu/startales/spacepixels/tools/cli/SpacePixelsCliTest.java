@@ -853,9 +853,87 @@ public class SpacePixelsCliTest {
     }
 
     /** CLI.md documents every command and every option the help gives. */
+    /**
+     * exclude: frames named by number or file name, or marked Exclude on a frame-check board, are saved beside the
+     * frames, listed, taken back with --include or --clear, and detection lists an excluded frame as rejected with
+     * its own reason while the others keep their numbers.
+     */
+    @Test public void excludeLeavesFramesOutAndDetectionHonoursIt() throws Exception {
+        Path home = temporary.newFolder("exclude_home").toPath();
+        String originalHome = System.getProperty("user.home");
+        System.setProperty("user.home", home.toString());
+        try {
+            Path root = temporary.newFolder("exclude").toPath();
+            Path profile = SyntheticDatasetFactory.writeDetectionProfile(root, "profile.json",
+                    SyntheticDatasetFactory.createSyntheticDetectionConfig());
+            Path frames = SyntheticDatasetFactory.createMono16FitsSequence(root, "frames", 6);
+            String second = new eu.startales.spacepixels.fits.FitsImportService(frames.toFile(), null).readFiles()[1].getFileName();
+
+            Run listed = run("exclude", "--folder", frames.toString());
+            assertEquals(listed.log + listed.json, 0, listed.exitCode);
+            assertEquals(0, listed.json.getAsJsonArray("excluded").size());
+            assertEquals(6, listed.json.get("frames").getAsInt());
+
+            Run excluded = run("exclude", "--folder", frames.toString(), "--frames", "2");
+            assertEquals(excluded.log + excluded.json, 0, excluded.exitCode);
+            assertTrue(excluded.json.get("changed").getAsBoolean());
+            var entry = excluded.json.getAsJsonArray("excluded").get(0).getAsJsonObject();
+            assertEquals(2, entry.get("frame").getAsInt());
+            assertEquals(second, entry.get("file").getAsString());
+            assertTrue(new File(frames.toFile(), eu.startales.spacepixels.detection.FrameExclusions.FILE_NAME).isFile());
+
+            Run detected = run("detect", "--folder", frames.toString(), "--profile", profile.toString(), "--auto-tune", "off",
+                    "--data-only");
+            assertEquals(detected.log + detected.json, 0, detected.exitCode);
+            var data = JsonParser.parseString(Files.readString(Path.of(detected.json.get("reportFile").getAsString()),
+                    StandardCharsets.UTF_8)).getAsJsonObject();
+            assertTrue("the excluded frame is listed as rejected under its own number",
+                    data.getAsJsonArray("rejectedFrames").asList().stream().anyMatch(n -> n.getAsInt() == 2));
+
+            assertEquals(2, run("exclude", "--folder", frames.toString(), "--frames", "5," + second).json
+                    .getAsJsonArray("excluded").size());
+            Run included = run("exclude", "--folder", frames.toString(), "--frames", "2", "--include");
+            assertEquals(1, included.json.getAsJsonArray("excluded").size());
+            assertEquals(5, included.json.getAsJsonArray("excluded").get(0).getAsJsonObject().get("frame").getAsInt());
+            Run cleared = run("exclude", "--folder", frames.toString(), "--clear");
+            assertEquals(0, cleared.json.getAsJsonArray("excluded").size());
+            assertFalse(new File(frames.toFile(), eu.startales.spacepixels.detection.FrameExclusions.FILE_NAME).exists());
+
+            assertEquals(CliException.INVALID_INPUT, run("exclude", "--folder", frames.toString(), "--frames", "7").exitCode);
+            assertEquals(CliException.INVALID_INPUT, run("exclude", "--folder", frames.toString(), "--include").exitCode);
+
+            // A frame-check board: only the panels marked Exclude are excluded.
+            var board = new eu.startales.spacepixels.board.Board();
+            board.title = "check";
+            board.marks = List.of("exclude", "keep");
+            board.frameCheck = new eu.startales.spacepixels.board.Board.FrameCheck();
+            board.frameCheck.folder = frames.toAbsolutePath().toString();
+            for (int i = 0; i < 2; i++) {
+                var panel = new eu.startales.spacepixels.board.Board.Panel();
+                panel.id = "frame-" + (i + 3);
+                panel.title = "Frame " + (i + 3);
+                panel.picture = "none.png";
+                panel.frame = new eu.startales.spacepixels.fits.FitsImportService(frames.toFile(), null).readFiles()[i + 2].getFileName();
+                board.panels.add(panel);
+            }
+            File boardFile = root.resolve("frame-check.board.json").toFile();
+            board.write(boardFile);
+            var review = new eu.startales.spacepixels.board.BoardReview();
+            review.set(board.panels.get(0), "exclude", null, board.marks());
+            review.set(board.panels.get(1), "keep", null, board.marks());
+            review.write(eu.startales.spacepixels.board.Board.reviewFile(boardFile));
+            Run fromBoard = run("exclude", "--board", boardFile.toString());
+            assertEquals(fromBoard.log + fromBoard.json, 0, fromBoard.exitCode);
+            assertEquals(1, fromBoard.json.getAsJsonArray("excluded").size());
+            assertEquals(3, fromBoard.json.getAsJsonArray("excluded").get(0).getAsJsonObject().get("frame").getAsInt());
+        } finally {
+            System.setProperty("user.home", originalHome);
+        }
+    }
+
     @Test public void everyCommandAndOptionIsDocumented() throws Exception {
         String manual = Files.readString(Path.of("CLI.md"), StandardCharsets.UTF_8);
-        for (String command : new String[]{"init", "inventory", "prepare", "solve", "detect", "objects", "identify", "itf", "link", "orbit", "coverage", "recover", "stamps", "export", "board"}) {
+        for (String command : new String[]{"init", "inventory", "prepare", "solve", "detect", "objects", "identify", "itf", "link", "orbit", "coverage", "recover", "stamps", "export", "board", "exclude"}) {
             assertTrue("CLI.md has no section for " + command, manual.contains("### `" + command + "`"));
             var options = java.util.regex.Pattern.compile("--[a-z-]+").matcher(Help.text(command));
             while (options.find()) assertTrue(command + " option " + options.group() + " is not in CLI.md", manual.contains(options.group()));

@@ -42,11 +42,24 @@ public final class QualityControlService {
     public QualityControlSnapshot evaluate(FitsFileInformation[] inputFiles, DetectionConfig config,
                                            java.util.List<io.github.ppissias.jtransient.engine.ExcludedArea> excludedAreas,
                                            TransientEngineProgressListener progress) throws Exception {
+        return evaluate(inputFiles, config, excludedAreas, FrameExclusions.none(), progress);
+    }
+
+    /**
+     * As {@link #evaluate(FitsFileInformation[], DetectionConfig, java.util.List, TransientEngineProgressListener)},
+     * with the frames the user left out passed to the engine as excluded: listed and measured, but rejected and kept
+     * out of the session's limits. The settings key names them.
+     */
+    public QualityControlSnapshot evaluate(FitsFileInformation[] inputFiles, DetectionConfig config,
+                                           java.util.List<io.github.ppissias.jtransient.engine.ExcludedArea> excludedAreas,
+                                           FrameExclusions excludedFrames,
+                                           TransientEngineProgressListener progress) throws Exception {
         FitsFileInformation[] files = inputFiles.clone();
         var areas = java.util.List.copyOf(excludedAreas);
+        FrameExclusions frames = excludedFrames == null ? FrameExclusions.none() : excludedFrames;
         DetectionConfig captured = DetectionPipelineSupport.createEffectiveDetectionConfig(config, files.length);
         var identities = QualityControlSnapshot.inputs(files);
-        String settingsKey = QualityControlSnapshot.settingsKey(captured, areas);
+        String settingsKey = QualityControlSnapshot.settingsKey(captured, areas, frames);
         Path[] paths = new Path[files.length];
         Stamp[] stamps = new Stamp[files.length];
         for (int index = 0; index < files.length; index++) {
@@ -66,8 +79,9 @@ public final class QualityControlService {
                     if (pixels.length != files[index].getSizeHeight() || pixels[0].length != files[index].getSizeWidth())
                         throw new IOException("Frame dimensions changed since import: " + paths[index].getFileName());
                     checkUnchanged(paths[index], stamps[index]);
-                    return new ImageFrame(index, paths[index].getFileName().toString(), pixels,
-                            files[index].getObservationTimestamp(), files[index].getExposureDurationMillis());
+                    String name = paths[index].getFileName().toString();
+                    return new ImageFrame(index, name, pixels, files[index].getObservationTimestamp(),
+                            files[index].getExposureDurationMillis(), frames.isExcluded(name));
                 }
             }, captured, progress, areas);
             for (int index = 0; index < paths.length; index++) checkUnchanged(paths[index], stamps[index]);

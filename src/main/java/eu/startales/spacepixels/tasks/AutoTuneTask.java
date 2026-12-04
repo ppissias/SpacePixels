@@ -43,6 +43,7 @@ public class AutoTuneTask implements Job<AutoTunerResult> {
     private final int autoTuneMaxCandidateFrames;
     private final AutoTuneProfile profile;
     private final List<io.github.ppissias.jtransient.engine.ExcludedArea> excludedAreas;
+    private final eu.startales.spacepixels.detection.FrameExclusions excludedFrames;
     private RunPreviewSink previews;
     private VisualizationSettings visualization = VisualizationSettings.defaults();
 
@@ -56,11 +57,20 @@ public class AutoTuneTask implements Job<AutoTunerResult> {
     /** A tune that measures without the session's excluded areas, captured at admission. */
     public AutoTuneTask(FitsFileInformation[] filesInfo, DetectionConfig baseConfig, int autoTuneMaxCandidateFrames,
                         AutoTuneProfile profile, List<io.github.ppissias.jtransient.engine.ExcludedArea> excludedAreas) {
+        this(filesInfo, baseConfig, autoTuneMaxCandidateFrames, profile, excludedAreas,
+                eu.startales.spacepixels.detection.FrameExclusions.none());
+    }
+
+    /** A tune without the session's excluded areas and frames, captured at admission. */
+    public AutoTuneTask(FitsFileInformation[] filesInfo, DetectionConfig baseConfig, int autoTuneMaxCandidateFrames,
+                        AutoTuneProfile profile, List<io.github.ppissias.jtransient.engine.ExcludedArea> excludedAreas,
+                        eu.startales.spacepixels.detection.FrameExclusions excludedFrames) {
         this.filesInfo = filesInfo;
         this.baseConfig = baseConfig;
         this.autoTuneMaxCandidateFrames = autoTuneMaxCandidateFrames;
         this.profile = profile;
         this.excludedAreas = List.copyOf(excludedAreas);
+        this.excludedFrames = excludedFrames == null ? eu.startales.spacepixels.detection.FrameExclusions.none() : excludedFrames;
     }
 
     @Override
@@ -90,7 +100,7 @@ public class AutoTuneTask implements Job<AutoTunerResult> {
         LOGGER.info("Auto-Tuner evaluating up to " + autoTuneMaxCandidateFrames + " candidate frames from " + filesInfo.length
                 + " inputs with profile " + profile + ".");
         AutoTunerResult result = AutoTuneStage.run(filesInfo, baseConfig, autoTuneMaxCandidateFrames, profile, visualization,
-                excludedAreas, context::progress);
+                excludedAreas, excludedFrames, context::progress);
         context.progress(100, "Auto-Tuning complete!");
         return JobOutcome.completed(result);
     }

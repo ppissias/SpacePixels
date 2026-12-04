@@ -29,6 +29,14 @@ public class ManualTransientInspectionTask implements Job<ManualTransientInspect
     private final FitsFileInformation[] files;
     private final DetectionConfig config;
     private final List<io.github.ppissias.jtransient.engine.ExcludedArea> excludedAreas;
+    private eu.startales.spacepixels.detection.FrameExclusions excludedFrames =
+            eu.startales.spacepixels.detection.FrameExclusions.none();
+
+    /** Leaves out the frames the user excluded, as detection does; captured at admission. Returns this task. */
+    public ManualTransientInspectionTask withExcludedFrames(eu.startales.spacepixels.detection.FrameExclusions frames) {
+        excludedFrames = frames == null ? eu.startales.spacepixels.detection.FrameExclusions.none() : frames;
+        return this;
+    }
 
     /**
      * Copies the frame array and settings at admission; metadata elements stay shared for the existing WCS contract.
@@ -58,7 +66,7 @@ public class ManualTransientInspectionTask implements Job<ManualTransientInspect
         JTransientEngine engine = new JTransientEngine();
         try (var diagnostics = DebugOutput.openEngineDiagnostics()) {
             FitsFileInformation[] filesInfo = Objects.requireNonNull(files, "frames");
-            List<ImageFrame> framesForLibrary = SessionFrameLoader.loadAll(filesInfo, context::progress, 20);
+            List<ImageFrame> framesForLibrary = SessionFrameLoader.loadAll(filesInfo, excludedFrames, context::progress, 20);
 
             TransientEngineProgressListener progressListener =
                     (percentage, message) -> context.progress(20 + (int) (percentage * 0.8), message);

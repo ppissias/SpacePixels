@@ -39,13 +39,22 @@ public final class AutoTuneStage {
     public static AutoTunerResult run(FitsFileInformation[] files, DetectionConfig baseConfig, int maxFrames,
                                       AutoTuneProfile profile, VisualizationSettings visualization,
                                       List<ExcludedArea> excludedAreas, TransientEngineProgressListener progress) throws Exception {
+        return run(files, baseConfig, maxFrames, profile, visualization, excludedAreas, FrameExclusions.none(), progress);
+    }
+
+    /** As {@link #run(FitsFileInformation[], DetectionConfig, int, AutoTuneProfile, VisualizationSettings, List,
+     * TransientEngineProgressListener)}, never tuning on the frames the user left out. */
+    public static AutoTunerResult run(FitsFileInformation[] files, DetectionConfig baseConfig, int maxFrames,
+                                      AutoTuneProfile profile, VisualizationSettings visualization,
+                                      List<ExcludedArea> excludedAreas, FrameExclusions excludedFrames,
+                                      TransientEngineProgressListener progress) throws Exception {
         if (files == null || files.length < SpacePixelsDetectionProfile.MIN_AUTO_TUNE_MAX_CANDIDATE_FRAMES) {
             throw new IOException("Auto-Tune requires at least " + SpacePixelsDetectionProfile.MIN_AUTO_TUNE_MAX_CANDIDATE_FRAMES
                     + " frames, but only " + (files == null ? 0 : files.length) + " were available.");
         }
         DetectionConfig base = baseConfig.clone();
         AutoTuneCandidatePoolBuilder.CandidatePool pool = AutoTuneCandidatePoolBuilder.candidatePool(files, base, maxFrames,
-                (percent, message) -> emit(progress, percent, message), visualization, excludedAreas);
+                (percent, message) -> emit(progress, percent, message), visualization, excludedAreas, excludedFrames);
         try {
             emit(progress, 50, "Starting mathematical tuning algorithms...");
             AutoTunerResult result = AutoTunerRunner.run(pool, base, profile,

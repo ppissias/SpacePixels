@@ -49,6 +49,9 @@ public final class ProcessingSession implements AutoCloseable {
     /** The rectangles left out of detection; replaced, never changed, on the EDT. */
     private volatile eu.startales.spacepixels.detection.ExcludedAreas excludedAreas;
     private final List<Runnable> excludedAreaListeners = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private final List<Runnable> excludedFrameListeners = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private volatile eu.startales.spacepixels.detection.FrameExclusions excludedFrames =
+            eu.startales.spacepixels.detection.FrameExclusions.none();
     /** Last completed all-frame QC, detached from images and live settings; updated on the session's UI owner. */
     private QualityControlSnapshot qualityControl;
     private String masterStackKey;
@@ -89,6 +92,7 @@ public final class ProcessingSession implements AutoCloseable {
         var saved = metadata.excludedAreas();
         excludedAreas = saved != null && saved.fits(width, height) ? saved
                 : eu.startales.spacepixels.detection.ExcludedAreas.none(width, height);
+        if (metadata.excludedFrames() != null) excludedFrames = metadata.excludedFrames();
     }
 
     /** The rectangles this session leaves out of detection; empty when there are none. EDT. */
@@ -112,9 +116,30 @@ public final class ProcessingSession implements AutoCloseable {
     /** Stops calling the listener. */
     public void removeExcludedAreasListener(Runnable listener) { excludedAreaListeners.remove(listener); }
 
-    /** What a run takes from this session when it is admitted: the sky data and the excluded areas. EDT. */
+    /** The frames the user left out; none when there are none. EDT. */
+    public eu.startales.spacepixels.detection.FrameExclusions getExcludedFrames() { return excludedFrames; }
+
+    /**
+     * Replaces the frames the user left out, tells the listeners, and saves them in the session's folder when the
+     * session has storage; the completion is delivered only while this session is open. EDT.
+     */
+    public void setExcludedFrames(eu.startales.spacepixels.detection.FrameExclusions frames, Consumer<Throwable> finished) {
+        requireOpen();
+        excludedFrames = Objects.requireNonNull(frames);
+        for (Runnable listener : List.copyOf(excludedFrameListeners)) listener.run();
+        if (storage != null) saveMetadata(() -> storage.store().saveExcludedFrames(folder, frames), finished);
+        else finished.accept(null);
+    }
+
+    /** Calls the listener on the EDT whenever the excluded frames change. */
+    public void addExcludedFramesListener(Runnable listener) { excludedFrameListeners.add(Objects.requireNonNull(listener)); }
+
+    /** Stops calling the listener. */
+    public void removeExcludedFramesListener(Runnable listener) { excludedFrameListeners.remove(listener); }
+
+    /** What a run takes from this session when it is admitted: the sky data and the excluded areas and frames. EDT. */
     public eu.startales.spacepixels.skycatalog.SkySnapshot runSnapshot() {
-        return skyCatalogue.snapshot().withExcludedAreas(excludedAreas);
+        return skyCatalogue.snapshot().withExclusions(excludedAreas, excludedFrames);
     }
 
     public SessionMetadata getMetadata() { return metadata; }

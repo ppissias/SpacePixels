@@ -36,8 +36,16 @@ import eu.startales.spacepixels.util.DebugOutput;
  */
 public final class StandardDetectionPipelineService {
 
-    /** The report file (null when the report was declined) and the counts the report decision saw. */
-    public record RunResult(File report, DetectionSummary summary) {}
+    /**
+     * The report file (null when the report was declined), the counts the report decision saw, and the frame check
+     * with its board (null when no frame was flagged or there was no report).
+     */
+    public record RunResult(File report, DetectionSummary summary, FrameDetectionCheck.Result frameCheck, File frameCheckBoard) {
+        /** A result without a frame check. */
+        public RunResult(File report, DetectionSummary summary) {
+            this(report, summary, FrameDetectionCheck.Result.none(), null);
+        }
+    }
 
     /**
      * Detects on the session's frames and writes the full report: {@link DetectionOperation} with the window's report
@@ -56,7 +64,7 @@ public final class StandardDetectionPipelineService {
                 .export(DetectionOperation.Export.HTML, outputDirectory)
                 .progress(progressListener)
                 .overlays(detected));
-        return new RunResult(result.reportFile(), result.summary());
+        return new RunResult(result.reportFile(), result.summary(), result.frameCheck(), result.frameCheckBoard());
     }
 
     /**
@@ -95,7 +103,8 @@ public final class StandardDetectionPipelineService {
                 short[][] imageData = (short[][]) kernel;
                 long timestamp = cachedFileInfo[i].getObservationTimestamp();
                 long exposure = cachedFileInfo[i].getExposureDurationMillis();
-                framesForLibrary.add(new ImageFrame(i, currentFile.getName(), imageData, timestamp, exposure));
+                framesForLibrary.add(new ImageFrame(i, currentFile.getName(), imageData, timestamp, exposure,
+                        reportContext.excludedFrames().isExcluded(currentFile.getName())));
                 rawFramesForExport.add(imageData);
                 int frameNumber = i + 1;
                 RunPreviewScope.offer(frameNumber == 1, () -> RunPreview.of(PreviewThumbnails.frame(imageData, options.visualization().getAutoStretchBlackSigma(), options.visualization().getAutoStretchWhiteSigma()),

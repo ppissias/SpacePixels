@@ -48,7 +48,7 @@ public final class DefaultSpacePixelsPipelineApi implements SpacePixelsPipelineA
                             : request.isReportDataOnly() ? DetectionOperation.Export.DATA : DetectionOperation.Export.HTML, null)
                     .logReportPathWarning(true)
                     .progress(listener == null ? null : (percent, message) -> listener.onProgress(percent, message)));
-            return new SpacePixelsPipelineResult(
+            SpacePixelsPipelineResult done = new SpacePixelsPipelineResult(
                     request.getInputDirectory(),
                     result.preparedDirectory(),
                     result.inputWasPrepared(),
@@ -63,6 +63,14 @@ public final class DefaultSpacePixelsPipelineApi implements SpacePixelsPipelineA
                     result.reportFile(),
                     result.calibrationWarning(),
                     result.outcomes().stream().map(DefaultSpacePixelsPipelineApi::outcome).toList());
+            var check = result.frameCheck();
+            if (check != null) {
+                done.frameCheck(check.flagged().stream().map(frame -> new SpacePixelsPipelineResult.FlaggedFrame(
+                                frame.number(), frame.fileName(), frame.detections(), frame.events(), frame.lines().size(),
+                                frame.skyStructure(), frame.unevenSky())).toList(),
+                        check.median(), check.limit(), result.frameCheckBoard());
+            }
+            return done;
         } catch (SpacePixelsPipelineException e) {
             throw e;
         } catch (DetectionOperation.StoppedException e) {

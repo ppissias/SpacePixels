@@ -171,6 +171,18 @@ abstract class MechanicsTestCase extends AssertJSwingJUnitTestCase {
         return sequence;
     }
 
+    /**
+     * Selects frames of the main table by clicking their file names (several with Ctrl). A click in the first column
+     * would tick or untick Use, which excludes the frame.
+     */
+    final void selectFrames(int... rows) {
+        org.assertj.swing.data.TableCell[] cells = new org.assertj.swing.data.TableCell[rows.length];
+        for (int i = 0; i < rows.length; i++) {
+            cells[i] = org.assertj.swing.data.TableCell.row(rows[i]).column(eu.startales.spacepixels.gui.FitsFileTableModel.COL_FILENAME);
+        }
+        window.table().selectCells(cells);
+    }
+
     /** Imports this folder through the folder chooser and waits until the prepare line names the frames. */
     final void importFolder(Path sequence) {
         var previous = GuiActionRunner.execute(() -> application.getSession());

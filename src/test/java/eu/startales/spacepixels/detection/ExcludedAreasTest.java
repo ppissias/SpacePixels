@@ -55,9 +55,9 @@ public class ExcludedAreasTest {
         ExcludedAreas.save(dir, saved);
         assertEquals(saved.areas(), ExcludedAreas.forRun(files, null));
         ExcludedAreas session = new ExcludedAreas(100, 50, List.of(new ExcludedArea(5, 5, 5, 5)));
-        var sky = new eu.startales.spacepixels.skycatalog.SkySnapshot(dir, null, null, null, session);
+        var sky = new eu.startales.spacepixels.skycatalog.SkySnapshot(dir, null, null, null, session, null);
         assertEquals(session.areas(), ExcludedAreas.forRun(files, sky));
-        var elsewhere = new eu.startales.spacepixels.skycatalog.SkySnapshot(folder.newFolder("other"), null, null, null, session);
+        var elsewhere = new eu.startales.spacepixels.skycatalog.SkySnapshot(folder.newFolder("other"), null, null, null, session, null);
         assertEquals(saved.areas(), ExcludedAreas.forRun(files, elsewhere));
         var wider = new eu.startales.spacepixels.fits.FitsFileInformation(frame.getFilePath(), "a.fit", true, 200, 50);
         assertTrue(ExcludedAreas.forRun(new eu.startales.spacepixels.fits.FitsFileInformation[]{wider}, null).isEmpty());

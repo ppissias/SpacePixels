@@ -31,7 +31,7 @@ public class CorrectionSwitchMechanicsTest extends MechanicsTestCase {
         reopenWindow();
         importFolder(directory);
         assertTrue(GuiActionRunner.execute(() -> application().getSession().getSkyCatalogue().isCorrectionEnabled()));
-        window().table().selectRows(0);
+        selectFrames(0);
         window().button(VisibleText.button("Preview Frame")).click();
         var viewer = WindowFinder.findFrame(new GenericTypeMatcher<>(JFrame.class) {
             /** Finds the preview opened by the real workflow. */

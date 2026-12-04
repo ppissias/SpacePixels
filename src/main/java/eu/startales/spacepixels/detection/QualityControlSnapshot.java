@@ -42,6 +42,19 @@ public record QualityControlSnapshot(List<Input> inputs, String settingsKey, Fra
         return withExcludedAreas(settingsKey(config), areas);
     }
 
+    /** As {@link #settingsKey(DetectionConfig, List)}, also stale once the frames the user left out change. */
+    public static String settingsKey(DetectionConfig config, List<io.github.ppissias.jtransient.engine.ExcludedArea> areas,
+                                     FrameExclusions frames) {
+        return withExclusions(settingsKey(config), areas, frames);
+    }
+
+    /** The key followed by the excluded areas and frames; the key itself when there are none, or when it is null. */
+    public static String withExclusions(String settingsKey, List<io.github.ppissias.jtransient.engine.ExcludedArea> areas,
+                                        FrameExclusions frames) {
+        String key = withExcludedAreas(settingsKey, areas);
+        return key == null || frames == null || frames.isEmpty() ? key : key + " " + frames.key();
+    }
+
     /** The key followed by the excluded areas; the key itself when there are none, or when it is null. */
     public static String withExcludedAreas(String settingsKey, List<io.github.ppissias.jtransient.engine.ExcludedArea> areas) {
         if (settingsKey == null || areas == null || areas.isEmpty()) return settingsKey;

@@ -16,6 +16,7 @@ public final class ReportRunContext {
     private final SessionCatalogue catalogue;
     private final eu.startales.spacepixels.solarsystem.SolarSystemObjects solarSystem;
     private final eu.startales.spacepixels.detection.ExcludedAreas excludedAreas;
+    private final eu.startales.spacepixels.detection.FrameExclusions excludedFrames;
 
     /**
      * Resolves the correction and the catalogue once against privately copied FITS metadata: from {@code sky} when it
@@ -42,6 +43,12 @@ public final class ReportRunContext {
             this.solarSystem = json.fromJson(json.toJson(predictions), eu.startales.spacepixels.solarsystem.SolarSystemObjects.class);
         } else this.solarSystem = null;
         this.excludedAreas = eu.startales.spacepixels.detection.ExcludedAreas.ofRun(this.files, sky);
+        this.excludedFrames = eu.startales.spacepixels.detection.FrameExclusions.ofRun(this.files, sky);
+    }
+
+    /** The frames the user left out, captured at admission; none when there are none. */
+    public eu.startales.spacepixels.detection.FrameExclusions excludedFrames() {
+        return excludedFrames;
     }
 
     /** The rectangles this run leaves out of detection, captured at admission; empty when there are none. */

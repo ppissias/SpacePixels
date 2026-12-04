@@ -81,7 +81,7 @@ public class PreparationDialogsMechanicsTest extends MechanicsTestCase {
         String manifest = Files.readString(prepared.resolve("preparation.json"));
         assertTrue(manifest, manifest.contains("\"SPACEPIXELS\""));
 
-        window().table().selectRows(0);
+        selectFrames(0);
         window().button(VisibleText.button("Preview Frame")).click();
         FrameFixture preview = viewer("Preview Frame");
         waitFor("the masks' areas are listed", () -> excludedSummary(preview).matches("\\d+ areas?, \\d+ from data-quality masks · .*"));

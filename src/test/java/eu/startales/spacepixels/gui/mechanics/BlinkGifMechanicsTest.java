@@ -25,7 +25,7 @@ public class BlinkGifMechanicsTest extends MechanicsTestCase {
     @Test(timeout = 180_000)
     public void selectedRegionExportsIncludedAnnotatedFrames() throws Exception {
         importFolder(SolvedSession.create(folder.newFolder("solved").toPath()));
-        window().table().selectRows(0, 1, 2);
+        selectFrames(0, 1, 2);
         window().button(VisibleText.button("Blink Selected")).click();
         FrameFixture blink = WindowFinder.findFrame(new GenericTypeMatcher<>(JFrame.class) {
             @Override protected boolean isMatching(JFrame candidate) {

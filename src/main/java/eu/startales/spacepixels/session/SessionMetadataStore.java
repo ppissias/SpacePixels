@@ -25,6 +25,8 @@ public interface SessionMetadataStore {
     void saveAutoTune(File folder, AutoTuneSessionStore.Document document) throws IOException;
     /** Saves the session's excluded areas; none removes the file. */
     void saveExcludedAreas(File folder, eu.startales.spacepixels.detection.ExcludedAreas areas) throws IOException;
+    /** Saves the frames the user left out; none removes the file. */
+    void saveExcludedFrames(File folder, eu.startales.spacepixels.detection.FrameExclusions frames) throws IOException;
 
     static SessionMetadataStore filesystem() {
         return new SessionMetadataStore() {
@@ -56,7 +58,8 @@ public interface SessionMetadataStore {
                 var excluded = eu.startales.spacepixels.detection.ExcludedAreas.load(folder);
                 if (excluded != null && (files.length == 0
                         || !excluded.fits(files[0].getSizeWidth(), files[0].getSizeHeight()))) excluded = null;
-                return new SessionMetadata(catalogue, correction, tuning, solarSystem, excluded);
+                return new SessionMetadata(catalogue, correction, tuning, solarSystem, excluded,
+                        eu.startales.spacepixels.detection.FrameExclusions.load(folder));
             }
 
             @Override public void saveCatalogue(File folder, SkyCatalogue catalogue) throws IOException {
@@ -74,6 +77,10 @@ public interface SessionMetadataStore {
             @Override public void saveExcludedAreas(File folder, eu.startales.spacepixels.detection.ExcludedAreas areas)
                     throws IOException {
                 eu.startales.spacepixels.detection.ExcludedAreas.save(folder, areas);
+            }
+            @Override public void saveExcludedFrames(File folder, eu.startales.spacepixels.detection.FrameExclusions frames)
+                    throws IOException {
+                eu.startales.spacepixels.detection.FrameExclusions.save(folder, frames);
             }
         };
     }

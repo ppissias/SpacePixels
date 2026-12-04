@@ -110,6 +110,20 @@ public final class AutoTuneCandidatePoolBuilder {
     public static CandidatePool candidatePool(FitsFileInformation[] filesInfo, DetectionConfig baseConfig,
             int autoTuneMaxCandidateFrames, ProgressListener progressListener, VisualizationSettings visualization,
             List<io.github.ppissias.jtransient.engine.ExcludedArea> excludedAreas) throws Exception {
+        return candidatePool(filesInfo, baseConfig, autoTuneMaxCandidateFrames, progressListener, visualization,
+                excludedAreas, FrameExclusions.none());
+    }
+
+    /**
+     * As {@link #candidatePool(FitsFileInformation[], DetectionConfig, int, ProgressListener, VisualizationSettings,
+     * List)}; the frames the user left out are never candidates: quality control rejects them, and a pool of every
+     * frame passes them to the tuner marked as excluded.
+     */
+    public static CandidatePool candidatePool(FitsFileInformation[] filesInfo, DetectionConfig baseConfig,
+            int autoTuneMaxCandidateFrames, ProgressListener progressListener, VisualizationSettings visualization,
+            List<io.github.ppissias.jtransient.engine.ExcludedArea> excludedAreas, FrameExclusions excludedFrames)
+            throws Exception {
+        FrameExclusions exclusions = excludedFrames == null ? FrameExclusions.none() : excludedFrames;
         if (filesInfo == null || filesInfo.length < SpacePixelsDetectionProfile.MIN_AUTO_TUNE_MAX_CANDIDATE_FRAMES) {
             throw new IllegalStateException("Not enough frames to run Auto-Tuning.");
         }
@@ -118,14 +132,14 @@ public final class AutoTuneCandidatePoolBuilder {
         if (filesInfo.length <= candidateLimit) {
             emitProgress(progressListener, 0, "Loading full candidate pool...");
             return new CandidatePool(loadFrames(filesInfo, buildSequentialIndices(filesInfo.length), progressListener, 0, 50,
-                    "Loading candidate frame", visualization), false);
+                    "Loading candidate frame", visualization, exclusions), false);
         }
 
         emitProgress(progressListener, 0, "Evaluating frame quality for candidate pool...");
         // Positions in keptFrames are what the selection works on; a rejected frame is never a candidate.
         List<Integer> keptFrames = new ArrayList<>();
         List<FrameQualityRecord> frameQualityRecords = scoreKeptFrames(filesInfo, baseConfig, progressListener,
-                excludedAreas, keptFrames);
+                excludedAreas, exclusions, keptFrames);
         List<Integer> selectedIndices = new ArrayList<>();
         for (int position : selectCandidateSequenceIndices(frameQualityRecords, candidateLimit)) {
             selectedIndices.add(keptFrames.get(position));
@@ -133,7 +147,7 @@ public final class AutoTuneCandidatePoolBuilder {
 
         emitProgress(progressListener, 40, "Loading deterministic candidate pool...");
         return new CandidatePool(loadFrames(filesInfo, selectedIndices, progressListener, 40, 50, "Loading candidate frame",
-                visualization), true);
+                visualization, exclusions), true);
     }
 
     static List<Integer> selectCandidateSequenceIndices(List<FrameQualityRecord> frameQualityRecords, int autoTuneMaxCandidateFrames) {
@@ -180,8 +194,8 @@ public final class AutoTuneCandidatePoolBuilder {
      */
     private static List<FrameQualityRecord> scoreKeptFrames(FitsFileInformation[] filesInfo, DetectionConfig baseConfig,
             ProgressListener progressListener, List<io.github.ppissias.jtransient.engine.ExcludedArea> excludedAreas,
-            List<Integer> keptFrames) throws Exception {
-        var quality = new QualityControlService().evaluate(filesInfo, baseConfig, excludedAreas,
+            FrameExclusions excludedFrames, List<Integer> keptFrames) throws Exception {
+        var quality = new QualityControlService().evaluate(filesInfo, baseConfig, excludedAreas, excludedFrames,
                 (percent, message) -> emitProgress(progressListener, scaleProgress(percent, 100, 0, 40), message)).result();
         List<FrameQualityRecord> scoredFrames = new ArrayList<>();
         for (int i = 0; i < quality.frames().size(); i++) {
@@ -204,7 +218,8 @@ public final class AutoTuneCandidatePoolBuilder {
                                                ProgressListener progressListener,
                                                int startPercent,
                                                int endPercent,
-                                               String progressPrefix, VisualizationSettings visualization) throws Exception {
+                                               String progressPrefix, VisualizationSettings visualization,
+                                               FrameExclusions excludedFrames) throws Exception {
         List<Integer> orderedIndices = new ArrayList<>(selectedIndices);
         orderedIndices.sort(Integer::compareTo);
 
@@ -229,7 +244,8 @@ public final class AutoTuneCandidatePoolBuilder {
                         info.getFileName(),
                         (short[][]) kernel,
                         info.getObservationTimestamp(),
-                        info.getExposureDurationMillis()));
+                        info.getExposureDurationMillis(),
+                        excludedFrames.isExcluded(info)));
                 offerFrame((short[][]) kernel, "Loading candidate " + (i + 1) + " of " + orderedIndices.size()
                         + " · sequence frame " + (frameIndex + 1), visualization);
             }

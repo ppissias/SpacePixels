@@ -29,7 +29,7 @@ public final class SpacePixelsCli {
     /** Version of the JSON output's layout. */
     static final int SCHEMA_VERSION = 1;
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().serializeNulls().create();
-    private static final Set<String> FLAGS = Set.of("html", "data-only", "again", "help", "keep-intermediates", "measure-faint-movers", "refresh", "all-pairs", "all-observations", "no-stack");
+    private static final Set<String> FLAGS = Set.of("html", "data-only", "again", "help", "keep-intermediates", "measure-faint-movers", "refresh", "all-pairs", "all-observations", "no-stack", "include", "clear");
 
     /** Not instantiated. */
     private SpacePixelsCli() { }
@@ -199,6 +199,34 @@ public final class SpacePixelsCli {
                 document.putAll(StampSteps.export(workspace, a.positional, new File(a.option("out")), a.flag("all-observations"), log));
                 return CliException.OK;
             }
+            case "exclude": {
+                File folder;
+                if (a.option("folder") != null) {
+                    if (!a.positional.isEmpty()) {
+                        throw new CliException(CliException.INVALID_INPUT, "--folder names the frames: do not also name a session.");
+                    }
+                    folder = new File(a.option("folder"));
+                } else if (!a.positional.isEmpty()) {
+                    if (a.positional.size() > 1) throw new CliException(CliException.INVALID_INPUT, "exclude works on one session at a time.");
+                    WorkspaceSession session = workspace.sessions(a.positional).getFirst();
+                    folder = session.prepared();
+                    if (folder == null) {
+                        throw new CliException(CliException.NEEDS_OPTION, "Session " + session.name() + " is not prepared yet.");
+                    }
+                    document.put("workspace", workspace.root().getPath());
+                    document.put("session", session.name());
+                } else {
+                    folder = null;
+                }
+                List<String> frames = a.option("frames") == null ? List.of()
+                        : java.util.Arrays.stream(a.option("frames").split(",")).map(String::strip).filter(f -> !f.isEmpty()).toList();
+                File board = a.option("board") == null ? null : new File(a.option("board"));
+                if (a.flag("include") && frames.isEmpty() && board == null) {
+                    throw new CliException(CliException.INVALID_INPUT, "--include needs --frames or --board.");
+                }
+                document.putAll(ExcludeSteps.exclude(folder, new ExcludeSteps.Change(frames, board, a.flag("include"), a.flag("clear"))));
+                return CliException.OK;
+            }
             case "board": {
                 if (a.positional.isEmpty()) throw new CliException(CliException.INVALID_INPUT, "board needs the board's name or file.");
                 File file = BoardSteps.file(workspace, a.positional.getFirst());
@@ -233,9 +261,10 @@ public final class SpacePixelsCli {
         }
     }
 
-    /** Direct single-folder detection runs without a workspace file. */
+    /** Direct single-folder detection, and exclusions on a folder or a board, run without a workspace file. */
     private static boolean isDirectDetect(Arguments a) {
-        return "detect".equals(a.command) && a.option("folder") != null;
+        return ("detect".equals(a.command) && a.option("folder") != null)
+                || ("exclude".equals(a.command) && a.positional.isEmpty());
     }
 
     private static int inventory(Workspace workspace, Map<String, Object> document) {

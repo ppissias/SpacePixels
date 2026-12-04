@@ -48,6 +48,15 @@ public class DetectionTask implements Job<File> {
     /** Set on the worker as soon as the detection finishes; null until then. */
     private volatile DetectionOverlays detected;
     private volatile String reportPathWarning;
+    private volatile eu.startales.spacepixels.detection.FrameDetectionCheck.Result frameCheck =
+            eu.startales.spacepixels.detection.FrameDetectionCheck.Result.none();
+    private volatile File frameCheckBoard;
+
+    /** The run's frame check: frames with unusually many single-frame detections; none until the run finished. */
+    public eu.startales.spacepixels.detection.FrameDetectionCheck.Result frameCheck() { return frameCheck; }
+
+    /** The board with the flagged frames' evidence beside the report, or null. */
+    public File frameCheckBoard() { return frameCheckBoard; }
 
     /** Returns the worker's completed-output path notice without filesystem access. */
     public String reportPathWarning() { return reportPathWarning; }
@@ -114,6 +123,8 @@ public class DetectionTask implements Job<File> {
                         .export(DetectionOperation.Export.HTML, null)
                         .progress(context::progress)
                         .overlays(overlays -> detected = overlays));
+        if (result.frameCheck() != null) frameCheck = result.frameCheck();
+        frameCheckBoard = result.frameCheckBoard();
         var quality = result.outcome(DetectionOperation.Stage.QUALITY_WARNING);
         if (quality != null && quality.status() == DetectionOperation.Status.DECLINED) {
             return JobOutcome.declined("Detection cancelled by user: " + quality.message());

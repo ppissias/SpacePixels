@@ -32,6 +32,14 @@ public class StarMaskStackTask implements Job<JTransientEngine.MasterStackResult
     private final FitsFileInformation[] filesInfo;
     private final DetectionConfig config;
     private final List<io.github.ppissias.jtransient.engine.ExcludedArea> excludedAreas;
+    private eu.startales.spacepixels.detection.FrameExclusions excludedFrames =
+            eu.startales.spacepixels.detection.FrameExclusions.none();
+
+    /** Leaves out the frames the user excluded, as detection does; captured at admission. Returns this task. */
+    public StarMaskStackTask withExcludedFrames(eu.startales.spacepixels.detection.FrameExclusions frames) {
+        excludedFrames = frames == null ? eu.startales.spacepixels.detection.FrameExclusions.none() : frames;
+        return this;
+    }
 
     /** A stack without excluded areas. */
     public StarMaskStackTask(FitsFileInformation[] filesInfo, DetectionConfig config) {
@@ -56,7 +64,7 @@ public class StarMaskStackTask implements Job<JTransientEngine.MasterStackResult
     private JobOutcome<JTransientEngine.MasterStackResult> runCancellable(JobContext context) throws Exception {
         JTransientEngine engine = new JTransientEngine();
         try (var diagnostics = DebugOutput.openEngineDiagnostics()) {
-            List<ImageFrame> frames = SessionFrameLoader.loadAll(filesInfo, context::progress, 30);
+            List<ImageFrame> frames = SessionFrameLoader.loadAll(filesInfo, excludedFrames, context::progress, 30);
             JTransientEngine.MasterStackResult result = engine.generateMasterStackWithDetails(frames, config,
                     (percent, message) -> context.progress(30 + (int) (percent * 0.7), message), excludedAreas);
             context.progress(100, "Master stack ready");

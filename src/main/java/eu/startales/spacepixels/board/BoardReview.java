@@ -36,7 +36,7 @@ public final class BoardReview {
 
     /** The user's verdict on one panel. */
     public static final class Mark {
-        /** {@value #REAL}, {@value #ARTEFACT}, {@value #UNSURE}, or null with only a comment. */
+        /** One of the board's marks ({@value #REAL}, {@value #ARTEFACT}, {@value #UNSURE} unless it names its own), or null with only a comment. */
         public String mark;
         public String comment;
         /** When the mark or comment last changed (UTC, ISO 8601). */
@@ -72,7 +72,12 @@ public final class BoardReview {
      * and fingerprint and the time.
      */
     public void set(Board.Panel panel, String mark, String comment) {
-        if (mark != null && !MARKS.contains(mark)) throw new IllegalArgumentException("Unknown mark " + mark);
+        set(panel, mark, comment, MARKS);
+    }
+
+    /** As {@link #set(Board.Panel, String, String)}, with the board's own marks ({@link Board#marks()}). */
+    public void set(Board.Panel panel, String mark, String comment, List<String> allowed) {
+        if (mark != null && !allowed.contains(mark)) throw new IllegalArgumentException("Unknown mark " + mark);
         String text = comment == null || comment.isBlank() ? null : comment.strip();
         if (mark == null && text == null) { marks.remove(panel.id); return; }
         Mark m = marks.computeIfAbsent(panel.id, id -> new Mark());

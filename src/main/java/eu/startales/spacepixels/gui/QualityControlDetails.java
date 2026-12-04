@@ -185,7 +185,12 @@ final class QualityControlDetails {
                 available(frame.brightStarMedianElongation(), frame.brightStarShapeStarCount() > 0, 3, ""), null,
                 limits.available() ? "at most " + number(limits.maximumBrightStarElongation(), 3, "") : NO_LIMIT, null);
         row = measurement(grid, row, "Sky median", null, number(frame.backgroundMedian(), 1, " ADU"), null, NO_LIMIT, null);
-        measurement(grid, row, "Background noise", null, number(frame.backgroundNoise(), 1, " ADU"), null, NO_LIMIT, null);
+        row = measurement(grid, row, "Background noise", null, number(frame.backgroundNoise(), 1, " ADU"), null, NO_LIMIT, null);
+        measurement(grid, row, "Sky structure", "Glow, haze or banding only this frame has · in noise units",
+                Double.isFinite(frame.skyStructure()) ? number(frame.skyStructure(), 2, "") : "Unavailable",
+                frame.unevenSky() ? "uneven sky: detection may break it into many false detections" : null,
+                Double.isFinite(limits.skyStructureLimit()) ? "flagged above " + number(limits.skyStructureLimit(), 2, "") : NO_LIMIT,
+                "a flag only: no frame is rejected for it");
         return grid;
     }
 
@@ -393,7 +398,10 @@ final class QualityControlDetails {
                 .append("Bright-star elongation: ").append(value(frame.brightStarMedianElongation(), frame.brightStarShapeStarCount() > 0))
                 .append(" (").append(frame.brightStarShapeStarCount()).append(" bright reference stars)\n")
                 .append("Sky median: ").append(value(frame.backgroundMedian(), true)).append(" ADU\n")
-                .append("Background noise: ").append(value(frame.backgroundNoise(), true)).append(" ADU\n\nSESSION LIMITS\n");
+                .append("Background noise: ").append(value(frame.backgroundNoise(), true)).append(" ADU\n")
+                .append("Sky structure: ").append(value(frame.skyStructure(), Double.isFinite(frame.skyStructure())))
+                .append(frame.unevenSky() ? " (uneven sky, above the limit " + value(limits.skyStructureLimit(), true) + ")" : "")
+                .append("\n\nSESSION LIMITS\n");
         if (!limits.available()) text.append("Statistical session thresholds unavailable: too few frames for the configured baseline.\n")
                 .append("Registration and coverage exclusions still apply.\n");
         else text.append("Median star count: ").append(value(limits.medianStarCount(), true)).append("\n")

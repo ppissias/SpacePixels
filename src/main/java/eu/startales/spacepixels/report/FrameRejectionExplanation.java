@@ -9,6 +9,10 @@ final class FrameRejectionExplanation {
 
     static String details(PipelineTelemetry telemetry, PipelineTelemetry.FrameRejectionStat rejection) {
         String reason = rejection.reason == null ? "" : rejection.reason.toLowerCase(Locale.ROOT);
+        if (reason.equals(io.github.ppissias.jtransient.engine.ImageFrame.EXCLUDED_REASON.toLowerCase(Locale.ROOT))) {
+            return "Left out by you (the Use column, a frame-check board or 'spacepixels-cli exclude'); "
+                    + "it does not count towards the session's quality limits. The file is not changed.";
+        }
         if (reason.startsWith("blank or failed registration")) {
             return "Required image coverage: at least 50% of the frame.";
         }

@@ -203,7 +203,8 @@ public final class DetectionOperation {
     public record Result(File inputDirectory, File preparedDirectory, boolean inputWasPrepared, FitsFileInformation[] files,
                          DetectionConfig baseConfig, DetectionConfig effectiveConfig, AutoTunerResult autoTune,
                          PipelineResult pipelineResult, DetectionSummary summary, File reportFile, String calibrationWarning,
-                         List<Outcome> outcomes, boolean declined) {
+                         List<Outcome> outcomes, boolean declined, FrameDetectionCheck.Result frameCheck,
+                         File frameCheckBoard) {
         /** The outcome of a stage, or null when the run ended before it. */
         public Outcome outcome(Stage stage) {
             return outcomes.stream().filter(o -> o.stage() == stage).findFirst().orElse(null);
@@ -252,7 +253,7 @@ public final class DetectionOperation {
         String calibrationWarning = quality.status() == Status.COMPLETED ? null : quality.message();
         if (quality.status() == Status.DECLINED) {
             return new Result(inputDirectory, prepared, wasPrepared, files, baseConfig, null, null, null, null,
-                    null, calibrationWarning, List.copyOf(outcomes), true);
+                    null, calibrationWarning, List.copyOf(outcomes), true, FrameDetectionCheck.Result.none(), null);
         }
 
         if (folderInput && exporting && request.logReportPathWarning) {
@@ -291,6 +292,10 @@ public final class DetectionOperation {
         outcomes.add(new Outcome(Stage.DETECTION, Status.COMPLETED, null));
         if (request.overlays != null) request.overlays.accept(DetectionOverlays.of(execution));
         DetectionSummary summary = DetectionPipelineSupport.summarizeDetections(execution.getPipelineResult());
+        FrameDetectionCheck.Result frameCheck = FrameDetectionCheck.evaluate(execution.getPipelineResult(),
+                java.util.Arrays.stream(execution.getFilesInformation())
+                        .map(file -> new File(file.getFilePath()).getName()).toArray(String[]::new));
+        if (frameCheck.any()) LOG.fine(frameCheck.summary());
 
         // Report
         File reportFile = null;
@@ -314,9 +319,19 @@ public final class DetectionOperation {
                 outcomes.add(new Outcome(Stage.REPORT, Status.COMPLETED, null));
             }
         }
+        File frameCheckBoard = null;
+        if (frameCheck.any() && reportFile != null) {
+            File reportFolder = reportFile.isDirectory() ? reportFile : reportFile.getAbsoluteFile().getParentFile();
+            try {
+                frameCheckBoard = FrameCheckBoard.write(reportFolder, prepared, frameCheck,
+                        execution.getRawFramesForExport(), execution.getPipelineResult().masterStackData);
+            } catch (IOException failure) {
+                LOG.warning("The frame-check board could not be written: " + failure.getMessage());
+            }
+        }
         return new Result(inputDirectory, prepared, wasPrepared, execution.getFilesInformation(), baseConfig,
                 execution.getEffectiveConfig(), tuned, execution.getPipelineResult(), summary, reportFile,
-                calibrationWarning, List.copyOf(outcomes), declined);
+                calibrationWarning, List.copyOf(outcomes), declined, frameCheck, frameCheckBoard);
     }
 
     /**
@@ -419,7 +434,7 @@ public final class DetectionOperation {
                                         AutoTuneProfile profile, DetectionRunOptions options, SkySnapshot sky,
                                         TransientEngineProgressListener progress) throws Exception {
         AutoTunerResult result = AutoTuneStage.run(files, baseConfig, maxFrames, profile, options.visualization(),
-                ExcludedAreas.forRun(files, sky), progress);
+                ExcludedAreas.forRun(files, sky), FrameExclusions.ofRun(files, sky), progress);
         if (result == null || !result.success || result.optimizedConfig == null) {
             throw new IOException("Auto-Tune did not return an optimized configuration.");
         }

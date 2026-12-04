@@ -117,6 +117,19 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
         refreshQualityKey();
         refreshActionEmphasis();
     };
+    /** The session whose excluded frames the Use column shows; null when none. */
+    private ProcessingSession subscribedExcludedFrames;
+    private final Runnable excludedFramesChanged = this::excludedFramesChanged;
+
+    /** Shows the session's excluded frames in the Use column and marks quality results measured without them stale. */
+    private void excludedFramesChanged() {
+        ProcessingSession owner = sessions.current();
+        if (table != null && table.getModel() instanceof FitsFileTableModel model && owner != null) {
+            model.showExclusions(owner.getExcludedFrames());
+        }
+        refreshQualityKey();
+        refreshActionEmphasis();
+    }
     private final JButton detectBatchButton = new JButton("Detect Moving Targets");
     private final JButton detectIterativelyButton = new JButton("Detect Iteratively (large datasets)");
     // The newest report of the session, under the Detect buttons; hidden when there is none.
@@ -308,6 +321,7 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
             this.viewers.unregister(blink);
         });
         blink.setOpenInPreview(this::showInPreview);
+        BoardWindow.setFrameCheckHandler(this::excludeFromBoard);
         jobs.setListener(new JobCoordinator.Listener() {
             @Override
             public void jobStarted(JobHandle handle) {
@@ -654,7 +668,7 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
         ProcessingSession owner = sessions.current();
         if (owner == null) return;
         startJob(JobKind.QUALITY_CONTROL, owner, new QualityControlTask(owner.getFiles(), settings,
-                owner.getExcludedAreas().areas()), (handle, outcome) -> {
+                owner.getExcludedAreas().areas(), owner.getExcludedFrames()), (handle, outcome) -> {
             if (outcome instanceof JobOutcome.Completed<QualityControlSnapshot> completed) {
                 owner.setQualityControl(completed.result());
                 if (table.getModel() instanceof FitsFileTableModel model) {
@@ -673,6 +687,33 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
      * Shows the current quality-control result's registration check and, when the user confirms, adds its flagged areas
      * to the session's excluded areas, which saves them and makes the quality result stale. EDT only.
      */
+    /**
+     * Excludes these frames (or includes them again) in the session and saves the list in its folder. The files are
+     * not changed; quality control, detection and Auto-Tune leave excluded frames out from their next run. EDT.
+     */
+    void setFramesExcluded(ProcessingSession owner, java.util.List<String> fileNames, boolean excluded) {
+        if (owner == null || uiLocked || fileNames.isEmpty() || owner != sessions.current()) return;
+        var before = owner.getExcludedFrames();
+        var changed = before.with(fileNames, excluded);
+        if (changed.equals(before)) return;
+        int count = fileNames.size();
+        String frames = count == 1 ? "1 frame" : count + " frames";
+        owner.setExcludedFrames(changed, failure -> showStatus(failure != null
+                ? "The excluded frames were not saved: " + failure.getMessage()
+                : excluded ? frames + " excluded: quality control, detection and Auto-Tune leave "
+                        + (count == 1 ? "it" : "them") + " out. The files are not changed."
+                : frames + " included again."));
+    }
+
+    /** The file names of the selected rows. EDT. */
+    private java.util.List<String> selectedFileNames() {
+        java.util.List<String> names = new java.util.ArrayList<>();
+        for (FitsFileInformation file : getSelectedFilesInformation()) {
+            if (file != null && file.getFilePath() != null) names.add(new File(file.getFilePath()).getName());
+        }
+        return names;
+    }
+
     private void showRegistrationCheck() {
         if (uiLocked || !(table.getModel() instanceof FitsFileTableModel model) || model.quality() == null
                 || !model.isQualityCurrent()) return;
@@ -815,7 +856,8 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
         // The overlays first: they belong to the session whatever became of the report.
         startJob(JobKind.DETECTION, owner, detection, (handle, outcome) -> {
             showDetectionOverlays(handle.session(), detection.detectedOverlays());
-            showDetectionOutcome(handle, outcome, detection.reportPathWarning());
+            showDetectionOutcome(handle, outcome, detection.reportPathWarning(), detection.frameCheck(),
+                    detection.frameCheckBoard());
         });
     }
 
@@ -965,7 +1007,7 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
         ProcessingSession owner = sessions.current();
         if (owner == null) return;
         startJob(JobKind.TRANSIENT_INSPECTION, owner, new ManualTransientInspectionTask(owner.getFiles(), settings,
-                owner.getExcludedAreas().areas()), (handle, outcome) -> {
+                owner.getExcludedAreas().areas()).withExcludedFrames(owner.getExcludedFrames()), (handle, outcome) -> {
             if (outcome instanceof JobOutcome.Completed<ManualTransientInspectionTask.Result> completed) {
                 ManualTransientInspectionTask.Result result = completed.result();
                 TransientInspectionFrame frame = viewers.register(new TransientInspectionFrame(result.frames(), result.transients(), result.files(),
@@ -1100,6 +1142,12 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
         if (subscribedExcludedAreas != null) subscribedExcludedAreas.removeExcludedAreasListener(excludedAreasChanged);
         subscribedExcludedAreas = owner;
         if (owner != null) owner.addExcludedAreasListener(excludedAreasChanged);
+        if (subscribedExcludedFrames != null) subscribedExcludedFrames.removeExcludedFramesListener(excludedFramesChanged);
+        subscribedExcludedFrames = owner;
+        if (owner != null) owner.addExcludedFramesListener(excludedFramesChanged);
+        model.showExclusions(owner == null ? null : owner.getExcludedFrames());
+        model.setExclusionEditor(owner == null ? null : (names, excluded) -> setFramesExcluded(owner, names, excluded));
+        model.setExclusionsEditable(!uiLocked);
         refreshQualityKey();
         model.showQuality(owner == null ? null : owner.getQualityControl(), activeQualitySettingsKey);
         if (subscribedSkyCatalogue != null) subscribedSkyCatalogue.removeCorrectionListener(correctionChanged);
@@ -1267,8 +1315,9 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
      */
     private void refreshQualityKey() {
         ProcessingSession owner = sessions.current();
-        activeQualitySettingsKey = QualityControlSnapshot.withExcludedAreas(activeDetectionSettingsKey,
-                owner == null ? List.of() : owner.getExcludedAreas().areas());
+        activeQualitySettingsKey = QualityControlSnapshot.withExclusions(activeDetectionSettingsKey,
+                owner == null ? List.of() : owner.getExcludedAreas().areas(),
+                owner == null ? null : owner.getExcludedFrames());
         if (table != null && table.getModel() instanceof FitsFileTableModel model)
             model.activeSettingsChanged(activeQualitySettingsKey);
     }
@@ -1407,6 +1456,37 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
             @Override public void popupMenuCanceled(javax.swing.event.PopupMenuEvent e) { }
         });
         menu.add(new JMenuItem(solveAction));
+        menu.addSeparator();
+        // Leaves the selected frames out of quality control, detection and Auto-Tune, or takes them back; the Use
+        // column does the same for one frame.
+        JMenuItem excludeFrames = new JMenuItem("Exclude Selected Frames");
+        excludeFrames.setToolTipText("Leave the selected frames out of quality control, detection and Auto-Tune. "
+                + "They stay in the list with their numbers; the files are not changed.");
+        excludeFrames.addActionListener(event -> setFramesExcluded(sessions.current(), selectedFileNames(), true));
+        menu.add(excludeFrames);
+        JMenuItem includeFrames = new JMenuItem("Include Selected Frames Again");
+        includeFrames.addActionListener(event -> setFramesExcluded(sessions.current(), selectedFileNames(), false));
+        menu.add(includeFrames);
+        menu.addPopupMenuListener(new javax.swing.event.PopupMenuListener() {
+            @Override public void popupMenuWillBecomeVisible(javax.swing.event.PopupMenuEvent e) {
+                ProcessingSession owner = sessions.current();
+                int excludedSelected = 0;
+                int selected = 0;
+                if (owner != null) {
+                    for (FitsFileInformation file : getSelectedFilesInformation()) {
+                        selected++;
+                        if (owner.getExcludedFrames().isExcluded(file)) excludedSelected++;
+                    }
+                }
+                excludeFrames.setEnabled(owner != null && excludedSelected < selected);
+                includeFrames.setEnabled(owner != null && excludedSelected > 0);
+                excludeFrames.setText(selected > 1 ? "Exclude Selected Frames" : "Exclude Frame");
+                includeFrames.setText(selected > 1 ? "Include Selected Frames Again" : "Include Frame Again");
+            }
+            @Override public void popupMenuWillBecomeInvisible(javax.swing.event.PopupMenuEvent e) { }
+            @Override public void popupMenuCanceled(javax.swing.event.PopupMenuEvent e) { }
+        });
+        menu.addSeparator();
         // For the frame clicked, also among several selected; offered once that frame has a quality result.
         JMenuItem qualityDetails = new JMenuItem("Quality details…");
         int[] clickedRow = {-1};
@@ -1976,6 +2056,7 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
      */
     private void unlockUI() {
         uiLocked = false;
+        if (table != null && table.getModel() instanceof FitsFileTableModel model) model.setExclusionsEditable(true);
         setControlsEnabled(this, true);
         refreshWorkflowStatus();
         viewers.setSettingsEditable(true);
@@ -1985,6 +2066,8 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
     /** While a job runs or a blink is open, the window's controls and the session tabs are locked. */
     private void lockUI() {
         uiLocked = true;
+        if (table != null && table.getCellEditor() != null) table.getCellEditor().cancelCellEditing();
+        if (table != null && table.getModel() instanceof FitsFileTableModel model) model.setExclusionsEditable(false);
         setControlsEnabled(this, false);
         refreshCommands();
         sessionTabs.accept(false);
@@ -2045,15 +2128,61 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
 
     /** The end of Detect Moving Targets and Detect Iteratively: offers the report, or says what went wrong. */
     private void showDetectionOutcome(JobHandle handle, JobOutcome<File> outcome, String reportPathWarning) {
+        showDetectionOutcome(handle, outcome, reportPathWarning, null, null);
+    }
+
+    /**
+     * As {@link #showDetectionOutcome(JobHandle, JobOutcome, String)}; when frames produced unusually many single-frame
+     * detections, the completion says so and offers their board, where the user decides whether to exclude them.
+     */
+    private void showDetectionOutcome(JobHandle handle, JobOutcome<File> outcome, String reportPathWarning,
+                                      eu.startales.spacepixels.detection.FrameDetectionCheck.Result frameCheck,
+                                      File frameCheckBoard) {
         if (outcome instanceof JobOutcome.Completed<File> completed) {
             if (sessions.isCurrent(handle.session())) {
                 currentReportSettings = activeQualitySettingsKey;
                 showLastReport(completed.result());
             }
-            promptUserToOpenReport(completed.result(), reportPathWarning);
+            if (frameCheck != null && frameCheck.any() && frameCheckBoard != null && frameCheckBoard.isFile()) {
+                promptFrameCheck(completed.result(), reportPathWarning, frameCheck, frameCheckBoard);
+            } else {
+                promptUserToOpenReport(completed.result(), reportPathWarning);
+            }
         } else {
             showDetectionProblem(outcome);
         }
+    }
+
+    /** The completion of a run with flagged frames: review them on their board, open the report, or close. */
+    private void promptFrameCheck(File reportFile, String pathWarning,
+                                  eu.startales.spacepixels.detection.FrameDetectionCheck.Result frameCheck, File board) {
+        String message = "Detection pipeline completed.\n\n" + frameCheck.summary()
+                + "\nA frame with a glow, haze or banding of its own often breaks into many such detections."
+                + "\n\nReview them on a board: mark each Exclude or Keep, then exclude the marked frames and run again."
+                + " The files are not changed.";
+        if (pathWarning != null) message = pathWarning + "\n\n" + message;
+        Object[] options = {"Review Frames…", "Open Report", "Close"};
+        int response = JOptionPane.showOptionDialog(null, message, "Pipeline Complete", JOptionPane.DEFAULT_OPTION,
+                JOptionPane.WARNING_MESSAGE, null, options, options[0]);
+        if (response == 0) BoardWindow.open(this, board);
+        else if (response == 1) openHtmlReport(reportFile);
+    }
+
+    /**
+     * A frame-check board's decision: excludes the frames in the open session when the board is about its folder,
+     * and runs detection again when asked. Returns what the board tells the user, or null for another folder. EDT.
+     */
+    private String excludeFromBoard(File folder, java.util.List<String> fileNames, boolean runAgain) {
+        ProcessingSession owner = sessions.current();
+        if (owner == null || owner.getFiles().length == 0 || folder == null) return null;
+        File sessionFolder = new File(owner.getFiles()[0].getFilePath()).getAbsoluteFile().getParentFile();
+        if (!sessionFolder.toPath().normalize().equals(folder.getAbsoluteFile().toPath().normalize())) return null;
+        if (uiLocked) return "Wait until the current task has finished, then try again.";
+        setFramesExcluded(owner, fileNames, true);
+        String frames = fileNames.size() == 1 ? "1 frame" : fileNames.size() + " frames";
+        if (!runAgain) return frames + " excluded. Detect again in the main window when you are ready.";
+        startDetection();
+        return frames + " excluded; detection runs again in the main window.";
     }
 
     /** Shows a line in the status bar, for an outcome handled outside this panel. */
@@ -2150,6 +2279,8 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
         subscribedSkyCatalogue = null;
         if (subscribedExcludedAreas != null) subscribedExcludedAreas.removeExcludedAreasListener(excludedAreasChanged);
         subscribedExcludedAreas = null;
+        if (subscribedExcludedFrames != null) subscribedExcludedFrames.removeExcludedFramesListener(excludedFramesChanged);
+        subscribedExcludedFrames = null;
         if (detectionSequenceFrame != null) {
             detectionSequenceFrame.closeForSessionChange();
             detectionSequenceFrame = null;

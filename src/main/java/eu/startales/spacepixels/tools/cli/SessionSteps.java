@@ -357,6 +357,7 @@ final class SessionSteps {
             stages.add(item);
         }
         target.put("stages", stages);
+        recordFrameCheck(target, result, log);
         if (result.getExportDirectory() != null) {
             target.putAll(ReportSummary.of(result.getExportDirectory()));
             target.put("reportFile", result.getReportFile() == null ? null : result.getReportFile().getAbsolutePath());
@@ -364,6 +365,42 @@ final class SessionSteps {
             target.put("report", null);
             target.put("reportFile", null);
         }
+    }
+
+    /**
+     * Logs and records the frames with unusually many single-frame detections, the board with their evidence, and the
+     * command that excludes the frames marked Exclude on it. Nothing is excluded here: the user decides.
+     */
+    private static void recordFrameCheck(Map<String, Object> target, SpacePixelsPipelineResult result, PrintStream log) {
+        if (result.getFlaggedFrames().isEmpty()) return;
+        List<Map<String, Object>> frames = new java.util.ArrayList<>();
+        for (var frame : result.getFlaggedFrames()) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("frame", frame.number());
+            item.put("file", frame.fileName());
+            item.put("detections", frame.detections());
+            item.put("events", frame.events());
+            if (frame.trails() > 0) item.put("trails", frame.trails());
+            if (Double.isFinite(frame.skyStructure())) item.put("skyStructure", Math.round(frame.skyStructure() * 100) / 100.0);
+            item.put("unevenSky", frame.unevenSky());
+            frames.add(item);
+        }
+        Map<String, Object> check = new LinkedHashMap<>();
+        check.put("usualPerFrame", result.getUsualFrameDetections());
+        check.put("limit", result.getFrameDetectionLimit());
+        check.put("flagged", frames);
+        File board = result.getFrameCheckBoard();
+        check.put("board", board == null ? null : board.getAbsolutePath());
+        File folder = result.getPreparedInputDirectory();
+        String numbers = String.join(",", result.getFlaggedFrames().stream().map(f -> String.valueOf(f.number())).sorted().toList());
+        check.put("excludeCommand", board != null
+                ? "spacepixels-cli exclude --folder \"" + folder.getAbsolutePath() + "\" --board \"" + board.getAbsolutePath() + "\""
+                : "spacepixels-cli exclude --folder \"" + folder.getAbsolutePath() + "\" --frames " + numbers);
+        target.put("frameCheck", check);
+        log.println("  Frames " + numbers + " produced far more single-frame detections than the session's usual "
+                + String.format(Locale.US, "%.0f", result.getUsualFrameDetections()) + " per frame"
+                + (board == null ? "." : "; evidence on the board " + board.getAbsolutePath() + "."));
+        log.println("  To leave them out and run again: " + check.get("excludeCommand") + ", then detect again.");
     }
 
     /**
@@ -561,7 +598,8 @@ final class SessionSteps {
             for (File frame : WorkspaceSession.imageFiles(prepared)) {
                 sb.append("f:").append(frame.getName()).append('|').append(frame.length()).append('|').append(frame.lastModified()).append('\n');
             }
-            for (String sidecar : new String[]{ExcludedAreas.FILE_NAME, SkyCatalogue.FILE_NAME, PlateSolutionCorrection.FILE_NAME}) {
+            for (String sidecar : new String[]{ExcludedAreas.FILE_NAME, eu.startales.spacepixels.detection.FrameExclusions.FILE_NAME,
+                    SkyCatalogue.FILE_NAME, PlateSolutionCorrection.FILE_NAME}) {
                 File f = new File(prepared, sidecar);
                 if (f.isFile()) sb.append("s:").append(sidecar).append('|').append(f.length()).append('|').append(f.lastModified()).append('\n');
             }

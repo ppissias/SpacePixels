@@ -44,7 +44,8 @@ public final class IterativeDetectionPipelineService {
     interface Tuner {
         Tuned run(FitsFileInformation[] files, DetectionConfig config, int limit,
                   AutoTuneProfile profile, TransientEngineProgressListener progress, VisualizationSettings visualization,
-                  List<io.github.ppissias.jtransient.engine.ExcludedArea> excludedAreas) throws Exception;
+                  List<io.github.ppissias.jtransient.engine.ExcludedArea> excludedAreas, FrameExclusions excludedFrames)
+                throws Exception;
     }
 
     private static final Logger LOGGER = Logger.getLogger(IterativeDetectionPipelineService.class.getName());
@@ -120,7 +121,7 @@ public final class IterativeDetectionPipelineService {
         if (request.autoTuneProfile() != null) {
             RunPreviewScope.offer(true, () -> RunPreview.cleared("Auto-Tune is choosing the settings for every pass"));
             Tuned tuned = tuner.run(files, config, tuneLimit, request.autoTuneProfile(), progress, request.runOptions().visualization(),
-                    ExcludedAreas.forRun(files, request.sky()));
+                    ExcludedAreas.forRun(files, request.sky()), FrameExclusions.ofRun(files, request.sky()));
             config = tuned.config();
             tuneReport = tuned.telemetry();
             passStart = 30;
@@ -263,8 +264,9 @@ public final class IterativeDetectionPipelineService {
     /** The shared Auto-Tune stage ({@link AutoTuneStage}), shown as 10-30 % of the run; no settings fails the run. */
     private static Tuned tune(FitsFileInformation[] files, DetectionConfig config, int limit,
                               AutoTuneProfile profile, TransientEngineProgressListener progress, VisualizationSettings visualization,
-                              List<io.github.ppissias.jtransient.engine.ExcludedArea> excludedAreas) throws Exception {
-        AutoTunerResult result = AutoTuneStage.run(files, config, limit, profile, visualization, excludedAreas,
+                              List<io.github.ppissias.jtransient.engine.ExcludedArea> excludedAreas,
+                              FrameExclusions excludedFrames) throws Exception {
+        AutoTunerResult result = AutoTuneStage.run(files, config, limit, profile, visualization, excludedAreas, excludedFrames,
                 (percent, message) -> emit(progress, 10 + percent / 5, "Auto-Tune: " + message));
         if (result == null || !result.success || result.optimizedConfig == null) {
             throw new IOException("Auto-Tune did not produce usable settings. Import the dataset normally to experiment with settings."

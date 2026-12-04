@@ -74,7 +74,7 @@ public class WindowMechanicsTest extends MechanicsTestCase {
         assertFalse("the drop zone gives way to the table", GuiActionRunner.execute(() ->
                 window().robot().finder().findAll(window().target(), VisibleText.button("Choose Folder…")).size() > 0));
         assertTrue(GuiActionRunner.execute(() -> window().table().target().isShowing()));
-        assertEquals("1", GuiActionRunner.execute(() -> window().table().target().getValueAt(0, 0)));
+        assertEquals("1", GuiActionRunner.execute(() -> window().table().target().getValueAt(0, eu.startales.spacepixels.gui.FitsFileTableModel.COL_NUMBER)));
     }
 
     /** The captions name what a command will act on, and the panels stay put while they do. */
@@ -89,7 +89,7 @@ public class WindowMechanicsTest extends MechanicsTestCase {
         assertEquals("Plate Solve Selected", GuiActionRunner.execute(solve::getText));
         java.awt.Rectangle previewAt = GuiActionRunner.execute(() -> preview.getBounds());
 
-        window().table().selectRows(1, 2, 3);
+        selectFrames(1, 2, 3);
         waitFor("the captions follow the selection", () -> "Blink Selected (3)".equals(GuiActionRunner.execute(blink::getText)));
         assertEquals("Preview Frame 2", GuiActionRunner.execute(preview::getText));
         assertEquals("Plate Solve Frame 2", GuiActionRunner.execute(solve::getText));
@@ -146,7 +146,7 @@ public class WindowMechanicsTest extends MechanicsTestCase {
     @Test(timeout = 180_000)
     public void blinkCanBeStopped() throws Exception {
         importSyntheticSequence();
-        window().table().selectRows(0, 1, 2);
+        selectFrames(0, 1, 2);
         waitFor("Blink Selected becomes available for three frames",
                 () -> window().button(VisibleText.button("Blink Selected")).isEnabled());
 

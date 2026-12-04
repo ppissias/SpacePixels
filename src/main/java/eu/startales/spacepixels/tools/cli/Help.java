@@ -21,7 +21,7 @@ final class Help {
                     inventory [--workspace <folder>]
                       Lists every session: its frames (time span, exposure, filter, detector, field centre), masks,
                       preparation, plate solution, catalogue, plate correction, known-object predictions (depth, date),
-                      excluded areas (drawn and derived), detection reports, and the next step it needs.""";
+                      excluded areas (drawn and derived), excluded frames, detection reports, and the next step it needs.""";
             case "prepare": return """
                     prepare [<session>...] [--siril <siril-cli>] [--negative-values offset|clip]
                             [--outliers stop|clip|preserve] [--keep-intermediates] [--workspace <folder>]
@@ -119,6 +119,18 @@ final class Help {
                       Writes the objects' observations as an MPC ADES PSV file (six spread observations each unless
                       --all-observations), with the submission details of your SpacePixels settings, and lists what
                       the MPC's checks would object to. Faint movers are measured in sub-stacks when needed.""";
+            case "exclude": return """
+                    exclude [<session>] [--folder <dir>] [--frames <n or file,...>] [--board <frame-check board>]
+                            [--include] [--clear] [--workspace <folder>]
+                      Leaves frames out of quality control, detection and Auto-Tune, as unticking Use in the window
+                      does: they stay with their numbers and are listed as excluded by the user; the files are not
+                      changed. Saved as excluded_frames.json beside the frames (a workspace session's prepared frames,
+                      or --folder), and kept by later runs from the command line and the window.
+                      --frames: frame numbers as reports give them (1 is the first) or file names, comma-separated.
+                      --board: the frames marked Exclude on a frame-check board, which detection writes beside its
+                      report (frame-check.board.json) when frames produce unusually many detections.
+                      --include takes the named frames back; --clear takes every frame back. Without --frames,
+                      --board or --clear, lists the excluded frames.""";
             case "board": return """
                     board <name> [--title <text>] [--remove <panel>] [--workspace <folder>]
                     board <name> <session/report#id>... --panel <id> [--sessions <name,name,...>] [--frames <n>]
@@ -153,6 +165,7 @@ final class Help {
                   recover            look for an object along its predicted path in a session
                   stamps             pictures of chosen objects
                   export             MPC ADES observations of chosen objects
+                  exclude            leave frames out of quality control, detection and Auto-Tune
                   board              a board for the user to review in SpacePixels, and the user's marks
                   help <command>     the options of a command
 

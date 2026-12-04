@@ -26,12 +26,12 @@ public class SavedReportMechanicsTest extends MechanicsTestCase {
         assertEquals("Known fixture variable",session.getVariableStarOverlay().getCandidates().getFirst().name);
         assertEquals(1,session.getFaintMoverOverlay().candidates().size());
         assertEquals(2,session.getFindingOverlay().markers().size());
-        window().table().selectRows(0);
+        selectFrames(0);
         window().button(VisibleText.button("Preview Frame")).click();
         var preview = viewer("Preview Frame");
         requireAllLayers(preview);
         close(preview);
-        window().table().selectRows(0,1,2);
+        selectFrames(0,1,2);
         window().button(VisibleText.button("Blink Selected")).click();
         var blink = viewer("Blink");
         waitFor("blink finishes loading", () -> blink.checkBox(VisibleText.checkBox("Show faint movers")).target().isEnabled());

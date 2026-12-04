@@ -35,6 +35,12 @@ final class SessionFrameLoader {
      */
     static List<ImageFrame> loadAll(FitsFileInformation[] filesInfo, TransientEngineProgressListener listener, int progressEnd)
             throws Exception {
+        return loadAll(filesInfo, eu.startales.spacepixels.detection.FrameExclusions.none(), listener, progressEnd);
+    }
+
+    /** As {@link #loadAll(FitsFileInformation[], TransientEngineProgressListener, int)}, marking the excluded frames. */
+    static List<ImageFrame> loadAll(FitsFileInformation[] filesInfo, eu.startales.spacepixels.detection.FrameExclusions excluded,
+                                    TransientEngineProgressListener listener, int progressEnd) throws Exception {
         int numFrames = filesInfo.length;
         List<ImageFrame> frames = new ArrayList<>();
         for (int i = 0; i < numFrames; i++) {
@@ -48,7 +54,8 @@ final class SessionFrameLoader {
                     throw new Exception("Cannot process: Expected short[][]");
                 }
                 frames.add(new ImageFrame(i, currentFile.getName(), (short[][]) kernel,
-                        filesInfo[i].getObservationTimestamp(), filesInfo[i].getExposureDurationMillis()));
+                        filesInfo[i].getObservationTimestamp(), filesInfo[i].getExposureDurationMillis(),
+                        excluded.isExcluded(currentFile.getName())));
             }
         }
         return frames;
