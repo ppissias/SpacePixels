@@ -98,6 +98,30 @@ public final class SyntheticDatasetFactory {
     }
 
     /**
+     * 32-bit float frames like a survey pipeline's, the first one shifted from the others by ({@code shiftX},
+     * {@code shiftY}), with the DECam identity cards data-quality masks are matched by: exposure number {@code 1000 + i}
+     * and detector S29.
+     */
+    public static Path createMisalignedDecamFloatFitsSequence(Path rootDirectory, String directoryName, int frameCount,
+                                                               int shiftX, int shiftY) throws Exception {
+        Path sequenceDirectory = Files.createDirectories(rootDirectory.resolve(directoryName));
+        for (int i = 0; i < frameCount; i++) {
+            float[][] frame = new float[DEFAULT_HEIGHT][DEFAULT_WIDTH];
+            fill(frame, 0.02f);
+            int sx = (i == 0) ? 0 : shiftX;
+            int sy = (i == 0) ? 0 : shiftY;
+            for (int[] center : STAR_CENTERS) {
+                stampStar(frame, center[0] + sx, center[1] + sy, 0.085f);
+            }
+            Map<String, Object> header = standardHeaderValues(i);
+            header.put("EXPNUM", 1000 + i);
+            header.put("DETPOS", "S29");
+            writeFits(sequenceDirectory.resolve(frameFilename(i)), frame, header);
+        }
+        return sequenceDirectory;
+    }
+
+    /**
      * Frames whose first star field matches none of the later ones (a different pattern, no sky solution), so their
      * alignment cannot be checked; the later frames match each other.
      */

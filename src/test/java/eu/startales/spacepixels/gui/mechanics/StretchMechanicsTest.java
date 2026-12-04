@@ -5,6 +5,7 @@ import org.assertj.swing.edt.GuiActionRunner;
 import org.assertj.swing.finder.JOptionPaneFinder;
 import org.assertj.swing.finder.WindowFinder;
 import org.assertj.swing.fixture.FrameFixture;
+import javax.swing.JDialog;
 import javax.swing.JFrame;
 import org.assertj.swing.fixture.JOptionPaneFixture;
 import org.assertj.swing.fixture.JSliderFixture;
@@ -193,35 +194,53 @@ public class StretchMechanicsTest extends MechanicsTestCase {
     }
 
     /**
-     * 16-bit RGB colour FITS are never loaded as a colour session: declining conversion leaves no session loaded,
-     * and accepting converts linearly to 16-bit monochrome in _16bit_mono and imports it when confirmed.
+     * 16-bit RGB colour FITS are never loaded as a colour session: declining conversion leaves no session loaded and
+     * writes nothing, and accepting converts linearly to 16-bit monochrome and imports the frames published in
+     * prepared_<timestamp> inside the source folder (F46).
      */
     @Test(timeout = 180_000)
     public void colourImportRequiresMonochromeConversionAndImportsConvertedMono() throws Exception {
         Path sequence = SyntheticDatasetFactory.createColor16FitsSequence(folder.newFolder("auto-colour").toPath(), "session", 5);
-        // Declining conversion leaves no session loaded and creates no output directory.
+        // Declining conversion leaves no session loaded and creates no folder.
         GuiActionRunner.execute(() -> application().importFolder(sequence.toFile()));
         var declined = JOptionPaneFinder.findOptionPane().withTimeout(30_000).using(robot());
-        assertTrue(String.valueOf(GuiActionRunner.execute(() -> declined.target().getMessage()))
-                .contains("convert this sequence to 16-bit monochrome"));
+        String question = String.valueOf(GuiActionRunner.execute(() -> declined.target().getMessage()));
+        assertTrue(question, question.contains("16-bit colour") && question.contains("Convert them into a new folder"));
         declined.noButton().click();
         waitFor("import declined leaves no session", () -> GuiActionRunner.execute(() -> application().getSession() == null));
-        assertFalse(sequence.resolve("_16bit_mono").toFile().exists());
+        assertEquals(List.of(), subfolders(sequence));
 
-        // Accepting converts to _16bit_mono (no _16bit_color, no _stretched) and loads the mono frames.
+        // Accepting converts to 16-bit monochrome (no colour copy, no stretched copy) and loads the published frames.
         GuiActionRunner.execute(() -> application().importFolder(sequence.toFile()));
-        var offered = JOptionPaneFinder.findOptionPane().withTimeout(30_000).using(robot());
-        offered.yesButton().click();
-        var converted = JOptionPaneFinder.findOptionPane().withTimeout(60_000).using(robot());
-        assertTrue(String.valueOf(GuiActionRunner.execute(() -> converted.target().getMessage()))
-                .contains("automatically load the newly created 16-bit monochrome directory"));
-        converted.yesButton().click();
+        JOptionPaneFinder.findOptionPane().withTimeout(30_000).using(robot()).yesButton().click();
         waitFor("the converted mono dataset is imported", () -> GuiActionRunner.execute(() -> application().getSession() != null
                 && application().getSession().getFiles().length == 5
                 && java.util.Arrays.stream(application().getSession().getFiles()).allMatch(file -> file.isMonochrome()
-                && Path.of(file.getFilePath()).getParent().equals(sequence.resolve("_16bit_mono")))));
-        assertFalse(sequence.resolve("_16bit_color").toFile().exists());
-        assertFalse(sequence.resolve("_stretched").toFile().exists());
+                && Path.of(file.getFilePath()).getParent().getParent().equals(sequence)
+                && Path.of(file.getFilePath()).getParent().getFileName().toString().startsWith("prepared_"))));
+        // The conversion's working folder, if one is left, is offered for removal: keep it here.
+        long until = System.currentTimeMillis() + 3000;
+        while (System.currentTimeMillis() < until) {
+            JDialog question2 = GuiActionRunner.execute(() -> {
+                for (java.awt.Window w : java.awt.Window.getWindows()) {
+                    if (w instanceof JDialog d && d.isShowing() && "Working Folders".equals(d.getTitle())) return d;
+                }
+                return null;
+            });
+            if (question2 != null) {
+                new org.assertj.swing.fixture.DialogFixture(robot(), question2).button(VisibleText.button("Keep Them")).click();
+                break;
+            }
+            Thread.sleep(100);
+        }
+        assertTrue(subfolders(sequence).stream().noneMatch(name -> name.contains("color") || name.contains("stretched")));
+    }
+
+    private static List<String> subfolders(Path folder) {
+        File[] children = folder.toFile().listFiles(File::isDirectory);
+        List<String> names = new ArrayList<>();
+        if (children != null) for (File child : children) names.add(child.getName());
+        return names;
     }
 
     /** Opens the workspace using Main's visible entry point. */
