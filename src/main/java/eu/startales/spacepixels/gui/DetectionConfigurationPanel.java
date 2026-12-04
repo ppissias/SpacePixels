@@ -134,9 +134,8 @@ public class DetectionConfigurationPanel extends JPanel {
     private JSpinner spinLocalActivityClusterRadiusPixels, spinLocalActivityClusterMinFrames, spinCommonMotionShiftTolerance;
 
     // --- Quality Control Spinners ---
-    private JSpinner spinStarCountSigma, spinFwhmSigma;
-    private JSpinner spinEccentricitySigma, spinBackgroundSigma;
-    private JSpinner spinMinBgDevAdu;
+    private JSpinner spinMinStarCountFraction, spinFwhmSigma;
+    private JSpinner spinEccentricitySigma;
 
     private JSpinner spinBrightStarEccentricitySigma;
     private JCheckBox chkEnableBrightStarEccentricityFilter;
@@ -164,7 +163,7 @@ public class DetectionConfigurationPanel extends JPanel {
     static final String SECTION_HEADER = "spacepixels.sectionHeader";
     /** Client property marking a section header whose settings are shown only with "Show expert settings". */
     static final String EXPERT_SECTION = "spacepixels.expertSection";
-    /** Frame rejection presets; each sets the five session outlier limits together. */
+    /** Frame rejection presets; each sets the four session limits together. */
     private static final String[] FRAME_REJECTION_PRESETS = {"Lenient", "Normal", "Strict"};
     /** Labels of the faint-mover search speeds 0, 1 and 2. */
     private static final String[] FAINT_MOVER_SPEEDS = FaintMoverRuntimeEstimate.SPEED_NAMES;
@@ -1188,13 +1187,11 @@ public class DetectionConfigurationPanel extends JPanel {
 
         panel.add(Box.createVerticalStrut(10));
         panel.add(createExpertSectionHeader("Session Outlier Rejection (MAD)"));
-        spinStarCountSigma = addTypedDouble(panel, QualitySettings.STAR_COUNT_SIGMA_DEVIATION, 0.0, 10.0, 0.1);
+        spinMinStarCountFraction = addTypedDouble(panel, QualitySettings.MIN_STAR_COUNT_FRACTION, 0.0, 1.0, 0.05);
         spinFwhmSigma = addTypedDouble(panel, QualitySettings.FWHM_SIGMA_DEVIATION, 0.0, 10.0, 0.1);
         spinEccentricitySigma = addTypedDouble(panel, QualitySettings.ECCENTRICITY_SIGMA_DEVIATION, 0.0, 10.0, 0.1);
         chkEnableBrightStarEccentricityFilter = addTypedCheckbox(panel, QualitySettings.ENABLE_BRIGHT_STAR_ECCENTRICITY_FILTER);
         spinBrightStarEccentricitySigma = addTypedDouble(panel, QualitySettings.BRIGHT_STAR_ECCENTRICITY_SIGMA_DEVIATION, 0.0, 10.0, 0.1);
-        spinBackgroundSigma = addTypedDouble(panel, QualitySettings.BACKGROUND_SIGMA_DEVIATION, 0.0, 10.0, 0.1);
-        spinMinBgDevAdu = addTypedDouble(panel, QualitySettings.MIN_BACKGROUND_DEVIATION_ADU, 0.0, 10000.0, 5.0);
 
         panel.add(Box.createVerticalStrut(10));
         panel.add(createSectionHeader("Registration"));
@@ -1419,27 +1416,27 @@ public class DetectionConfigurationPanel extends JPanel {
         }
     }
 
-    /** The five session outlier limits a frame rejection preset sets, in a fixed order. */
+    /** The four session limits a frame rejection preset sets, in a fixed order. */
     private JSpinner[] frameRejectionSpinners() {
-        return new JSpinner[]{spinStarCountSigma, spinFwhmSigma, spinEccentricitySigma, spinBrightStarEccentricitySigma, spinBackgroundSigma};
+        return new JSpinner[]{spinMinStarCountFraction, spinFwhmSigma, spinEccentricitySigma, spinBrightStarEccentricitySigma};
     }
 
     private static double[] frameRejectionPresetValues(String preset) {
         if ("Lenient".equals(preset)) {
-            return new double[]{3.0, 3.5, 4.5, 4.5, 4.5};
+            return new double[]{0.5, 3.5, 4.5, 4.5};
         }
         if ("Strict".equals(preset)) {
-            return new double[]{1.5, 2.0, 2.5, 2.5, 2.5};
+            return new double[]{0.7, 2.0, 2.5, 2.5};
         }
         DetectionConfig defaults = new DetectionConfig();
-        return new double[]{defaults.starCountSigmaDeviation, defaults.fwhmSigmaDeviation, defaults.eccentricitySigmaDeviation,
-                defaults.brightStarEccentricitySigmaDeviation, defaults.backgroundSigmaDeviation};
+        return new double[]{defaults.minStarCountFraction, defaults.fwhmSigmaDeviation, defaults.eccentricitySigmaDeviation,
+                defaults.brightStarEccentricitySigmaDeviation};
     }
 
-    /** Choosing a preset sets the five limits; editing a limit shows the matching preset, or Custom. */
+    /** Choosing a preset sets the four limits; editing a limit shows the matching preset, or Custom. */
     private void setupFrameRejectionPreset() {
-        cmbFrameRejection.setToolTipText("<html>Lenient: star count 3.0, FWHM 3.5, eccentricity and background 4.5 sigma.<br>"
-                + "Normal: the defaults (2.0, 2.5, 3.0).<br>Strict: star count 1.5, FWHM 2.0, eccentricity and background 2.5 sigma.</html>");
+        cmbFrameRejection.setToolTipText("<html>Lenient: at least 0.5 × the median star count; FWHM 3.5, eccentricity 4.5 sigma.<br>"
+                + "Normal: the defaults (0.6 × the median star count; 2.5, 3.0 sigma).<br>Strict: at least 0.7 × the median star count; FWHM 2.0, eccentricity 2.5 sigma.</html>");
         cmbFrameRejection.addActionListener(e -> {
             Object selected = cmbFrameRejection.getSelectedItem();
             if (syncingFrameRejection || selected == null || FRAME_REJECTION_CUSTOM.equals(selected)) {

@@ -587,14 +587,11 @@ final class PipelineDiagnosticsSectionWriter {
                 100 * pipelineTelemetry.qualityAreaFraction) : "")
                 + (pipelineTelemetry.qualityThresholds.available ? "" : " No session limits could be derived for this run.") + "</p>");
         report.println("<div class='compact-threshold-grid'>");
+        report.println("<div class='config-item'><span>Median Star Count</span><span class='val'>" + (Double.isFinite(pipelineTelemetry.qualityThresholds.medianStarCount) ? String.valueOf(Math.round(pipelineTelemetry.qualityThresholds.medianStarCount)) : "n/a") + "</span></div>");
         report.println("<div class='config-item'><span>Min Allowed Star Count</span><span class='val'>" + (Double.isFinite(pipelineTelemetry.qualityThresholds.minAllowedStarCount) ? String.valueOf((long) Math.ceil(pipelineTelemetry.qualityThresholds.minAllowedStarCount)) : "n/a") + "</span></div>");
         report.println("<div class='config-item'><span>Max Allowed FWHM</span><span class='val'>" + ReportFormat.formatOptionalMetric(pipelineTelemetry.qualityThresholds.maxAllowedFwhm) + "</span></div>");
         report.println("<div class='config-item'><span>Max Allowed Eccentricity</span><span class='val'>" + ReportFormat.formatOptionalMetric(pipelineTelemetry.qualityThresholds.maxAllowedEccentricity) + "</span></div>");
         report.println("<div class='config-item'><span>Max Bright-Star Eccentricity</span><span class='val'>" + ReportFormat.formatOptionalMetric(pipelineTelemetry.qualityThresholds.maxAllowedBrightStarEccentricity) + "</span></div>");
-        report.println("<div class='config-item'><span>Background Median Baseline</span><span class='val'>" + ReportFormat.formatOptionalMetric(pipelineTelemetry.qualityThresholds.backgroundMedianBaseline) + "</span></div>");
-        report.println("<div class='config-item'><span>Max Background Deviation</span><span class='val'>" + ReportFormat.formatOptionalMetric(pipelineTelemetry.qualityThresholds.maxAllowedBackgroundDeviation) + "</span></div>");
-        report.println("<div class='config-item'><span>Min Allowed Bg Median</span><span class='val'>" + ReportFormat.formatOptionalMetric(pipelineTelemetry.qualityThresholds.minAllowedBackgroundMedian) + "</span></div>");
-        report.println("<div class='config-item'><span>Max Allowed Bg Median</span><span class='val'>" + ReportFormat.formatOptionalMetric(pipelineTelemetry.qualityThresholds.maxAllowedBackgroundMedian) + "</span></div>");
         report.println("</div>");
         report.println("<div class='scroll-box compact-table-box'>");
         report.println("<table><thead><tr><th>Frame</th><th>Filename</th><th>Bg Median</th><th>Bg Sigma</th><th>Median FWHM</th><th>Median Ecc</th><th>Bright-Star Median Ecc</th><th>Stars</th><th>Shape Stars</th><th>Bright Shape Stars</th><th>FWHM Stars</th><th>Status</th><th>Rejection Reason</th></tr></thead><tbody>");

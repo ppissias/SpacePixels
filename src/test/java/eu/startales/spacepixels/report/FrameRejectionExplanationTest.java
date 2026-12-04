@@ -12,11 +12,10 @@ public class FrameRejectionExplanationTest {
         telemetry.frameQualityStats.add(other);
         telemetry.frameQualityStats.add(rejected);
         telemetry.qualityThresholds.available = true;
-        telemetry.qualityThresholds.minAllowedStarCount = 400;
-        String details = FrameRejectionExplanation.details(telemetry, rejection(7, "Star Count dropped anomalously low"));
-        assertTrue(details, details.contains("120"));
-        assertTrue(details, details.contains("400.0"));
-        assertTrue(details, details.contains("70.0% below"));
+        telemetry.qualityThresholds.medianStarCount = 300;
+        telemetry.qualityThresholds.minAllowedStarCount = 180;
+        String details = FrameRejectionExplanation.details(telemetry, rejection(7, "Star count too low (clouds, haze or twilight)"));
+        assertEquals("Stars detected: 120, 40% of the session median (300); required minimum: 180.0, 60% of the median.", details);
         assertFalse(details, details.contains("900"));
     }
 
@@ -33,25 +32,9 @@ public class FrameRejectionExplanationTest {
         assertTrue(FrameRejectionExplanation.details(t, rejection(0, "Bright-star eccentricity spiked (Tracking error/Wind)")).contains("0.810; maximum allowed: 0.750"));
     }
 
-    @Test public void backgroundRejectionShowsBaselineDeviationAndAllowedRange() {
-        PipelineTelemetry t = new PipelineTelemetry();
-        var f = frame(0); f.backgroundMedian = 1240;
-        t.frameQualityStats.add(f);
-        var limits = t.qualityThresholds;
-        limits.available = true;
-        limits.backgroundMedianBaseline = 1000;
-        limits.maxAllowedBackgroundDeviation = 100;
-        limits.minAllowedBackgroundMedian = 900;
-        limits.maxAllowedBackgroundMedian = 1100;
-        String text = FrameRejectionExplanation.details(t, rejection(0, "Background deviation (Clouds/Light leak)"));
-        assertTrue(text, text.contains("deviation: 240.00 ADU"));
-        assertTrue(text, text.contains("maximum allowed deviation: 100.00 ADU"));
-        assertTrue(text, text.contains("900.00–1100.00 ADU"));
-    }
-
     @Test public void unavailableMeasurementsDoNotInventLimits() {
         PipelineTelemetry t = new PipelineTelemetry();
-        var rejection = rejection(0, "Star Count dropped anomalously low");
+        var rejection = rejection(0, "Star count too low (clouds, haze or twilight)");
         assertEquals("", FrameRejectionExplanation.details(t, rejection));
         var f = frame(0); f.starCount = 120; t.frameQualityStats.add(f);
         assertEquals("Stars detected: 120.", FrameRejectionExplanation.details(t, rejection));

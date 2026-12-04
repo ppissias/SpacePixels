@@ -57,7 +57,7 @@ public class LivePreviewPipelineTest {
         config.strictExposureKinematics = false;
         config.enableCommonMotionRejection = false;
         config.enableCameraFixedRejection = false;
-        config.starCountSigmaDeviation = 1.5;
+        config.minStarCountFraction = 0.6;
         AppConfig app = new AppConfig();
         FitsFileInformation[] files;
         try (FitsImportService importer = new FitsImportService(source, null)) {

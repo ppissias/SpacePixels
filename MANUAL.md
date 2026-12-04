@@ -137,6 +137,18 @@ Before detection, **Run quality control**, above the frame list, checks **every 
 
 The frame table fills its **Quality**, **FWHM (px)**, **Stars**, **Elongation** and **QC reason** columns; the columns stay where they are. **Would keep** rows have a light green tint; **Would reject** rows have a light red tint. The toolbar above the list counts them, says **QC stale** once the settings have changed, and warns when too few frames would remain for detection.
 
+A frame is left out for one of two reasons:
+- **It reaches much less deep than the session's typical frame.** It has fewer stars than **Minimum Star Count** (0.6) times the session's median star count, because of cloud, haze, twilight or bad seeing. Stars are counted above each frame's own noise, so 0.6 keeps frames down to about half a magnitude shallower than the median frame.
+- **Its stars are much blurrier or more elongated than usual** (FWHM and eccentricity limits).
+
+A brighter sky alone is not a reason: each frame is measured against its own sky, and the depth a bright sky costs shows in the star count. **Strictness** on the Quality Control page sets these limits together:
+
+| Strictness | Minimum Star Count | FWHM | Eccentricity |
+|---|---|---|---|
+| **Lenient** | 0.5 | 3.5 | 4.5 |
+| **Normal** | 0.6 | 2.5 | 3.0 |
+| **Strict** | 0.7 | 2.0 | 2.5 |
+
 Quality control also checks that the frames are aligned on the stars (**Check Registration**, on by default): it follows the bright stars from frame to frame, over the whole frame and in 4 × 4 zones. A frame whose stars jump against the frames before and after it is left out with the reason *Registration jump*. Stars that slowly move during the session, for example at the edges of a wide field when the alignment does not correct lens distortion, leave light past the star masks that detection can take for moving objects. Quality control then shows **⚠ Registration** in the toolbar. Click it to see how far the stars move in each zone, in star widths (FWHM). When zones are flagged, **Exclude these areas** adds them to the session's excluded areas after you press it; run quality control again afterwards. When the whole star field moves, the frames were not aligned on the stars (for example aligned on a moving target): align them again on the stars. The two limits (**Registration Jump Limit**, 0.5 FWHM, and **Registration Creep Limit**, 0.3 FWHM) are expert settings on the Quality Control page. Every imported frame remains listed and selected frames stay selected; this check does not remove files or alter the input for a later detection run. That run evaluates quality again using its captured settings.
 
 ![Quality details of a rejected frame, with each measurement beside its session limit](docs/images/manual/ui-quality-details.png)

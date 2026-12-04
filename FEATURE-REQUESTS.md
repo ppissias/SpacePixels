@@ -24,7 +24,6 @@ A request is a proposal until the maintainer decides on it. A settled choice is 
 | [F44](#f44-own-registration-when-siril-fails-in-crowded-fields) | Own registration when Siril fails in crowded fields | Implemented 2026-12-04: frames Siril skips for star matching are registered by SpacePixels (67 of 68 on A1j); end-to-end check open |
 | [F45](#f45-faster-and-more-resilient-solar-system-predictions) | Faster and more resilient solar-system predictions | Requested 2026-12-03; stage 1 (User-Agent, one JPL request at a time, retries, timings) implemented 2026-12-03; stages 2–4 proposed |
 | [F46](#f46-prepared-import-layout-intermediate-cleanup-and-data-quality-mask-handling) | Prepared import layout, intermediate cleanup and data-quality mask handling | Decided 2026-12-04; one shared preparation (window and CLI, `prepared_<timestamp>` layout, cleanup prompt) once-only masks with Refresh, the alignment check of every frame, own alignment without Siril, the F44 fallback and the B1m detection comparison done |
-| [F47](#f47-frame-quality-settings-and-explanations-follow-qc-1-to-qc-3) | Frame quality settings and explanations follow JTransient QC-1 to QC-3 | Proposed 2026-12-04, with the engine proposals |
 
 Registration quality is owned by JTransient: [registration quality](../JTransient/FEATURE-REQUESTS.md#pt-5-registration-quality-and-shared-jitter-tolerances). ST-7 is closed: the maintainer confirmed that the [existing single faint-streak retention](../JTransient/ALGORITHM.md#135-faint-streak-search), using the shared elongation/size and shape checks, meets the request; no separate threshold is needed. The requested [plain-English scientific photometry overview](../JTransient/ALGORITHM.md#photometry-in-plain-english) is now in the algorithm reference. Application settings, reports and callers must follow any agreed engine changes in the same work.
 
@@ -789,17 +788,3 @@ The DECam `identify` measurement with step times is still to be repeated. The st
 - **Auto-apply after GUI plate solving:** whether writing a WCS header (`WriteWcsTask`) on an already-16-bit session whose masks could not be placed at import should automatically derive masks right away, or wait for the user to click **Refresh from masks**.
 - **Mask read error in `spacepixels-cli prepare`:** whether an unreadable mask during `prepare` should warn and leave strict stopping to `detect --on-mask-error stop`, or fail `prepare` directly.
 - **Button visibility when no `dq_masks/` exists:** whether **Refresh from masks** should stay hidden/disabled unless a `dq_masks/` folder is reachable, or stay visible and explain when none is found.
-
-## F47. Frame quality settings and explanations follow QC-1 to QC-3
-
-**Proposed (2026-12-04), with JTransient's [QC-1, QC-2 and QC-3](../JTransient/FEATURE-REQUESTS.md#qc-1-star-count-rejection-envelope).** The maintainer agreed to move frame quality control from spread-based limits to depth: a share of the session's median star count, no rejection on the background level alone, and possibly a check of frames that produce many single-frame detections. The details are refined in JTransient first. The application then follows:
-
-- **Settings panel** ([QualitySettings](src/main/java/eu/startales/spacepixels/config/QualitySettings.java)):
-  - "Star Count Drop Sigma" becomes a percentage of the median star count.
-  - "Background Deviation Sigma" and "Min Background Deviation (ADU)" go away.
-  - The strictness presets in [DetectionConfigurationPanel](src/main/java/eu/startales/spacepixels/gui/DetectionConfigurationPanel.java) are set again.
-  - Saved profiles with the old keys still load.
-- **Rejection explanations** ([FrameRejectionExplanation](src/main/java/eu/startales/spacepixels/report/FrameRejectionExplanation.java)) and the report's pipeline diagnostics describe the new limits: for example "412 stars, 58 % of the session median; the limit is 60 %".
-- **QC-3**, if adopted: the report and the viewers name a flagged frame and show which of its detections were set aside.
-- **Manual and CLI help:** the quality-control section of the [manual](MANUAL.md) and the profile keys.
-- **Preparation:** the alignment check's reference frame comes from the same quality control ([F46](#f46-prepared-import-layout-intermediate-cleanup-and-data-quality-mask-handling)), so it follows the new rules without changes of its own.

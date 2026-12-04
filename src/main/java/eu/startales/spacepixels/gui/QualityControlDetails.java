@@ -172,7 +172,9 @@ final class QualityControlDetails {
         heading(grid, 2, "Session limit");
         int row = 1;
         row = measurement(grid, row, "Stars", null, number(frame.starCount(), 0, ""), null,
-                limits.available() ? "at least " + number(limits.minimumStarCount(), 1, "") : NO_LIMIT, null);
+                limits.available() ? "at least " + number(limits.minimumStarCount(), 1, "") : NO_LIMIT,
+                limits.available() && limits.medianStarCount() > 0 ? number(100 * limits.minimumStarCount() / limits.medianStarCount(), 0, "")
+                        + " % of the median " + number(limits.medianStarCount(), 0, "") : null);
         row = measurement(grid, row, "FWHM", frame.fwhmStarCount() + " reference stars",
                 available(frame.medianFwhm(), frame.fwhmStarCount() > 0, 2, " px"), null,
                 limits.available() ? "at most " + number(limits.maximumFwhm(), 2, " px") : NO_LIMIT, null);
@@ -182,9 +184,7 @@ final class QualityControlDetails {
         row = measurement(grid, row, "Bright-star elongation", frame.brightStarShapeStarCount() + " bright reference stars",
                 available(frame.brightStarMedianElongation(), frame.brightStarShapeStarCount() > 0, 3, ""), null,
                 limits.available() ? "at most " + number(limits.maximumBrightStarElongation(), 3, "") : NO_LIMIT, null);
-        row = measurement(grid, row, "Sky median", null, number(frame.backgroundMedian(), 1, " ADU"), null,
-                limits.available() ? number(limits.minimumBackground(), 1, "") + " to " + number(limits.maximumBackground(), 1, " ADU") : NO_LIMIT,
-                limits.available() ? "Baseline " + number(limits.backgroundBaseline(), 1, "") + " ± " + number(limits.maximumBackgroundDeviation(), 1, "") : null);
+        row = measurement(grid, row, "Sky median", null, number(frame.backgroundMedian(), 1, " ADU"), null, NO_LIMIT, null);
         measurement(grid, row, "Background noise", null, number(frame.backgroundNoise(), 1, " ADU"), null, NO_LIMIT, null);
         return grid;
     }
@@ -396,14 +396,11 @@ final class QualityControlDetails {
                 .append("Background noise: ").append(value(frame.backgroundNoise(), true)).append(" ADU\n\nSESSION LIMITS\n");
         if (!limits.available()) text.append("Statistical session thresholds unavailable: too few frames for the configured baseline.\n")
                 .append("Registration and coverage exclusions still apply.\n");
-        else text.append("Minimum star count: ").append(value(limits.minimumStarCount(), true)).append("\n")
+        else text.append("Median star count: ").append(value(limits.medianStarCount(), true)).append("\n")
+                .append("Minimum star count: ").append(value(limits.minimumStarCount(), true)).append("\n")
                 .append("Maximum FWHM: ").append(value(limits.maximumFwhm(), true)).append(" px\n")
                 .append("Maximum elongation: ").append(value(limits.maximumElongation(), true)).append("\n")
-                .append("Maximum bright-star elongation: ").append(value(limits.maximumBrightStarElongation(), true)).append("\n")
-                .append("Sky baseline: ").append(value(limits.backgroundBaseline(), true)).append(" ADU\n")
-                .append("Maximum sky deviation: ").append(value(limits.maximumBackgroundDeviation(), true)).append(" ADU\n")
-                .append("Allowed sky median: ").append(value(limits.minimumBackground(), true)).append(" to ")
-                .append(value(limits.maximumBackground(), true)).append(" ADU\n");
+                .append("Maximum bright-star elongation: ").append(value(limits.maximumBrightStarElongation(), true)).append("\n");
         text.append("Common area used to measure quality: ").append(value(result.qualityAreaFraction() * 100, true)).append("%\n")
                 .append("Common area after rejection: ").append(value(result.retainedAreaFraction() * 100, true)).append("%\n\nREGISTRATION PADDING FIT\n");
         var fit = frame.registration();

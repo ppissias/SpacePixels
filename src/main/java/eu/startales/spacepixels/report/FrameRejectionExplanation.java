@@ -20,10 +20,12 @@ final class FrameRejectionExplanation {
         if (reason.startsWith("star count")) {
             String observed = "Stars detected: " + frame.starCount;
             if (!available || !Double.isFinite(limits.minAllowedStarCount)) return observed + ".";
-            double minimum = limits.minAllowedStarCount;
-            return observed + String.format(Locale.US, "; required minimum: %.1f", minimum)
-                    + (minimum > 0 && frame.starCount < minimum
-                    ? String.format(Locale.US, " (%.1f%% below the minimum)", 100 * (minimum - frame.starCount) / minimum) : "") + ".";
+            double minimum = limits.minAllowedStarCount, median = limits.medianStarCount;
+            if (!Double.isFinite(median) || median <= 0) {
+                return observed + String.format(Locale.US, "; required minimum: %.1f.", minimum);
+            }
+            return observed + String.format(Locale.US, ", %.0f%% of the session median (%.0f); required minimum: %.1f, %.0f%% of the median.",
+                    100 * frame.starCount / median, median, minimum, 100 * minimum / median);
         }
         if (reason.startsWith("fwhm")) {
             return upperLimit("FWHM", frame.medianFWHM, available ? limits.maxAllowedFwhm : Double.NaN, " px");
@@ -35,15 +37,6 @@ final class FrameRejectionExplanation {
         if (reason.startsWith("eccentricity")) {
             return upperLimit("Median eccentricity", frame.medianEccentricity,
                     available ? limits.maxAllowedEccentricity : Double.NaN, "");
-        }
-        if (reason.startsWith("background deviation") && Double.isFinite(frame.backgroundMedian)) {
-            String observed = String.format(Locale.US, "Sky background: %.2f ADU", frame.backgroundMedian);
-            if (!available || !Double.isFinite(limits.backgroundMedianBaseline)
-                    || !Double.isFinite(limits.maxAllowedBackgroundDeviation)) return observed + ".";
-            return observed + String.format(Locale.US,
-                    "; session baseline: %.2f ADU; deviation: %.2f ADU; maximum allowed deviation: %.2f ADU (allowed range %.2f–%.2f ADU).",
-                    limits.backgroundMedianBaseline, Math.abs(frame.backgroundMedian - limits.backgroundMedianBaseline),
-                    limits.maxAllowedBackgroundDeviation, limits.minAllowedBackgroundMedian, limits.maxAllowedBackgroundMedian);
         }
         return "";
     }

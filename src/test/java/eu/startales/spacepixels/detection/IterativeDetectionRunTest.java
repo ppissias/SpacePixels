@@ -166,7 +166,7 @@ public class IterativeDetectionRunTest {
         config.strictExposureKinematics = false;
         config.enableCommonMotionRejection = false;
         config.enableCameraFixedRejection = false;
-        config.starCountSigmaDeviation = 1.5;
+        config.minStarCountFraction = 0.6;
         AppConfig app = new AppConfig();
         IterativeDetectionRequest request = request(source, config, app, new IterativeDetectionPlan(5, 3, 8));
         File index = new IterativeDetectionPipelineService().run(request, null, null);

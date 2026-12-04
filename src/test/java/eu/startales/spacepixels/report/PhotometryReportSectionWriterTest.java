@@ -46,9 +46,8 @@ public class PhotometryReportSectionWriterTest {
         DetectionConfig config = new DetectionConfig();
         config.enableVariableStarDetection = true;
         config.enableSlowMoverDetection = false;
-        config.starCountSigmaDeviation = 100.0;
+        config.minStarCountFraction = 0;
         config.fwhmSigmaDeviation = 100.0;
-        config.backgroundSigmaDeviation = 100.0;
 
         JTransientEngine engine = new JTransientEngine();
         PipelineResult result;

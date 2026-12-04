@@ -20,7 +20,7 @@ public class QualityControlReadoutTest {
             String key = QualityControlSnapshot.settingsKey(config);
             var metrics = List.of(frame(0, false), frame(1, true));
             var result = new FrameQualityResult(metrics, new FrameQualityResult.Thresholds(false,
-                    Double.NaN, Double.NaN, Double.NaN, Double.NaN, Double.NaN, Double.NaN, Double.NaN, Double.NaN), 0.9, 0.95,
+                    Double.NaN, Double.NaN, Double.NaN, Double.NaN, Double.NaN), 0.9, 0.95,
                     FrameQualityResult.RegistrationCheck.notMeasured("switched off"));
             var snapshot = new QualityControlSnapshot(QualityControlSnapshot.inputs(files), key, result);
             var model = new FitsFileTableModel(files);
@@ -75,7 +75,7 @@ public class QualityControlReadoutTest {
             var fit = new FrameQualityResult.Registration(1.25, -0.5, 0, 0.125, true);
             var frame = new FrameQualityResult.Frame(1, "b.fit", true, "Too few stars <60%", 1102.5, 56.5, 3.125, 1.25, 1.125, 812, 300, 12, 120, fit);
             var metrics = List.of(frame(0, false), frame, new FrameQualityResult.Frame(2, "c.fit", false, "OK", 1100, 55, 3, 1.2, 1.1, 900, 310, 13, 125, fit));
-            var limits = new FrameQualityResult.Thresholds(true, 300.5, 4.5, 1.6, 1.55, 1100, 50, 1050, 1150);
+            var limits = new FrameQualityResult.Thresholds(true, 500, 300.5, 4.5, 1.6, 1.55);
             var result = new FrameQualityResult(metrics, limits, 0.983, 0.978,
                     FrameQualityResult.RegistrationCheck.notMeasured("switched off"));
             var snapshot = new QualityControlSnapshot(QualityControlSnapshot.inputs(files), QualityControlSnapshot.settingsKey(new DetectionConfig()), result);
@@ -87,8 +87,8 @@ public class QualityControlReadoutTest {
             assertTrue(shown.contains("3.13 px"));
             assertTrue(shown.contains("at most 4.50 px"));
             assertTrue(shown.contains("1,102.5 ADU"));
-            assertTrue(shown.contains("1,050.0 to 1,150.0 ADU"));
-            assertTrue(shown.contains("Baseline 1,100.0 ± 50.0"));
+            assertTrue("the star limit's share of the median", shown.contains("60 % of the median 500"));
+            assertFalse("the sky level has no limit", shown.contains("Baseline"));
             assertTrue(shown.contains("98.3 %"));
             assertTrue(shown.contains("1.25 / -0.50 px"));
             assertTrue(shown.contains("Usable"));

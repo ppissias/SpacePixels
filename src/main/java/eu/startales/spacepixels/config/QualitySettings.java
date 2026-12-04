@@ -4,11 +4,11 @@ import java.util.List;
 
 /** Typed definitions for the existing quality controls; hidden engine fields remain unbound. */
 public final class QualitySettings {
-    public static final DetectionSetting<Double> STAR_COUNT_SIGMA_DEVIATION = new DetectionSetting<>(
-            "starCountSigmaDeviation", "Star Count Drop Sigma", "sigma",
-            "Rejects frames whose star count falls too far below the session median. Higher values are more tolerant.",
-            true, Double.class, config -> config.starCountSigmaDeviation,
-            (config, value) -> config.starCountSigmaDeviation = value);
+    public static final DetectionSetting<Double> MIN_STAR_COUNT_FRACTION = new DetectionSetting<>(
+            "minStarCountFraction", "Minimum Star Count", "× median",
+            "Rejects frames with fewer stars than this share of the session's median star count: frames that reach much less deep, through cloud, haze, twilight or bad seeing. 0.6 keeps frames down to about half a magnitude shallower than the typical frame. Lower values are more tolerant; 0 turns the check off.",
+            true, Double.class, config -> config.minStarCountFraction,
+            (config, value) -> config.minStarCountFraction = value);
     public static final DetectionSetting<Double> FWHM_SIGMA_DEVIATION = new DetectionSetting<>(
             "fwhmSigmaDeviation", "FWHM Spike Sigma", "sigma",
             "Rejects frames whose median FWHM rises too far above the session median. Higher values are more tolerant.",
@@ -29,16 +29,6 @@ public final class QualitySettings {
             "Rejects frames whose bright-star median eccentricity rises too far above the session median. Higher values are more tolerant.",
             true, Double.class, config -> config.brightStarEccentricitySigmaDeviation,
             (config, value) -> config.brightStarEccentricitySigmaDeviation = value);
-    public static final DetectionSetting<Double> BACKGROUND_SIGMA_DEVIATION = new DetectionSetting<>(
-            "backgroundSigmaDeviation", "Background Deviation Sigma", "sigma",
-            "Rejects frames whose background level deviates too much from the session median. Higher values are more tolerant.",
-            true, Double.class, config -> config.backgroundSigmaDeviation,
-            (config, value) -> config.backgroundSigmaDeviation = value);
-    public static final DetectionSetting<Double> MIN_BACKGROUND_DEVIATION_ADU = new DetectionSetting<>(
-            "minBackgroundDeviationADU", "Min Background Deviation (ADU)", "ADU",
-            "Smallest allowed sky-level shift, in ADU, even when the measured session variation is tiny. The allowed shift is also never smaller than the typical sky noise of one frame.",
-            true, Double.class, config -> config.minBackgroundDeviationADU,
-            (config, value) -> config.minBackgroundDeviationADU = value);
     public static final DetectionSetting<Boolean> ENABLE_REGISTRATION_CHECK = new DetectionSetting<>(
             "enableRegistrationCheck", "Check Registration", "",
             "Checks that the frames are aligned on the stars, over the whole frame and in 4 x 4 zones. Frames whose stars jump against the frames before and after them are left out. Stars that slowly move during the session, for example at the edges of a wide field with lens distortion, are reported with the zones they affect, which you can exclude; their light past the star masks can look like moving objects.",
@@ -60,7 +50,7 @@ public final class QualitySettings {
 
     /** Returns the immutable definitions in the existing page order. */
     public static List<DetectionSetting<?>> all() {
-        return List.of(STAR_COUNT_SIGMA_DEVIATION, FWHM_SIGMA_DEVIATION, ECCENTRICITY_SIGMA_DEVIATION, ENABLE_BRIGHT_STAR_ECCENTRICITY_FILTER, BRIGHT_STAR_ECCENTRICITY_SIGMA_DEVIATION, BACKGROUND_SIGMA_DEVIATION, MIN_BACKGROUND_DEVIATION_ADU,
+        return List.of(MIN_STAR_COUNT_FRACTION, FWHM_SIGMA_DEVIATION, ECCENTRICITY_SIGMA_DEVIATION, ENABLE_BRIGHT_STAR_ECCENTRICITY_FILTER, BRIGHT_STAR_ECCENTRICITY_SIGMA_DEVIATION,
                 ENABLE_REGISTRATION_CHECK, REGISTRATION_JUMP_FWHM, REGISTRATION_CREEP_FWHM);
     }
 }
