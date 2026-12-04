@@ -112,4 +112,30 @@ public class ExcludedAreasTest {
         assertEquals(1, loaded.without(2).derivedCount());
         assertEquals(2, loaded.with(new ExcludedArea(1, 1, 1, 1)).derivedCount());
     }
+
+    /**
+     * Whether the masks were applied survives every change of the areas and an empty save; files written before the
+     * record existed load without it.
+     */
+    @Test
+    public void theMasksAppliedRecordSurvivesChangesAndAnEmptySave() throws Exception {
+        ExcludedAreas applied = new ExcludedAreas(100, 100, List.of(new ExcludedArea(1, 1, 5, 5))).withMasksApplied();
+        assertTrue(applied.with(new ExcludedArea(10, 10, 5, 5)).masksApplied());
+        assertTrue(applied.without(0).masksApplied());
+        assertTrue(applied.replacing(0, new ExcludedArea(2, 2, 5, 5)).masksApplied());
+        assertTrue(applied.withDerived(List.of()).masksApplied());
+        assertTrue(applied.cleared().masksApplied());
+        assertTrue(applied.cleared().isEmpty());
+
+        File saved = folder.newFolder("record");
+        ExcludedAreas.save(saved, applied.cleared());
+        assertTrue(ExcludedAreas.fileIn(saved).isFile());
+        assertTrue(ExcludedAreas.load(saved).masksApplied());
+        ExcludedAreas.save(saved, ExcludedAreas.none(100, 100));
+        assertFalse("no areas and no record: no file", ExcludedAreas.fileIn(saved).exists());
+
+        Files.writeString(ExcludedAreas.fileIn(saved).toPath(),
+                "{\"version\":1,\"width\":100,\"height\":100,\"areas\":[{\"x\":1,\"y\":1,\"width\":5,\"height\":5}]}");
+        assertFalse(ExcludedAreas.load(saved).masksApplied());
+    }
 }

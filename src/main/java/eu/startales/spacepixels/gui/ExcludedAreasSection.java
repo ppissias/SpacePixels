@@ -9,7 +9,9 @@
  */
 package eu.startales.spacepixels.gui;
 
+import eu.startales.spacepixels.detection.DataQualityAreas;
 import eu.startales.spacepixels.detection.ExcludedAreas;
+import eu.startales.spacepixels.fits.FitsFileInformation;
 import eu.startales.spacepixels.session.ProcessingSession;
 import io.github.ppissias.jtransient.engine.ExcludedArea;
 
@@ -21,11 +23,14 @@ import javax.swing.JCheckBox;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
+import javax.swing.JOptionPane;
 import javax.swing.JToggleButton;
+import javax.swing.SwingUtilities;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
 import java.awt.FlowLayout;
+import java.io.File;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.Consumer;
@@ -45,6 +50,8 @@ final class ExcludedAreasSection {
     private final JCheckBox shown = SidePanelIcons.onOff("Show excluded areas");
     private final JToggleButton draw = new JToggleButton("Draw areas");
     private final JButton removeAll = new JButton("Remove all");
+    private final JButton refreshFromMasks = new JButton("Refresh from masks");
+    private boolean refreshing;
     private final JLabel summary = new JLabel(" ");
     private final JLabel problem = new JLabel(" ");
     private final JPanel list = new JPanel();
@@ -70,7 +77,14 @@ final class ExcludedAreasSection {
         draw.setToolTipText("Drag on the image to mark an area; right-drag moves the image; right-click an area to remove it.");
         draw.addActionListener(e -> setDrawing(draw.isSelected()));
         removeAll.setToolTipText("Remove every excluded area of this session.");
-        removeAll.addActionListener(e -> change(ExcludedAreas.none(areas().width(), areas().height())));
+        // Removing every area keeps the record that the masks were applied, so they do not come back on their own.
+        removeAll.addActionListener(e -> change(areas().cleared()));
+        refreshFromMasks.setToolTipText("Derive the areas again from the frames' data-quality masks (dq_masks), replacing "
+                + "the areas taken from them before. Your drawn areas are kept.");
+        refreshFromMasks.addActionListener(e -> refreshFromMasks());
+        // Offered only when the frames have a data-quality mask folder, as survey pipelines deliver.
+        File sessionFolder = sessionFolder();
+        refreshFromMasks.setVisible(sessionFolder != null && !DataQualityAreas.maskFolders(sessionFolder).isEmpty());
         summary.setForeground(UiStyle.helpColor());
         problem.setForeground(PROBLEM);
         problem.setVisible(false);
@@ -80,10 +94,11 @@ final class ExcludedAreasSection {
         WrappingHelpLabel help = new WrappingHelpLabel("Mark areas that detection should leave out in every frame, "
                 + "such as blurred edges or a bad column. Blink the frames first to see how far a defect moves, and cover "
                 + "all of it. The areas are saved with the session and used by the next detection.", 260);
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEFT, UiStyle.space(6), 0));
+        JPanel buttons = new JPanel(new WrapLayout(FlowLayout.LEFT, UiStyle.space(6), UiStyle.space(4)));
         buttons.setOpaque(false);
         buttons.add(draw);
         buttons.add(removeAll);
+        buttons.add(refreshFromMasks);
 
         JPanel body = new JPanel();
         body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
@@ -142,8 +157,8 @@ final class ExcludedAreasSection {
             JLabel text = new JLabel(String.format(Locale.ROOT, "x %d–%d, y %d–%d (%d × %d px)%s", area.x(),
                     area.x() + area.width() - 1, area.y(), area.y() + area.height() - 1, area.width(), area.height(),
                     areas.isDerived(i) ? " · mask" : ""));
-            if (areas.isDerived(i)) text.setToolTipText("Derived from the frames' data-quality masks. Removing all areas and "
-                    + "importing the session again derives them anew.");
+            if (areas.isDerived(i)) text.setToolTipText("Derived from the frames' data-quality masks. Refresh from masks "
+                    + "derives them again.");
             JButton remove = new JButton("✕");
             remove.setToolTipText("Remove this area.");
             remove.getAccessibleContext().setAccessibleName("Remove area " + (i + 1));
@@ -158,8 +173,52 @@ final class ExcludedAreasSection {
         }
         draw.setEnabled(editable && session != null);
         removeAll.setEnabled(editable && !areas.isEmpty());
+        refreshFromMasks.setEnabled(editable && session != null && !refreshing);
         list.revalidate();
         list.repaint();
+    }
+
+    /** The folder of the session's frames, or null. */
+    private File sessionFolder() {
+        FitsFileInformation[] files = session == null ? new FitsFileInformation[0] : session.getFiles();
+        return files.length == 0 ? null : new File(files[0].getFilePath()).getParentFile();
+    }
+
+    /**
+     * Derives the areas from the data-quality masks again, off the event thread, and gives them to the session, which
+     * saves them; says what was excluded, or why nothing was.
+     */
+    private void refreshFromMasks() {
+        if (session == null || !editable || refreshing) return;
+        File folder = sessionFolder();
+        FitsFileInformation[] files = session.getFiles();
+        ExcludedAreas current = areas();
+        refreshing = true;
+        refresh();
+        Thread worker = new Thread(() -> {
+            DataQualityAreas.Outcome outcome = null;
+            Exception failure = null;
+            try {
+                outcome = DataQualityAreas.refresh(folder, files, current);
+            } catch (Exception problemReading) {
+                failure = problemReading;
+            }
+            DataQualityAreas.Outcome result = outcome;
+            Exception error = failure;
+            SwingUtilities.invokeLater(() -> {
+                refreshing = false;
+                if (result != null && result.areas() != null && editable && areas() == current) change(result.areas());
+                else refresh();
+                String message = error != null ? "The data-quality masks could not be read: " + error.getMessage()
+                        : result == null ? "No data-quality mask matches these frames (masks are matched by exposure number and detector)."
+                        : result.message();
+                JOptionPane.showMessageDialog(section, "<html><body style='width: 420px;'>" + message.replace("&", "&amp;")
+                        .replace("<", "&lt;") + "</body></html>", "Data-Quality Masks",
+                        error == null && result != null && result.areas() != null ? JOptionPane.INFORMATION_MESSAGE : JOptionPane.WARNING_MESSAGE);
+            });
+        }, "refresh-from-masks");
+        worker.setDaemon(true);
+        worker.start();
     }
 
     /** The session's areas; none without a session. */

@@ -18,8 +18,9 @@ import java.util.List;
 /**
  * Rectangles of a session's frames that detection leaves out, such as sensor defects or blurred edges, in the pixel
  * coordinates of its (registered) frames. Every frame loses the same rectangles. Some may be derived from the frames'
- * data-quality masks ({@link DataQualityAreas}); the others were drawn by the user. Immutable; saved in the
- * session's folder as {@value #FILE_NAME}.
+ * data-quality masks ({@link DataQualityAreas}); the others were drawn by the user. Whether the masks were applied
+ * is kept as well, so they are applied only once: removing or editing the derived areas is the user's decision, and a
+ * later import or detection does not bring them back. Immutable; saved in the session's folder as {@value #FILE_NAME}.
  */
 public final class ExcludedAreas {
     /** The file in a session's folder. */
@@ -34,6 +35,8 @@ public final class ExcludedAreas {
     private final List<ExcludedArea> areas;
     /** Whether the area at the same index was derived from data-quality masks. */
     private final List<Boolean> derived;
+    /** Whether the frames' data-quality masks were applied to these areas, even when they gave none. */
+    private final boolean masksApplied;
 
     /**
      * Rectangles for frames of this size, each clipped to the frame; rectangles outside it are dropped.
@@ -48,6 +51,12 @@ public final class ExcludedAreas {
 
     /** As {@link #ExcludedAreas(int, int, List)}, with whether each area was derived (null: none was). */
     ExcludedAreas(int width, int height, List<ExcludedArea> areas, List<Boolean> derivedFlags) {
+        this(width, height, areas, derivedFlags, false);
+    }
+
+    /** As {@link #ExcludedAreas(int, int, List, List)}, with whether the data-quality masks were applied. */
+    ExcludedAreas(int width, int height, List<ExcludedArea> areas, List<Boolean> derivedFlags, boolean masksApplied) {
+        this.masksApplied = masksApplied;
         this.width = width;
         this.height = height;
         List<ExcludedArea> clipped = new ArrayList<>();
@@ -97,6 +106,21 @@ public final class ExcludedAreas {
         return derived.get(index);
     }
 
+    /** Whether the frames' data-quality masks were applied, so that they are not applied again. */
+    public boolean masksApplied() {
+        return masksApplied;
+    }
+
+    /** These areas, recorded as having had the data-quality masks applied. */
+    public ExcludedAreas withMasksApplied() {
+        return new ExcludedAreas(width, height, areas, derived, true);
+    }
+
+    /** No areas, keeping whether the masks were applied: what removing every area leaves. */
+    public ExcludedAreas cleared() {
+        return new ExcludedAreas(width, height, List.of(), List.of(), masksApplied);
+    }
+
     /** How many areas were derived from data-quality masks. */
     public int derivedCount() {
         return (int) derived.stream().filter(Boolean::booleanValue).count();
@@ -110,7 +134,7 @@ public final class ExcludedAreas {
             if (!derived.get(i)) { all.add(areas.get(i)); flags.add(false); }
         }
         for (ExcludedArea area : derivedAreas) { all.add(area); flags.add(true); }
-        return new ExcludedAreas(width, height, all, flags);
+        return new ExcludedAreas(width, height, all, flags, masksApplied);
     }
 
     /** Whether there is no area. */
@@ -129,7 +153,7 @@ public final class ExcludedAreas {
         more.add(area);
         List<Boolean> flags = new ArrayList<>(derived);
         flags.add(false);
-        return new ExcludedAreas(width, height, more, flags);
+        return new ExcludedAreas(width, height, more, flags, masksApplied);
     }
 
     /** These areas without the one at {@code index}. */
@@ -138,7 +162,7 @@ public final class ExcludedAreas {
         fewer.remove(index);
         List<Boolean> flags = new ArrayList<>(derived);
         flags.remove(index);
-        return new ExcludedAreas(width, height, fewer, flags);
+        return new ExcludedAreas(width, height, fewer, flags, masksApplied);
     }
 
     /** These areas with the one at {@code index} replaced; a changed derived area becomes a drawn one. */
@@ -147,7 +171,7 @@ public final class ExcludedAreas {
         changed.set(index, area);
         List<Boolean> flags = new ArrayList<>(derived);
         flags.set(index, false);
-        return new ExcludedAreas(width, height, changed, flags);
+        return new ExcludedAreas(width, height, changed, flags, masksApplied);
     }
 
     /**
@@ -223,10 +247,13 @@ public final class ExcludedAreas {
         return new File(folder, FILE_NAME);
     }
 
-    /** Writes the areas, replacing the previous ones only once the new file is complete; no areas removes the file. */
+    /**
+     * Writes the areas, replacing the previous ones only once the new file is complete. No areas removes the file,
+     * unless the masks were applied: then the file keeps that record with no areas.
+     */
     public static void save(File folder, ExcludedAreas areas) throws IOException {
         File file = fileIn(folder);
-        if (areas == null || areas.isEmpty()) {
+        if (areas == null || areas.isEmpty() && !areas.masksApplied) {
             Files.deleteIfExists(file.toPath());
             return;
         }
@@ -234,6 +261,7 @@ public final class ExcludedAreas {
         document.version = CURRENT_VERSION;
         document.width = areas.width;
         document.height = areas.height;
+        document.masksApplied = areas.masksApplied ? Boolean.TRUE : null;
         document.areas = new ArrayList<>();
         for (int i = 0; i < areas.areas.size(); i++) {
             ExcludedArea area = areas.areas.get(i);
@@ -268,7 +296,7 @@ public final class ExcludedAreas {
                     flags.add(DERIVED_SOURCE.equals(r.source));
                 }
             }
-            return new ExcludedAreas(document.width, document.height, areas, flags);
+            return new ExcludedAreas(document.width, document.height, areas, flags, Boolean.TRUE.equals(document.masksApplied));
         } catch (IOException | JsonParseException | IllegalArgumentException failure) {
             return null;
         }
@@ -279,6 +307,8 @@ public final class ExcludedAreas {
         int version;
         int width;
         int height;
+        /** True once the data-quality masks were applied; absent otherwise, and in files written before it existed. */
+        Boolean masksApplied;
         List<Rectangle> areas;
     }
 

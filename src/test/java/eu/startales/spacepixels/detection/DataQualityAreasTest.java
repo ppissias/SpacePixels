@@ -50,6 +50,39 @@ public class DataQualityAreasTest {
         assertNull("Areas derived once are not derived again", DataQualityAreas.apply(session, frames(session, null)));
     }
 
+    /**
+     * The masks are applied once: after the user removes every area (Remove all) or edits the derived ones, a later
+     * import or detection does not derive them again; Refresh from masks does, keeping the drawn areas.
+     */
+    @Test public void masksAreAppliedOnceUntilRefreshed() throws Exception {
+        File root = temporary.newFolder("once");
+        File session = new File(root, "prepared_20261204_100000");
+        assertTrue(session.mkdirs());
+        Files.writeString(new File(session, "preparation.json").toPath(), "{\"frames\":["
+                + "{\"output\":\"aligned/frame_000001.fit\",\"sourceToAligned\":[1,0,0,0,1,0,0,0,1]},"
+                + "{\"output\":\"aligned/frame_000002.fit\",\"sourceToAligned\":[1,0,10,0,1,-20,0,0,1]}]}");
+        writeMasks(new File(root, DataQualityAreas.MASK_FOLDER), null, null);
+        var first = DataQualityAreas.apply(session, frames(session, null));
+        assertNotNull(first);
+        assertNotNull(first.message(), first.areas());
+        ExcludedAreas applied = ExcludedAreas.load(session);
+        assertTrue(applied.masksApplied());
+
+        ExcludedAreas.save(session, applied.cleared());
+        ExcludedAreas removed = ExcludedAreas.load(session);
+        assertNotNull("the record survives removing every area", removed);
+        assertTrue(removed.isEmpty());
+        assertTrue(removed.masksApplied());
+        assertNull("not derived again", DataQualityAreas.apply(session, frames(session, null)));
+
+        ExcludedAreas drawn = removed.with(new ExcludedArea(200, 200, 10, 10));
+        var refreshed = DataQualityAreas.refresh(session, frames(session, null), drawn);
+        assertNotNull(refreshed);
+        assertExpectedAreas(refreshed.areas());
+        assertTrue(refreshed.areas().masksApplied());
+        assertTrue("refresh saves nothing", ExcludedAreas.load(session).isEmpty());
+    }
+
     /** preparation.json directly inside prepared_<timestamp> places each frame's mask without a parent wrapper folder. */
     @Test public void registrationInsidePreparedFolderPlacesEachFramesMask() throws Exception {
         File root = temporary.newFolder("inside_manifest");

@@ -23,7 +23,7 @@ A request is a proposal until the maintainer decides on it. A settled choice is 
 | [F43](#f43-detection-alignment-follow-up) | Detection alignment follow-up | Open: mask revalidation, report reuse, prepared-folder compatibility, conversion metadata, and CLI documentation |
 | [F44](#f44-own-registration-when-siril-fails-in-crowded-fields) | Own registration when Siril fails in crowded fields | Requested 2026-12-03 after the DECam A1j session; trigger and acceptance rule decided, implementation proposed |
 | [F45](#f45-faster-and-more-resilient-solar-system-predictions) | Faster and more resilient solar-system predictions | Requested 2026-12-03; stage 1 (User-Agent, one JPL request at a time, retries, timings) implemented 2026-12-03; stages 2–4 proposed |
-| [F46](#f46-prepared-import-layout-intermediate-cleanup-and-data-quality-mask-handling) | Prepared import layout, intermediate cleanup and data-quality mask handling | Decided 2026-12-04; one shared preparation (window and CLI, `prepared_<timestamp>` layout, cleanup prompt) done; masks, alignment check and own alignment next |
+| [F46](#f46-prepared-import-layout-intermediate-cleanup-and-data-quality-mask-handling) | Prepared import layout, intermediate cleanup and data-quality mask handling | Decided 2026-12-04; one shared preparation (window and CLI, `prepared_<timestamp>` layout, cleanup prompt) and once-only masks with Refresh done; alignment check and own alignment next |
 
 Registration quality is owned by JTransient: [registration quality](../JTransient/FEATURE-REQUESTS.md#pt-5-registration-quality-and-shared-jitter-tolerances). ST-7 is closed: the maintainer confirmed that the [existing single faint-streak retention](../JTransient/ALGORITHM.md#135-faint-streak-search), using the shared elongation/size and shape checks, meets the request; no separate threshold is needed. The requested [plain-English scientific photometry overview](../JTransient/ALGORITHM.md#photometry-in-plain-english) is now in the algorithm reference. Application settings, reports and callers must follow any agreed engine changes in the same work.
 
@@ -685,9 +685,14 @@ The DECam `identify` measurement with step times is still to be repeated. The st
   - The window asks about the remaining working folders, with their sizes, and offers the earlier prepared folder when a prepared source is imported again.
   - `RESTORED_KEYS` includes `EXPNUM`, `DETPOS`, `CCDNUM` and `FWHM`.
   - Checked on six real DECam frames through both entry points.
-- **Next:**
-  - The masks: applied only once, Remove all keeping that record, Refresh from masks, `prepare` applying them.
-  - Then the full-frame alignment check and SpacePixels' own alignment ([F44](#f44-own-registration-when-siril-fails-in-crowded-fields)).
+- **Done: the masks.**
+  - `excluded_areas.json` records `masksApplied`. Every change of the areas keeps it, and Remove all keeps it in a file with no areas. `DataQualityAreas.apply` skips once it is set (or when derived areas exist, for older files), so neither import nor `detect` brings removed areas back.
+  - Masks that cannot be placed yet do not set it.
+  - Preview Frame's **Refresh from masks** (shown only when a `dq_masks` folder is reachable) derives the areas again off the event thread, replacing the derived ones and keeping drawn ones.
+  - `spacepixels-cli prepare` applies the masks and reports them under `masks`. An unreadable mask is reported there, and `detect --on-mask-error stop` stays the strict choice.
+  - Plate solving does not apply masks by itself; the message points to Refresh from masks.
+  - Checked on six real DECam frames: 6 of 6 masks were placed through the registration.
+- **Next:** the full-frame alignment check and SpacePixels' own alignment ([F44](#f44-own-registration-when-siril-fails-in-crowded-fields)).
 
 **Current gaps this fixes:**
 

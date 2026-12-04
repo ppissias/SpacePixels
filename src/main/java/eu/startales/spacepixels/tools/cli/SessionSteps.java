@@ -53,7 +53,8 @@ final class SessionSteps {
      * Converts supported inputs (XISF, compressed FITS, 32-bit FITS, signed/scaled 16-bit FITS and RGB colour FITS)
      * to unsigned 16-bit monochrome FITS using {@code negativeValues} and {@code outliers}, aligns the session with
      * Siril, and publishes the aligned frames and {@code preparation.json} into {@code prepared_<timestamp>} directly
-     * inside the session folder. Intermediate conversion and Siril working folders created during this run are removed
+     * inside the session folder, through the same {@link SessionPreparation} as the window's import, then applies the
+     * frames' data-quality masks. Intermediate conversion and Siril working folders created during this run are removed
      * unless {@code keepIntermediates} is true. Frames that are already prepared are left as they are.
      */
     static Map<String, Object> prepare(WorkspaceSession session, Path siril,
@@ -95,6 +96,13 @@ final class SessionSteps {
             entry.put("status", "prepared");
             entry.put("prepared", result.folder().getName());
             entry.put("frames", result.files().length);
+            // As the window's import: the masks are applied once, right after the frames are prepared.
+            try {
+                DataQualityAreas.Outcome masks = DataQualityAreas.apply(result.folder(), result.files());
+                if (masks != null) entry.put("masks", masks.message());
+            } catch (java.io.IOException unreadable) {
+                entry.put("masks", "Data-quality masks were not applied: " + unreadable.getMessage());
+            }
             var alignment = interaction.alignment();
             if (alignment != null && !alignment.excluded().isEmpty()) {
                 entry.put("leftOutByRegistration", alignment.excluded().stream().map(p -> p.getFileName().toString()).toList());

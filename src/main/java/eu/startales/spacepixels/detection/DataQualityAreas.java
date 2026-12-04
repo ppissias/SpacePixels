@@ -58,14 +58,32 @@ public final class DataQualityAreas {
     public record Outcome(ExcludedAreas areas, int framesWithMasks, int frames, String message) { }
 
     /**
-     * Derives the session's areas when masks exist for its frames and it has no derived areas yet, and saves them.
-     * Null when there is nothing to do: no mask folder, no matching masks, or areas derived before. Frames must be
-     * the session's (aligned, equally sized) frames.
+     * Derives the session's areas when masks exist for its frames and they were not applied before, and saves them.
+     * Null when there is nothing to do: no mask folder, no matching masks, or masks applied before (recorded in the
+     * saved areas, or derived areas saved before that record existed). Frames must be the session's (aligned, equally
+     * sized) frames. Once applied, the masks are not applied again, even when the user removed the derived areas.
      */
     public static Outcome apply(File sessionFolder, FitsFileInformation[] frames) throws IOException {
         if (sessionFolder == null || frames == null || frames.length == 0) return null;
         ExcludedAreas existing = ExcludedAreas.load(sessionFolder);
-        if (existing != null && existing.derivedCount() > 0) return null;
+        if (existing != null && (existing.masksApplied() || existing.derivedCount() > 0)) return null;
+        Outcome outcome = derive(sessionFolder, frames, existing);
+        if (outcome != null && outcome.areas() != null) ExcludedAreas.save(sessionFolder, outcome.areas());
+        return outcome;
+    }
+
+    /**
+     * Derives the areas again from the masks, whether or not they were applied before, replacing the derived areas of
+     * {@code current} and keeping the drawn ones; nothing is saved (the session saves what it is given). Null when
+     * there is no mask folder or no mask matches the frames. For Preview Frame's Refresh from masks.
+     */
+    public static Outcome refresh(File sessionFolder, FitsFileInformation[] frames, ExcludedAreas current) throws IOException {
+        if (sessionFolder == null || frames == null || frames.length == 0) return null;
+        return derive(sessionFolder, frames, current);
+    }
+
+    /** The derivation shared by {@link #apply} and {@link #refresh}, on top of {@code existing}; saves nothing. */
+    private static Outcome derive(File sessionFolder, FitsFileInformation[] frames, ExcludedAreas existing) throws IOException {
         List<File> folders = maskFolders(sessionFolder);
         if (folders.isEmpty()) return null;
         Map<String, File> masks = indexMasks(folders);
@@ -87,8 +105,8 @@ public final class DataQualityAreas {
             if (sessionSky == null) {
                 return new Outcome(null, matched.size(), frames.length, "Data-quality masks were found for "
                         + matched.size() + " of " + frames.length + " frames, but they cannot be placed in the aligned frames: "
-                        + "the session has no record of its alignment and no plate solution. Plate solve the session and "
-                        + "import it again to apply them.");
+                        + "the session has no record of its alignment and no plate solution. Plate solve the session, then "
+                        + "use Refresh from masks in Preview Frame, Excluded areas (or import it again).");
             }
         }
 
@@ -117,8 +135,7 @@ public final class DataQualityAreas {
         List<ExcludedArea> stars = boxes(dilate(saturated, width, height, widening), width, height);
         for (ExcludedArea box : stars) if (!insideStrips(box, edges, width, height)) derived.add(box);
         ExcludedAreas base = existing != null && existing.fits(width, height) ? existing : ExcludedAreas.none(width, height);
-        ExcludedAreas result = base.withDerived(derived);
-        ExcludedAreas.save(sessionFolder, result);
+        ExcludedAreas result = base.withDerived(derived).withMasksApplied();
         long starCount = derived.size() - edgeStrips(edges, width, height).size();
         String message = String.format(Locale.ROOT, "Data-quality masks were found for %d of %d frames and placed %s. "
                         + "Excluded from detection: the chip edges (left %d, right %d, bottom %d, top %d pixels, including the "
