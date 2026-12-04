@@ -274,8 +274,17 @@ public final class FramePreparationService {
             Map<Integer, double[]> registration = SirilRegistration.read(lights.resolve(registeredSequence + "_.seq"));
             if (request.sensor() == PreparationRequest.Sensor.MONO) {
                 progress.accept(65, "Registering the frames Siril's star matching skipped…");
+                // Each frame tried is also written to preparation.log, so it is named after the run as well.
+                Consumer<String> named = text -> {
+                    details.accept(text);
+                    try {
+                        Files.writeString(log, text, java.nio.charset.StandardCharsets.UTF_8, java.nio.file.StandardOpenOption.APPEND);
+                    } catch (IOException unwritable) {
+                        // the details and preparation.json still name the frame
+                    }
+                };
                 List<SirilMatchingFallback.Recovered> recovered = SirilMatchingFallback.recover(lights, registeredSequence,
-                        Files.readString(log, java.nio.charset.StandardCharsets.UTF_8), registration, details);
+                        Files.readString(log, java.nio.charset.StandardCharsets.UTF_8), registration, named);
                 if (!recovered.isEmpty()) manifest.put("registeredBySpacePixels", recovered);
             }
             List<Path> registered = sequence(lights, "r_");

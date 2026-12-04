@@ -42,12 +42,17 @@ public class SirilMatchingFallbackTest {
         write(folder.resolve("lights_00003.fit"), render(stars, 1, 1, new Random(4)));
         Map<Integer, double[]> registration = new HashMap<>();
         registration.put(1, new double[]{1, 0, 0, 0, 1, 0, 0, 0, 1});
-        String log = "log: Cannot perform star matching: try #3. Image 2 skipped\nlog: Image 3 skipped: too few stars\n";
+        // Image 4 was skipped in Siril's first trial of a reference and registered in its second.
+        write(folder.resolve("lights_00004.fit"), render(stars, 2, 2, new Random(5)));
+        write(folder.resolve("r_lights_00004.fit"), render(stars, 0, 0, new Random(6)));
+        String log = "log: Cannot perform star matching: try #3. Image 2 skipped\nlog: Image 3 skipped: too few stars\n"
+                + "log: Cannot perform star matching: try #3. Image 4 skipped\n";
         StringBuilder details = new StringBuilder();
 
         List<SirilMatchingFallback.Recovered> recovered = SirilMatchingFallback.recover(folder, "lights", log, registration, details::append);
 
         assertEquals(details.toString(), 1, recovered.size());
+        assertTrue(details.toString(), details.toString().startsWith("Siril skipped 1 frames"));
         assertEquals(2, recovered.get(0).image());
         assertTrue(Files.isRegularFile(folder.resolve("r_lights_00002.fit")));
         assertFalse("skipped for another reason: not tried", Files.exists(folder.resolve("r_lights_00003.fit")));

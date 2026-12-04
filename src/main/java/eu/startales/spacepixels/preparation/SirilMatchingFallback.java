@@ -61,14 +61,20 @@ final class SirilMatchingFallback {
 
     /**
      * Registers the images of {@code sequence} (in {@code folder}, Siril's {@code <sequence>_NNNNN.fit} files) that
-     * {@code log} says were skipped for star matching onto the reference (the image whose registration in
+     * {@code log} says were skipped for star matching, and that Siril did not register in another trial of a reference,
+     * onto the reference (the image whose registration in
      * {@code registration}, Siril's homographies by image number, is the identity). Each accepted one is written as
      * Siril's {@code r_<sequence>_NNNNN.fit} and its homography added to {@code registration}. {@code details} hears
      * every frame tried.
      */
     static List<Recovered> recover(Path folder, String sequence, String log, Map<Integer, double[]> registration,
                                    Consumer<String> details) throws Exception {
-        Set<Integer> skipped = skipped(log);
+        // Siril logs the frames it skips in each of its trials of a reference: only those it did not register in the end.
+        Set<Integer> skipped = new TreeSet<>();
+        for (int image : skipped(log)) {
+            Path source = file(folder, sequence, image);
+            if (Files.isRegularFile(source) && !Files.exists(folder.resolve("r_" + source.getFileName()))) skipped.add(image);
+        }
         List<Recovered> recovered = new ArrayList<>();
         if (skipped.isEmpty()) return recovered;
         Integer reference = null;
@@ -93,7 +99,6 @@ final class SirilMatchingFallback {
             CancellationScope.check();
             Path source = file(folder, sequence, image);
             Path output = folder.resolve("r_" + source.getFileName());
-            if (!Files.isRegularFile(source) || Files.exists(output)) continue;
             Image frame = read(source);
             if (frame.pixels().length != height || frame.pixels()[0].length != referenceImage.pixels()[0].length) {
                 details.accept("Image " + image + ": a different size than the reference; left out.\n");

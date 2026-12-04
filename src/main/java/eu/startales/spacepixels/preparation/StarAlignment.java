@@ -30,10 +30,11 @@ import java.util.function.IntConsumer;
 
 /**
  * SpacePixels' own alignment of monochrome frames, for when Siril is not available: every frame is registered by its
- * stars on the frame nearest the middle ({@link StarRegistration}) and resampled onto it bilinearly, as SpacePixels'
- * Siril recipe does ({@code -interp=linear}, the reference frame's framing). The resampled frames are written as Siril
- * writes its registered frames (32-bit floating point, 0 to 1) and published by {@link PreparedSequenceWriter}, so the
- * final frames are scaled and labelled exactly as after Siril.
+ * stars on the reference ({@link AlignmentCheck#reference}: the frame quality control keeps with the most stars in the
+ * middle third) and resampled onto it bilinearly ({@link StarRegistration}), as SpacePixels' Siril recipe does
+ * ({@code -interp=linear}, the reference frame's framing). The resampled frames are written as Siril writes its
+ * registered frames (32-bit floating point, 0 to 1) and published by {@link PreparedSequenceWriter}, so the final
+ * frames are scaled and labelled exactly as after Siril.
  *
  * <p>The run folder has the layout of a Siril run ({@code spacepixels_prepared_<timestamp>} with {@code aligned/},
  * {@code preparation.json} and {@code preparation.log}), with each frame's registration recorded as
@@ -78,10 +79,12 @@ public final class StarAlignment {
         StringBuilder log = new StringBuilder("SpacePixels star alignment, " + Instant.now() + "\n");
         try {
             int n = files.length;
-            StarRegistration.Stars[] stars = AlignmentCheck.findStars(files, percent -> report(progress, percent * 30 / 100));
-            int reference = AlignmentCheck.reference(stars);
+            AlignmentCheck.Measured measured = AlignmentCheck.findStars(files, percent -> report(progress, percent * 30 / 100));
+            StarRegistration.Stars[] stars = measured.stars();
+            int reference = measured.reference();
             if (reference < 0) throw new IOException("No frame has enough stars to align the others on.");
-            log.append(String.format(Locale.ROOT, "Reference: %s (%d stars)%n", files[reference].getFileName(), stars[reference].size()));
+            log.append(String.format(Locale.ROOT, "Reference: %s (%d stars%s)%n", files[reference].getFileName(),
+                    measured.starCounts()[reference], measured.rejected()[reference] ? "; quality control rejects every frame with enough stars" : ""));
             int width = files[0].getSizeWidth(), height = files[0].getSizeHeight();
             List<Integer> kept = new ArrayList<>();
             List<double[]> maps = new ArrayList<>();

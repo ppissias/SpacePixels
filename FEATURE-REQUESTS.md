@@ -710,14 +710,14 @@ The DECam `identify` measurement with step times is still to be repeated. The st
   - JTransient's `StarRegistration` (9d8f28d) votes the rotation with star pairs and the shift with star offsets, then fits an affine map and a homography.
     - On two DECam sessions registered by Siril it agrees with Siril to 0.06–0.08 px (median of each frame's largest difference at its corners and centre; worst 0.125 px).
     - It registers all 83 frames of the crowded A1j field, where Siril registered 16.
-  - `preparation.AlignmentCheck` registers every frame on the one nearest the middle; frames off by more than 1 px anywhere are not aligned. `SessionPreparation` asks the one alignment question for the window and the CLI: **Align with Siril**, **Import As Is** or **Cancel**. The CLI aligns, or fails without Siril.
+  - `preparation.AlignmentCheck` registers every frame on the one quality control keeps with the most stars in the middle third of the session (quality control as detection runs it, with default settings); frames off by more than 1 px anywhere are not aligned. `SessionPreparation` asks the one alignment question for the window and the CLI: **Align with Siril**, **Import As Is** or **Cancel**. The CLI aligns, or fails without Siril.
     - The importer's sampled check keeps only its hot-pixel warning; detection's pre-flight still samples the shift.
     - Ready, aligned frames are used in place with a `preparation.json`, so the CLI finds them as prepared.
   - Measured:
     - Klangwolke-2 aligned (0.20 px, 33 frames of 61 MP in 22 s); Integral aligned (0.23 px).
     - Apophis: 1 of 15 frames is off by 1.1 px. m5-reg: 10 of 36 frames are off by up to 1.6 px. Both are now asked about.
 - **Done: SpacePixels' own alignment when Siril is not available** (`preparation.StarAlignment`).
-  - Monochrome frames are registered on the frame nearest the middle and resampled bilinearly, as the Siril recipe does (`-interp=linear`). The result is written as Siril's registered floats and published by the same `PreparedSequenceWriter`. The run folder, manifest (`engine: SPACEPIXELS`, `sourceToAligned` per frame) and log are as for Siril.
+  - Monochrome frames are registered on the same reference and resampled bilinearly, as the Siril recipe does (`-interp=linear`). The result is written as Siril's registered floats and published by the same `PreparedSequenceWriter`. The run folder, manifest (`engine: SPACEPIXELS`, `sourceToAligned` per frame) and log are as for Siril.
   - A frame is accepted with min(100, a quarter of the stars) matches (at least 8), 25 % of the stars and a residual of at most 0.5 px. That is wider than F44's 0.3 px, which was set for DECam: amateur frames measured 0.27–0.35 px.
   - The window offers **Align with SpacePixels** when Siril is not configured; the CLI uses it without `--siril`.
   - Measured on 20 B1m frames: 20 of 20 aligned in 15 s. The aligned frames agree with each other to 0.066 px median (worst 0.098 px), Siril's to 0.081 px (0.144 px). Background levels are identical; the noise differs frame by frame with each frame's sub-pixel shift, as for any bilinear resampling.

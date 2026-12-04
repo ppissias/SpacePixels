@@ -5,6 +5,8 @@ import eu.startales.spacepixels.fits.FitsInput;
 import io.github.ppissias.jtransient.config.DetectionConfig;
 import io.github.ppissias.jtransient.core.StarRegistration;
 import io.github.ppissias.jtransient.execution.CancellationScope;
+import io.github.ppissias.jtransient.quality.FrameQualityAnalyzer;
+import io.github.ppissias.jtransient.quality.SessionEvaluator;
 import nom.tam.fits.BasicHDU;
 import nom.tam.fits.Fits;
 
@@ -20,8 +22,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.IntConsumer;
 
 /**
- * Whether a session's frames need aligning, from every frame: each is registered by its stars on the frame nearest the
- * middle ({@link StarRegistration}), and the frames are aligned when no frame lands more than {@link #MAX_OFFSET_PX}
+ * Whether a session's frames need aligning, from every frame: each is registered by its stars on the reference, the
+ * frame quality control keeps with the most stars in the middle third of the session ({@link #reference},
+ * {@link StarRegistration}), and the frames are aligned when no frame lands more than {@link #MAX_OFFSET_PX}
  * away from where it is, anywhere in the frame (corners and centre). This is the check the window's import and the
  * command line's prepare both use to decide whether to align; detection's sampled pre-flight check is separate.
  *
@@ -117,8 +120,9 @@ public final class AlignmentCheck {
      */
     public static Result check(FitsFileInformation[] files, IntConsumer progress) throws Exception {
         int n = files.length;
-        StarRegistration.Stars[] stars = findStars(files, progress == null ? null : percent -> progress.accept(percent * 80 / 100));
-        int reference = reference(stars);
+        Measured measured = findStars(files, progress == null ? null : percent -> progress.accept(percent * 80 / 100));
+        StarRegistration.Stars[] stars = measured.stars();
+        int reference = measured.reference();
         List<Frame> frames = new ArrayList<>();
         if (reference < 0) {
             for (int i = 0; i < n; i++) frames.add(new Frame(files[i].getFileName(), stars[i].size(), false, 0, 0, Double.NaN));
@@ -150,22 +154,49 @@ public final class AlignmentCheck {
         return new Result(verdict, List.copyOf(frames), reference);
     }
 
-    /** The frame nearest the middle with at least {@link #MIN_STARS} stars, or -1 when none has that many. */
-    static int reference(StarRegistration.Stars[] stars) {
+    /**
+     * Every frame's stars (for registration, at most {@link StarRegistration#find}'s limit), its star count as quality
+     * control counts them (no limit) and whether quality control rejects it, as detection's quality control does with
+     * default settings ({@link FrameQualityAnalyzer}, {@link SessionEvaluator}).
+     */
+    record Measured(StarRegistration.Stars[] stars, int[] starCounts, boolean[] rejected) {
+        /** The reference frame ({@link AlignmentCheck#reference}). */
+        int reference() {
+            return AlignmentCheck.reference(stars, starCounts, rejected);
+        }
+    }
+
+    /**
+     * The reference: among the middle third of the frames, the one quality control keeps with the most stars (nearest
+     * the middle on a tie), so a clouded, hazy or blurred frame is not chosen while the drift and field rotation to the
+     * first and last frames stay short. When the middle third has no such frame, the kept frame nearest the middle; when
+     * quality control keeps none, the frame nearest the middle. Every reference has at least {@link #MIN_STARS} stars
+     * to register; -1 when no frame has.
+     */
+    static int reference(StarRegistration.Stars[] stars, int[] starCounts, boolean[] rejected) {
         int n = stars.length;
-        for (int distance = 0; distance <= n; distance++) {
-            for (int i : new int[]{n / 2 - distance, n / 2 + distance}) {
-                if (i >= 0 && i < n && stars[i].size() >= MIN_STARS) return i;
+        int middle = n / 2, best = -1;
+        for (int i = n / 3; i <= n - 1 - n / 3; i++) {
+            if (rejected[i] || stars[i].size() < MIN_STARS) continue;
+            if (best < 0 || starCounts[i] > starCounts[best]
+                    || (starCounts[i] == starCounts[best] && Math.abs(i - middle) < Math.abs(best - middle))) best = i;
+        }
+        if (best >= 0) return best;
+        for (boolean anyFrame : new boolean[]{false, true}) {
+            for (int distance = 0; distance <= n; distance++) {
+                for (int i : new int[]{middle - distance, middle + distance}) {
+                    if (i >= 0 && i < n && stars[i].size() >= MIN_STARS && (anyFrame || !rejected[i])) return i;
+                }
             }
         }
         return -1;
     }
 
     /**
-     * The stars of every frame, found on up to four frames at a time as memory allows; {@code progress} hears the
-     * percentage done.
+     * The stars and quality of every frame ({@link Measured}), measured on up to four frames at a time as memory
+     * allows; {@code progress} hears the percentage done.
      */
-    static StarRegistration.Stars[] findStars(FitsFileInformation[] files, IntConsumer progress) throws Exception {
+    static Measured findStars(FitsFileInformation[] files, IntConsumer progress) throws Exception {
         int n = files.length;
         DetectionConfig config = new DetectionConfig();
         long pixels = (long) files[0].getSizeWidth() * files[0].getSizeHeight();
@@ -174,15 +205,23 @@ public final class AlignmentCheck {
         // A frame and the star finder's working copies take about 16 bytes a pixel.
         int threads = (int) Math.max(1, Math.min(Math.min(4, runtime.availableProcessors()), free / 2 / Math.max(1, pixels * 16)));
         StarRegistration.Stars[] stars = new StarRegistration.Stars[n];
+        List<FrameQualityAnalyzer.FrameMetrics> quality = new ArrayList<>(n);
         ExecutorService pool = Executors.newFixedThreadPool(threads);
         try {
-            List<Future<StarRegistration.Stars>> found = new ArrayList<>();
-            for (FitsFileInformation file : files) found.add(pool.submit(() -> StarRegistration.find(read(file), config)));
+            List<Future<Object[]>> found = new ArrayList<>();
+            for (FitsFileInformation file : files) {
+                found.add(pool.submit(() -> {
+                    short[][] image = read(file);
+                    return new Object[]{StarRegistration.find(image, config), FrameQualityAnalyzer.evaluateFrame(image, config)};
+                }));
+            }
             for (int i = 0; i < n; i++) {
                 while (true) {
                     CancellationScope.check();
                     try {
-                        stars[i] = found.get(i).get(200, TimeUnit.MILLISECONDS);
+                        Object[] frame = found.get(i).get(200, TimeUnit.MILLISECONDS);
+                        stars[i] = (StarRegistration.Stars) frame[0];
+                        quality.add((FrameQualityAnalyzer.FrameMetrics) frame[1]);
                         break;
                     } catch (java.util.concurrent.TimeoutException waiting) {
                         // keep waiting, checking for cancellation
@@ -196,7 +235,14 @@ public final class AlignmentCheck {
         } finally {
             pool.shutdownNow();
         }
-        return stars;
+        SessionEvaluator.rejectOutlierFrames(quality, config);
+        int[] starCounts = new int[n];
+        boolean[] rejected = new boolean[n];
+        for (int i = 0; i < n; i++) {
+            starCounts[i] = quality.get(i).starCount;
+            rejected[i] = quality.get(i).isRejected;
+        }
+        return new Measured(stars, starCounts, rejected);
     }
 
     /** A detection-ready frame's pixels. */
