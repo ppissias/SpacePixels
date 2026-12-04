@@ -128,11 +128,41 @@ public class PreparationInputsTest {
         assertThrows(UnsupportedOperationException.class, () -> result.files().clear());
     }
 
-    /** Reusing one exposure as both a light and a calibration frame is rejected before any external run. */
-    @Test public void rejectsDuplicateRoleInputsAndMissingLightCohort() throws Exception {
-        Path folder = temporary.newFolder().toPath();
-        for (int i = 0; i < 3; i++) Files.createFile(folder.resolve(i + ".fit"));
-        assertThrows(java.io.IOException.class, () -> FramePreparationService.inspect(Map.of(LIGHTS, folder, DARKS, folder)));
+    /** Reusing one folder identifies both fields, the folder and an image that would be used twice. */
+    @Test public void identifiesSharedFolderAndInputRoles() throws Exception {
+        Path folder = images(temporary.getRoot().toPath(), "exposures", 3);
+        var failure = assertThrows(java.io.IOException.class,
+                () -> FramePreparationService.inspect(Map.of(LIGHTS, folder, DARKS, folder.resolve("."))));
+        assertEquals("Lights and Darks both use the same folder \"" + folder.toRealPath()
+                + "\". For example, \"0.fit\" would be used twice. Check those two inputs.", failure.getMessage());
+    }
+
+    /** A master used twice is named along with the two calibration fields. */
+    @Test public void identifiesSharedMasterAndInputRoles() throws Exception {
+        Path root = temporary.getRoot().toPath();
+        Path lights = images(root, "lights", 3);
+        Path master = Files.createFile(root.resolve("master_dark.fit"));
+        var failure = assertThrows(java.io.IOException.class, () -> FramePreparationService.inspect(
+                Map.of(LIGHTS, lights, DARKS, master, DARK_FLATS, master)));
+        assertEquals("The image \"master_dark.fit\" is included in both Darks and Dark-flats. Check those two inputs.",
+                failure.getMessage());
+    }
+
+    /** A file inside the lights folder can also be selected directly, while unrelated files can share a name. */
+    @Test public void identifiesFileSelectedBothDirectlyAndThroughItsFolder() throws Exception {
+        Path root = temporary.getRoot().toPath();
+        Path lights = images(root, "lights", 3);
+        Path darks = images(root, "darks", 2);
+        FramePreparationService.inspect(Map.of(LIGHTS, lights, DARKS, darks));
+        var failure = assertThrows(java.io.IOException.class,
+                () -> FramePreparationService.inspect(Map.of(LIGHTS, lights, DARKS, lights.resolve("0.fit"))));
+        assertEquals("The image \"0.fit\" is included in both Lights and Darks. Check those two inputs.",
+                failure.getMessage());
+    }
+
+    /** The lights folder is required even if a calibration role has enough images. */
+    @Test public void rejectsMissingLightCohort() throws Exception {
+        Path folder = images(temporary.getRoot().toPath(), "darks", 3);
         assertThrows(java.io.IOException.class, () -> FramePreparationService.inspect(Map.of(DARKS, folder)));
     }
 

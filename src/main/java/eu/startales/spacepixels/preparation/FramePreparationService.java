@@ -107,7 +107,7 @@ public final class FramePreparationService {
         return inspect(paths, Set.of());
     }
 
-    /** Inventories the selected roles, leaving out files the observer confirmed during inspection. */
+    /** Inventories the selected roles, skipping confirmed omissions and identifying conflicting inputs. */
     public static Inputs inspect(Map<Role, Path> paths, Set<Path> omitted) throws IOException {
         Set<Path> skip = new HashSet<>();
         for (Path path : omitted) {
@@ -117,7 +117,7 @@ public final class FramePreparationService {
         Map<Role, List<Path>> files = new EnumMap<>(Role.class);
         Set<Role> masters = new HashSet<>();
         long bytes = 0;
-        Set<Path> unique = new HashSet<>();
+        Map<Path, Role> assignedRoles = new HashMap<>();
         for (Role role : Role.values()) {
             Path path = paths.get(role);
             if (path == null) continue;
@@ -136,7 +136,17 @@ public final class FramePreparationService {
             }
             if (master) masters.add(role);
             for (Path file : found) {
-                if (!unique.add(file.toRealPath())) throw new IOException("An input image was assigned to more than one role.");
+                Path realFile = file.toRealPath();
+                Role previousRole = assignedRoles.putIfAbsent(realFile, role);
+                if (previousRole != null) {
+                    if (!master && !masters.contains(previousRole) && Files.isSameFile(paths.get(previousRole), path)) {
+                        throw new IOException(previousRole + " and " + role + " both use the same folder \""
+                                + realFile.getParent() + "\". For example, \"" + realFile.getFileName()
+                                + "\" would be used twice. Check those two inputs.");
+                    }
+                    throw new IOException("The image \"" + realFile.getFileName() + "\" is included in both "
+                            + previousRole + " and " + role + ". Check those two inputs.");
+                }
                 bytes += Files.size(file);
             }
             files.put(role, found);
