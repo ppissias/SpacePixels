@@ -23,7 +23,7 @@ A request is a proposal until the maintainer decides on it. A settled choice is 
 | [F43](#f43-detection-alignment-follow-up) | Detection alignment follow-up | Open: mask revalidation, report reuse, prepared-folder compatibility, conversion metadata, and CLI documentation |
 | [F44](#f44-own-registration-when-siril-fails-in-crowded-fields) | Own registration when Siril fails in crowded fields | Requested 2026-12-03 after the DECam A1j session; trigger and acceptance rule decided, implementation proposed |
 | [F45](#f45-faster-and-more-resilient-solar-system-predictions) | Faster and more resilient solar-system predictions | Requested 2026-12-03; stage 1 (User-Agent, one JPL request at a time, retries, timings) implemented 2026-12-03; stages 2–4 proposed |
-| [F46](#f46-prepared-import-layout-intermediate-cleanup-and-data-quality-mask-handling) | Prepared import layout, intermediate cleanup and data-quality mask handling | Decided 2026-12-04; one shared preparation (window and CLI, `prepared_<timestamp>` layout, cleanup prompt) once-only masks with Refresh, and the alignment check of every frame done; own aligned frames next |
+| [F46](#f46-prepared-import-layout-intermediate-cleanup-and-data-quality-mask-handling) | Prepared import layout, intermediate cleanup and data-quality mask handling | Decided 2026-12-04; one shared preparation (window and CLI, `prepared_<timestamp>` layout, cleanup prompt) once-only masks with Refresh, the alignment check of every frame, and own alignment without Siril done; F44 fallback next |
 
 Registration quality is owned by JTransient: [registration quality](../JTransient/FEATURE-REQUESTS.md#pt-5-registration-quality-and-shared-jitter-tolerances). ST-7 is closed: the maintainer confirmed that the [existing single faint-streak retention](../JTransient/ALGORITHM.md#135-faint-streak-search), using the shared elongation/size and shape checks, meets the request; no separate threshold is needed. The requested [plain-English scientific photometry overview](../JTransient/ALGORITHM.md#photometry-in-plain-english) is now in the algorithm reference. Application settings, reports and callers must follow any agreed engine changes in the same work.
 
@@ -702,7 +702,14 @@ The DECam `identify` measurement with step times is still to be repeated. The st
   - Measured:
     - Klangwolke-2 aligned (0.20 px, 33 frames of 61 MP in 22 s); Integral aligned (0.23 px).
     - Apophis: 1 of 15 frames is off by 1.1 px. m5-reg: 10 of 36 frames are off by up to 1.6 px. Both are now asked about.
-- **Next:** SpacePixels' own aligned frames (resampling): used when Siril is not installed, and as the [F44](#f44-own-registration-when-siril-fails-in-crowded-fields) fallback.
+- **Done: SpacePixels' own alignment when Siril is not available** (`preparation.StarAlignment`).
+  - Monochrome frames are registered on the frame nearest the middle and resampled bilinearly, as the Siril recipe does (`-interp=linear`). The result is written as Siril's registered floats and published by the same `PreparedSequenceWriter`. The run folder, manifest (`engine: SPACEPIXELS`, `sourceToAligned` per frame) and log are as for Siril.
+  - A frame is accepted with min(100, a quarter of the stars) matches (at least 8), 25 % of the stars and a residual of at most 0.5 px. That is wider than F44's 0.3 px, which was set for DECam: amateur frames measured 0.27–0.35 px.
+  - The window offers **Align with SpacePixels** when Siril is not configured; the CLI uses it without `--siril`.
+  - Measured on 20 B1m frames: 20 of 20 aligned in 15 s. The aligned frames agree with each other to 0.066 px median (worst 0.098 px), Siril's to 0.081 px (0.144 px). Background levels are identical; the noise differs frame by frame with each frame's sub-pixel shift, as for any bilinear resampling.
+- **Next:**
+  - The F44 fallback: frames Siril leaves out with "Cannot perform star matching" or "Not enough star pairs" are aligned by SpacePixels onto Siril's reference.
+  - Detection results on Siril-aligned and SpacePixels-aligned frames compared.
 
 **Current gaps this fixes:**
 

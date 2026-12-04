@@ -51,6 +51,9 @@ public final class SessionPreparation {
     /** The staging folder of a prepared folder that is not complete yet. */
     static final String STAGING_PREFIX = "_preparing_";
     private static final int MAX_STEPS = 8;
+    /** The alignment choices. */
+    static final String ALIGN_WITH_SIRIL = "Align with Siril";
+    static final String ALIGN_WITH_SPACEPIXELS = "Align with SpacePixels";
     /** Fewest frames whose alignment is checked; fewer cannot make a detection anyway. */
     static final int MIN_FRAMES_TO_CHECK = 3;
 
@@ -152,16 +155,28 @@ public final class SessionPreparation {
                     LOGGER.info(check.summary());
                     alignment = check.summary();
                     if (check.verdict() != AlignmentCheck.Verdict.ALIGNED) {
-                        boolean canAlign = interaction.canAlignFrames(files);
-                        if (!canAlign && options.refuseUnaligned()) {
-                            throw new IOException(check.summary() + ". Aligning them needs Siril: set it in SpacePixels "
-                                    + "(Prepare Frames) or give --siril <siril-cli>.");
+                        // Siril first; SpacePixels' own alignment of monochrome frames when Siril is not available.
+                        String aligner = interaction.canAlignFrames(files) ? ALIGN_WITH_SIRIL
+                                : BayerMosaic.firstOf(files) == null ? ALIGN_WITH_SPACEPIXELS : null;
+                        if (aligner == null && options.refuseUnaligned()) {
+                            throw new IOException(check.summary() + ". Aligning these raw colour frames needs Siril: set it "
+                                    + "in SpacePixels (Prepare Frames) or give --siril <siril-cli>.");
                         }
-                        String[] choices = canAlign ? new String[]{"Align with Siril", "Import As Is", "Cancel"}
+                        String[] choices = aligner != null ? new String[]{aligner, "Import As Is", "Cancel"}
                                 : new String[]{"Import As Is", "Cancel"};
-                        int choice = interaction.choose(check.dialogText(canAlign), check.title(), choices);
+                        int choice = interaction.choose(check.dialogText(aligner), check.title(), choices);
                         String chosen = choice >= 0 && choice < choices.length ? choices[choice] : "Cancel";
-                        if (chosen.equals("Align with Siril")) {
+                        if (chosen.equals(ALIGN_WITH_SPACEPIXELS)) {
+                            StarAlignment.Result own = StarAlignment.align(files, source.toPath(), interaction.scalingDecision(),
+                                    null, progress == null ? null : percent -> progress.onProgress(percent, "Aligning the frames on their stars..."));
+                            sirilRun = own.run().toFile();
+                            addCreated(created, existing, sirilRun);
+                            current = own.aligned().toFile();
+                            alignment = check.summary() + "; aligned with SpacePixels: " + own.frames() + " of " + files.length
+                                    + " frames" + (own.excluded().isEmpty() ? "" : ", left out " + own.excluded().keySet());
+                            continue;
+                        }
+                        if (chosen.equals(ALIGN_WITH_SIRIL)) {
                             File aligned = interaction.alignFrames(files, source.toPath());
                             if (aligned == null) return declined(source, created, existing, options, "The alignment was cancelled.");
                             sirilRun = sirilRunOf(aligned);
@@ -394,7 +409,7 @@ public final class SessionPreparation {
         if (name.startsWith(CONVERSION_PREFIX)) return "16-bit monochrome copies made before alignment";
         if (name.startsWith(XISF_PREFIX)) return "FITS copies of the XISF images";
         if (name.startsWith("_exposure_") || name.equals("_no_exposure_time")) return "copies of the images with one exposure time";
-        if (name.startsWith(SIRIL_RUN_PREFIX)) return "Siril's alignment working files";
+        if (name.startsWith(SIRIL_RUN_PREFIX)) return "the alignment's working files";
         return "working files";
     }
 

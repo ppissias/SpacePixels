@@ -87,8 +87,8 @@ public final class AlignmentCheck {
             return verdict == Verdict.UNCHECKED ? "Alignment Not Checked" : "Frames Not Aligned";
         }
 
-        /** The window's question, with what aligning does when {@code canAlign}. */
-        public String dialogText(boolean canAlign) {
+        /** The window's question, with what {@code aligner} (the alignment choice offered, or null) does. */
+        public String dialogText(String aligner) {
             StringBuilder text = new StringBuilder("<html><body style='width: 430px;'>");
             if (verdict == Verdict.MISALIGNED) {
                 text.append(String.format(Locale.ROOT, "<p><b>The frames are not aligned.</b> Registered by their stars on "
@@ -100,9 +100,12 @@ public final class AlignmentCheck {
             }
             text.append("<p style='margin-top: 6px;'>On frames that are not aligned, detection finds the stars' residuals "
                     + "instead of moving objects.</p>");
-            if (canAlign) {
-                text.append("<p style='margin-top: 6px;'><b>Align with Siril</b> writes aligned copies to a new folder and "
-                        + "imports them. The original images are kept.</p>");
+            if (aligner != null) {
+                text.append("<p style='margin-top: 6px;'><b>").append(aligner).append("</b> writes aligned copies to a new "
+                        + "folder and imports them. The original images are kept.");
+                if (aligner.endsWith("SpacePixels")) text.append(" Siril is not configured; SpacePixels aligns the frames on "
+                        + "their stars itself.");
+                text.append("</p>");
             }
             return text.append("</body></html>").toString();
         }
@@ -114,44 +117,8 @@ public final class AlignmentCheck {
      */
     public static Result check(FitsFileInformation[] files, IntConsumer progress) throws Exception {
         int n = files.length;
-        DetectionConfig config = new DetectionConfig();
-        long pixels = (long) files[0].getSizeWidth() * files[0].getSizeHeight();
-        Runtime runtime = Runtime.getRuntime();
-        long free = runtime.maxMemory() - (runtime.totalMemory() - runtime.freeMemory());
-        // A frame and the star finder's working copies take about 16 bytes a pixel.
-        int threads = (int) Math.max(1, Math.min(Math.min(4, runtime.availableProcessors()), free / 2 / Math.max(1, pixels * 16)));
-        StarRegistration.Stars[] stars = new StarRegistration.Stars[n];
-        ExecutorService pool = Executors.newFixedThreadPool(threads);
-        try {
-            List<Future<StarRegistration.Stars>> found = new ArrayList<>();
-            for (FitsFileInformation file : files) found.add(pool.submit(() -> StarRegistration.find(read(file), config)));
-            for (int i = 0; i < n; i++) {
-                while (true) {
-                    CancellationScope.check();
-                    try {
-                        stars[i] = found.get(i).get(200, TimeUnit.MILLISECONDS);
-                        break;
-                    } catch (java.util.concurrent.TimeoutException waiting) {
-                        // keep waiting, checking for cancellation
-                    } catch (java.util.concurrent.ExecutionException failure) {
-                        if (failure.getCause() instanceof Exception exception) throw exception;
-                        throw failure;
-                    }
-                }
-                if (progress != null) progress.accept((i + 1) * 80 / n);
-            }
-        } finally {
-            pool.shutdownNow();
-        }
-        int reference = -1;
-        for (int distance = 0; distance <= n && reference < 0; distance++) {
-            for (int i : new int[]{n / 2 - distance, n / 2 + distance}) {
-                if (i >= 0 && i < n && stars[i].size() >= MIN_STARS) {
-                    reference = i;
-                    break;
-                }
-            }
-        }
+        StarRegistration.Stars[] stars = findStars(files, progress == null ? null : percent -> progress.accept(percent * 80 / 100));
+        int reference = reference(stars);
         List<Frame> frames = new ArrayList<>();
         if (reference < 0) {
             for (int i = 0; i < n; i++) frames.add(new Frame(files[i].getFileName(), stars[i].size(), false, 0, 0, Double.NaN));
@@ -183,7 +150,57 @@ public final class AlignmentCheck {
         return new Result(verdict, List.copyOf(frames), reference);
     }
 
-    private static short[][] read(FitsFileInformation file) throws IOException {
+    /** The frame nearest the middle with at least {@link #MIN_STARS} stars, or -1 when none has that many. */
+    static int reference(StarRegistration.Stars[] stars) {
+        int n = stars.length;
+        for (int distance = 0; distance <= n; distance++) {
+            for (int i : new int[]{n / 2 - distance, n / 2 + distance}) {
+                if (i >= 0 && i < n && stars[i].size() >= MIN_STARS) return i;
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * The stars of every frame, found on up to four frames at a time as memory allows; {@code progress} hears the
+     * percentage done.
+     */
+    static StarRegistration.Stars[] findStars(FitsFileInformation[] files, IntConsumer progress) throws Exception {
+        int n = files.length;
+        DetectionConfig config = new DetectionConfig();
+        long pixels = (long) files[0].getSizeWidth() * files[0].getSizeHeight();
+        Runtime runtime = Runtime.getRuntime();
+        long free = runtime.maxMemory() - (runtime.totalMemory() - runtime.freeMemory());
+        // A frame and the star finder's working copies take about 16 bytes a pixel.
+        int threads = (int) Math.max(1, Math.min(Math.min(4, runtime.availableProcessors()), free / 2 / Math.max(1, pixels * 16)));
+        StarRegistration.Stars[] stars = new StarRegistration.Stars[n];
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        try {
+            List<Future<StarRegistration.Stars>> found = new ArrayList<>();
+            for (FitsFileInformation file : files) found.add(pool.submit(() -> StarRegistration.find(read(file), config)));
+            for (int i = 0; i < n; i++) {
+                while (true) {
+                    CancellationScope.check();
+                    try {
+                        stars[i] = found.get(i).get(200, TimeUnit.MILLISECONDS);
+                        break;
+                    } catch (java.util.concurrent.TimeoutException waiting) {
+                        // keep waiting, checking for cancellation
+                    } catch (java.util.concurrent.ExecutionException failure) {
+                        if (failure.getCause() instanceof Exception exception) throw exception;
+                        throw failure;
+                    }
+                }
+                if (progress != null) progress.accept((i + 1) * 100 / n);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+        return stars;
+    }
+
+    /** A detection-ready frame's pixels. */
+    static short[][] read(FitsFileInformation file) throws IOException {
         try (Fits fits = new Fits(new File(file.getFilePath()))) {
             BasicHDU<?> hdu = FitsInput.getImageHDU(fits);
             if (hdu == null || !(hdu.getKernel() instanceof short[][] pixels)) {

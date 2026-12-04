@@ -33,15 +33,44 @@ public class ImportAlignmentOfferTest {
         assertTrue(result.alignment(), result.alignment().contains("aligned with Siril"));
     }
 
-    /** Without Siril the question offers importing as is or cancelling; cancelling never aligns. */
-    @Test public void unavailableAlignmentOffersImportAsIsOrCancel() throws Exception {
+    /** Without Siril the question offers SpacePixels' own alignment, importing as is or cancelling. */
+    @Test public void withoutSirilSpacePixelsAlignsTheFrames() throws Exception {
         var source = SyntheticDatasetFactory.createMisalignedMono16FitsSequence(temporary.getRoot().toPath(), "shift", 3, 4, 0);
-        Answer cancel = new Answer(false, 1);
+        Answer cancel = new Answer(false, 2);
         assertFalse(prepare(source, cancel).prepared());
         assertFalse(cancel.offered);
-        assertEquals(0, cancel.alignedFrames);
-        Answer asIs = new Answer(false, 0);
+        assertEquals("Align with SpacePixels", cancel.firstOption);
+        Answer asIs = new Answer(false, 1);
         assertEquals(3, prepare(source, asIs).files().length);
+        assertEquals(0, asIs.alignedFrames);
+
+        Answer own = new Answer(false, 0);
+        SessionPreparation.Result result = prepare(source, own);
+        assertTrue(result.declined(), result.prepared());
+        assertTrue(result.alignment(), result.alignment().contains("aligned with SpacePixels: 3 of 3"));
+        assertTrue(result.folder().getName().startsWith("prepared_"));
+        // Every aligned frame now has frame 2's (the reference's) star at the same place.
+        short[][] reference = pixels(new File(result.folder(), "frame_000002.fit"));
+        short[][] moved = pixels(new File(result.folder(), "frame_000001.fit"));
+        int[] peakReference = peak(reference), peakMoved = peak(moved);
+        assertEquals(peakReference[0], peakMoved[0]);
+        assertEquals(peakReference[1], peakMoved[1]);
+        assertTrue(new File(result.folder(), "preparation.log").isFile());
+    }
+
+    private static short[][] pixels(File file) throws Exception {
+        try (nom.tam.fits.Fits fits = new nom.tam.fits.Fits(file)) {
+            return (short[][]) FitsInput.getImageHDU(fits).getKernel();
+        }
+    }
+
+    /** The brightest pixel's {x, y} in the frame's left half (one star). */
+    private static int[] peak(short[][] image) {
+        int[] best = {0, 0};
+        for (int y = 5; y < 35; y++) for (int x = 5; x < 35; x++) {
+            if (image[y][x] > image[best[1]][best[0]]) best = new int[]{x, y};
+        }
+        return best;
     }
 
     /** Aligned frames are not asked about. */
@@ -114,6 +143,7 @@ public class ImportAlignmentOfferTest {
         private int alignedFrames;
         private String rawColourAsked;
         private String title;
+        private String firstOption;
         private RawColourChoice rawColourChoice = RawColourChoice.CANCEL;
         /** Captures capability and the chosen option. */
         Answer(boolean available, int choice) { this.available = available; this.choice = choice; }
@@ -137,6 +167,7 @@ public class ImportAlignmentOfferTest {
         @Override public int choose(String message, String title, String[] options) {
             if (title.equals("Dataset Quality Warning")) return java.util.Arrays.asList(options).indexOf("Proceed Anyway");
             offered = java.util.Arrays.asList(options).contains("Align with Siril");
+            firstOption = options[0];
             this.title = title;
             return choice;
         }

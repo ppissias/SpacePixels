@@ -63,6 +63,7 @@ final class CliImportInteraction implements FitsImportInteraction {
                     ? list.indexOf("Set to 0") : list.indexOf("Add an Offset (Recommended)");
         }
         if (pick < 0) pick = list.indexOf("Align with Siril");
+        if (pick < 0) pick = list.indexOf("Align with SpacePixels");
         if (pick < 0) pick = list.indexOf("Proceed Anyway");
         if (pick < 0) pick = list.indexOf("Import As Is");
         if (pick < 0) pick = 0;

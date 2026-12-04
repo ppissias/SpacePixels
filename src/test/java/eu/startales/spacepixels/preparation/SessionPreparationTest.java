@@ -122,7 +122,7 @@ public class SessionPreparationTest {
         assertEquals(3, PreparedFolders.frames(result.folder()).length);
     }
 
-    /** Aligned frames need no Siril, even on the command line; frames that need aligning without it fail there. */
+    /** Aligned frames need no Siril, even on the command line; without it, SpacePixels aligns frames that need it. */
     @Test public void onlyFramesThatNeedAligningNeedSiril() throws Exception {
         File aligned = SyntheticDatasetFactory.createMono32FloatFitsSequence(temporary.getRoot().toPath(), "fine", 3).toFile();
         Answers noSiril = new Answers();
@@ -132,9 +132,13 @@ public class SessionPreparationTest {
         assertTrue(result.alignment(), result.alignment().startsWith("Frames aligned"));
 
         File shifted = SyntheticDatasetFactory.createMisalignedMono16FitsSequence(temporary.getRoot().toPath(), "shifted", 3, 4, 0).toFile();
-        Exception failure = assertThrows(java.io.IOException.class,
-                () -> SessionPreparation.prepare(shifted, new Answers(), SessionPreparation.Options.commandLine(false), null));
-        assertTrue(failure.getMessage(), failure.getMessage().contains("needs Siril"));
+        SessionPreparation.Result own = SessionPreparation.prepare(shifted, new Answers(), SessionPreparation.Options.commandLine(false), null);
+        assertTrue(own.declined(), own.prepared());
+        assertTrue(own.alignment(), own.alignment().contains("aligned with SpacePixels"));
+        assertEquals("SPACEPIXELS", manifest(own.folder()).get("engine").getAsString());
+        assertEquals(3, manifest(own.folder()).getAsJsonArray("frames").size());
+        assertEquals(List.of(), own.intermediates().stream().filter(File::isDirectory)
+                .filter(f -> !f.getName().startsWith(SessionPreparation.SIRIL_RUN_PREFIX)).toList());
     }
 
     /** Aligned, ready frames are used in place and recorded, so the command line finds them as prepared. */
