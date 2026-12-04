@@ -665,6 +665,17 @@ The DECam `identify` measurement with step times is still to be repeated. The st
 - "3. Yes it's a good idea, for consistency." (CLI `prepare` also derives `excluded_areas.json` right after publishing the prepared folder.)
 - "4. I don't have a format in mind, this is future work." (Additional mask formats remain deferred under [F37](#f37-data-quality-masks-and-a-session-exclusion-mask).)
 
+**Decisions, second round (2026-12-04).**
+
+- **One preparation implementation for the GUI and the CLI**, following DEVELOPER.md principle 5 and entry-point rule 1. The pixel conversion is already shared (`FitsPreparation.standardizeFile`, which `FitsPreparationParityTest` pins). The steps around it are not:
+  - The GUI uses `FitsBatchService` with `_uncompressed/` and `_16bit_converted/`, a separate decompression step, and nesting.
+  - The CLI uses `DetectionInputPreparation` with `_spacepixels_prepared_mono16_<ts>/` and decompresses and converts in one step.
+  - Both will use one shared preparation operation. The GUI's prompts become deciders.
+- **The CLI's folder conventions** are used everywhere. Intermediates go directly in `<source>/`. Siril's run folder is `<source>/spacepixels_prepared_<ts>/`. The final folder is `<source>/prepared_<ts>/`, published through staging.
+- **Cleanup.** The CLI keeps automatic cleanup, with `--keep-intermediates` to keep the folders. The GUI asks, and explains which folders are intermediate.
+- **Whether to align.** The CLI no longer aligns unconditionally. It uses the same check as the GUI, which must measure every frame, not a sample; the sampled check can miss shifts, which is why the CLI always aligned.
+- **SpacePixels' own alignment.** It is used when Siril is not installed, and as the [F44](#f44-own-registration-when-siril-fails-in-crowded-fields) fallback when Siril fails, in the GUI and in the CLI. It is verified against Siril on several datasets, comparing transforms and detection results.
+
 **Current gaps this fixes:**
 
 1. **Nested folders lose `dq_masks/` in the GUI.** GUI import chains each redirect inside the previous folder (`<source>/_16bit_converted/spacepixels_prepared_<ts>/aligned/`), placing `<source>/dq_masks/` at level 3 — the hard limit of [DataQualityAreas.maskFolders](src/main/java/eu/startales/spacepixels/detection/DataQualityAreas.java#L134-L142). One extra step (`.fz` decompression, XISF conversion, mixed exposure group, or a shared `dq_masks/` above `<source>/`) reaches depth 4–5 and silently misses the masks. Intermediate folders are also left behind on disk.
