@@ -10,7 +10,6 @@ import eu.startales.spacepixels.fits.FitsImportService;
 import eu.startales.spacepixels.fits.FitsInput;
 import eu.startales.spacepixels.fits.ImageScaling;
 import eu.startales.spacepixels.fits.MixedExposureException;
-import eu.startales.spacepixels.fits.RedirectImportException;
 import eu.startales.spacepixels.util.StagedFile;
 
 import java.io.File;
@@ -52,24 +51,29 @@ public final class SessionPreparation {
     /** The staging folder of a prepared folder that is not complete yet. */
     static final String STAGING_PREFIX = "_preparing_";
     private static final int MAX_STEPS = 8;
+    /** Fewest frames whose alignment is checked; fewer cannot make a detection anyway. */
+    static final int MIN_FRAMES_TO_CHECK = 3;
 
     private SessionPreparation() { }
 
     /**
-     * How to prepare. {@code alwaysAlign} aligns whenever alignment is available, whatever the sampled alignment check
-     * says (the command line, until a check of every frame exists). {@code keepIntermediates} copies the final frames
-     * into the prepared folder instead of moving them, so the working folders stay complete. {@code removeOnFailure}
-     * removes this run's working folders when it fails or a question is declined.
+     * How to prepare. {@code refuseUnaligned} fails when the frames need aligning and no alignment is available,
+     * instead of asking whether to import them as they are (the command line). {@code keepIntermediates} copies the
+     * final frames into the prepared folder instead of moving them, so the working folders stay complete.
+     * {@code removeOnFailure} removes this run's working folders when it fails or a question is declined.
      */
-    public record Options(boolean alwaysAlign, boolean keepIntermediates, boolean removeOnFailure) {
+    public record Options(boolean refuseUnaligned, boolean keepIntermediates, boolean removeOnFailure) {
         /**
-         * The window's import: align when the check or the observer asks for it, move the final frames, and leave
-         * the files of a failed or cancelled import as they are (the observer is asked about the working folders only
+         * The window's import: ask what to do with frames that are not aligned, move the final frames, and leave the
+         * files of a failed or cancelled import as they are (the observer is asked about the working folders only
          * after a completed import).
          */
         public static Options window() { return new Options(false, false, false); }
 
-        /** The command line's {@code prepare}: always align, and remove the working folders unless they are kept. */
+        /**
+         * The command line's {@code prepare}: align frames that need it (failing without Siril), and remove the working
+         * folders unless they are kept.
+         */
         public static Options commandLine(boolean keepIntermediates) { return new Options(true, keepIntermediates, !keepIntermediates); }
     }
 
@@ -77,10 +81,11 @@ public final class SessionPreparation {
      * What preparation did. {@code folder} holds the session's frames ({@code files}, in frame order), or is null when
      * a question was declined ({@code declined} says which). {@code intermediates} are the working folders this
      * preparation created that are still there: never the source folder, a folder that existed before, or the final
-     * folder. {@code published} is true when the frames were published into a new prepared folder.
+     * folder. {@code published} is true when the frames were published into a new prepared folder. {@code alignment}
+     * says what the check of every frame's alignment found (null when it did not run).
      */
     public record Result(File source, File folder, FitsFileInformation[] files, List<File> intermediates,
-                         Set<Path> existingFolders, boolean published, String declined) {
+                         Set<Path> existingFolders, boolean published, String declined, String alignment) {
         /** Whether the session's frames are ready. */
         public boolean prepared() { return folder != null; }
     }
@@ -99,7 +104,7 @@ public final class SessionPreparation {
             return run(folder, source, existing, created, interaction, options, progress);
         } catch (ImageScaling.DecisionCancelledException declined) {
             if (options.removeOnFailure()) removeIntermediates(source, created, existing, null);
-            return new Result(source, null, new FitsFileInformation[0], remaining(created), existing, false, declined.getMessage());
+            return new Result(source, null, new FitsFileInformation[0], remaining(created), existing, false, declined.getMessage(), null);
         } catch (Exception | Error failure) {
             if (options.removeOnFailure()) removeIntermediates(source, created, existing, null);
             throw failure;
@@ -125,6 +130,7 @@ public final class SessionPreparation {
         }
         boolean converted = false;
         File sirilRun = null;
+        String alignment = null;
         for (int step = 0; step < MAX_STEPS; step++) {
             try {
                 if (!converted) {
@@ -136,24 +142,40 @@ public final class SessionPreparation {
                     current = conversion.getPreparedInputDirectory();
                 }
                 FitsFileInformation[] files;
-                try (FitsImportService importer = new FitsImportService(current, interaction, source.toPath())) {
+                try (FitsImportService importer = new FitsImportService(current, interaction)) {
                     files = importer.readFiles();
                 }
                 if (files.length == 0) return declined(source, created, existing, options, "The import was cancelled.");
-                if (options.alwaysAlign() && sirilRun == null && interaction.canAlignFrames(files)) {
-                    File aligned = interaction.alignFrames(files, source.toPath());
-                    if (aligned == null) return declined(source, created, existing, options, "The alignment was cancelled.");
-                    sirilRun = sirilRunOf(aligned);
-                    addCreated(created, existing, sirilRun);
-                    current = aligned;
-                    continue;
+                if (sirilRun == null && files.length >= MIN_FRAMES_TO_CHECK) {
+                    AlignmentCheck.Result check = AlignmentCheck.check(files, progress == null ? null
+                            : percent -> progress.onProgress(percent, "Checking the alignment of every frame..."));
+                    LOGGER.info(check.summary());
+                    alignment = check.summary();
+                    if (check.verdict() != AlignmentCheck.Verdict.ALIGNED) {
+                        boolean canAlign = interaction.canAlignFrames(files);
+                        if (!canAlign && options.refuseUnaligned()) {
+                            throw new IOException(check.summary() + ". Aligning them needs Siril: set it in SpacePixels "
+                                    + "(Prepare Frames) or give --siril <siril-cli>.");
+                        }
+                        String[] choices = canAlign ? new String[]{"Align with Siril", "Import As Is", "Cancel"}
+                                : new String[]{"Import As Is", "Cancel"};
+                        int choice = interaction.choose(check.dialogText(canAlign), check.title(), choices);
+                        String chosen = choice >= 0 && choice < choices.length ? choices[choice] : "Cancel";
+                        if (chosen.equals("Align with Siril")) {
+                            File aligned = interaction.alignFrames(files, source.toPath());
+                            if (aligned == null) return declined(source, created, existing, options, "The alignment was cancelled.");
+                            sirilRun = sirilRunOf(aligned);
+                            addCreated(created, existing, sirilRun);
+                            current = aligned;
+                            alignment = check.summary() + "; aligned with Siril";
+                            continue;
+                        }
+                        if (!chosen.equals("Import As Is")) return declined(source, created, existing, options, "The import was cancelled.");
+                        LOGGER.warning("Imported as is: " + check.summary());
+                        alignment = check.summary() + "; imported as is";
+                    }
                 }
-                return finish(source, current, files, sirilRun, created, existing, options);
-            } catch (RedirectImportException alignment) {
-                // The observer chose Siril alignment at the import's alignment check.
-                current = alignment.getNewDirectory();
-                sirilRun = sirilRunOf(current);
-                addCreated(created, existing, sirilRun);
+                return finish(source, current, files, sirilRun, created, existing, options, alignment);
             } catch (MixedExposureException mixed) {
                 if (!mixed.canImportLargestGroup()) throw mixed;
                 File largest = FitsImportService.offerToImportLargestExposureGroup(mixed, interaction);
@@ -168,20 +190,37 @@ public final class SessionPreparation {
 
     /** Publishes frames that are in a working folder of this run; frames anywhere else are used where they are. */
     private static Result finish(File source, File current, FitsFileInformation[] files, File sirilRun, List<File> created,
-                                 Set<Path> existing, Options options) throws Exception {
+                                 Set<Path> existing, Options options, String alignment) throws Exception {
         Path frames = current.toPath().toAbsolutePath().normalize();
         boolean inWorkingFolder = created.stream().anyMatch(dir -> frames.startsWith(dir.toPath().toAbsolutePath().normalize()));
         if (!inWorkingFolder) {
-            return new Result(source, current, files, remaining(created), existing, false, null);
+            if (alignment != null && current.getAbsoluteFile().equals(source)) recordInPlace(source, files, alignment);
+            return new Result(source, current, files, remaining(created), existing, false, null, alignment);
         }
         File prepared = publish(source, current, files, sirilRun, options.keepIntermediates());
         removeEmpty(created);
-        return new Result(source, prepared, FitsImportService.readMetadata(prepared), remaining(created), existing, true, null);
+        return new Result(source, prepared, FitsImportService.readMetadata(prepared), remaining(created), existing, true, null, alignment);
+    }
+
+    /**
+     * Records in the source folder that its own frames are the session's, with what the alignment check found, so the
+     * command line finds them as prepared ({@link PreparedFolders#frames}) as the window does.
+     */
+    private static void recordInPlace(File source, FitsFileInformation[] files, String alignment) throws IOException {
+        Map<String, Object> manifest = new LinkedHashMap<>();
+        manifest.put("version", 1);
+        manifest.put("outcome", "COMPLETED");
+        manifest.put("engine", "NONE");
+        manifest.put("inPlace", true);
+        manifest.put("alignment", alignment);
+        manifest.put("frameCount", files.length);
+        String json = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(manifest);
+        StagedFile.write(new File(source, PreparedFolders.MANIFEST), path -> Files.writeString(path, json, StandardCharsets.UTF_8));
     }
 
     private static Result declined(File source, List<File> created, Set<Path> existing, Options options, String reason) {
         if (options.removeOnFailure()) removeIntermediates(source, created, existing, null);
-        return new Result(source, null, new FitsFileInformation[0], remaining(created), existing, false, reason);
+        return new Result(source, null, new FitsFileInformation[0], remaining(created), existing, false, reason, null);
     }
 
     /** The session's source folder for frames in {@code folder}: its parent for a prepared folder, else the folder. */

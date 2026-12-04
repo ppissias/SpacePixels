@@ -65,6 +65,17 @@ public final class FrameCalibrationInspector {
             return new InspectionResult(false, false, 0.0, 0, 0.0, AlignmentEvidence.NONE, null);
         }
 
+        /**
+         * This result without its alignment verdict, for the import: preparation checks every frame's alignment
+         * itself ({@code preparation.AlignmentCheck}).
+         */
+        public InspectionResult withoutAlignment() {
+            InspectionResult calibration = new InspectionResult(isUncalibrated, false, hotPixelsPerMegapixel, hotPixelCount, 0.0,
+                    AlignmentEvidence.STARS, null);
+            return new InspectionResult(isUncalibrated, false, hotPixelsPerMegapixel, hotPixelCount, 0.0,
+                    AlignmentEvidence.STARS, calibration.hasWarning() ? calibration.summary() : null);
+        }
+
         /** True when a sampled frame with stars matched none of the others and no misalignment was measured. */
         public boolean alignmentUnchecked() {
             return !isMisaligned && alignmentEvidence == AlignmentEvidence.NONE;

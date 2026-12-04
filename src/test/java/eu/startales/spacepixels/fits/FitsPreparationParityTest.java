@@ -118,7 +118,7 @@ public class FitsPreparationParityTest {
             SessionPreparation.Result result = SessionPreparation.prepare(input, interaction, SessionPreparation.Options.window(), null);
             assertFalse(result.prepared());
             assertEquals(0, result.files().length);
-            try (FitsImportService strict = new FitsImportService(input, null, null)) {
+            try (FitsImportService strict = new FitsImportService(input, null)) {
                 assertThrows(Exception.class, strict::readFiles);
             }
             assertEquals(List.of("Format Conversion Required"), interaction.confirmationTitles);
@@ -194,7 +194,7 @@ public class FitsPreparationParityTest {
         DetectionInputPreparation.PreparedDirectory result = DetectionInputPreparation.prepareInputDirectory(input, false, null);
         assertEquals(input, result.getPreparedInputDirectory());
         assertFalse(result.isInputWasPrepared());
-        try (FitsImportService importer = new FitsImportService(input, null, null)) {
+        try (FitsImportService importer = new FitsImportService(input, null)) {
             Exception failure = assertThrows(Exception.class, importer::readFiles);
             assertTrue(failure.getMessage(), failure.getMessage().contains("BITPIX=32"));
         }
@@ -239,8 +239,8 @@ public class FitsPreparationParityTest {
                 ImageScaling.policy(ImageScaling.OutlierHandling.PRESERVE_ALL)).getPreparedInputDirectory();
         FitsFileInformation[] interactiveFiles;
         FitsFileInformation[] automaticFiles;
-        try (FitsImportService importer = new FitsImportService(interactive, null, null);
-             FitsImportService api = new FitsImportService(automatic, null, null)) {
+        try (FitsImportService importer = new FitsImportService(interactive, null);
+             FitsImportService api = new FitsImportService(automatic, null)) {
             interactiveFiles = importer.readFiles();
             automaticFiles = api.readFiles();
         }

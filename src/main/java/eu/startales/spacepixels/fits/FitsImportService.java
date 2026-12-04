@@ -20,26 +20,17 @@ public final class FitsImportService implements AutoCloseable {
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS 'UTC'").withZone(ZoneOffset.UTC);
     private final File directory;
     private final FitsImportInteraction interaction;
-    private final java.nio.file.Path alignmentParent;
     private final ExecutorService executor = Executors.newFixedThreadPool(
             Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors())));
 
     /**
-     * Reads {@code directory}. With {@code interaction} it may offer alignment and redirect the import
-     * ({@link RedirectImportException}); null rejects input that is not detection-ready, without dialogs or copies.
+     * Reads {@code directory}. With {@code interaction} it asks about raw colour frames and the sampled calibration
+     * warning; null rejects input that is not detection-ready, without dialogs. Conversion and alignment are the
+     * preparation's ({@code preparation.SessionPreparation}).
      */
     public FitsImportService(File directory, FitsImportInteraction interaction) {
-        this(directory, interaction, null);
-    }
-
-    /**
-     * As {@link #FitsImportService(File, FitsImportInteraction)}, with the folder an offered alignment writes its run
-     * folder into: the session's source folder (null: beside the frames).
-     */
-    public FitsImportService(File directory, FitsImportInteraction interaction, java.nio.file.Path alignmentParent) {
         this.directory = directory;
         this.interaction = interaction;
-        this.alignmentParent = alignmentParent;
     }
 
     /**
@@ -87,49 +78,19 @@ public final class FitsImportService implements AutoCloseable {
         return metadata;
     }
 
-    /** Checks sample pixels on the import worker; dismissal declines import, while unreadable samples fail it. */
+    /**
+     * Checks sample pixels for hot pixels on the import worker; dismissal declines import, while unreadable samples fail
+     * it. Alignment is checked on every frame by the preparation, not on these samples.
+     */
     private FitsFileInformation[] checkCalibration(FitsFileInformation[] metadata) throws Exception {
         if (metadata == null || metadata.length == 0) {
             return metadata;
         }
-        FrameCalibrationInspector.InspectionResult inspection = FrameCalibrationInspector.inspect(metadata);
-        boolean canAlign = (inspection.isMisaligned() || inspection.alignmentUnchecked()) && interaction != null
-                && metadata.length >= 3 && Arrays.stream(metadata).allMatch(FitsFileInformation::isMonochrome)
-                && interaction.canAlignFrames(metadata);
-        if (inspection.alignmentUnchecked() && metadata.length >= 3) {
-            LOGGER.warning("Alignment could not be checked: the sampled frames' stars did not match and they have no sky solutions.");
-        }
-        if (!inspection.hasWarning() && inspection.alignmentUnchecked() && canAlign) {
-            // Not a quality warning (tiny, starless or clouded frames stay acceptable), but never a silent "aligned".
-            int choice = interaction.choose(inspection.alignmentUncheckedDialogText(), "Alignment Not Checked",
-                    new String[]{"Import As Is", "Align with Siril"});
-            if (choice == 1) {
-                File aligned = interaction.alignFrames(metadata.clone(), alignmentParent);
-                if (aligned == null) return new FitsFileInformation[0];
-                throw new RedirectImportException(aligned);
-            }
-            if (choice != 0) return new FitsFileInformation[0];
-        }
+        FrameCalibrationInspector.InspectionResult inspection = FrameCalibrationInspector.inspect(metadata).withoutAlignment();
         if (inspection.hasWarning()) {
             if (interaction != null) {
-                boolean alignment = canAlign;
-                String[] options = alignment
-                        ? new String[]{"Cancel Import (Recommended)", "Proceed Anyway", "Align with Siril"}
-                        : new String[]{"Cancel Import (Recommended)", "Proceed Anyway"};
-                String message = inspection.warningDialogText();
-                if (inspection.alignmentUnchecked() && metadata.length >= 3) message = message.replace("</body>",
-                        "<p style='margin-top: 6px;'><b>Alignment could not be checked:</b> the stars of the sampled frames "
-                        + "could not be matched, and the frames have no sky solutions to compare.</p></body>");
-                if (alignment) message = message.replace("</body>",
-                        "<p><b>Align with Siril</b> writes aligned copies to a new folder and imports them. "
-                        + (BayerMosaic.firstOf(metadata) != null ? "It debayers the raw colour exposures first. " : "")
-                        + "It does not correct hot pixels or replace dark/bias calibration. Originals are kept.</p></body>");
-                int choice = interaction.choose(message, "Dataset Quality Warning", options);
-                if (alignment && choice == 2) {
-                    File aligned = interaction.alignFrames(metadata.clone(), alignmentParent);
-                    if (aligned == null) return new FitsFileInformation[0];
-                    throw new RedirectImportException(aligned);
-                }
+                String[] options = {"Cancel Import (Recommended)", "Proceed Anyway"};
+                int choice = interaction.choose(inspection.warningDialogText(), "Dataset Quality Warning", options);
                 if (choice != 1) {
                     LOGGER.warning("Import cancelled by user due to dataset quality warning: " + inspection.summary());
                     return new FitsFileInformation[0];

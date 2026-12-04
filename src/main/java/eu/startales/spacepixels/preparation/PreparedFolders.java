@@ -56,12 +56,29 @@ public final class PreparedFolders {
         return true;
     }
 
-    /** The aligned frames ({@code frame_*.fit}) directly in a folder, in name order (frame 1 first); empty when none. */
+    /**
+     * The prepared frames directly in a folder, in name order (frame 1 first); empty when none: the {@code frame_*.fit}
+     * files, or, in a folder whose frames were checked and used in place (a completed {@link #MANIFEST} in it and no
+     * {@code frame_*.fit}), all its FITS images.
+     */
     public static File[] frames(File folder) {
         File[] frames = folder == null ? null : folder.listFiles((dir, name) -> name.startsWith("frame_") && name.endsWith(".fit"));
         if (frames == null) return new File[0];
+        if (frames.length == 0 && usedInPlace(folder)) {
+            try {
+                frames = FitsInput.list(folder);
+            } catch (java.io.IOException unreadable) {
+                return new File[0];
+            }
+        }
         Arrays.sort(frames);
         return frames;
+    }
+
+    /** Whether the folder's own frames were prepared in place: a completed manifest beside them. */
+    private static boolean usedInPlace(File folder) {
+        File manifest = new File(folder, MANIFEST);
+        return manifest.isFile() && "COMPLETED".equals(outcome(manifest));
     }
 
     private static String outcome(File manifest) {

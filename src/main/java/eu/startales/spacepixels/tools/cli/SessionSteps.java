@@ -68,8 +68,6 @@ final class SessionSteps {
             entry.put("frames", session.preparedFrames().length);
             return entry;
         }
-        if (siril == null) return fail(entry, CliException.NEEDS_OPTION,
-                "Siril is needed to align the frames: set it in SpacePixels (Prepare Frames) or give --siril <siril-cli>.");
         CliImportInteraction interaction = new CliImportInteraction(siril, negativeValues, outliers, log);
         try {
             var rawColour = eu.startales.spacepixels.fits.BayerMosaic.firstIn(session.source());
@@ -82,6 +80,7 @@ final class SessionSteps {
             SessionPreparation.Result result = SessionPreparation.prepare(session.source(), interaction,
                     SessionPreparation.Options.commandLine(keepIntermediates),
                     (pct, msg) -> { if (pct % 25 == 0) log.println(session.name() + ": " + msg); });
+            if (result.alignment() != null) interaction.record(result.alignment());
             if (!result.prepared()) {
                 entry.put("decisions", interaction.decisions());
                 return fail(entry, CliException.INVALID_INPUT, "The frames could not be prepared: " + result.declined());
@@ -111,7 +110,8 @@ final class SessionSteps {
             return entry;
         } catch (Exception failure) {
             entry.put("decisions", interaction.decisions());
-            return fail(entry, CliException.EXTERNAL, "Preparation failed: " + failure.getMessage());
+            boolean needsSiril = siril == null && failure.getMessage() != null && failure.getMessage().contains("needs Siril");
+            return fail(entry, needsSiril ? CliException.NEEDS_OPTION : CliException.EXTERNAL, "Preparation failed: " + failure.getMessage());
         }
     }
 

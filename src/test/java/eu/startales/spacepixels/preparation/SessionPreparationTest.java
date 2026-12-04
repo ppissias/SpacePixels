@@ -86,11 +86,11 @@ public class SessionPreparationTest {
     }
 
     /**
-     * The command line always aligns: the Siril run folder is written into the source, its frames, manifest and log
-     * are published, and the conversion and run folders are left for removal.
+     * Frames that are not aligned are aligned by the command line: the Siril run folder is written into the source,
+     * its frames, manifest and log are published, and the run folder is left for removal.
      */
     @Test public void alignedFramesArePublishedWithTheRunsManifestAndLog() throws Exception {
-        File source = SyntheticDatasetFactory.createMono32FloatFitsSequence(temporary.getRoot().toPath(), "aligned", 3).toFile();
+        File source = SyntheticDatasetFactory.createMisalignedMono16FitsSequence(temporary.getRoot().toPath(), "aligned", 3, 4, 0).toFile();
         Answers answers = new Answers();
         answers.align = true;
         SessionPreparation.Result result = SessionPreparation.prepare(source, answers, SessionPreparation.Options.commandLine(false), null);
@@ -102,17 +102,17 @@ public class SessionPreparationTest {
         assertEquals("siril", manifest(result.folder()).get("engine").getAsString());
         assertEquals(3, PreparedFolders.frames(result.folder()).length);
         List<String> left = result.intermediates().stream().map(File::getName).sorted().toList();
-        assertEquals(2, left.size());
-        assertTrue(left.toString(), left.get(0).startsWith(SessionPreparation.CONVERSION_PREFIX));
-        assertTrue(left.toString(), left.get(1).startsWith(SessionPreparation.SIRIL_RUN_PREFIX));
+        assertEquals(1, left.size());
+        assertTrue(left.toString(), left.get(0).startsWith(SessionPreparation.SIRIL_RUN_PREFIX));
+        assertTrue(result.alignment(), result.alignment().contains("not aligned") && result.alignment().contains("aligned with Siril"));
 
-        assertEquals(2, SessionPreparation.removeIntermediates(result.source(), result.intermediates(), result.existingFolders(), result.folder()));
+        assertEquals(1, SessionPreparation.removeIntermediates(result.source(), result.intermediates(), result.existingFolders(), result.folder()));
         assertEquals(List.of(result.folder()), Arrays.asList(source.listFiles(File::isDirectory)));
     }
 
     /** Keeping the working folders copies the final frames, so the folders stay complete. */
     @Test public void keepingIntermediatesCopiesTheFinalFrames() throws Exception {
-        File source = SyntheticDatasetFactory.createMono32FloatFitsSequence(temporary.getRoot().toPath(), "kept", 3).toFile();
+        File source = SyntheticDatasetFactory.createMisalignedMono16FitsSequence(temporary.getRoot().toPath(), "kept", 3, 4, 0).toFile();
         Answers answers = new Answers();
         answers.align = true;
         SessionPreparation.Result result = SessionPreparation.prepare(source, answers, SessionPreparation.Options.commandLine(true), null);
@@ -120,6 +120,34 @@ public class SessionPreparationTest {
         assertEquals(3, PreparedFolders.frames(new File(run, "aligned")).length);
         assertTrue(new File(run, "preparation.json").isFile());
         assertEquals(3, PreparedFolders.frames(result.folder()).length);
+    }
+
+    /** Aligned frames need no Siril, even on the command line; frames that need aligning without it fail there. */
+    @Test public void onlyFramesThatNeedAligningNeedSiril() throws Exception {
+        File aligned = SyntheticDatasetFactory.createMono32FloatFitsSequence(temporary.getRoot().toPath(), "fine", 3).toFile();
+        Answers noSiril = new Answers();
+        SessionPreparation.Result result = SessionPreparation.prepare(aligned, noSiril, SessionPreparation.Options.commandLine(false), null);
+        assertTrue(result.declined(), result.prepared());
+        assertFalse("not aligned again", noSiril.aligned);
+        assertTrue(result.alignment(), result.alignment().startsWith("Frames aligned"));
+
+        File shifted = SyntheticDatasetFactory.createMisalignedMono16FitsSequence(temporary.getRoot().toPath(), "shifted", 3, 4, 0).toFile();
+        Exception failure = assertThrows(java.io.IOException.class,
+                () -> SessionPreparation.prepare(shifted, new Answers(), SessionPreparation.Options.commandLine(false), null));
+        assertTrue(failure.getMessage(), failure.getMessage().contains("needs Siril"));
+    }
+
+    /** Aligned, ready frames are used in place and recorded, so the command line finds them as prepared. */
+    @Test public void framesUsedInPlaceAreFoundAsPrepared() throws Exception {
+        File source = SyntheticDatasetFactory.createMono16FitsSequence(temporary.getRoot().toPath(), "inplace", 3).toFile();
+        SessionPreparation.Result result = SessionPreparation.prepare(source, new Answers(), SessionPreparation.Options.commandLine(false), null);
+        assertEquals(source, result.folder());
+        assertFalse(result.published());
+        JsonObject manifest = manifest(source);
+        assertTrue(manifest.get("inPlace").getAsBoolean());
+        assertTrue(manifest.get("alignment").getAsString().startsWith("Frames aligned"));
+        assertEquals(source, PreparedFolders.latest(source));
+        assertEquals(3, PreparedFolders.frames(source).length);
     }
 
     /** Removal never touches the source, a folder outside it, a folder there before, the kept folder or its parents. */
