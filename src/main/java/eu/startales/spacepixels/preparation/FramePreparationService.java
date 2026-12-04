@@ -269,7 +269,15 @@ public final class FramePreparationService {
             progress.accept(15, "Siril: calibrating and registering individual exposures…");
             runSiril(executable, run, "prepare.ssf", SirilPreparationRecipe.processing(request, counts, inputs.masters()), log, cancelled, details);
             Path lights = run.resolve("converted/lights");
-            Map<Integer, double[]> registration = SirilRegistration.read(lights.resolve("lights_.seq"));
+            // Calibrated lights are registered as pp_lights, the others as lights.
+            String registeredSequence = Files.isRegularFile(lights.resolve("pp_lights_.seq")) ? "pp_lights" : "lights";
+            Map<Integer, double[]> registration = SirilRegistration.read(lights.resolve(registeredSequence + "_.seq"));
+            if (request.sensor() == PreparationRequest.Sensor.MONO) {
+                progress.accept(65, "Registering the frames Siril's star matching skipped…");
+                List<SirilMatchingFallback.Recovered> recovered = SirilMatchingFallback.recover(lights, registeredSequence,
+                        Files.readString(log, java.nio.charset.StandardCharsets.UTF_8), registration, details);
+                if (!recovered.isEmpty()) manifest.put("registeredBySpacePixels", recovered);
+            }
             List<Path> registered = sequence(lights, "r_");
             List<Path> converted = sequence(lights, "lights_");
             List<Path> originalMetadata = new ArrayList<>();

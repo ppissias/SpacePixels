@@ -21,9 +21,9 @@ A request is a proposal until the maintainer decides on it. A settled choice is 
 | [F41](#f41-one-way-to-the-engine-for-the-gui-api-and-cli) | One way to the engine for the GUI, API and CLI | Done 2026-12-02: rules in DEVELOPER.md, one detection operation, shared Auto-Tune, preparation and quality stages; workspace operations command-line-only by decision |
 | [F42](#f42-the-same-capabilities-and-policies-in-the-api-and-the-cli) | The same capabilities and policies in the API and the CLI | Implemented 2026-12-02: policies, stage outcomes, shared run options, conversion, JSON and reuse; see F43 for review findings |
 | [F43](#f43-detection-alignment-follow-up) | Detection alignment follow-up | Open: mask revalidation, report reuse, prepared-folder compatibility, conversion metadata, and CLI documentation |
-| [F44](#f44-own-registration-when-siril-fails-in-crowded-fields) | Own registration when Siril fails in crowded fields | Requested 2026-12-03 after the DECam A1j session; trigger and acceptance rule decided, implementation proposed |
+| [F44](#f44-own-registration-when-siril-fails-in-crowded-fields) | Own registration when Siril fails in crowded fields | Implemented 2026-12-04: frames Siril skips for star matching are registered by SpacePixels (67 of 68 on A1j); end-to-end check open |
 | [F45](#f45-faster-and-more-resilient-solar-system-predictions) | Faster and more resilient solar-system predictions | Requested 2026-12-03; stage 1 (User-Agent, one JPL request at a time, retries, timings) implemented 2026-12-03; stages 2–4 proposed |
-| [F46](#f46-prepared-import-layout-intermediate-cleanup-and-data-quality-mask-handling) | Prepared import layout, intermediate cleanup and data-quality mask handling | Decided 2026-12-04; one shared preparation (window and CLI, `prepared_<timestamp>` layout, cleanup prompt) once-only masks with Refresh, the alignment check of every frame, and own alignment without Siril done; F44 fallback next |
+| [F46](#f46-prepared-import-layout-intermediate-cleanup-and-data-quality-mask-handling) | Prepared import layout, intermediate cleanup and data-quality mask handling | Decided 2026-12-04; one shared preparation (window and CLI, `prepared_<timestamp>` layout, cleanup prompt) once-only masks with Refresh, the alignment check of every frame, own alignment without Siril, and the F44 fallback done; detection comparison next |
 
 Registration quality is owned by JTransient: [registration quality](../JTransient/FEATURE-REQUESTS.md#pt-5-registration-quality-and-shared-jitter-tolerances). ST-7 is closed: the maintainer confirmed that the [existing single faint-streak retention](../JTransient/ALGORITHM.md#135-faint-streak-search), using the shared elongation/size and shape checks, meets the request; no separate threshold is needed. The requested [plain-English scientific photometry overview](../JTransient/ALGORITHM.md#photometry-in-plain-english) is now in the algorithm reference. Application settings, reports and callers must follow any agreed engine changes in the same work.
 
@@ -557,6 +557,20 @@ The number of stars decides whether this happens. With the same frames cut to 10
 
 **Open questions:** the exact acceptance limits (matched stars, RMS), to be set from the test data; whether WCS-based registration should also be offered when Siril succeeds, since it is faster for archive data.
 
+**Status (2026-12-04): implemented** (see [F46](#f46-prepared-import-layout-intermediate-cleanup-and-data-quality-mask-handling) for the shared preparation it runs in).
+
+- JTransient's `StarRegistration` (offset voting with a pair-vote rotation, then affine and homography least squares) agrees with Siril on the frames Siril registered:
+  - A1j: 0.061 px median of each frame's largest difference at the corners and centre (worst 0.125 px).
+  - B1m: 0.080 px (worst 0.118 px).
+- `preparation.SirilMatchingFallback` runs after Siril in every monochrome preparation, in the window and the CLI.
+  - It reads the images Siril's log skipped for "Cannot perform star matching" or "Not enough star pairs" and registers them on Siril's reference (the image whose registration is the identity).
+  - It accepts a frame with at least 100 matched stars and 25 % of the stars, a residual of at most 0.3 px and a scale within 0.5 % of 1.
+  - It resamples the frame bilinearly into Siril's own `r_` file and adds the homography to Siril's registration, so the writer, the manifest (`registeredBySpacePixels`) and the masks treat it as Siril's.
+  - Each frame tried is named in the preparation details.
+- **A1j, Siril's own 84-frame sequence:** Siril registered 16; the fallback registered 67 of the other 68 in 44 s. The one left out (image 63) matched no shift.
+- While wiring it in, the registration of calibrated lights is now read from `pp_lights_.seq`, which their registration writes; before, `lights_.seq` was read, and calibrated preparations had no `sourceToAligned`.
+- Open: the end-to-end check through `spacepixels-cli prepare` on the full A1j session, and the detection comparison.
+
 ## F45. Faster and more resilient solar-system predictions
 
 **Request (2026-12-03).** Improve the speed, reliability and offline capability of known asteroid and comet lookups and ephemerides. Unlike the ESA Gaia Archive (which offers registered Cosmos accounts), NASA JPL Solar System Dynamics (SSD) services have no user registration tier, API key system or priority queue. Every external client shares the same public pool, so gains have to come from how the client is built, from caching and from coping with service failures.
@@ -707,9 +721,8 @@ The DECam `identify` measurement with step times is still to be repeated. The st
   - A frame is accepted with min(100, a quarter of the stars) matches (at least 8), 25 % of the stars and a residual of at most 0.5 px. That is wider than F44's 0.3 px, which was set for DECam: amateur frames measured 0.27–0.35 px.
   - The window offers **Align with SpacePixels** when Siril is not configured; the CLI uses it without `--siril`.
   - Measured on 20 B1m frames: 20 of 20 aligned in 15 s. The aligned frames agree with each other to 0.066 px median (worst 0.098 px), Siril's to 0.081 px (0.144 px). Background levels are identical; the noise differs frame by frame with each frame's sub-pixel shift, as for any bilinear resampling.
-- **Next:**
-  - The F44 fallback: frames Siril leaves out with "Cannot perform star matching" or "Not enough star pairs" are aligned by SpacePixels onto Siril's reference.
-  - Detection results on Siril-aligned and SpacePixels-aligned frames compared.
+- **Done: the F44 fallback.** See [F44](#f44-own-registration-when-siril-fails-in-crowded-fields).
+- **Next:** detection results on Siril-aligned and SpacePixels-aligned frames compared.
 
 **Current gaps this fixes:**
 
