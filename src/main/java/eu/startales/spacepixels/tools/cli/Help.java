@@ -115,10 +115,13 @@ final class Help {
                       Writes a PNG per object into the session's stamps folder: cut-outs (64 px unless --size) from the
                       first, middle and last frames of its path and the mean of all its frames shifted along the path.""";
             case "export": return """
-                    export <session/report#id>... --out <file.psv> [--all-observations] [--workspace <folder>]
-                      Writes the objects' observations as an MPC ADES PSV file (six spread observations each unless
-                      --all-observations), with the submission details of your SpacePixels settings, and lists what
-                      the MPC's checks would object to. Faint movers are measured in sub-stacks when needed.""";
+                    export <session/report#id>... --out <file.psv> [--one-object] [--all-observations]
+                           [--workspace <folder>]
+                      Writes the objects' observations as an MPC ADES PSV file (the observations ticked in the
+                      window, else six spread ones, unless --all-observations), with the submission details of your
+                      SpacePixels settings, and lists what the MPC's checks would object to. Faint movers are measured
+                      in sub-stacks when needed. --one-object: the keys are the nights of one object; an unidentified
+                      object's nights go into one tracklet under the earliest night's ID, as the MPC asks.""";
             case "exclude": return """
                     exclude [<session>] [--folder <dir>] [--frames <n or file,...>] [--board <frame-check board>]
                             [--include] [--clear] [--workspace <folder>]

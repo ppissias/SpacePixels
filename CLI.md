@@ -337,10 +337,23 @@ Writes a PNG per object into the prepared session's `stamps` folder: cut-outs of
 ### `export`
 
 ```
-spacepixels-cli export <session/report#id>... --out <file.psv> [--all-observations] [--workspace <folder>]
+spacepixels-cli export <session/report#id>... --out <file.psv> [--one-object] [--all-observations]
+                       [--workspace <folder>]
 ```
 
-Writes the objects' observations as an MPC ADES PSV file: six observations spread over each object's arc, as the Asteroids & Comets window chooses them, or all with `--all-observations`. Faint movers are measured in sub-stacks when the window has not measured them. A known numbered or provisionally designated object is named so; any other gets a tracklet ID unique within its night. The submitter, observers, measurers and telescope come from your SpacePixels settings; `problems` lists what the MPC's checks would reject (for example a missing submitter), and the file is written as it is.
+Writes the objects' observations as an MPC ADES PSV file: the observations ticked in the Asteroids & Comets window, else six spread over each object's arc as the window chooses them, or all with `--all-observations`. Faint movers are measured in sub-stacks when the window has not measured them. A known numbered or provisionally designated object is named so; any other gets its tracklet ID, the same the window gives it. A designation you entered under **At the MPC** in the window names the object, and a night marked submitted there is noted.
+
+With `--one-object` the keys are the nights of one object, as for `orbit` and `coverage`, and they go into the file by the window's rule: an unidentified object's nights go into one tracklet under the earliest night's tracklet ID, because the MPC links the nights of one object by a temporary designation only within one submission; nights marked submitted are left out. An object with a designation from the MPC, or identified on one of its nights, is reported by that name, each night on its own. Without `--one-object` each key is an object of its own; `notes` says when one is linked to other nights in the window.
+
+The submitter, observers, measurers and telescope come from your SpacePixels settings; `notes` says how the objects were named and grouped, `problems` lists what the MPC's checks would reject (for example a missing submitter), and the file is written as it is.
+
+```json
+{ "file": "candidates.psv",
+  "objects": [ { "key": "night1/detections_1#T9", "keys": ["night1/detections_1#T9", "night2/detections_2#T6"],
+                 "observations": 12, "named": "T9 · S082100 · 12 observations over 98.12 h" } ],
+  "notes": ["night1/detections_1#T9: 2 nights in one tracklet, S082100. The MPC gives the nights of one unidentified object one designation only within one submission."],
+  "problems": [] }
+```
 
 ### `exclude`
 
@@ -480,9 +493,9 @@ spacepixels-cli coverage <session/report#id>... --workspace sessions
 spacepixels-cli stamps <session> --ids <id,...> --workspace sessions
 spacepixels-cli board candidates <session/report#id>... --panel <id> --workspace sessions
 spacepixels-cli board candidates --workspace sessions
-spacepixels-cli export <session/report#id>... --out candidates.psv --workspace sessions
+spacepixels-cli export <session/report#id>... --one-object --out candidate.psv --workspace sessions
 ```
 
-`link` finds the objects seen on several nights; `itf` says which of them the MPC already has as unidentified tracklets, and the status says which are known asteroids; `coverage` shows where a linked object's orbit falls in other sessions, for example a short visit where it was too faint to be detected on its own; `stamps` gives pictures to judge a candidate by eye; `board` puts the candidates in front of the user as blinks that follow each orbit, and reads back the user's verdicts; `export` writes the observations to report.
+`link` finds the objects seen on several nights; `itf` says which of them the MPC already has as unidentified tracklets, and the status says which are known asteroids; `coverage` shows where a linked object's orbit falls in other sessions, for example a short visit where it was too faint to be detected on its own; `stamps` gives pictures to judge a candidate by eye; `board` puts the candidates in front of the user as blinks that follow each orbit, and reads back the user's verdicts; `export --one-object` writes one linked object's nights to report, in one tracklet.
 
 Run one command at a time per workspace: detection uses a lot of memory, and two commands writing the same session would compete. With the Gradle task, set a fixed JVM heap with `-PcliMaxHeap=8g` (see [README.md](README.md#headless-command-line-spacepixels-cli)).

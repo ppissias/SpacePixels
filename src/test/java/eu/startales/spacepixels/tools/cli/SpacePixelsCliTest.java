@@ -400,7 +400,22 @@ public class SpacePixelsCliTest {
             sub.observation = obs;
             entry.subStacks.add(sub);
         }
-        eu.startales.spacepixels.mpc.SavedMeasurements.save(bothReport, Map.of("FT1", entry));
+        var fm1 = new eu.startales.spacepixels.mpc.SavedMeasurements.Entry();
+        fm1.id = "FM1";
+        fm1.subStacks = new java.util.ArrayList<>();
+        for (var sub : entry.subStacks) {
+            var copy = new eu.startales.spacepixels.mpc.SavedMeasurements.SavedSubStack();
+            copy.firstCutout = sub.firstCutout; copy.lastCutout = sub.lastCutout; copy.frames = sub.frames;
+            copy.midpointMillis = sub.midpointMillis + 1_000L; copy.exposureMillis = sub.exposureMillis;
+            copy.x = sub.x; copy.y = 40; copy.snr = sub.snr;
+            var obs = new eu.startales.spacepixels.mpc.SavedMeasurements.SavedObservation();
+            obs.frameNumber = sub.observation.frameNumber; obs.midpointMillis = copy.midpointMillis; obs.exposureMillis = 30_000L;
+            obs.x = copy.x; obs.y = copy.y; obs.raDegrees = sub.observation.raDegrees; obs.decDegrees = 20.01;
+            obs.rmsRaArcsec = 0.2; obs.rmsDecArcsec = 0.2; obs.astCat = "Gaia3"; obs.notes = "K";
+            copy.observation = obs;
+            fm1.subStacks.add(copy);
+        }
+        eu.startales.spacepixels.mpc.SavedMeasurements.save(bothReport, Map.of("FT1", entry, "FM1", fm1));
         File psv = new File(temporary.getRoot(), "ft1.psv");
         Run exported = run("export", "s1/" + bothReport.getName() + "#FT1", "--out", psv.getPath(), "--workspace", root.getPath());
         assertEquals(exported.log + exported.json, 0, exported.exitCode);
@@ -408,6 +423,23 @@ public class SpacePixelsCliTest {
         String psvText = Files.readString(psv.toPath(), StandardCharsets.UTF_8);
         assertTrue(psvText, psvText.contains("|K"));
         assertTrue(exported.json.toString(), exported.json.toString().contains("FT1"));
+
+        // Two objects, each its own tracklet; named as one object, one tracklet under one ID.
+        String ft1 = "s1/" + bothReport.getName() + "#FT1", fm1Key = "s1/" + bothReport.getName() + "#FM1";
+        Run apart = run("export", ft1, fm1Key, "--out", psv.getPath(), "--workspace", root.getPath());
+        assertEquals(apart.log + apart.json, 0, apart.exitCode);
+        assertEquals(2, apart.json.getAsJsonArray("objects").size());
+        Run one = run("export", ft1, fm1Key, "--one-object", "--out", psv.getPath(), "--workspace", root.getPath());
+        assertEquals(one.log + one.json, 0, one.exitCode);
+        var objects = one.json.getAsJsonArray("objects");
+        assertEquals(one.json.toString(), 1, objects.size());
+        assertEquals(2, objects.get(0).getAsJsonObject().getAsJsonArray("keys").size());
+        assertEquals(6, objects.get(0).getAsJsonObject().get("observations").getAsInt());
+        assertTrue(one.json.toString(), one.json.getAsJsonArray("notes").toString().contains("2 nights in one tracklet"));
+        var trkSubs = Files.readAllLines(psv.toPath(), StandardCharsets.UTF_8).stream()
+                .filter(line -> line.contains("Gaia3")).map(line -> line.split(java.util.regex.Pattern.quote("|"))[2].trim()).distinct().toList();
+        assertEquals(psvText, 1, trkSubs.size());
+        assertTrue(run("export", ft1, ft1, "--out", psv.getPath(), "--workspace", root.getPath()).exitCode != 0);
     }
 
     /**

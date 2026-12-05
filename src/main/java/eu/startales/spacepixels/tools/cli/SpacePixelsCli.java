@@ -29,7 +29,7 @@ public final class SpacePixelsCli {
     /** Version of the JSON output's layout. */
     static final int SCHEMA_VERSION = 1;
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().serializeNulls().create();
-    private static final Set<String> FLAGS = Set.of("html", "data-only", "again", "help", "keep-intermediates", "measure-faint-movers", "refresh", "all-pairs", "all-observations", "no-stack", "no-search", "include", "clear");
+    private static final Set<String> FLAGS = Set.of("html", "data-only", "again", "help", "keep-intermediates", "measure-faint-movers", "refresh", "all-pairs", "all-observations", "one-object", "no-stack", "no-search", "include", "clear");
 
     /** Not instantiated. */
     private SpacePixelsCli() { }
@@ -196,7 +196,7 @@ public final class SpacePixelsCli {
             }
             case "export": {
                 if (a.option("out") == null) throw new CliException(CliException.INVALID_INPUT, "export needs --out <file.psv>.");
-                document.putAll(StampSteps.export(workspace, a.positional, new File(a.option("out")), a.flag("all-observations"), log));
+                document.putAll(StampSteps.export(workspace, a.positional, new File(a.option("out")), a.flag("all-observations"), a.flag("one-object"), log));
                 return CliException.OK;
             }
             case "exclude": {

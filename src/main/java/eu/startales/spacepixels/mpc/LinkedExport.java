@@ -1,0 +1,247 @@
+/*
+ * SpacePixels
+ *
+ * Copyright (c)2020-2026, Petros Pissias.
+ * See the LICENSE file included in this distribution.
+ *
+ */
+package eu.startales.spacepixels.mpc;
+
+import eu.startales.spacepixels.fits.ObservingSite;
+
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * How the nights of one object go into an MPC file: the one rule the Asteroids & Comets window and the command line's
+ * {@code export} share. A designation from the MPC names the object on every night, and each night is then sent on its
+ * own; an object identified on one of its nights is reported by that identification; an unidentified object's nights
+ * that were not marked submitted go into one tracklet under the earliest night's tracklet ID, because the MPC gives
+ * the nights of one object one temporary designation only within one submission.
+ */
+public final class LinkedExport {
+    /** The UTC date of a night, by the start of its first exposure. */
+    public static final DateTimeFormatter NIGHT = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.US).withZone(ZoneOffset.UTC);
+
+    private LinkedExport() { }
+
+    /**
+     * One night of an object: the night, the object there, its measured positions as observations, those chosen for
+     * the file, and what the user recorded about it and the MPC on that night (null when nothing).
+     */
+    public record Night(NightLinks.Night night, ReportedObjects.ReportedObject object, List<MpcObservation> observations,
+                        List<MpcObservation> chosen, MpcRecords.Entry record) {
+        /** Whether that night's observations were marked submitted. */
+        public boolean submitted() {
+            return record != null && record.submittedUtc != null;
+        }
+
+        /** The night's UTC date, as the start of its first exposure gives it. */
+        public String name() {
+            return NIGHT.format(Instant.ofEpochMilli(start()));
+        }
+
+        long start() {
+            return night.report().sessionStartMillis();
+        }
+
+        /** The object's own tracklet, named by its identification on this night alone. */
+        AdesPsv.Tracklet own(ReportedObjects.ReportedObject named, List<MpcObservation> observations) {
+            return MpcExport.tracklet(named, observations, start(), Math.max(0, night.report().objects().indexOf(object)));
+        }
+    }
+
+    /** A tracklet for the file, or null when the designation recorded cannot name one; with notes and problems. */
+    public record Tracklet(AdesPsv.Tracklet tracklet, List<String> notes, List<String> problems) { }
+
+    /**
+     * The designation the MPC gave the object, as the user entered it on {@code own} night or, else, on another night
+     * (the earliest that has one); null when there is none.
+     */
+    public static String designation(Night own, List<Night> others) {
+        if (own.record() != null && MpcRecords.tidy(own.record().designation) != null) return MpcRecords.tidy(own.record().designation);
+        for (var other : others) {
+            if (other.record() != null && MpcRecords.tidy(other.record().designation) != null) return MpcRecords.tidy(other.record().designation);
+        }
+        return null;
+    }
+
+    /**
+     * The object whose identification names this one in the file: itself when it is Known by one name, else another
+     * night's object that is, so an object identified on one night is reported by its designation on all.
+     */
+    public static ReportedObjects.ReportedObject named(ReportedObjects.ReportedObject object, List<Night> others) {
+        if (known(object)) return object;
+        for (var other : others) if (known(other.object())) return other.object();
+        return object;
+    }
+
+    private static boolean known(ReportedObjects.ReportedObject object) {
+        return ReportedObjects.KNOWN.equals(object.status()) && object.names().size() == 1;
+    }
+
+    /** Why the other nights cannot share one observatory code with {@code site}; null when they can. */
+    public static String siteProblem(String label, ObservingSite site, List<Night> others) {
+        for (var other : others) {
+            if (!NightLinks.sameSite(site, other.night().site())) {
+                return label + ": " + other.name() + " was observed from another site (" + other.night().site().describe()
+                        + "). One file and one orbit fit here use one observatory code.";
+            }
+        }
+        return null;
+    }
+
+    /** Whether the object goes into the file under a tracklet ID: no designation from the MPC and no identification. */
+    private static boolean unidentified(Night own, List<Night> others) {
+        if (designation(own, others) != null) return false;
+        var tracklet = own.own(named(own.object(), others), List.of());
+        return tracklet.permID() == null && tracklet.provID() == null;
+    }
+
+    /**
+     * The tracklet ID an unidentified object is exported under: the earliest unsubmitted night's, or {@code own}
+     * night's alone when the other nights are left out; null when a designation or an identification names it.
+     */
+    public static String trkSub(Night own, List<Night> others, boolean thisNightOnly) {
+        if (!unidentified(own, others)) return null;
+        String trkSub = own.own(own.object(), List.of()).trkSub();
+        long first = own.start();
+        if (!thisNightOnly) {
+            for (var other : others) {
+                if (other.submitted()) continue;
+                if (other.start() > 0 && other.start() < first) {
+                    first = other.start();
+                    trkSub = other.night().trkSub(other.object());
+                }
+            }
+        }
+        return trkSub;
+    }
+
+    /** How many of the other nights go into the file with {@code own} night. */
+    public static int includedNights(Night own, List<Night> others, boolean thisNightOnly) {
+        if (others.isEmpty() || thisNightOnly || !unidentified(own, others)) return 0;
+        return (int) others.stream().filter(o -> !o.submitted()).count();
+    }
+
+    /**
+     * The tracklet of the object as exported from {@code own} night, with the observations chosen there: named by a
+     * designation from the MPC or an identification (this night only), else with the other nights not marked
+     * submitted, unless {@code thisNightOnly}, in one tracklet under the earliest night's tracklet ID.
+     * {@code label} names the object in notes and problems.
+     */
+    public static Tracklet tracklet(String label, Night own, List<MpcObservation> chosen, List<Night> others, boolean thisNightOnly) {
+        var notes = new ArrayList<String>();
+        var problems = new ArrayList<String>();
+        if (own.submitted()) {
+            notes.add(label + " of this night was marked submitted on " + own.record().submittedUtc + ": sending it again duplicates it.");
+        }
+        String designation = designation(own, others);
+        if (designation != null) {
+            var designated = MpcRecords.tracklet(designation, chosen);
+            if (designated == null) {
+                problems.add(label + ": " + MpcRecords.problem(designation));
+                return new Tracklet(null, notes, problems);
+            }
+            notes.add(label + " is reported as " + designation + ", its designation from the MPC"
+                    + (others.isEmpty() ? "." : " (" + omittedNightsPhrase(others.size()) + ")."));
+            return new Tracklet(designated, notes, problems);
+        }
+        var named = named(own.object(), others);
+        if (named != own.object()) {
+            notes.add(label + " is reported as " + named.names().getFirst() + ", the identification of its linked night"
+                    + (others.isEmpty() ? "." : " (" + omittedNightsPhrase(others.size()) + ")."));
+        }
+        var tracklet = own.own(named, chosen);
+        var unsent = others.stream().filter(o -> !o.submitted()).toList();
+        boolean unidentified = tracklet.permID() == null && tracklet.provID() == null;
+        if (!unidentified && named == own.object() && !others.isEmpty()) {
+            String name = tracklet.permID() != null ? tracklet.permID() : tracklet.provID();
+            notes.add(label + " is reported as " + name + " (" + omittedNightsPhrase(others.size()) + ").");
+        }
+        if (unidentified && !others.isEmpty() && thisNightOnly) notes.add(label + ": " + omittedNightsPhrase(others.size()) + ".");
+        for (var other : others) {
+            if (unidentified && other.submitted() && !thisNightOnly) {
+                notes.add(label + ": " + other.name() + " was marked submitted on " + other.record().submittedUtc
+                        + " and is left out; the MPC links separately sent nights itself.");
+            }
+        }
+        if (unidentified && !unsent.isEmpty() && !thisNightOnly) {
+            var all = new ArrayList<>(chosen);
+            for (var other : unsent) {
+                all.addAll(other.chosen());
+                if (other.night().lacksMeasurements(other.object())) {
+                    problems.add(label + ": the report of " + other.name() + " has no detection sizes and signal-to-noise. "
+                            + "Detect that night again to export the nights together.");
+                }
+                if (other.observations().isEmpty()) problems.add(label + ": " + other.name() + " has no measured positions of " + other.object().id() + ".");
+            }
+            String site = siteProblem(label, own.night().site(), others);
+            if (site != null) problems.add(site);
+            all.sort(Comparator.comparingLong(MpcObservation::midpointMillis));
+            String trkSub = trkSub(own, others, false);
+            tracklet = new AdesPsv.Tracklet(null, null, trkSub, all);
+            notes.add(label + ": " + (unsent.size() + 1) + " nights in one tracklet, " + trkSub
+                    + ". The MPC gives the nights of one unidentified object one designation only within one submission.");
+        }
+        return new Tracklet(tracklet, notes, problems);
+    }
+
+    /**
+     * The tracklets of one object seen on all the given nights, as the command line exports them together, each night
+     * labelled: an unidentified object's nights in one tracklet as {@link #tracklet} puts them, from the earliest night
+     * not marked submitted; a designated or identified object's nights each in its own tracklet under that name.
+     */
+    public static List<Tracklet> object(List<String> labels, List<Night> nights) {
+        if (labels.size() != nights.size() || nights.isEmpty()) throw new IllegalArgumentException("One label per night.");
+        var order = new ArrayList<Integer>();
+        for (int i = 0; i < nights.size(); i++) order.add(i);
+        order.sort(Comparator.comparingLong(i -> nights.get(i).start()));
+        int ownIndex = order.stream().filter(i -> !nights.get(i).submitted()).findFirst().orElse(order.getFirst());
+        Night own = nights.get(ownIndex);
+        var others = new ArrayList<Night>();
+        for (int i : order) if (i != ownIndex) others.add(nights.get(i));
+        String all = String.join(", ", labels);
+        if (unidentified(own, others)) return List.of(tracklet(labels.get(ownIndex), own, own.chosen(), others, false));
+
+        var result = new ArrayList<Tracklet>();
+        String designation = designation(own, others);
+        var named = named(own.object(), others);
+        String site = siteProblem(all, own.night().site(), others);
+        for (int i : order) {
+            Night night = nights.get(i);
+            var notes = new ArrayList<String>();
+            var problems = new ArrayList<String>();
+            if (night.submitted()) {
+                notes.add(labels.get(i) + " was marked submitted on " + night.record().submittedUtc + ": sending it again duplicates it.");
+            }
+            if (i == ownIndex && site != null) problems.add(site);
+            AdesPsv.Tracklet tracklet;
+            if (designation != null) {
+                tracklet = MpcRecords.tracklet(designation, night.chosen());
+                if (tracklet == null) problems.add(labels.get(i) + ": " + MpcRecords.problem(designation));
+                else if (i == ownIndex) notes.add(all + " are reported as " + designation + ", its designation from the MPC, each night on its own.");
+            } else {
+                tracklet = night.own(named, night.chosen());
+                if (i == ownIndex) {
+                    String name = tracklet.permID() != null ? tracklet.permID() : tracklet.provID();
+                    notes.add(all + " are reported as " + name + ", its identification, each night on its own.");
+                }
+            }
+            result.add(new Tracklet(tracklet, notes, problems));
+        }
+        return result;
+    }
+
+    /** The note that the other nights are not in this file. */
+    public static String omittedNightsPhrase(int linkedCount) {
+        return linkedCount == 1
+                ? "this night only; 1 linked night is not in this file"
+                : "this night only; " + linkedCount + " linked nights are not in this file";
+    }
+}

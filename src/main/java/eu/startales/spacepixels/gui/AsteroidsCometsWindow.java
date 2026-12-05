@@ -24,6 +24,7 @@ import eu.startales.spacepixels.mpc.FaintMoverReviewAssets;
 import eu.startales.spacepixels.mpc.FindOrb;
 import eu.startales.spacepixels.mpc.KnownObjectIdentification;
 import eu.startales.spacepixels.mpc.LightCurve;
+import eu.startales.spacepixels.mpc.LinkedExport;
 import eu.startales.spacepixels.mpc.OrbitDetermination;
 import eu.startales.spacepixels.mpc.OrbitGeometry;
 import eu.startales.spacepixels.mpc.MpcExport;
@@ -197,7 +198,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
     private final WrappingHelpLabel recordLabel = new WrappingHelpLabel(" ", 320);
     private final WrappingHelpLabel workflowHintLabel = new WrappingHelpLabel(" ", 320);
     /** UTC date of a night, by the start of its first exposure. */
-    private static final DateTimeFormatter NIGHT = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.US).withZone(ZoneOffset.UTC);
+    private static final DateTimeFormatter NIGHT = LinkedExport.NIGHT;
     /** Each measured faint mover's sub-stacks, in time order. */
     private final Map<String, List<SubStackAstrometry.Measurement>> subStacks = new HashMap<>();
     private final JButton measureButton = new JButton("Measure in sub-stacks");
@@ -1488,7 +1489,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         ObservingSite thisSite = resolvedSite();
         for (var o : ownChosen) ownSited.add(new OrbitDetermination.SitedObservation(o, thisSite));
         for (var other : nightsOf(object.id())) {
-            for (var o : SavedMeasurements.selectedOrDefault(other.observations(), other.saved())) {
+            for (var o : other.chosen()) {
                 ownSited.add(new OrbitDetermination.SitedObservation(o, other.night().site()));
             }
         }
@@ -1962,72 +1963,11 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
             var object = report.objects().get(i);
             if (!Boolean.TRUE.equals(exported.get(object.id()))) continue;
             var chosen = chosenObservations(object);
-            var others = nightsOf(object.id());
-            var record = records.get(object.id());
-            if (record != null && record.submittedUtc != null) {
-                notes.add(object.id() + " of this night was marked submitted on " + record.submittedUtc + ": sending it again duplicates it.");
-            }
-            String designation = designation(object.id());
-            if (designation != null) {
-                // A designation from the MPC names the object on every night; each night is then sent on its own.
-                var designated = MpcRecords.tracklet(designation, chosen);
-                if (designated == null) {
-                    problems.add(object.id() + ": " + MpcRecords.problem(designation));
-                    continue;
-                }
-                notes.add(object.id() + " is reported as " + designation + ", its designation from the MPC"
-                        + (others.isEmpty() ? "." : " (" + omittedNightsPhrase(others.size()) + ")."));
-                tracklets.add(designated);
-                continue;
-            }
-            var named = namedObject(object, others);
-            if (named != object) {
-                notes.add(object.id() + " is reported as " + named.names().getFirst()
-                        + ", the identification of its linked night"
-                        + (others.isEmpty() ? "." : " (" + omittedNightsPhrase(others.size()) + ")."));
-            }
-            var tracklet = MpcExport.tracklet(named, chosen, report.sessionStartMillis(), i);
-            var unsent = others.stream().filter(o -> !o.submitted()).toList();
-            boolean unidentified = tracklet.permID() == null && tracklet.provID() == null;
-            if (!unidentified && named == object && !others.isEmpty()) {
-                String label = tracklet.permID() != null ? tracklet.permID() : tracklet.provID();
-                notes.add(object.id() + " is reported as " + label + " (" + omittedNightsPhrase(others.size()) + ").");
-            }
-            if (unidentified && !others.isEmpty() && thisNightOnly.contains(object.id())) {
-                notes.add(object.id() + ": " + omittedNightsPhrase(others.size()) + ".");
-            }
-            for (var other : others) {
-                if (unidentified && other.submitted() && !thisNightOnly.contains(object.id())) {
-                    notes.add(object.id() + ": " + other.name() + " was marked submitted on " + other.record().submittedUtc
-                            + " and is left out; the MPC links separately sent nights itself.");
-                }
-            }
-            if (tracklet.permID() == null && tracklet.provID() == null && !unsent.isEmpty() && !thisNightOnly.contains(object.id())) {
-                // The MPC: the nights of one object share a temporary designation only within one message.
-                var all = new ArrayList<>(chosen);
-                String trkSub = tracklet.trkSub();
-                long first = report.sessionStartMillis();
-                for (var other : unsent) {
-                    all.addAll(SavedMeasurements.selectedOrDefault(other.observations(), other.saved()));
-                    long start = other.night().report().sessionStartMillis();
-                    if (start > 0 && start < first) {
-                        first = start;
-                        trkSub = other.night().trkSub(other.object());
-                    }
-                    if (other.night().lacksMeasurements(other.object())) {
-                        problems.add(object.id() + ": the report of " + other.name() + " has no detection sizes and signal-to-noise. "
-                                + "Detect that night again to export the nights together.");
-                    }
-                    if (other.observations().isEmpty()) problems.add(object.id() + ": " + other.name() + " has no measured positions of " + other.object().id() + ".");
-                }
-                String site = siteProblem(object.id());
-                if (site != null) problems.add(site);
-                all.sort(java.util.Comparator.comparingLong(MpcObservation::midpointMillis));
-                tracklet = new AdesPsv.Tracklet(null, null, trkSub, all);
-                notes.add(object.id() + ": " + (unsent.size() + 1) + " nights in one tracklet, " + trkSub
-                        + ". The MPC gives the nights of one unidentified object one designation only within one submission.");
-            }
-            tracklets.add(tracklet);
+            var inFile = LinkedExport.tracklet(object.id(), thisNight(object, chosen), chosen, nightsOf(object.id()),
+                    thisNightOnly.contains(object.id()));
+            notes.addAll(inFile.notes());
+            problems.addAll(inFile.problems());
+            if (inFile.tracklet() != null) tracklets.add(inFile.tracklet());
         }
         var lacking = lacking().stream().filter(id -> Boolean.TRUE.equals(exported.get(id))).toList();
         if (!lacking.isEmpty()) {
@@ -2293,7 +2233,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
     }
 
     /** Summarises the site-coordinate sources across one or more linked nights for the built-in orbit summary. */
-    private static String combinedSiteSourceLabel(ObservingSite primarySite, List<OtherNight> others) {
+    private static String combinedSiteSourceLabel(ObservingSite primarySite, List<LinkedExport.Night> others) {
         boolean anyHeader = primarySite != null && ObservingSite.FROM_HEADER.equals(primarySite.source());
         boolean anyConfig = primarySite != null && !ObservingSite.FROM_HEADER.equals(primarySite.source());
         boolean anyGeocentric = primarySite == null;
@@ -2331,7 +2271,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
             for (var o : chosen) allSited.add(new OrbitDetermination.SitedObservation(o, thisSite));
             int nights = 1;
             for (var other : others) {
-                var picked = SavedMeasurements.selectedOrDefault(other.observations(), other.saved());
+                var picked = other.chosen();
                 if (picked.isEmpty()) continue;
                 nights++;
                 ObservingSite nightSite = other.night().site() != null ? other.night().site() : thisSite;
@@ -2398,7 +2338,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
 
         String siteIssue = others.isEmpty() ? null : siteProblem(shown.id());
         var all = new ArrayList<>(chosen);
-        if (siteIssue == null) for (var other : others) all.addAll(SavedMeasurements.selectedOrDefault(other.observations(), other.saved()));
+        if (siteIssue == null) for (var other : others) all.addAll(other.chosen());
         all.sort(java.util.Comparator.comparingLong(MpcObservation::midpointMillis));
         int nights = siteIssue == null ? 1 + (int) others.stream().filter(o -> !o.observations().isEmpty()).count() : 1;
         if (all.size() < 3) {
@@ -2544,7 +2484,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                 .max().orElse(report.sessionStartMillis());
         if (orbitNights.getOrDefault(id, 1) > 1) {
             for (var other : nightsOf(id)) {
-                var selectedOther = SavedMeasurements.selectedOrDefault(other.observations(), other.saved());
+                var selectedOther = other.chosen();
                 latest = Math.max(latest, selectedOther.stream().mapToLong(MpcObservation::midpointMillis).max().orElse(latest));
             }
         }
@@ -3402,25 +3342,8 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         subStackWorker.execute();
     }
 
-    /**
-     * One other night of an object: the night, the object there, its measured positions as observations, what the
-     * user recorded about it and the MPC on that night (null when nothing), and any saved measurements/ticks.
-     */
-    private record OtherNight(NightLinks.Night night, ReportedObjects.ReportedObject object, List<MpcObservation> observations,
-                              MpcRecords.Entry record, SavedMeasurements.Entry saved) {
-        /** Whether that night's observations were marked submitted. */
-        boolean submitted() {
-            return record != null && record.submittedUtc != null;
-        }
-
-        /** The night's UTC date, as the start of its first exposure gives it. */
-        String name() {
-            return NIGHT.format(Instant.ofEpochMilli(night.report().sessionStartMillis()));
-        }
-    }
-
     /** An object's other nights, in time order, and why some linked nights could not be read. */
-    private record OtherNights(List<OtherNight> nights, List<String> problems) { }
+    private record OtherNights(List<LinkedExport.Night> nights, List<String> problems) { }
 
     /** The selected observations of an object on this night, in time order. */
     private List<MpcObservation> chosenObservations(ReportedObjects.ReportedObject object) {
@@ -3431,33 +3354,20 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
     }
 
     /** The object's other nights as read; empty without links or before they are read. */
-    private List<OtherNight> nightsOf(String id) {
+    private List<LinkedExport.Night> nightsOf(String id) {
         var linked = otherNights.get(id);
         return linked == null ? List.of() : linked.nights();
     }
 
-    /**
-     * The object whose identification names this one in the file: itself when it is Known by one name, else a linked
-     * night's object that is, so an object identified on one night is reported by its designation on all.
-     */
-    private static ReportedObjects.ReportedObject namedObject(ReportedObjects.ReportedObject object, List<OtherNight> others) {
-        if (ReportedObjects.KNOWN.equals(object.status()) && object.names().size() == 1) return object;
-        for (var other : others) {
-            var o = other.object();
-            if (ReportedObjects.KNOWN.equals(o.status()) && o.names().size() == 1) return o;
-        }
-        return object;
-    }
-
     /** Why the object's linked nights cannot share one observatory code with this night; null when they can. */
     private String siteProblem(String id) {
-        for (var other : nightsOf(id)) {
-            if (!NightLinks.sameSite(site, other.night().site())) {
-                return id + ": " + other.name() + " was observed from another site (" + other.night().site().describe()
-                        + "). One file and one orbit fit here use one observatory code.";
-            }
-        }
-        return null;
+        return LinkedExport.siteProblem(id, site, nightsOf(id));
+    }
+
+    /** This night of an object as the shared export rule takes it, with the given observations chosen. */
+    private LinkedExport.Night thisNight(ReportedObjects.ReportedObject object, List<MpcObservation> chosen) {
+        return new LinkedExport.Night(new NightLinks.Night(report, reduction, site), object,
+                observations.getOrDefault(object.id(), List.of()), chosen, records.get(object.id()));
     }
 
     /** A report opened as another night, read once while the window is open. Called on workers. */
@@ -3486,7 +3396,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                 for (String id : ids) {
                     if (!linkedIds.contains(id) || isCancelled()) continue;
                     var linked = NightLinks.linked(folder, id);
-                    var nights = new ArrayList<OtherNight>();
+                    var nights = new ArrayList<LinkedExport.Night>();
                     var problems = new ArrayList<String>();
                     for (String path : linked.missing()) problems.add("A linked report is no longer at " + path + ".");
                     for (var ref : linked.nights()) {
@@ -3498,8 +3408,8 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                                 var saved = SavedMeasurements.load(ref.folder()).get(ref.objectId());
                                 var obs = object.measured() ? night.observations(object)
                                         : saved == null ? List.<MpcObservation>of() : saved.restoredSubStackObservations();
-                                nights.add(new OtherNight(night, object, obs,
-                                        MpcRecords.load(ref.folder()).get(ref.objectId()), saved));
+                                nights.add(new LinkedExport.Night(night, object, obs, SavedMeasurements.selectedOrDefault(obs, saved),
+                                        MpcRecords.load(ref.folder()).get(ref.objectId())));
                             }
                         } catch (Exception e) {
                             problems.add(ref.folder().getName() + " cannot be read: " + message(e));
@@ -3727,12 +3637,9 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
      * earliest that has one); null when there is none.
      */
     private String designation(String id) {
-        var own = records.get(id);
-        if (own != null && MpcRecords.tidy(own.designation) != null) return MpcRecords.tidy(own.designation);
-        for (var other : nightsOf(id)) {
-            if (other.record() != null && MpcRecords.tidy(other.record().designation) != null) return MpcRecords.tidy(other.record().designation);
-        }
-        return null;
+        var object = report.objects().stream().filter(o -> o.id().equals(id)).findFirst().orElse(null);
+        if (object == null) return null;
+        return LinkedExport.designation(thisNight(object, List.of()), nightsOf(id));
     }
 
     /** Shows the shown object's MPC designation and submitted mark, and where a designation from another night comes from. */
@@ -3788,26 +3695,8 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
 
     /** Returns the temporary {@code trkSub} SpacePixels exports for an unidentified object, or null if already named. */
     private String exportedTrkSub(ReportedObjects.ReportedObject object) {
-        if (object == null || designation(object.id()) != null) return null;
-        int idx = report.objects().indexOf(object);
-        if (idx < 0) return null;
-        var others = nightsOf(object.id());
-        var named = namedObject(object, others);
-        var base = MpcExport.tracklet(named, List.of(), report.sessionStartMillis(), idx);
-        if (base.permID() != null || base.provID() != null) return null;
-        String trkSub = base.trkSub();
-        long first = report.sessionStartMillis();
-        if (!thisNightOnly.contains(object.id())) {
-            for (var other : others) {
-                if (other.submitted()) continue;
-                long start = other.night().report().sessionStartMillis();
-                if (start > 0 && start < first) {
-                    first = start;
-                    trkSub = other.night().trkSub(other.object());
-                }
-            }
-        }
-        return trkSub;
+        if (object == null || report.objects().indexOf(object) < 0) return null;
+        return LinkedExport.trkSub(thisNight(object, List.of()), nightsOf(object.id()), thisNightOnly.contains(object.id()));
     }
 
     /** Computes a concise, actionable MPC follow-up workflow hint for {@code object} from live orbit, link and ITF evidence. */
@@ -3946,12 +3835,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
 
     /** How many of {@code object}'s linked nights will actually be written into this ADES file. */
     private int includedLinkedNightsCount(ReportedObjects.ReportedObject object) {
-        var others = nightsOf(object.id());
-        if (others.isEmpty() || thisNightOnly.contains(object.id()) || designation(object.id()) != null) return 0;
-        var named = namedObject(object, others);
-        var tracklet = MpcExport.tracklet(named, List.of(), report.sessionStartMillis(), Math.max(0, report.objects().indexOf(object)));
-        if (tracklet.permID() != null || tracklet.provID() != null) return 0;
-        return (int) others.stream().filter(o -> !o.submitted()).count();
+        return LinkedExport.includedNights(thisNight(object, List.of()), nightsOf(object.id()), thisNightOnly.contains(object.id()));
     }
 
     /** Table-cell suffix showing how many linked nights are included in, or omitted from, this file. */
@@ -3967,9 +3851,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
 
     /** Export-note clause stating that linked nights are not written into this file. */
     static String omittedNightsPhrase(int linkedCount) {
-        return linkedCount == 1
-                ? "this night only; 1 linked night is not in this file"
-                : "this night only; " + linkedCount + " linked nights are not in this file";
+        return LinkedExport.omittedNightsPhrase(linkedCount);
     }
 
     /** An exception's cause's message. */

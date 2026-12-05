@@ -5,10 +5,13 @@ import eu.startales.spacepixels.fits.FitsFileInformation;
 import eu.startales.spacepixels.fits.FitsImportService;
 import eu.startales.spacepixels.mpc.AdesPsv;
 import eu.startales.spacepixels.mpc.FaintMoverSubStacks;
+import eu.startales.spacepixels.mpc.LinkedExport;
 import eu.startales.spacepixels.mpc.MpcExport;
 import eu.startales.spacepixels.mpc.MpcObservation;
+import eu.startales.spacepixels.mpc.MpcRecords;
 import eu.startales.spacepixels.mpc.NightLinks;
 import eu.startales.spacepixels.mpc.ReportedObjects;
+import eu.startales.spacepixels.mpc.SavedMeasurements;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
@@ -86,18 +89,21 @@ final class StampSteps {
 
     /**
      * Writes the named objects' observations as an MPC ADES PSV file: tracks' measured positions, faint movers'
-     * sub-stacks (measured now when the window has not), the window's spread selection unless every observation is
-     * asked for. Known numbered or provisionally designated objects are named so, others by a tracklet ID. The
-     * submission details come from the SpacePixels settings and the workspace's site; the checker's problems are
-     * listed, and the file is written as it is.
+     * sub-stacks (measured now when the window has not), the observations ticked in the window, else its spread
+     * selection, unless every observation is asked for. With {@code oneObject} the keys are the nights of one object,
+     * which go into the file by the window's rule ({@link LinkedExport}); else each key is an object of its own. What
+     * the user recorded about the MPC beside each report names or leaves out nights as in the window. The submission
+     * details come from the SpacePixels settings and the workspace's site; the checker's problems are listed, and the
+     * file is written as it is.
      */
-    static Map<String, Object> export(Workspace workspace, List<String> keys, File out, boolean allObservations, PrintStream log) throws Exception {
+    static Map<String, Object> export(Workspace workspace, List<String> keys, File out, boolean allObservations, boolean oneObject,
+                                      PrintStream log) throws Exception {
         if (keys.isEmpty()) throw new CliException(CliException.INVALID_INPUT, "Name the objects as session/report#id.");
+        if (keys.stream().distinct().count() < keys.size()) throw new CliException(CliException.INVALID_INPUT, "An object is named twice.");
         var s = workspace.settings();
-        List<AdesPsv.Tracklet> tracklets = new ArrayList<>();
-        Map<String, Object> result = new LinkedHashMap<>();
-        List<Map<String, Object>> objects = new ArrayList<>();
-        int sequence = 0;
+        List<LinkedExport.Night> nights = new ArrayList<>();
+        List<String> problems = new ArrayList<>();
+        List<String> notes = new ArrayList<>();
         for (String key : keys) {
             int slash = key.indexOf('/'), hash = key.indexOf('#');
             if (slash < 0 || hash < slash) throw new CliException(CliException.INVALID_INPUT, "Not an object key (session/report#id): " + key);
@@ -115,17 +121,52 @@ final class StampSteps {
                 observations = measured == null ? List.of() : measured.observations();
             }
             if (observations.isEmpty()) throw new CliException(CliException.NEEDS_OPTION, key + " has no observations to export.");
-            List<MpcObservation> chosen = allObservations ? observations : NightLinks.defaultSelection(observations);
-            long start = night.report().frames().stream().mapToLong(ReportedObjects.Frame::timestampMillis).filter(t -> t > 0).min().orElse(0);
-            AdesPsv.Tracklet tracklet = MpcExport.tracklet(o, chosen, start, ++sequence);
-            tracklets.add(tracklet);
-            objects.add(Map.of("key", key, "observations", chosen.size(), "named", MpcExport.describe(tracklet, o.id())));
+            if (night.lacksMeasurements(o)) {
+                problems.add(key + ": its report has no detection sizes and signal-to-noise, so the uncertainties would count only "
+                        + "the plate error. Detect again to export.");
+            }
+            List<MpcObservation> chosen = allObservations ? observations
+                    : SavedMeasurements.selectedOrDefault(observations, night.savedMeasurements().get(o.id()));
+            nights.add(new LinkedExport.Night(night, o, observations, chosen, MpcRecords.load(folder).get(o.id())));
+            int linked = NightLinks.linked(folder, o.id()).nights().size();
+            if (!oneObject && linked > 0) {
+                notes.add(key + " is linked to " + linked + (linked == 1 ? " other night" : " other nights")
+                        + " in the Asteroids & Comets window; name all its nights with --one-object to send them together.");
+            }
+        }
+        List<LinkedExport.Tracklet> exported = new ArrayList<>();
+        if (oneObject) {
+            exported.addAll(LinkedExport.object(keys, nights));
+        } else {
+            for (int i = 0; i < keys.size(); i++) {
+                exported.add(LinkedExport.tracklet(keys.get(i), nights.get(i), nights.get(i).chosen(), List.of(), false));
+            }
+        }
+        List<AdesPsv.Tracklet> tracklets = new ArrayList<>();
+        List<Map<String, Object>> objects = new ArrayList<>();
+        for (var t : exported) {
+            notes.addAll(t.notes());
+            problems.addAll(t.problems());
+            if (t.tracklet() == null) continue;
+            tracklets.add(t.tracklet());
+            List<String> in = new ArrayList<>();
+            for (int i = 0; i < keys.size(); i++) {
+                if (nights.get(i).chosen().stream().anyMatch(t.tracklet().observations()::contains)) in.add(keys.get(i));
+            }
+            Map<String, Object> object = new LinkedHashMap<>();
+            object.put("key", in.getFirst());
+            if (in.size() > 1) object.put("keys", in);
+            object.put("observations", t.tracklet().observations().size());
+            object.put("named", MpcExport.describe(t.tracklet(), in.getFirst().substring(in.getFirst().indexOf('#') + 1)));
+            objects.add(object);
         }
         AdesPsv.Context context = MpcExport.context(workspace.config());
-        List<String> problems = AdesPsv.problems(context, tracklets);
+        problems.addAll(AdesPsv.problems(context, tracklets));
         Files.writeString(out.toPath(), AdesPsv.write(context, tracklets), StandardCharsets.UTF_8);
+        Map<String, Object> result = new LinkedHashMap<>();
         result.put("file", out.getPath());
         result.put("objects", objects);
+        result.put("notes", notes);
         result.put("problems", problems);
         return result;
     }
