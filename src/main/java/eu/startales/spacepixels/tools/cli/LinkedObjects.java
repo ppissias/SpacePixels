@@ -50,6 +50,13 @@ final class LinkedObjects {
      * offset's rounding (a uniform ±0.5 px, σ 0.29 px) is added to its uncertainty.
      */
     static final double WHOLE_PIXEL_SIGMA = Math.sqrt(1 / 12.0);
+    /**
+     * How far, in pixels, the object can lie from a search's whole-pixel place: half a pixel on each axis. A centroid
+     * measured there is kept within this plus three of its own errors; further, it has slid onto a neighbouring source.
+     */
+    static final double SEARCH_ROUNDING_PIXELS = Math.sqrt(0.5);
+    /** The signal-to-noise a search's place counts with at most when its centroid is not kept. */
+    static final double MAX_UNMEASURED_SNR = 5;
     private static final Pattern NAME = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,63}");
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
 
@@ -217,8 +224,9 @@ final class LinkedObjects {
     /**
      * Takes a board panel into the object: the panel's objects as detections; in each session without a detection,
      * the places the user clicked, else the place the path search found (measured with the centroid a click uses, on
-     * the stack along the orbit when the panel has one, else on the middle cut-out). A possible find is left out
-     * unless clicked. Places taken from this panel before are replaced.
+     * the stack along the orbit when the panel has one, else on the middle cut-out; the search's place, with its
+     * rounding, when the centroid moves further than the rounding and its own errors allow). A possible find is left
+     * out unless clicked. Places taken from this panel before are replaced.
      */
     private static void fromBoard(Workspace workspace, ObjectFile object, File boardFile, String panelId, List<String> skipped,
                                   PrintStream log) throws Exception {
@@ -273,15 +281,18 @@ final class LinkedObjects {
             BoardFrames.Shown shown = BoardFrames.show(base, panel.blink, chosen);
             double[] centre = shown.toImage(chosen.x, chosen.y);
             BoardFrames.Measured m = shown.measure(centre[0], centre[1]);
-            double x = m.centroid() ? m.x() : chosen.x, y = m.centroid() ? m.y() : chosen.y;
-            double snr = m.centroid() ? m.snr() : Double.isFinite(m.snr()) ? Math.max(1, m.snr()) : 1;
-            Place p = place(workspace, base, chosen.session, chosen.frame, chosen.stack != null && !chosen.stack.isEmpty(), x, y, m.centroid(),
-                    Double.isFinite(m.snr()) ? m.snr() : null, shown.starWidth(), snr, m.centroid() ? 0 : WHOLE_PIXEL_SIGMA, skipped);
+            boolean kept = m.centroid() && Math.hypot(m.x() - chosen.x, m.y() - chosen.y)
+                    <= SEARCH_ROUNDING_PIXELS + 3 * shown.starWidth() / (2.3548 * m.snr());
+            double x = kept ? m.x() : chosen.x, y = kept ? m.y() : chosen.y;
+            double snr = kept ? m.snr() : Double.isFinite(m.snr()) ? Math.min(Math.max(1, m.snr()), MAX_UNMEASURED_SNR) : 1;
+            Place p = place(workspace, base, chosen.session, chosen.frame, chosen.stack != null && !chosen.stack.isEmpty(), x, y, kept,
+                    Double.isFinite(m.snr()) ? m.snr() : null, shown.starWidth(), snr, kept ? 0 : WHOLE_PIXEL_SIGMA, skipped);
             if (p == null) continue;
             p.source = RECOVERED;
             p.from = from;
             object.places.add(p);
-            log.println(object.name + ": " + entry.getKey() + " " + (m.centroid() ? "measured" : "taken from the search") + " at "
+            log.println(object.name + ": " + entry.getKey() + " " + (kept ? "measured" : m.centroid()
+                    ? "taken from the search (the centroid moved too far)" : "taken from the search") + " at "
                     + Math.round(x * 10) / 10.0 + ", " + Math.round(y * 10) / 10.0);
         }
     }
