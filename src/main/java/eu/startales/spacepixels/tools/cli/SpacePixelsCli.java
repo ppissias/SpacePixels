@@ -174,25 +174,32 @@ public final class SpacePixelsCli {
             }
             case "orbit": {
                 List<String> times = a.option("at") == null ? List.of() : List.of(a.option("at").split(","));
-                document.putAll(LinkSteps.orbit(workspace, a.positional, times, log));
+                document.putAll(LinkSteps.orbit(workspace, LinkedObjects.target(workspace, a.positional, a.option("object")), times, log));
                 return CliException.OK;
             }
             case "coverage": {
                 List<String> names = a.option("sessions") == null ? List.of() : List.of(a.option("sessions").split(","));
-                document.putAll(LinkSteps.coverage(workspace, a.positional, workspace.sessions(names), log));
+                document.putAll(LinkSteps.coverage(workspace, LinkedObjects.target(workspace, a.positional, a.option("object")), workspace.sessions(names), log));
                 return CliException.OK;
             }
             case "recover": {
                 if (a.option("session") == null) throw new CliException(CliException.INVALID_INPUT, "recover needs --session <name>.");
                 WorkspaceSession target = workspace.sessions(List.of(a.option("session"))).getFirst();
                 Double radius = a.option("radius") == null ? null : Double.valueOf(a.option("radius"));
-                document.putAll(LinkSteps.recover(workspace, a.positional, target, radius, log));
+                document.putAll(LinkSteps.recover(workspace, LinkedObjects.target(workspace, a.positional, a.option("object")), target, radius, log));
                 return CliException.OK;
             }
             case "stamps": {
                 Set<String> ids = a.option("ids") == null ? Set.of() : Set.of(a.option("ids").split(","));
                 int size = a.option("size") == null ? 64 : Integer.parseInt(a.option("size"));
                 return each(workspace, a, document, s -> StampSteps.stamps(s, a.option("report"), ids, size, log));
+            }
+            case "object": {
+                if (a.positional.isEmpty()) throw new CliException(CliException.INVALID_INPUT, "object needs the object's name.");
+                File board = a.option("board") == null ? null : BoardSteps.file(workspace, a.option("board"));
+                document.putAll(LinkedObjects.object(workspace, a.positional.getFirst(), a.positional.subList(1, a.positional.size()),
+                        board, a.option("panel"), a.flag("clear"), log));
+                return CliException.OK;
             }
             case "export": {
                 if (a.option("out") == null) throw new CliException(CliException.INVALID_INPUT, "export needs --out <file.psv>.");
@@ -232,7 +239,7 @@ public final class SpacePixelsCli {
                 File file = BoardSteps.file(workspace, a.positional.getFirst());
                 List<String> keys = a.positional.subList(1, a.positional.size());
                 document.put("workspace", workspace.root().getPath());
-                if (!keys.isEmpty() || a.option("picture") != null) {
+                if (!keys.isEmpty() || a.option("picture") != null || a.option("object") != null) {
                     String id = a.option("panel");
                     if (id == null || id.isBlank()) throw new CliException(CliException.INVALID_INPUT, "Name the panel with --panel <id>.");
                     if (a.option("picture") != null) {
@@ -245,7 +252,8 @@ public final class SpacePixelsCli {
                         if (size != null && (size < eu.startales.spacepixels.board.Board.MIN_SIZE || size > eu.startales.spacepixels.board.Board.MAX_SIZE)) {
                             throw new CliException(CliException.INVALID_INPUT, "--size is 16 to 512 pixels.");
                         }
-                        document.putAll(BoardSteps.follow(workspace, file, id, keys, workspace.sessions(names), frames, size,
+                        document.putAll(BoardSteps.follow(workspace, file, id, LinkedObjects.target(workspace, keys, a.option("object")),
+                                workspace.sessions(names), frames, size,
                                 !a.flag("no-stack"), !a.flag("no-search"), a.option("title"), a.option("note"), log));
                     }
                     return CliException.OK;

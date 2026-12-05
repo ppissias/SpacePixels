@@ -126,6 +126,24 @@ final class LinkSteps {
         return m;
     }
 
+    /**
+     * What an orbit is fitted to: detections named by key (session/report#id) and, from a linked object's file
+     * ({@code object}, else null), its measured places on other nights.
+     */
+    record Target(List<String> keys, List<OrbitDetermination.SitedObservation> places, String object) {
+        static Target of(List<String> keys) {
+            return new Target(keys, List.of(), null);
+        }
+    }
+
+    /** The target's observations, with their sites: the detections from the workspace's reports and its places. */
+    static List<OrbitDetermination.SitedObservation> observations(Workspace workspace, Target target, PrintStream log) throws Exception {
+        List<OrbitDetermination.SitedObservation> joint = observations(workspace, target.keys(), log);
+        joint.addAll(target.places());
+        joint.sort(Comparator.comparingLong(o -> o.observation().midpointMillis()));
+        return joint;
+    }
+
     /** The observations of objects named by key (session/report#id), with their sites, from the workspace's reports. */
     static List<OrbitDetermination.SitedObservation> observations(Workspace workspace, List<String> keys, PrintStream log) throws Exception {
         if (keys.isEmpty()) throw new CliException(CliException.INVALID_INPUT, "Name the objects as session/report#id (from 'link' or 'objects').");
@@ -152,11 +170,11 @@ final class LinkSteps {
     }
 
     /** Fits one orbit to the named objects together, and predicts it at the given times for the workspace's site. */
-    static Map<String, Object> orbit(Workspace workspace, List<String> keys, List<String> times, PrintStream log) throws Exception {
-        var joint = observations(workspace, keys, log);
+    static Map<String, Object> orbit(Workspace workspace, Target target, List<String> times, PrintStream log) throws Exception {
+        var joint = observations(workspace, target, log);
         OrbitDetermination.Solution solution = OrbitDetermination.fitSited(joint);
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("objects", keys);
+        describe(out, target, solution);
         out.put("observations", joint.size());
         out.put("orbit", elements(solution.orbit()));
         ObservingSite site = joint.getFirst().site();
@@ -164,6 +182,24 @@ final class LinkSteps {
         for (String time : times) predictions.add(prediction(solution, Instant.parse(time), site));
         out.put("predictions", predictions);
         return out;
+    }
+
+    /** What the orbit was fitted to: the objects, and the linked object's places with how far each lies from the orbit. */
+    private static void describe(Map<String, Object> out, Target target, OrbitDetermination.Solution solution) {
+        if (target.object() != null) out.put("object", target.object());
+        out.put("objects", target.keys());
+        if (target.object() == null) return;
+        List<Map<String, Object>> places = new ArrayList<>();
+        List<Double> residuals = LinkedObjects.residuals(solution, target.places());
+        for (int i = 0; i < target.places().size(); i++) {
+            var o = target.places().get(i).observation();
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("time", Instant.ofEpochMilli(o.midpointMillis()).toString());
+            m.put("uncertaintyArcsec", WorkspaceSession.round(o.rmsRaArcsec()));
+            m.put("residualArcsec", residuals.get(i));
+            places.add(m);
+        }
+        out.put("places", places);
     }
 
     private static Map<String, Object> prediction(OrbitDetermination.Solution solution, Instant time, ObservingSite site) {
@@ -185,12 +221,12 @@ final class LinkSteps {
      * Where the named objects' joint orbit falls in each chosen session's prepared frames: the frames it is inside
      * (with a margin of the uncertainty), the pixel positions at the first and last of them, and the uncertainty.
      */
-    static Map<String, Object> coverage(Workspace workspace, List<String> keys, List<WorkspaceSession> sessions, PrintStream log) throws Exception {
-        var joint = observations(workspace, keys, log);
+    static Map<String, Object> coverage(Workspace workspace, Target target, List<WorkspaceSession> sessions, PrintStream log) throws Exception {
+        var joint = observations(workspace, target, log);
         OrbitDetermination.Solution solution = OrbitDetermination.fitSited(joint);
         ObservingSite site = joint.getFirst().site();
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("objects", keys);
+        describe(out, target, solution);
         out.put("orbit", elements(solution.orbit()));
         List<Map<String, Object>> found = new ArrayList<>();
         for (WorkspaceSession session : sessions) {
@@ -261,17 +297,17 @@ final class LinkSteps {
      * Searches one session for the named objects along their joint orbit ({@link #search}) and gives the result as
      * {@code recover} prints it.
      */
-    static Map<String, Object> recover(Workspace workspace, List<String> keys, WorkspaceSession session, Double radiusArcsec,
+    static Map<String, Object> recover(Workspace workspace, Target target, WorkspaceSession session, Double radiusArcsec,
                                        PrintStream log) throws Exception {
         if (session.prepared() == null) throw new CliException(CliException.NEEDS_OPTION, session.name() + " is not prepared.");
-        var joint = observations(workspace, keys, log);
+        var joint = observations(workspace, target, log);
         OrbitDetermination.Solution solution = OrbitDetermination.fitSited(joint);
         ObservingSite site = joint.getFirst().site();
         SessionPath onPath = path(solution, site, session);
         if (onPath == null) throw new CliException(CliException.NEEDS_OPTION, session.name() + " has no plate solution: run 'solve'.");
         Recovery r = search(workspace, session, onPath, radiusArcsec, log);
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("objects", keys);
+        describe(out, target, solution);
         out.put("orbit", elements(solution.orbit()));
         out.put("session", session.name());
         out.put("framesOnPath", r.framesOnPath());

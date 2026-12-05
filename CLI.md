@@ -286,13 +286,37 @@ An example multi-night group, with the chance-link control on one session:
 "control": { "session": "2026-08-28_field_A", "linksWithItsObjects": 7, "chanceLinks": 0, "chance": [] }
 ```
 
+### `object`
+
+```
+spacepixels-cli object <name> [<session/report#id>...] [--board <name> --panel <id>] [--clear] [--workspace <folder>]
+```
+
+Keeps a linked object as `objects/<name>.object.json` in the workspace: the detections that make it (`detections`, keys as `link` and `objects` give them) and its measured places on nights where it was not detected (`places`). `orbit`, `coverage`, `recover` and `board` take it with `--object <name>` and fit its orbit to the places as well as the detections, each weighted by its uncertainty, so a recovered short visit lengthens the arc.
+
+- Keys named are added to the detections.
+- `--board` with `--panel` takes in a board panel made by `board` with objects: its objects as detections; in each session without a detection, the places you clicked in its cut-outs in the Board window and, in sessions you did not click, the place the path search found, measured with the same centroid a click uses, on the stack along the orbit when the panel has one, else on the middle cut-out. A possible find is taken only when you click it, and a click on a night with a detection is left to the detection. Taking the same panel in again replaces the places taken from it before; `skipped` says what was left out and why.
+- `--clear` empties the object before the rest.
+- Without changes, lists the object.
+
+Each place is reduced like a detection: through the session's plate solution and Gaia plate correction, at the mid-exposure of its frame (the reference frame for a stack), with an uncertainty from the star width and the signal-to-noise; a click without a clear source counts as signal-to-noise 1, and a search place whose centroid could not be measured adds the whole-pixel rounding of the search. The uncertainty counts the random errors only: places on different nights can also differ by a few tenths of an arcsecond, which `orbit` shows as their residuals.
+
+```json
+{ "object": "A01", "file": ".../objects/A01.object.json",
+  "detections": ["2022-08-24_field_S29/detections_20261202_202749#T9", "2022-08-28_field_S24/detections_20261203_035748#T6"],
+  "places": [ { "source": "recovered", "from": "candidates.board.json#A01", "session": "2022-08-22_field_S30",
+                "frame": "frame_000002.fit", "stack": true, "x": 417.6689, "y": 77.7644, "centroid": true, "snr": 29.5001,
+                "time": "2022-08-22T04:58:05.770Z", "raDegrees": 357.352666, "decDegrees": -1.744713, "uncertaintyArcsec": 0.0364 } ],
+  "changed": true, "skipped": [] }
+```
+
 ### `orbit`
 
 ```
-spacepixels-cli orbit <session/report#id>... [--at <time,time,...>] [--workspace <folder>]
+spacepixels-cli orbit [<session/report#id>...] [--object <name>] [--at <time,time,...>] [--workspace <folder>]
 ```
 
-Fits one orbit to the named objects together (their keys as `link` and `objects` give them) and predicts it at the UTC times given (ISO 8601) for the workspace's site, with the motion and the uncertainty ellipse.
+Fits one orbit to the named objects together (their keys as `link` and `objects` give them) and predicts it at the UTC times given (ISO 8601) for the workspace's site, with the motion and the uncertainty ellipse. `--object` adds a linked object's detections and places (see [`object`](#object)); the output then lists each place with its uncertainty and how far it lies from the orbit (`places`, `residualArcsec`). `coverage`, `recover` and `board` take `--object` in the same way.
 
 ```json
 "orbit": { "epoch": "2026-08-25T19:20:15.966Z", "aAu": 3.1453, "e": 0.0973, "iDegrees": 8.0673, "rmsArcsec": 0.0477 },
@@ -303,7 +327,7 @@ Fits one orbit to the named objects together (their keys as `link` and `objects`
 ### `coverage`
 
 ```
-spacepixels-cli coverage <session/report#id>... [--sessions <name,name,...>] [--workspace <folder>]
+spacepixels-cli coverage [<session/report#id>...] [--object <name>] [--sessions <name,name,...>] [--workspace <folder>]
 ```
 
 Fits one orbit to the named objects and says in which frames of the sessions (all, or those named) it falls: how many frames, and the pixel position at the first and last of them. Sessions it misses are not listed.
@@ -311,7 +335,8 @@ Fits one orbit to the named objects and says in which frames of the sessions (al
 ### `recover`
 
 ```
-spacepixels-cli recover <session/report#id>... --session <name> [--radius <arcsec>] [--workspace <folder>]
+spacepixels-cli recover [<session/report#id>...] [--object <name>] --session <name> [--radius <arcsec>]
+                        [--workspace <folder>]
 ```
 
 Looks for the named objects in one session along their joint orbit, for a session where they were not detected, for example a short visit of three frames. The object's path is predicted in every frame, and JTransient's [path search](../JTransient/ALGORITHM.md#22-path-search), the faint-mover search narrowed to that one path, looks along it: the frames are prepared exactly as for the faint-mover search (when the frames' transparency varies more than the profile's `faintMoverCloudSpread`, the static sky scaled to each frame's transparency, so clouds leave no faint stars behind; each frame's local background and noise; star cores; the excluded areas and a 25 px border masked; a filter of the star width), and the path is stacked at every whole-pixel offset within the radius (the prediction's uncertainty plus 3″, between 5″ and 60″, unless `--radius` gives it). The score is the stack over the noise of the same path stacked across the region, with no frame counting more than the path's typical frame plus three frame noises, so a residual in one frame cannot make a detection. The same search runs at up to four control places 400 px away on the same frames.
@@ -380,7 +405,7 @@ A direct `detect --folder` run that converts the frames into a new copy does not
 
 ```
 spacepixels-cli board <name> [--title <text>] [--remove <panel>] [--workspace <folder>]
-spacepixels-cli board <name> <session/report#id>... --panel <id> [--sessions <name,name,...>] [--frames <n>]
+spacepixels-cli board <name> [<session/report#id>...] [--object <name>] --panel <id> [--sessions <name,name,...>] [--frames <n>]
                       [--size <pixels>] [--no-stack] [--no-search] [--title <text>] [--note <text>] [--workspace <folder>]
 spacepixels-cli board <name> --panel <id> --picture <png or jpeg> [--title <text>] [--note <text>] [--workspace <folder>]
 ```
@@ -493,9 +518,11 @@ spacepixels-cli coverage <session/report#id>... --workspace sessions
 spacepixels-cli stamps <session> --ids <id,...> --workspace sessions
 spacepixels-cli board candidates <session/report#id>... --panel <id> --workspace sessions
 spacepixels-cli board candidates --workspace sessions
+spacepixels-cli object <name> --board candidates --panel <id> --workspace sessions
+spacepixels-cli orbit --object <name> --workspace sessions
 spacepixels-cli export <session/report#id>... --one-object --out candidate.psv --workspace sessions
 ```
 
-`link` finds the objects seen on several nights; `itf` says which of them the MPC already has as unidentified tracklets, and the status says which are known asteroids; `coverage` shows where a linked object's orbit falls in other sessions, for example a short visit where it was too faint to be detected on its own; `stamps` gives pictures to judge a candidate by eye; `board` puts the candidates in front of the user as blinks that follow each orbit, and reads back the user's verdicts; `export --one-object` writes one linked object's nights to report, in one tracklet.
+`link` finds the objects seen on several nights; `itf` says which of them the MPC already has as unidentified tracklets, and the status says which are known asteroids; `coverage` shows where a linked object's orbit falls in other sessions, for example a short visit where it was too faint to be detected on its own; `stamps` gives pictures to judge a candidate by eye; `board` puts the candidates in front of the user as blinks that follow each orbit, and reads back the user's verdicts; `object` keeps a candidate with the places found or clicked on the board, which `orbit --object` fits; `export --one-object` writes one linked object's nights to report, in one tracklet.
 
 Run one command at a time per workspace: detection uses a lot of memory, and two commands writing the same session would compete. With the Gradle task, set a fixed JVM heap with `-PcliMaxHeap=8g` (see [README.md](README.md#headless-command-line-spacepixels-cli)).

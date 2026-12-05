@@ -622,6 +622,80 @@ public class SpacePixelsCliTest {
     }
 
     /**
+     * object keeps a linked object in the workspace's objects folder: detections added once, --clear, a board panel's
+     * objects taken in, a possible find left out unless clicked, a click on a detected night left to the detection;
+     * --object gives the orbit commands the object's detections and places.
+     */
+    @Test public void objectFilesKeepDetectionsAndBoardPlaces() throws Exception {
+        File root = workspace();
+        assertEquals(0, run("init", root.getPath(), "--site", "W84").exitCode);
+        String a = "n1/detections_1#T9", b = "n2/detections_2#T6";
+        Run made = run("object", "A01", a, "--workspace", root.getPath());
+        assertEquals(made.json.toString(), 0, made.exitCode);
+        assertTrue(new File(root, "objects/A01" + LinkedObjects.SUFFIX).isFile());
+        Run again = run("object", "A01", a, b, "--workspace", root.getPath());
+        assertEquals(2, again.json.getAsJsonArray("detections").size());
+        Run listed = run("object", "A01", "--workspace", root.getPath());
+        assertFalse(listed.json.get("changed").getAsBoolean());
+        assertEquals(2, listed.json.getAsJsonArray("detections").size());
+        assertEquals(CliException.INVALID_INPUT, run("object", "nosuch", "--workspace", root.getPath()).exitCode);
+        assertEquals(CliException.INVALID_INPUT, run("object", "../up", a, "--workspace", root.getPath()).exitCode);
+        assertEquals(CliException.INVALID_INPUT, run("object", "A01", "notakey", "--workspace", root.getPath()).exitCode);
+        assertEquals(CliException.INVALID_INPUT, run("orbit", "--object", "nosuch", "--workspace", root.getPath()).exitCode);
+
+        // A board panel: a possible find on a third night, and a click on a night with a detection.
+        var board = new eu.startales.spacepixels.board.Board();
+        board.title = "candidates";
+        var panel = new eu.startales.spacepixels.board.Board.Panel();
+        panel.id = "A01";
+        panel.objects = List.of(a, b, "n1/detections_1#T3");
+        panel.blink = new eu.startales.spacepixels.board.Board.Blink();
+        panel.blink.cutouts = new java.util.ArrayList<>();
+        for (String[] c : new String[][]{{"n1", "detected"}, {"n3", "possible"}}) {
+            var cutout = new eu.startales.spacepixels.board.Board.Cutout();
+            cutout.session = c[0]; cutout.frame = "1"; cutout.x = 10; cutout.y = 10; cutout.position = c[1];
+            panel.blink.cutouts.add(cutout);
+        }
+        board.panels.add(panel);
+        File boardFile = new File(root, "boards/candidates" + eu.startales.spacepixels.board.Board.SUFFIX);
+        assertTrue(boardFile.getParentFile().mkdirs());
+        board.write(boardFile);
+        var review = new eu.startales.spacepixels.board.BoardReview();
+        var click = new eu.startales.spacepixels.board.BoardReview.Position();
+        click.cutout = 1; click.session = "n1"; click.frame = "1"; click.x = 11; click.y = 9;
+        review.setPosition(panel, 1, click);
+        review.write(eu.startales.spacepixels.board.Board.reviewFile(boardFile));
+
+        Run imported = run("object", "A01", "--clear", "--board", "candidates", "--panel", "A01", "--workspace", root.getPath());
+        assertEquals(imported.log + imported.json, 0, imported.exitCode);
+        assertEquals(3, imported.json.getAsJsonArray("detections").size());
+        assertEquals(0, imported.json.getAsJsonArray("places").size());
+        String skipped = imported.json.getAsJsonArray("skipped").toString();
+        assertTrue(skipped, skipped.contains("n3: the path search possibly found it"));
+        assertTrue(skipped, skipped.contains("Cut-out 1 (n1): the object was detected there"));
+        assertEquals(CliException.INVALID_INPUT, run("object", "A01", "--board", "candidates", "--panel", "nosuch", "--workspace", root.getPath()).exitCode);
+
+        Workspace workspace = Workspace.find(root);
+        var target = LinkedObjects.target(workspace, List.of("n4/detections_4#T1"), "A01");
+        assertEquals(List.of(a, b, "n1/detections_1#T3", "n4/detections_4#T1"), target.keys());
+        assertEquals("A01", target.object());
+        var place = new LinkedObjects.Place();
+        place.source = LinkedObjects.CLICKED; place.session = "n3"; place.frame = "frame_000001.fit";
+        place.time = "2022-08-27T09:58:01.865Z"; place.exposureMillis = 60_000; place.raDegrees = 356.5; place.decDegrees = -1.87;
+        place.uncertaintyArcsec = 0.07; place.latitudeDegrees = -30.17; place.longitudeDegrees = -70.81; place.altitudeMeters = 2207;
+        place.siteSource = eu.startales.spacepixels.fits.ObservingSite.FROM_HEADER;
+        var object = LinkedObjects.read(workspace, "A01");
+        object.places.add(place);
+        LinkedObjects.write(workspace, object);
+        var withPlace = LinkedObjects.target(workspace, List.of(), "A01");
+        assertEquals(1, withPlace.places().size());
+        var observation = withPlace.places().getFirst().observation();
+        assertEquals(java.time.Instant.parse(place.time).toEpochMilli(), observation.midpointMillis());
+        assertEquals(0.07, observation.rmsRaArcsec(), 1e-12);
+        assertEquals(-30.17, withPlace.places().getFirst().site().latitudeDeg(), 1e-12);
+    }
+
+    /**
      * board writes panels into the workspace's boards folder and reads them back with the user's marks: a picture
      * panel, a blink of a prepared session's frame, what cannot be shown, and the mark of a removed panel.
      */
@@ -978,7 +1052,7 @@ public class SpacePixelsCliTest {
 
     @Test public void everyCommandAndOptionIsDocumented() throws Exception {
         String manual = Files.readString(Path.of("CLI.md"), StandardCharsets.UTF_8);
-        for (String command : new String[]{"init", "inventory", "prepare", "solve", "detect", "objects", "identify", "itf", "link", "orbit", "coverage", "recover", "stamps", "export", "board", "exclude"}) {
+        for (String command : new String[]{"init", "inventory", "prepare", "solve", "detect", "objects", "identify", "itf", "link", "object", "orbit", "coverage", "recover", "stamps", "export", "board", "exclude"}) {
             assertTrue("CLI.md has no section for " + command, manual.contains("### `" + command + "`"));
             var options = java.util.regex.Pattern.compile("--[a-z-]+").matcher(Help.text(command));
             while (options.find()) assertTrue(command + " option " + options.group() + " is not in CLI.md", manual.contains(options.group()));

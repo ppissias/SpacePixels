@@ -80,11 +80,12 @@ final class BoardSteps {
      * {@value #SEARCHED_UNCERTAINTY_ARCSEC}": where the object is found or possibly found, its cut-outs are centred on
      * the place found and keep the prediction, so the window can show both.
      */
-    static Map<String, Object> follow(Workspace workspace, File file, String id, List<String> keys, List<WorkspaceSession> sessions,
+    static Map<String, Object> follow(Workspace workspace, File file, String id, LinkSteps.Target target, List<WorkspaceSession> sessions,
                                       int frames, Integer size, boolean stack, boolean recover, String title, String note,
                                       PrintStream log) throws Exception {
         Board board = open(workspace, file);
-        var joint = LinkSteps.observations(workspace, keys, log);
+        List<String> keys = target.keys();
+        var joint = LinkSteps.observations(workspace, target, log);
         OrbitDetermination.Solution solution = OrbitDetermination.fitSited(joint);
         ObservingSite site = joint.getFirst().site();
         List<String> members = keys.stream().map(k -> k.substring(0, k.indexOf('/'))).distinct().toList();
@@ -195,7 +196,9 @@ final class BoardSteps {
         panel.note = note != null ? note : String.format(Locale.ROOT,
                 "Follows %s along their joint orbit (a %.3f AU, e %.3f, i %.2f°, RMS %.2f\") through %d session%s, %d nights with the "
                         + "object detected (%s). The cut-outs are centred on the orbit: a real object stays in the middle while the "
-                        + "stars move.%s%s", String.join(", ", keys), o.a(), o.e(), o.i(), o.rmsArcsec(),
+                        + "stars move.%s%s", String.join(", ", keys) + (target.places().isEmpty() ? ""
+                                : " with the " + target.places().size() + (target.places().size() == 1 ? " place" : " places")
+                                + " of object " + target.object()), o.a(), o.e(), o.i(), o.rmsArcsec(),
                 bySession.size(), bySession.size() == 1 ? "" : "s", members.size(), String.join(", ", members),
                 largestUncertaintyPx > 2 ? String.format(Locale.ROOT, " Where it was not detected the prediction is uncertain by up to %.0f px.", largestUncertaintyPx) : "",
                 searched);

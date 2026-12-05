@@ -95,15 +95,27 @@ final class Help {
                       --control moves that session's objects to the opposite side of its field and counts the links
                       chance gives. Faint movers without measured positions use their fitted path.""";
             case "orbit": return """
-                    orbit <session/report#id>... [--at <time,time,...>] [--workspace <folder>]
+                    orbit [<session/report#id>...] [--object <name>] [--at <time,time,...>] [--workspace <folder>]
                       Fits one orbit (built-in solver) to the named objects together and predicts it at the given
-                      UTC times (ISO 8601) for the workspace's site, with the uncertainty ellipse.""";
+                      UTC times (ISO 8601) for the workspace's site, with the uncertainty ellipse. --object adds a
+                      linked object's detections and its measured places on other nights (see 'object'), each
+                      weighted by its uncertainty, and lists how far each place lies from the orbit.""";
+            case "object": return """
+                    object <name> [<session/report#id>...] [--board <name> --panel <id>] [--clear] [--workspace <folder>]
+                      A linked object kept as objects/<name>.object.json in the workspace: the detections that make it
+                      and its measured places on nights without a detection, which orbit, coverage, recover and board
+                      take with --object. Adds the detections named; with a board panel, the panel's objects, the
+                      places the user clicked in its cut-outs and, in the other sessions where the path search found
+                      the object, the place found, measured with the centroid a click uses (on the stack along the
+                      orbit when there is one). Places taken from that panel before are replaced; a possible find is
+                      taken only when clicked. --clear empties the object first. Lists the object.""";
             case "coverage": return """
-                    coverage <session/report#id>... [--sessions <name,name,...>] [--workspace <folder>]
+                    coverage [<session/report#id>...] [--object <name>] [--sessions <name,name,...>] [--workspace <folder>]
                       Fits one orbit to the named objects and says which frames of the sessions (all unless named)
                       it falls in, with the pixel positions at the first and last of them.""";
             case "recover": return """
-                    recover <session/report#id>... --session <name> [--radius <arcsec>] [--workspace <folder>]
+                    recover [<session/report#id>...] [--object <name>] --session <name> [--radius <arcsec>]
+                            [--workspace <folder>]
                       Looks for the named objects along their joint orbit in a session where they were not detected:
                       the frames' star-free residuals are added along the predicted path at every offset within the
                       radius (the prediction's uncertainty + 3", 5" to 60", unless given), and the same search runs at
@@ -136,7 +148,7 @@ final class Help {
                       --board or --clear, lists the excluded frames.""";
             case "board": return """
                     board <name> [--title <text>] [--remove <panel>] [--workspace <folder>]
-                    board <name> <session/report#id>... --panel <id> [--sessions <name,name,...>] [--frames <n>]
+                    board <name> [<session/report#id>...] [--object <name>] --panel <id> [--sessions <name,name,...>] [--frames <n>]
                           [--size <pixels>] [--no-stack] [--no-search] [--title <text>] [--note <text>] [--workspace <folder>]
                     board <name> --panel <id> --picture <png or jpeg> [--title <text>] [--note <text>] [--workspace <folder>]
                       An agent board for the user to review in SpacePixels (Agent > Open board): boards/<name>.board.json
@@ -166,6 +178,7 @@ final class Help {
                   identify           identify unknown objects with every known object nearby (no magnitude limit)
                   itf                look the objects up in the MPC Isolated Tracklet File
                   link               follow objects across nights, with a chance-link control
+                  object             keep a linked object: its detections and measured places on other nights
                   orbit              fit an orbit to chosen objects and predict it
                   coverage           where an orbit falls in the sessions' frames
                   recover            look for an object along its predicted path in a session
