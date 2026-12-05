@@ -87,7 +87,7 @@ public final class SpacePixelsCli {
     private static int run(Arguments a, Map<String, Object> document, PrintStream log) throws Exception {
         if (a.command.equals("init")) {
             if (a.positional.size() != 1) throw new CliException(CliException.INVALID_INPUT, "init needs the workspace's root folder.");
-            Integer minimum = a.option("min-frames") == null ? null : Integer.valueOf(a.option("min-frames"));
+            Integer minimum = a.integer("min-frames", null);
             Workspace workspace = Workspace.create(new File(a.positional.get(0)), a.option("site"), a.option("latitude"),
                     a.option("longitude"), a.option("altitude"), a.option("profile"), minimum);
             return inventory(workspace, document);
@@ -145,7 +145,7 @@ public final class SpacePixelsCli {
                         inputPrep, negativeValues, outliers, again, policies, log));
             }
             case "objects": {
-                Set<String> ids = a.option("ids") == null ? Set.of() : Set.of(a.option("ids").split(","));
+                Set<String> ids = Set.copyOf(a.list("ids"));
                 boolean measure = a.flag("measure-faint-movers");
                 return each(workspace, a, document, s -> ObjectSteps.objects(s, workspace, a.option("report"), measure, ids, log));
             }
@@ -164,34 +164,38 @@ public final class SpacePixelsCli {
             case "link": {
                 var d = eu.startales.spacepixels.mpc.NightLinker.Gates.defaults();
                 var gates = new eu.startales.spacepixels.mpc.NightLinker.Gates(
-                        a.option("max-days") == null ? d.maxDays() : Double.parseDouble(a.option("max-days")),
+                        a.number("max-days", d.maxDays()),
                         d.offsetArcmin(), d.offsetArcminPerDay(), d.slowArcsecPerHour(),
-                        a.option("max-rms") == null ? d.maxRmsArcsec() : Double.parseDouble(a.option("max-rms")),
+                        a.number("max-rms", d.maxRmsArcsec()),
                         d.minimumArcsecPerHour(), d.directionFromArcsecPerHour());
                 document.put("workspace", workspace.root().getPath());
                 document.putAll(LinkSteps.link(workspace, workspace.sessions(a.positional), gates, a.option("control"), a.flag("all-pairs"), log));
                 return CliException.OK;
             }
             case "orbit": {
-                List<String> times = a.option("at") == null ? List.of() : List.of(a.option("at").split(","));
+                List<String> times = a.list("at");
                 document.putAll(LinkSteps.orbit(workspace, LinkedObjects.target(workspace, a.positional, a.option("object")), times, log));
                 return CliException.OK;
             }
             case "coverage": {
-                List<String> names = a.option("sessions") == null ? List.of() : List.of(a.option("sessions").split(","));
+                List<String> names = a.list("sessions");
                 document.putAll(LinkSteps.coverage(workspace, LinkedObjects.target(workspace, a.positional, a.option("object")), workspace.sessions(names), log));
                 return CliException.OK;
             }
             case "recover": {
                 if (a.option("session") == null) throw new CliException(CliException.INVALID_INPUT, "recover needs --session <name>.");
                 WorkspaceSession target = workspace.sessions(List.of(a.option("session"))).getFirst();
-                Double radius = a.option("radius") == null ? null : Double.valueOf(a.option("radius"));
+                Double radius = a.number("radius", null);
                 document.putAll(LinkSteps.recover(workspace, LinkedObjects.target(workspace, a.positional, a.option("object")), target, radius, log));
                 return CliException.OK;
             }
             case "stamps": {
-                Set<String> ids = a.option("ids") == null ? Set.of() : Set.of(a.option("ids").split(","));
-                int size = a.option("size") == null ? 64 : Integer.parseInt(a.option("size"));
+                Set<String> ids = Set.copyOf(a.list("ids"));
+                int size = a.integer("size", eu.startales.spacepixels.board.Board.DEFAULT_SIZE);
+                if (size < eu.startales.spacepixels.board.Board.MIN_SIZE || size > eu.startales.spacepixels.board.Board.MAX_SIZE) {
+                    throw new CliException(CliException.INVALID_INPUT, "--size is " + eu.startales.spacepixels.board.Board.MIN_SIZE
+                            + " to " + eu.startales.spacepixels.board.Board.MAX_SIZE + " pixels.");
+                }
                 return each(workspace, a, document, s -> StampSteps.stamps(s, a.option("report"), ids, size, log));
             }
             case "object": {
@@ -234,8 +238,7 @@ public final class SpacePixelsCli {
                 } else {
                     folder = null;
                 }
-                List<String> frames = a.option("frames") == null ? List.of()
-                        : java.util.Arrays.stream(a.option("frames").split(",")).map(String::strip).filter(f -> !f.isEmpty()).toList();
+                List<String> frames = a.list("frames");
                 File board = a.option("board") == null ? null : new File(a.option("board"));
                 if (a.flag("include") && frames.isEmpty() && board == null) {
                     throw new CliException(CliException.INVALID_INPUT, "--include needs --frames or --board.");
@@ -254,10 +257,10 @@ public final class SpacePixelsCli {
                     if (a.option("picture") != null) {
                         document.putAll(BoardSteps.picture(workspace, file, id, new File(a.option("picture")), a.option("title"), a.option("note")));
                     } else {
-                        List<String> names = a.option("sessions") == null ? List.of() : List.of(a.option("sessions").split(","));
-                        int frames = a.option("frames") == null ? 3 : Integer.parseInt(a.option("frames"));
+                        List<String> names = a.list("sessions");
+                        int frames = a.integer("frames", 3);
                         if (frames < 1 || frames > 20) throw new CliException(CliException.INVALID_INPUT, "--frames is 1 to 20.");
-                        Integer size = a.option("size") == null ? null : Integer.valueOf(a.option("size"));
+                        Integer size = a.integer("size", null);
                         if (size != null && (size < eu.startales.spacepixels.board.Board.MIN_SIZE || size > eu.startales.spacepixels.board.Board.MAX_SIZE)) {
                             throw new CliException(CliException.INVALID_INPUT, "--size is 16 to 512 pixels.");
                         }
@@ -309,7 +312,7 @@ public final class SpacePixelsCli {
         document.put("workspace", workspace.root().getPath());
         document.put("site", workspace.siteLabel());
         List<Map<String, Object>> results = new ArrayList<>();
-        int failed = 0, first = CliException.OK;
+        int failed = 0, ran = 0, first = CliException.OK;
         List<WorkspaceSession> sessions = workspace.sessions(a.positional);
         for (WorkspaceSession session : sessions) {
             if (session.duplicateOf() != null && a.positional.isEmpty()) {
@@ -317,6 +320,7 @@ public final class SpacePixelsCli {
                         "reason", "the same exposures as " + session.duplicateOf())));
                 continue;
             }
+            ran++;
             Map<String, Object> entry = step.apply(session);
             results.add(entry);
             int code = SessionSteps.code(entry);
@@ -324,7 +328,8 @@ public final class SpacePixelsCli {
         }
         document.put("sessions", results);
         if (failed == 0) return CliException.OK;
-        return failed == sessions.size() ? first : CliException.PARTIAL;
+        // Partial only when some session succeeded: sessions skipped as duplicates do not count.
+        return failed == ran ? first : CliException.PARTIAL;
     }
 
     /** The solvers of {@code --solver}, in the order to try them (default: the online Astrometry.net service). */
@@ -477,5 +482,36 @@ public final class SpacePixelsCli {
         String option(String name) { return options.get(name); }
 
         boolean flag(String name) { return options.containsKey(name); }
+
+        /** A comma-separated option's values, stripped, without empty ones or repeats, in order; empty when not given. */
+        List<String> list(String name) {
+            String value = options.get(name);
+            if (value == null) return List.of();
+            return java.util.Arrays.stream(value.split(",")).map(String::strip).filter(v -> !v.isEmpty()).distinct().toList();
+        }
+
+        /** A number option, or {@code otherwise} when not given; not a number is invalid input. */
+        Double number(String name, Double otherwise) {
+            String value = options.get(name);
+            if (value == null) return otherwise;
+            try {
+                double parsed = Double.parseDouble(value.strip());
+                if (!Double.isFinite(parsed)) throw new NumberFormatException();
+                return parsed;
+            } catch (NumberFormatException notANumber) {
+                throw new CliException(CliException.INVALID_INPUT, "--" + name + " must be a number, not " + value + ".");
+            }
+        }
+
+        /** A whole-number option, or {@code otherwise} when not given; anything else is invalid input. */
+        Integer integer(String name, Integer otherwise) {
+            String value = options.get(name);
+            if (value == null) return otherwise;
+            try {
+                return Integer.valueOf(value.strip());
+            } catch (NumberFormatException notAWholeNumber) {
+                throw new CliException(CliException.INVALID_INPUT, "--" + name + " must be a whole number, not " + value + ".");
+            }
+        }
     }
 }

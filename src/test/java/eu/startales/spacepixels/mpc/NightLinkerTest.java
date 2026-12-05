@@ -103,6 +103,17 @@ public class NightLinkerTest {
         assertTrue(moved.get(1).observations().get(0).raDegrees() - mb.raDegrees() > 0.004);  // motion kept
     }
 
+    /** A session across RA 0°/360° is mirrored about its own mean, not about the opposite side of the sky. */
+    @Test public void controlMirrorsAFieldAcrossRaZero() {
+        var b = candidate("night2", "T1", 359.9, 1, 86_400_000);
+        var c = candidate("night2", "T2", 0.3, 1, 86_400_000);
+        var moved = NightLinker.mirrored(List.of(b, c), "night2");
+        double rb = moved.get(0).observations().get(1).raDegrees(), rc = moved.get(1).observations().get(1).raDegrees();
+        assertEquals(0.3 - 0.005, rb, 1e-9);                       // mirrored about RA 0.1
+        assertEquals(359.9 - 0.005, rc, 1e-9);
+        assertTrue(moved.get(0).observations().get(0).raDegrees() >= 0 && moved.get(0).observations().get(0).raDegrees() < 360);
+    }
+
     /** Three observations over two hours of an object moving west at {@code rate} arcsec/h (east when {@code reverse}). */
     private static NightLinker.Candidate mover(String session, String id, double rate, boolean reverse, long start, double ra0) {
         List<MpcObservation> obs = new java.util.ArrayList<>();

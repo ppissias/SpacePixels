@@ -20,6 +20,7 @@ import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -150,6 +151,42 @@ public class SpacePixelsCliTest {
         JsonObject entry = detect.json.getAsJsonArray("sessions").get(0).getAsJsonObject();
         assertEquals("skipped", entry.get("status").getAsString());
         assertTrue(entry.get("reason").getAsString().contains("minimum of 6"));
+    }
+
+    /**
+     * A step that fails on every session it runs is not partial, though duplicates were skipped; bad numbers, times and
+     * sizes are invalid input (2), not internal errors; list options are stripped and their repeats dropped.
+     */
+    @Test public void failuresAndBadOptionsGiveTheirOwnExitCodes() throws Exception {
+        File root = workspace();
+        assertEquals(0, run("init", root.getPath(), "--site", "W84").exitCode);
+        Run objects = run("objects", "--workspace", root.getPath());
+        assertNotEquals(objects.json.toString(), CliException.PARTIAL, objects.exitCode);
+        assertNotEquals(objects.json.toString(), CliException.OK, objects.exitCode);
+        assertEquals(CliException.INVALID_INPUT, run("link", "--max-days", "ten", "--workspace", root.getPath()).exitCode);
+        assertEquals(CliException.INVALID_INPUT, run("stamps", "--size", "8", "--workspace", root.getPath()).exitCode);
+        assertEquals(CliException.INVALID_INPUT, run("stamps", "--size", "big", "--workspace", root.getPath()).exitCode);
+        assertEquals(CliException.INVALID_INPUT, run("orbit", "prepared/detections_1#T1", "--at", "yesterday", "--workspace", root.getPath()).exitCode);
+        assertEquals(CliException.INVALID_INPUT, run("init", temporary.newFolder("other").getPath(), "--site", "W84", "--min-frames", "x").exitCode);
+        var a = SpacePixelsCli.Arguments.parse(new String[]{"objects", "--ids", " FM1, FM2,FM1,, "});
+        assertEquals(List.of("FM1", "FM2"), a.list("ids"));
+        assertEquals(List.of(), a.list("at"));
+    }
+
+    /** The inventory's next step is solve whenever solve would still do something it can tell from the saved products. */
+    @Test public void inventorySuggestsSolveAsSolveWouldRun() {
+        Map<String, Object> done = new java.util.LinkedHashMap<>(Map.of("plateSolution", true, "skyCatalogue", Map.of("stars", 120.0),
+                "plateCorrection", Map.of("enabled", true), "solarSystem", Map.of("source", "JPL SB-Ident", "bodies", 3)));
+        assertFalse(WorkspaceSession.solveNeeded(done));
+        for (var broken : List.of(Map.entry("skyCatalogue", (Object) Map.of("stars", 0)), Map.entry("skyCatalogue", (Object) Map.of("problem", "unreadable")),
+                Map.entry("solarSystem", (Object) Map.of("source", "")), Map.entry("plateSolution", (Object) false))) {
+            var products = new java.util.LinkedHashMap<>(done);
+            products.put(broken.getKey(), broken.getValue());
+            assertTrue(broken.toString(), WorkspaceSession.solveNeeded(products));
+        }
+        var noCorrection = new java.util.LinkedHashMap<>(done);
+        noCorrection.put("plateCorrection", null);
+        assertTrue(WorkspaceSession.solveNeeded(noCorrection));
     }
 
     /**
@@ -1045,6 +1082,11 @@ public class SpacePixelsCliTest {
             assertEquals(fromBoard.log + fromBoard.json, 0, fromBoard.exitCode);
             assertEquals(1, fromBoard.json.getAsJsonArray("excluded").size());
             assertEquals(3, fromBoard.json.getAsJsonArray("excluded").get(0).getAsJsonObject().get("frame").getAsInt());
+            // With --frames too: fromBoard lists only the board's frames.
+            Run both = run("exclude", "--board", boardFile.toString(), "--frames", "5");
+            assertEquals(both.log + both.json, 0, both.exitCode);
+            assertEquals(1, both.json.getAsJsonArray("fromBoard").size());
+            assertEquals(2, both.json.getAsJsonArray("excluded").size());
         } finally {
             System.setProperty("user.home", originalHome);
         }

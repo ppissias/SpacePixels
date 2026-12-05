@@ -238,16 +238,19 @@ public final class NightLinker {
     public static List<Candidate> mirrored(List<Candidate> candidates, String session) {
         List<Candidate> theirs = candidates.stream().filter(c -> c.session().equals(session)).toList();
         if (theirs.isEmpty()) return candidates;
-        double ra0 = theirs.stream().mapToDouble(c -> c.observations().get(c.observations().size() / 2).raDegrees()).average().orElse(0);
+        // RA unwrapped around the first object's, so a field across RA 0°/360° has its mean in the field, not opposite it.
+        double raRef = theirs.getFirst().observations().get(theirs.getFirst().observations().size() / 2).raDegrees();
+        double ra0 = raRef + theirs.stream().mapToDouble(c -> wrap180(c.observations().get(c.observations().size() / 2).raDegrees() - raRef))
+                .average().orElse(0);
         double dec0 = theirs.stream().mapToDouble(c -> c.observations().get(c.observations().size() / 2).decDegrees()).average().orElse(0);
         List<Candidate> out = new ArrayList<>();
         for (Candidate c : candidates) {
             if (!c.session().equals(session)) { out.add(c); continue; }
             MpcObservation mid = c.observations().get(c.observations().size() / 2);
-            double dra = 2 * (ra0 - mid.raDegrees()), ddec = 2 * (dec0 - mid.decDegrees());
+            double dra = 2 * wrap180(ra0 - mid.raDegrees()), ddec = 2 * (dec0 - mid.decDegrees());
             List<MpcObservation> moved = new ArrayList<>();
             for (MpcObservation m : c.observations()) moved.add(new MpcObservation(m.frameNumber(), m.midpointMillis(), m.exposureMillis(),
-                    m.x(), m.y(), m.raDegrees() + dra, m.decDegrees() + ddec, m.rmsRaArcsec(), m.rmsDecArcsec(), m.astCat(), m.notes()));
+                    m.x(), m.y(), ((m.raDegrees() + dra) % 360 + 360) % 360, m.decDegrees() + ddec, m.rmsRaArcsec(), m.rmsDecArcsec(), m.astCat(), m.notes()));
             FindOrb.Orbit orbit = null;
             if (moved.size() >= 3) {
                 try { orbit = OrbitDetermination.fit(moved, c.site()).orbit(); } catch (RuntimeException none) { }
@@ -266,6 +269,11 @@ public final class NightLinker {
         double c = Math.cos(Math.toRadians((a.decDegrees() + b.decDegrees()) / 2));
         double dra = ((b.raDegrees() - a.raDegrees() + 540) % 360 - 180) * c * 3600;
         return new double[]{dra / hours, (b.decDegrees() - a.decDegrees()) * 3600 / hours};
+    }
+
+    /** An angle difference in degrees brought into [-180, 180). */
+    private static double wrap180(double degrees) {
+        return ((degrees + 540) % 360 + 360) % 360 - 180;
     }
 
     /** Angular separation in arcseconds (small angles). */

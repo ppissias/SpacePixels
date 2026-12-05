@@ -170,14 +170,27 @@ final class WorkspaceSession {
             List<Map<String, Object>> reports = new ArrayList<>();
             for (File report : reports()) reports.add(ReportSummary.of(report));
             d.put("reports", reports);
-            if (!Boolean.TRUE.equals(products.get("plateSolution")) || products.get("skyCatalogue") == null
-                    || products.get("solarSystem") == null) next = "solve";
+            if (solveNeeded(products)) next = "solve";
             else if (frames < minimumFrames) next = "none: fewer than " + minimumFrames + " frames";
             else if (reports.isEmpty()) next = "detect";
             else next = "done";
         }
         d.put("next", next);
         return d;
+    }
+
+    /**
+     * Whether {@code solve} has work left, by the checks it makes itself from the saved products: no plate solution, a
+     * sky catalogue missing, unreadable or without stars, no plate correction, or known-object predictions missing,
+     * unreadable or saved from a failed fetch. (Its other check, predictions shallower than the session needs, reads the
+     * frames and the catalogue, so only {@code solve} makes it.)
+     */
+    static boolean solveNeeded(Map<String, Object> products) {
+        if (!Boolean.TRUE.equals(products.get("plateSolution"))) return true;
+        if (!(products.get("skyCatalogue") instanceof Map<?, ?> sky) || sky.containsKey("problem")
+                || !(sky.get("stars") instanceof Number stars) || stars.intValue() == 0) return true;
+        if (!(products.get("plateCorrection") instanceof Map<?, ?> correction) || correction.containsKey("problem")) return true;
+        return !(products.get("solarSystem") instanceof Map<?, ?> known) || known.containsKey("problem") || "".equals(known.get("source"));
     }
 
     /** The saved sky products of the prepared session, with their provenance. */

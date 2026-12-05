@@ -59,11 +59,13 @@ final class ExcludeSteps {
         if (change.clear()) after = FrameExclusions.none();
         List<String> names = new ArrayList<>();
         for (String frame : change.frames()) names.add(fileName(frame, order, folder));
+        List<String> fromBoard = new ArrayList<>();
         if (board != null) {
             for (Board.Panel panel : board.panels) {
                 BoardReview.Mark mark = review.marks.get(panel.id);
-                if (panel.frame != null && mark != null && Board.EXCLUDE.equals(mark.mark)) names.add(panel.frame);
+                if (panel.frame != null && mark != null && Board.EXCLUDE.equals(mark.mark)) fromBoard.add(panel.frame);
             }
+            names.addAll(fromBoard);
         }
         if (!names.isEmpty()) after = after.with(names, !change.include());
         if (!after.equals(before)) FrameExclusions.save(folder, after);
@@ -72,7 +74,7 @@ final class ExcludeSteps {
         out.put("folder", folder.getAbsolutePath());
         out.put("frames", order.size());
         out.put("changed", !after.equals(before));
-        if (board != null) out.put("fromBoard", names);
+        if (board != null) out.put("fromBoard", fromBoard);
         List<Map<String, Object>> excluded = new ArrayList<>();
         for (String name : after.names()) {
             Map<String, Object> item = new LinkedHashMap<>();

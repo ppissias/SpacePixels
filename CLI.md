@@ -330,7 +330,7 @@ Fits one orbit to the named objects together (their keys as `link` and `objects`
 spacepixels-cli coverage [<session/report#id>...] [--object <name>] [--sessions <name,name,...>] [--workspace <folder>]
 ```
 
-Fits one orbit to the named objects and says in which frames of the sessions (all, or those named) it falls: how many frames, and the pixel position at the first and last of them. Sessions it misses are not listed.
+Fits one orbit to the named objects and says in which frames of the sessions (all, or those named) it falls: how many frames, and the pixel position at the first and last of them. A frame counts when the predicted position lies on it, without a margin for the uncertainty: a cut-out centred off the frame shows nothing. Sessions it misses are not listed.
 
 ### `recover`
 

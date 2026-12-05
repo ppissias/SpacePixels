@@ -171,6 +171,14 @@ final class LinkSteps {
 
     /** Fits one orbit to the named objects together, and predicts it at the given times for the workspace's site. */
     static Map<String, Object> orbit(Workspace workspace, Target target, List<String> times, PrintStream log) throws Exception {
+        List<Instant> at = new ArrayList<>();
+        for (String time : times) {
+            try {
+                at.add(Instant.parse(time));
+            } catch (java.time.format.DateTimeParseException notATime) {
+                throw new CliException(CliException.INVALID_INPUT, "--at takes UTC times such as 2022-09-07T05:00:00Z, not " + time + ".");
+            }
+        }
         var joint = observations(workspace, target, log);
         OrbitDetermination.Solution solution = OrbitDetermination.fitSited(joint);
         Map<String, Object> out = new LinkedHashMap<>();
@@ -179,7 +187,7 @@ final class LinkSteps {
         out.put("orbit", elements(solution.orbit()));
         ObservingSite site = joint.getFirst().site();
         List<Map<String, Object>> predictions = new ArrayList<>();
-        for (String time : times) predictions.add(prediction(solution, Instant.parse(time), site));
+        for (Instant time : at) predictions.add(prediction(solution, time, site));
         out.put("predictions", predictions);
         return out;
     }
@@ -218,8 +226,9 @@ final class LinkSteps {
     }
 
     /**
-     * Where the named objects' joint orbit falls in each chosen session's prepared frames: the frames it is inside
-     * (with a margin of the uncertainty), the pixel positions at the first and last of them, and the uncertainty.
+     * Where the named objects' joint orbit falls in each chosen session's prepared frames: the frames its predicted
+     * position lies on (no margin for the uncertainty: a session the prediction only reaches within its uncertainty is
+     * not listed), the pixel positions at the first and last of them, and the uncertainty.
      */
     static Map<String, Object> coverage(Workspace workspace, Target target, List<WorkspaceSession> sessions, PrintStream log) throws Exception {
         var joint = observations(workspace, target, log);
