@@ -5,6 +5,7 @@ import eu.startales.spacepixels.fits.FitsFileInformation;
 import eu.startales.spacepixels.fits.FitsImportService;
 import eu.startales.spacepixels.mpc.AdesPsv;
 import eu.startales.spacepixels.mpc.FaintMoverSubStacks;
+import eu.startales.spacepixels.mpc.IdentificationChecks;
 import eu.startales.spacepixels.mpc.LinkedExport;
 import eu.startales.spacepixels.mpc.MpcExport;
 import eu.startales.spacepixels.mpc.MpcObservation;
@@ -138,6 +139,14 @@ final class StampSteps {
                 notes.add(key + " is linked to " + linked + (linked == 1 ? " other night" : " other nights")
                         + " in the Asteroids & Comets window; name all its nights with --one-object to send them together.");
             }
+        }
+        // An object going to the MPC as a new one should have been checked against the known objects and the ITF.
+        for (int i = 0; i < nights.size(); i++) {
+            var night = nights.get(i);
+            List<LinkedExport.Night> scope = oneObject ? nights : List.of(night);
+            boolean named = scope.stream().anyMatch(n -> ReportedObjects.KNOWN.equals(n.object().status()))
+                    || LinkedExport.designation(night, scope.stream().filter(n -> n != night).toList()) != null;
+            if (!named) problems.addAll(IdentificationChecks.problems(night.night().report().folder(), keys.get(i), night.object().id()));
         }
         List<MpcObservation> extra = new ArrayList<>();
         List<Map<String, Object>> leftOut = new ArrayList<>();

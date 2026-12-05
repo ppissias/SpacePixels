@@ -78,12 +78,14 @@ final class Help {
                       for every known object near the objects that are not Known, compares every object with the
                       predictions with those added, and marks Possible an object with a known one within 1' whose motion
                       agrees. Saves the changes beside the report (objects, link and export read them) and adds the
-                      objects found to the session's predictions. Run it again later: newly designated objects are found.""";
+                      objects found to the session's predictions. Run it again later: newly designated objects are found.
+                      Each run is recorded beside the report, so export can tell an object that was never checked.""";
             case "itf": return """
                     itf [<session>...] [--report <detections folder>] [--refresh] [--workspace <folder>]
                       Looks up every object of the sessions' reports in the MPC Isolated Tracklet File, in one scan:
                       tracklets of the same night and of nights up to 15 days away, with offset, rate and direction
-                      differences. Uses SpacePixels' cached copy, downloading it when missing or with --refresh.""";
+                      differences. Uses SpacePixels' cached copy, downloading it when missing or with --refresh.
+                      The check is recorded beside each report, as identify is.""";
             case "link": return """
                     link [<session>...] [--max-days <d>] [--max-rms <arcsec>] [--control <session>] [--all-pairs]
                          [--workspace <folder>]
@@ -133,7 +135,8 @@ final class Help {
                            [--all-observations] [--workspace <folder>]
                       Writes the objects' observations as an MPC ADES PSV file (the observations ticked in the
                       window, else six spread ones, unless --all-observations), with the submission details of your
-                      SpacePixels settings, and lists what the MPC's checks would object to. Faint movers are measured
+                      SpacePixels settings, and lists what the MPC's checks would object to, and an object sent as a
+                      new one that identify or itf has not checked. Faint movers are measured
                       in sub-stacks when needed. --one-object: the keys are the nights of one object; an unidentified
                       object's nights go into one tracklet under the earliest night's ID, as the MPC asks.
                       --object: a linked object (see 'object'), its nights as one object, with its places measured

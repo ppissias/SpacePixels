@@ -6,6 +6,7 @@ import eu.startales.spacepixels.fits.FitsFileInformation;
 import eu.startales.spacepixels.fits.FitsImportService;
 import eu.startales.spacepixels.fits.WcsSolutionResolver;
 import eu.startales.spacepixels.mpc.FaintMoverSubStacks;
+import eu.startales.spacepixels.mpc.IdentificationChecks;
 import eu.startales.spacepixels.mpc.KnownObjectIdentification;
 import eu.startales.spacepixels.mpc.LaterIdentifications;
 import eu.startales.spacepixels.mpc.MpcItfCatalog;
@@ -194,6 +195,8 @@ final class ObjectSteps {
                     changed.add(change(p, objects.stream().filter(o -> o.id().equals(p.id())).findFirst().map(ReportedObjects.ReportedObject::status).orElse(null)));
                 }
                 if (!changed.isEmpty()) LaterIdentifications.save(folder, later);
+                IdentificationChecks.record(folder, IdentificationChecks.Kind.IDENTIFY, "identify", search.places().keySet(),
+                        fetched.problems);
                 r.put("knownObjectsNearby", fetched.bodies.size());
                 r.put("addedToPredictions", outcome.added());
                 r.put("changed", changed);
@@ -392,6 +395,7 @@ final class ObjectSteps {
             MpcItfCatalog.download(home, refresh, (done, total) -> { });
         }
         Map<String, String> owner = new HashMap<>();
+        Map<File, List<String>> asked = new LinkedHashMap<>();
         List<MpcItfCatalog.FindingQuery> queries = new ArrayList<>();
         Map<String, Object> result = new LinkedHashMap<>();
         var settings = workspace.settings();
@@ -411,6 +415,7 @@ final class ObjectSteps {
                     if (o != null && !selection.includes(folder, o)) continue;
                     String key = session.name() + "/" + folder.getName() + "#" + q.id();
                     owner.put(key, q.id());
+                    asked.computeIfAbsent(folder, f -> new ArrayList<>()).add(q.id());
                     queries.add(new MpcItfCatalog.FindingQuery(key, q.epochMillis(), q.raDegrees(), q.decDegrees(),
                             q.raRateArcsecPerHour(), q.decRateArcsecPerHour()));
                 }
@@ -418,6 +423,7 @@ final class ObjectSteps {
         }
         log.println("Scanning the ITF for " + queries.size() + " objects...");
         var search = MpcItfCatalog.search(MpcItfCatalog.cacheFile(home), queries, MpcItfCatalog.DEFAULT_NEARBY_DAYS, lines -> { });
+        for (var e : asked.entrySet()) IdentificationChecks.record(e.getKey(), IdentificationChecks.Kind.ITF, "itf", e.getValue(), List.of());
         result.put("itfSnapshot", search.snapshotTime() == null ? null : search.snapshotTime().toString());
         result.put("objectsChecked", queries.size());
         List<Map<String, Object>> matches = new ArrayList<>();

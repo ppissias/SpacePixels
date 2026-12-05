@@ -2947,6 +2947,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         refreshObjects();
         refreshExport();
         var problems = fetched.problems == null ? List.<String>of() : fetched.problems;
+        recordCheck(eu.startales.spacepixels.mpc.IdentificationChecks.Kind.IDENTIFY, "Identify all", List.copyOf(outcome.places().keySet()), problems);
         boolean changed = !confirmed.changes().isEmpty() || !possible.isEmpty();
         if (changed) saveLater();
         // A short summary: each object's matches are in its identification.
@@ -2979,6 +2980,19 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
     }
 
     /** Saves the later identifications beside the report and says so, or why not. */
+    /** Records beside the report that Identify all or the MPC ITF check covered these objects, which export reads. */
+    private void recordCheck(eu.startales.spacepixels.mpc.IdentificationChecks.Kind kind, String by, List<String> objects,
+                             List<String> problems) {
+        File folder = report.folder();
+        var problemsCopy = List.copyOf(problems);
+        writeOnWorker(() -> {
+            eu.startales.spacepixels.mpc.IdentificationChecks.record(folder, kind, by, objects, problemsCopy);
+            return null;
+        }, problem -> {
+            if (problem != null) eu.startales.spacepixels.util.DebugOutput.println("The " + by + " check was not recorded beside the report: " + problem);
+        });
+    }
+
     private void saveLater() {
         var copy = new java.util.LinkedHashMap<>(later);
         File folder = report.folder();
@@ -3186,6 +3200,8 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                     return;
                 }
                 applyItfResult(result);
+                recordCheck(eu.startales.spacepixels.mpc.IdentificationChecks.Kind.ITF, "Check MPC ITF",
+                        queries.stream().map(q -> q.id()).toList(), List.of());
             }
         };
         itfWorker.execute();
