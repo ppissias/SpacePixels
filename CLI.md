@@ -423,7 +423,7 @@ A board is how an agent shows its results to the user in SpacePixels, and how th
 | `frameCheck` | Optional: `{ "folder": ..., "report": ... }`, the folder of a session's frames that the board asks about, absolute or relative to the board's folder. Its panels name their `frame` (a file name); the Board window then offers **Exclude Marked Frames and Run Again**, and `exclude --board` excludes the frames marked `exclude`. |
 | `blink.size`, `blink.frameMillis` | The cut-outs' size when they give none (64), and how long each is shown (500 ms, 50 to 10000). |
 
-Every cut-out, single or stacked, has the same fixed stretch, from 2σ below to 8σ above its own median (σ from the median absolute deviation), with the frame's first row at the bottom, as FITS stores it; `stamps` uses the same. Nothing is resampled: cut-outs of frames with different pixel scales show different sky areas. Cut-outs are enlarged by whole factors, so pixels stay square. The window marks the centre with two ticks that leave it clear, and can show every cut-out side by side.
+Every cut-out, single or stacked, is stretched from its own median and σ (from the median absolute deviation), by default from 2σ below to 8σ above the median in a straight line, with the frame's first row at the bottom, as FITS stores it; `stamps` uses the same default. In the window the user can change the black and white points (in σ) and add an asinh curve; every cut-out still uses its own sky, so a blink stays comparable. Nothing is resampled: cut-outs of frames with different pixel scales show different sky areas. Cut-outs are enlarged by whole factors, so pixels stay square. The window marks the centre with two ticks that leave it clear, and can show every cut-out side by side.
 
 ### The review file
 

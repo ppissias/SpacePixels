@@ -3,6 +3,7 @@ package eu.startales.spacepixels.gui;
 import eu.startales.spacepixels.board.Board;
 import eu.startales.spacepixels.board.BoardFrames;
 import eu.startales.spacepixels.board.BoardReview;
+import eu.startales.spacepixels.board.Cutouts;
 
 import javax.imageio.ImageIO;
 import javax.swing.AbstractAction;
@@ -21,12 +22,15 @@ import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
+import javax.swing.JSlider;
+import javax.swing.JSpinner;
 import javax.swing.JSplitPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.JToggleButton;
 import javax.swing.KeyStroke;
 import javax.swing.ListSelectionModel;
+import javax.swing.SpinnerNumberModel;
 import javax.swing.SwingWorker;
 import javax.swing.Timer;
 import javax.swing.UIManager;
@@ -68,6 +72,10 @@ import java.util.prefs.Preferences;
  */
 final class BoardWindow extends JFrame {
     private static final String RECENT_KEY = "agent.recentBoards";
+    /** The cut-outs' stretch, remembered between sessions: black σ, white σ and strength, comma-separated. */
+    private static final String STRETCH_KEY = "board.stretch";
+    /** Panels whose cut-outs are kept for going back; each keeps its pixels so that it can be stretched again. */
+    private static final int KEPT_PANELS = 12;
     private static final int RECENT_LIMIT = 8;
     private static final Map<File, BoardWindow> OPEN = new HashMap<>();
     /** Mark colours, lighter on a dark theme so they stay readable. */
@@ -95,6 +103,12 @@ final class BoardWindow extends JFrame {
     private final JComboBox<String> speed = new JComboBox<>(new String[]{"Board speed", "0.25 s", "0.5 s", "1 s", "2 s"});
     private final JCheckBox sideBySide = new JCheckBox("Side by side");
     private final JCheckBox centreMarks = new JCheckBox("Centre marks", true);
+    private final SpinnerNumberModel blackSigma = new SpinnerNumberModel(Cutouts.Stretch.FIXED.blackSigma(), 0.0, 20.0, 0.5);
+    private final SpinnerNumberModel whiteSigma = new SpinnerNumberModel(Cutouts.Stretch.FIXED.whiteSigma(), 1.0, 10000.0, 1.0);
+    private final JSlider strength = new JSlider(0, 100, Cutouts.Stretch.FIXED.strength());
+    private final JPanel stretchRow = new JPanel(new FlowLayout(FlowLayout.LEFT, UiStyle.space(6), 0));
+    /** How the cut-outs are drawn; changed only on the EDT. */
+    private Cutouts.Stretch stretch = Cutouts.Stretch.FIXED;
     private final JToggleButton realButton = new JToggleButton("Real (1)");
     private final JToggleButton artefactButton = new JToggleButton("Artefact (2)");
     private final JToggleButton unsureButton = new JToggleButton("Unsure (3)");
@@ -127,8 +141,12 @@ final class BoardWindow extends JFrame {
     private final JLabel saved = new JLabel(" ");
     private final JLabel outOfDate = new JLabel(" ");
 
-    /** Cut-outs and pictures already made, by panel fingerprint. */
-    private final Map<String, List<Shot>> shots = new HashMap<>();
+    /** Cut-outs and pictures already made, by panel fingerprint: the most recently shown panels. */
+    private final Map<String, List<Shot>> shots = new LinkedHashMap<>(16, 0.75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<String, List<Shot>> eldest) {
+            return size() > KEPT_PANELS;
+        }
+    };
     private final Timer blinkTimer = new Timer(Board.DEFAULT_FRAME_MILLIS, e -> step(1));
     private final Timer watchTimer = new Timer(1000, e -> reloadIfChanged());
     private final Timer commentTimer = new Timer(700, e -> saveComment());
@@ -137,8 +155,39 @@ final class BoardWindow extends JFrame {
     private boolean updatingControls;
     private SwingWorker<List<Shot>, Void> loading;
 
-    /** One image of a panel: a cut-out or the picture, its caption and the centre to mark (NaN for none), or a problem. */
-    private record Shot(BufferedImage image, String caption, double centreX, double centreY, String problem) { }
+    /**
+     * One image of a panel: a cut-out, drawn with the window's stretch, or the picture as it is; its caption and the
+     * centre to mark (NaN for none), or a problem. Keeps the cut-out last drawn, for the stretch it was drawn with. EDT.
+     */
+    private static final class Shot {
+        final BoardFrames.Shown cutout;
+        final BufferedImage picture;
+        final String caption;
+        final String problem;
+        private Cutouts.Stretch drawnWith;
+        private BufferedImage drawn;
+
+        Shot(BoardFrames.Shown cutout, BufferedImage picture, String caption, String problem) {
+            this.cutout = cutout;
+            this.picture = picture;
+            this.caption = caption;
+            this.problem = problem;
+        }
+
+        /** The image to show, or null when there is none. */
+        BufferedImage image(Cutouts.Stretch stretch) {
+            if (cutout == null) return picture;
+            if (!stretch.equals(drawnWith)) {
+                drawn = cutout.image(stretch);
+                drawnWith = stretch;
+            }
+            return drawn;
+        }
+
+        double centreX() { return cutout == null ? Double.NaN : cutout.centreX(); }
+
+        double centreY() { return cutout == null ? Double.NaN : cutout.centreY(); }
+    }
 
     /** Opens a board (or brings its open window to the front) and remembers it among the recent boards. */
     static void open(Component parent, File file) {
@@ -269,6 +318,8 @@ final class BoardWindow extends JFrame {
         JPanel below = new JPanel(new BorderLayout());
         below.add(caption, BorderLayout.NORTH);
         below.add(playback, BorderLayout.CENTER);
+        buildStretch();
+        below.add(stretchRow, BorderLayout.SOUTH);
         centre.add(below, BorderLayout.SOUTH);
 
         // Without its own minimum, the picture side would need its longest caption, title or the whole playback row,
@@ -339,6 +390,76 @@ final class BoardWindow extends JFrame {
         key("RIGHT", () -> { pause(); step(1); });
         key("UP", () -> move(-1));
         key("DOWN", () -> move(1));
+    }
+
+    /**
+     * The cut-outs' stretch row: black and white points in σ from each cut-out's sky and the asinh strength (0 for a
+     * straight line), read from the preferences and saved there as they change.
+     */
+    private void buildStretch() {
+        Cutouts.Stretch remembered = rememberedStretch();
+        blackSigma.setValue(remembered.blackSigma());
+        whiteSigma.setValue(remembered.whiteSigma());
+        strength.setValue(remembered.strength());
+        stretch = remembered;
+        JSpinner black = new JSpinner(blackSigma), white = new JSpinner(whiteSigma);
+        JSpinner strengthField = new JSpinner(new SpinnerNumberModel(strength.getValue(), 0, 100, 1));
+        ((JSpinner.DefaultEditor) black.getEditor()).getTextField().setColumns(3);
+        ((JSpinner.DefaultEditor) white.getEditor()).getTextField().setColumns(4);
+        ((JSpinner.DefaultEditor) strengthField.getEditor()).getTextField().setColumns(3);
+        black.setToolTipText("Black point: σ below each cut-out's sky (its median). Every cut-out is stretched from its own sky, so a blink stays comparable.");
+        white.setToolTipText("White point: σ above each cut-out's sky. With a strength, raise it (to 100 or more) so stars are compressed instead of cut off.");
+        strength.setToolTipText("Asinh strength, as in the viewers' Asinh stretch: 0 is a straight line, higher lifts faint light near the sky.");
+        strengthField.setToolTipText(strength.getToolTipText());
+        black.getAccessibleContext().setAccessibleName("Black point, sigma below the sky");
+        white.getAccessibleContext().setAccessibleName("White point, sigma above the sky");
+        strength.getAccessibleContext().setAccessibleName("Asinh strength");
+        strengthField.getAccessibleContext().setAccessibleName("Asinh strength");
+        strength.setPreferredSize(new Dimension(UiStyle.space(110), strength.getPreferredSize().height));
+        strength.addChangeListener(e -> { strengthField.setValue(strength.getValue()); applyStretch(); });
+        strengthField.addChangeListener(e -> strength.setValue((Integer) strengthField.getValue()));
+        blackSigma.addChangeListener(e -> applyStretch());
+        whiteSigma.addChangeListener(e -> applyStretch());
+        JButton reset = new JButton("Reset");
+        reset.setToolTipText("Back to the fixed stretch: 2σ below to 8σ above the sky, straight.");
+        reset.addActionListener(e -> {
+            blackSigma.setValue(Cutouts.Stretch.FIXED.blackSigma());
+            whiteSigma.setValue(Cutouts.Stretch.FIXED.whiteSigma());
+            strength.setValue(Cutouts.Stretch.FIXED.strength());
+        });
+        stretchRow.add(new JLabel("Stretch: black"));
+        stretchRow.add(black);
+        stretchRow.add(new JLabel("σ, white"));
+        stretchRow.add(white);
+        stretchRow.add(new JLabel("σ, asinh"));
+        stretchRow.add(strength);
+        stretchRow.add(strengthField);
+        stretchRow.add(reset);
+    }
+
+    /** Takes the stretch row's values, redraws and remembers them. */
+    private void applyStretch() {
+        Cutouts.Stretch chosen = new Cutouts.Stretch(blackSigma.getNumber().doubleValue(), whiteSigma.getNumber().doubleValue(), strength.getValue());
+        if (chosen.equals(stretch)) return;
+        stretch = chosen;
+        preferences().put(STRETCH_KEY, chosen.blackSigma() + "," + chosen.whiteSigma() + "," + chosen.strength());
+        viewer.repaint();
+    }
+
+    /** The stretch last chosen, or the fixed stretch when none was or it cannot be read. */
+    private static Cutouts.Stretch rememberedStretch() {
+        String[] parts = preferences().get(STRETCH_KEY, "").split(",");
+        try {
+            if (parts.length == 3) {
+                double black = Math.max(0, Math.min(20, Double.parseDouble(parts[0])));
+                double white = Math.max(1, Math.min(10000, Double.parseDouble(parts[1])));
+                int strength = Math.max(0, Math.min(100, Integer.parseInt(parts[2])));
+                return new Cutouts.Stretch(black, white, strength);
+            }
+        } catch (NumberFormatException unreadable) {
+            // the fixed stretch
+        }
+        return Cutouts.Stretch.FIXED;
     }
 
     /** A window key that does nothing while a text field has the focus. */
@@ -433,6 +554,7 @@ final class BoardWindow extends JFrame {
         boolean blink = panel != null && panel.blink != null;
         play.setSelected(blink && panel.blink.cutouts.size() > 1);
         for (JComponent c : List.of(previous, play, next, speed, sideBySide)) c.setEnabled(blink);
+        for (Component c : stretchRow.getComponents()) c.setEnabled(blink);
         updatingControls = false;
         load(panel);
     }
@@ -532,10 +654,10 @@ final class BoardWindow extends JFrame {
             if (!picture.isAbsolute()) picture = new File(file.getParentFile(), panel.picture);
             try {
                 BufferedImage image = ImageIO.read(picture);
-                made.add(image == null ? new Shot(null, picture.getName(), Double.NaN, Double.NaN, picture.getName() + " is not a PNG or JPEG picture.")
-                        : new Shot(image, picture.getName(), Double.NaN, Double.NaN, null));
+                made.add(image == null ? new Shot(null, null, picture.getName(), picture.getName() + " is not a PNG or JPEG picture.")
+                        : new Shot(null, image, picture.getName(), null));
             } catch (IOException unreadable) {
-                made.add(new Shot(null, picture.getName(), Double.NaN, Double.NaN, "No picture " + picture + "."));
+                made.add(new Shot(null, null, picture.getName(), "No picture " + picture + "."));
             }
             return made;
         }
@@ -543,10 +665,9 @@ final class BoardWindow extends JFrame {
         for (Board.Cutout c : panel.blink.cutouts) {
             String label = c.label == null || c.label.isBlank() ? c.session + " · frame " + c.frame : c.label;
             try {
-                BoardFrames.Shown s = BoardFrames.show(base, panel.blink, c);
-                made.add(new Shot(s.image(), label, s.centreX(), s.centreY(), null));
+                made.add(new Shot(BoardFrames.show(base, panel.blink, c), null, label, null));
             } catch (Exception failure) {
-                made.add(new Shot(null, label, Double.NaN, Double.NaN, failure.getMessage()));
+                made.add(new Shot(null, null, label, failure.getMessage()));
             }
             if (Thread.currentThread().isInterrupted()) break;
         }
@@ -564,8 +685,8 @@ final class BoardWindow extends JFrame {
         List<Shot> s = viewer.shots;
         if (s.isEmpty()) { caption.setText(" "); return; }
         Shot shot = s.get(shown);
-        caption.setText((s.size() > 1 ? (shown + 1) + " / " + s.size() + " · " : "") + shot.caption()
-                + (shot.problem() == null ? "" : " · " + shot.problem()));
+        caption.setText((s.size() > 1 ? (shown + 1) + " / " + s.size() + " · " : "") + shot.caption
+                + (shot.problem == null ? "" : " · " + shot.problem));
     }
 
     private void step(int by) {
@@ -722,12 +843,12 @@ final class BoardWindow extends JFrame {
 
         private void paintShot(Graphics2D g2, Shot shot, Rectangle cell, boolean highlighted) {
             int pad = UiStyle.space(6);
-            if (shot.image() == null) {
+            BufferedImage image = shot.image(stretch);
+            if (image == null) {
                 g2.setColor(ARTEFACT);
-                g2.drawString(shot.problem() == null ? "Not available" : shot.problem(), cell.x + pad, cell.y + pad + UiStyle.space(14));
+                g2.drawString(shot.problem == null ? "Not available" : shot.problem, cell.x + pad, cell.y + pad + UiStyle.space(14));
                 return;
             }
-            BufferedImage image = shot.image();
             boolean captioned = sideBySide.isSelected() && shots.size() > 1;
             int captionSpace = captioned ? g2.getFontMetrics().getHeight() + 2 : 0;
             double fit = Math.min((cell.width - 2.0 * pad) / image.getWidth(), (cell.height - 2.0 * pad - captionSpace) / image.getHeight());
@@ -757,7 +878,7 @@ final class BoardWindow extends JFrame {
                 // The caption's start (session and time) fits under its own cut-out.
                 g2.setColor(UiStyle.imageTextColor());
                 var metrics = g2.getFontMetrics();
-                String text = shot.caption();
+                String text = shot.caption;
                 int room = cell.width - 2 * pad;
                 if (metrics.stringWidth(text) > room) {
                     while (!text.isEmpty() && metrics.stringWidth(text + "…") > room) text = text.substring(0, text.length() - 1);

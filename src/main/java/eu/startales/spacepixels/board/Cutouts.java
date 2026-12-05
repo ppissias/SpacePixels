@@ -1,5 +1,6 @@
 package eu.startales.spacepixels.board;
 
+import eu.startales.spacepixels.fits.DisplayStretch;
 import eu.startales.spacepixels.fits.FitsInput;
 import nom.tam.fits.Fits;
 
@@ -9,10 +10,11 @@ import java.util.Arrays;
 import java.util.List;
 
 /**
- * Square cut-outs of frames and their one fixed stretch, shared by the board's blinks and the command line's
- * {@code stamps}: each cut-out is shown from 2σ below to 8σ above its own median (σ from the median absolute
- * deviation), with the frame's first row at the bottom, as FITS stores it. A fixed stretch per cut-out keeps blinks
- * of different frames and nights comparable without settings.
+ * Square cut-outs of frames and their stretch, shared by the board's blinks and the command line's {@code stamps}:
+ * each cut-out is shown relative to its own median and σ (from the median absolute deviation), by default from 2σ
+ * below to 8σ above the median, with the frame's first row at the bottom, as FITS stores it. Levels relative to each
+ * cut-out's sky keep blinks of different frames and nights comparable; the Board window lets the user change the
+ * points and add an asinh curve ({@link Stretch}).
  */
 public final class Cutouts {
     private Cutouts() { }
@@ -76,26 +78,61 @@ public final class Cutouts {
         return values[values.length / 2];
     }
 
+    /**
+     * How a cut-out is drawn: the black and white points in σ below and above its median, and the asinh strength
+     * (1 to 100, the viewers' Stretch Strength scale, {@link DisplayStretch#asinhCurve}), or 0 for a straight line.
+     * Points relative to each cut-out's own sky keep a blink's cut-outs comparable at any setting.
+     */
+    public record Stretch(double blackSigma, double whiteSigma, int strength) {
+        /** The fixed stretch: 2σ below to 8σ above the median, straight. */
+        public static final Stretch FIXED = new Stretch(2, 8, 0);
+    }
+
+    /** A cut-out's sky: the median of its pixels inside the frame and their σ (from the median absolute deviation). */
+    public record Levels(float median, float sigma) {
+        /** The levels of a tile. */
+        public static Levels of(float[][] tile) {
+            float median = Cutouts.median(tile);
+            float[] values = finite(tile);
+            for (int i = 0; i < values.length; i++) values[i] = Math.abs(values[i] - median);
+            Arrays.sort(values);
+            float sigma = values.length == 0 ? 1 : Math.max(1e-3f, 1.4826f * values[values.length / 2]);
+            return new Levels(median, sigma);
+        }
+    }
+
     /** A grey image of the tile with the fixed stretch, first row at the bottom; outside the frame is black. */
     public static BufferedImage render(float[][] tile) {
+        return render(tile, Levels.of(tile), Stretch.FIXED);
+    }
+
+    /** A grey image of the tile with its levels and a stretch, first row at the bottom; outside the frame is black. */
+    public static BufferedImage render(float[][] tile, Levels levels, Stretch stretch) {
         int size = tile.length;
         BufferedImage image = new BufferedImage(size, size, BufferedImage.TYPE_BYTE_GRAY);
-        draw(image, tile, 0);
+        draw(image, tile, 0, levels, stretch);
         return image;
     }
 
     /** Draws a tile at column {@code x0} of {@code image} with the fixed stretch, first row at the bottom. */
     public static void draw(BufferedImage image, float[][] tile, int x0) {
         if (tile == null) return;
-        float median = median(tile);
-        float[] values = finite(tile);
-        for (int i = 0; i < values.length; i++) values[i] = Math.abs(values[i] - median);
-        Arrays.sort(values);
-        float sigma = values.length == 0 ? 1 : Math.max(1e-3f, 1.4826f * values[values.length / 2]);
+        draw(image, tile, x0, Levels.of(tile), Stretch.FIXED);
+    }
+
+    private static void draw(BufferedImage image, float[][] tile, int x0, Levels levels, Stretch stretch) {
+        float median = levels.median(), sigma = levels.sigma();
+        float black = (float) stretch.blackSigma(), range = (float) (stretch.blackSigma() + stretch.whiteSigma());
         int size = tile.length;
         for (int y = 0; y < size; y++) for (int x = 0; x < tile[y].length; x++) {
             float v = tile[y][x];
-            int grey = Float.isNaN(v) ? 0 : (int) Math.max(0, Math.min(255, Math.round((v - median + 2 * sigma) / (10 * sigma) * 255)));
+            int grey;
+            if (Float.isNaN(v)) grey = 0;
+            else if (stretch.strength() <= 0) grey = (int) Math.max(0, Math.min(255, Math.round((v - median + black * sigma) / (range * sigma) * 255)));
+            else {
+                double share = Math.max(0, Math.min(1, (v - median + black * sigma) / (double) (range * sigma)));
+                grey = (int) Math.round(DisplayStretch.asinhCurve(share, stretch.strength()) * 255);
+            }
             image.getRaster().setSample(x0 + x, size - 1 - y, 0, grey);
         }
     }

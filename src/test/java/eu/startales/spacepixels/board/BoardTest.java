@@ -1,6 +1,7 @@
 package eu.startales.spacepixels.board;
 
 import nom.tam.fits.Fits;
+import eu.startales.spacepixels.fits.DisplayStretch;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -151,7 +152,7 @@ public class BoardTest {
         blink.size = 16;
         Board.Cutout c = blink("x", "night1", "1", 40.3, 30).blink.cutouts.getFirst();
         BoardFrames.Shown shown = BoardFrames.show(root, blink, c);
-        BufferedImage image = shown.image();
+        BufferedImage image = shown.image(Cutouts.Stretch.FIXED);
         assertEquals(16, image.getWidth());
         int[] brightest = brightest(image);
         assertEquals(8, brightest[0]);
@@ -164,7 +165,7 @@ public class BoardTest {
         frame(night, "frame_000003.fit", 42, 32);
         Board.Cutout stacked = blink("s", "night1", "2", 41, 31).blink.cutouts.getFirst();
         stacked.stack = List.of(new Board.StackFrame("1", 40, 30), new Board.StackFrame("frame_000002.fit", 41, 31), new Board.StackFrame("3", 42, 32));
-        int[] centre = brightest(BoardFrames.show(root, blink, stacked).image());
+        int[] centre = brightest(BoardFrames.show(root, blink, stacked).image(Cutouts.Stretch.FIXED));
         assertEquals(List.of(8, 7), List.of(centre[0], centre[1]));
         Board.Panel bad = blink("t", "night1", "1", 1, 1);
         bad.blink.cutouts.getFirst().stack = List.of(new Board.StackFrame("", 1, 1));
@@ -175,8 +176,43 @@ public class BoardTest {
         // Near the edge, what lies outside the frame is black.
         c.x = 2;
         c.y = 2;
-        BufferedImage edge = BoardFrames.show(root, blink, c).image();
+        BufferedImage edge = BoardFrames.show(root, blink, c).image(Cutouts.Stretch.FIXED);
         assertEquals(0, edge.getRaster().getSample(0, 15, 0));
+    }
+
+    /**
+     * The fixed stretch runs from 2σ below to 8σ above the cut-out's sky in a straight line; other points move with
+     * the sky's σ, and an asinh strength draws faint light near the sky brighter while keeping black and white.
+     */
+    @Test public void aCutOutIsStretchedFromItsOwnSky() {
+        float[][] tile = new float[8][8];
+        for (int y = 0; y < 8; y++) for (int x = 0; x < 8; x++) tile[y][x] = 100 + ((x + y) % 2 == 0 ? -10 : 10);
+        Cutouts.Levels levels = Cutouts.Levels.of(tile);
+        assertEquals(110, levels.median(), 0);
+        assertEquals(1.4826f * 20, levels.sigma(), 1e-3);
+        float sigma = levels.sigma();
+        tile[1][1] = 110 + sigma;
+        tile[2][2] = 110 + 7 * sigma;
+        tile[3][3] = 110 + 50 * sigma;
+        tile[4][4] = Float.NaN;
+        BufferedImage fixed = Cutouts.render(tile, levels, Cutouts.Stretch.FIXED);
+        assertEquals(3 / 10.0 * 255, grey(fixed, 1, 1), 1);
+        assertEquals(9 / 10.0 * 255, grey(fixed, 2, 2), 1);
+        assertEquals(255, grey(fixed, 3, 3));
+        assertEquals(0, grey(fixed, 4, 4));
+
+        BufferedImage wide = Cutouts.render(tile, levels, new Cutouts.Stretch(0, 100, 0));
+        assertEquals(255 / 100.0, grey(wide, 1, 1), 1);
+        assertEquals(50 * 255 / 100.0, grey(wide, 3, 3), 1);
+        BufferedImage asinh = Cutouts.render(tile, levels, new Cutouts.Stretch(0, 100, 50));
+        assertTrue(grey(asinh, 1, 1) > 5 * grey(wide, 1, 1));
+        assertEquals(DisplayStretch.asinhCurve(0.5, 50) * 255, grey(asinh, 3, 3), 1);
+        assertEquals(0, grey(asinh, 4, 4));
+    }
+
+    /** The grey level of a tile pixel, whose first row is drawn at the bottom. */
+    private static int grey(BufferedImage image, int x, int tileY) {
+        return image.getRaster().getSample(x, image.getHeight() - 1 - tileY, 0);
     }
 
     private static int[] brightest(BufferedImage image) {

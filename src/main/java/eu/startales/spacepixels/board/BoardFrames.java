@@ -77,13 +77,18 @@ public final class BoardFrames {
     }
 
     /**
-     * A cut-out as shown: the stretched image (first row at the bottom), its frame, and where the given centre falls in
-     * the image (x from the left, y from the top, in image pixels; the cut is on whole pixels, so it can be up to half
-     * a pixel from the middle).
+     * A cut-out as shown: its pixels (first row at the bottom of the image), their sky levels, its frame, and where the
+     * given centre falls in the image (x from the left, y from the top, in image pixels; the cut is on whole pixels,
+     * so it can be up to half a pixel from the middle).
      */
-    public record Shown(BufferedImage image, File frame, double centreX, double centreY) { }
+    public record Shown(float[][] tile, Cutouts.Levels levels, File frame, double centreX, double centreY) {
+        /** The cut-out drawn with a stretch. */
+        public BufferedImage image(Cutouts.Stretch stretch) {
+            return Cutouts.render(tile, levels, stretch);
+        }
+    }
 
-    /** Cuts and stretches one cut-out of a blink (the mean along its stack frames when it has them). */
+    /** Cuts one cut-out of a blink (the mean along its stack frames when it has them) and measures its sky. */
     public static Shown show(File base, Board.Blink blink, Board.Cutout cutout) throws Exception {
         File frame = frame(base, cutout);
         int size = Board.size(blink, cutout);
@@ -101,8 +106,7 @@ public final class BoardFrames {
         } else {
             tile = Cutouts.cut(frame, cx, cy, size);
         }
-        BufferedImage image = Cutouts.render(tile);
         int half = size / 2;
-        return new Shown(image, frame, half + (cutout.x - cx) + 0.5, size - 1 - (half + (cutout.y - cy)) + 0.5);
+        return new Shown(tile, Cutouts.Levels.of(tile), frame, half + (cutout.x - cx) + 0.5, size - 1 - (half + (cutout.y - cy)) + 0.5);
     }
 }

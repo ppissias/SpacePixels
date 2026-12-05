@@ -50,6 +50,16 @@ public final class DisplayStretch {
         return ASINH_LINEAR_STRENGTH * Math.pow(ASINH_LARGEST_FACTOR / ASINH_LINEAR_STRENGTH, share);
     }
 
+    /**
+     * The asinh curve of a Stretch Strength setting (1 to 100, as {@link #asinhFactor}): a value between the black
+     * point (0) and the white point (1) as a display value from 0 to 1. Shared by the viewers' Asinh stretch and the
+     * Board window's cut-outs, so a strength looks the same in both.
+     */
+    public static double asinhCurve(double normalized, int strength) {
+        double factor = asinhFactor(strength);
+        return asinh(normalized * factor) / asinh(factor);
+    }
+
     /** Full-range linear display, matching the Image Stretch editor's original preview; no histogram rescaling. */
     public static byte[] linearLookupTable() {
         byte[] table = new byte[VALUES];
@@ -237,12 +247,10 @@ public final class DisplayStretch {
             whitePointValue = blackPointValue + 1;
         }
         double usableRange = whitePointValue - blackPointValue;
-        double stretchScale = asinhFactor(stretchStrength);
-        double normalization = asinh(stretchScale);
         short[] values = new short[VALUES];
         for (int index = 0; index < VALUES; index++) {
             double normalizedValue = Math.max(0.0, Math.min(1.0, (index - blackPointValue) / usableRange));
-            double stretchedValue = asinh(normalizedValue * stretchScale) / normalization;
+            double stretchedValue = asinhCurve(normalizedValue, stretchStrength);
             long unsignedValue = Math.round(stretchedValue * ((2.0 * Short.MAX_VALUE) + 1.0));
             unsignedValue = Math.max(0, Math.min((2 * Short.MAX_VALUE) + 1, unsignedValue));
             values[index] = (short) (unsignedValue + Short.MIN_VALUE);
