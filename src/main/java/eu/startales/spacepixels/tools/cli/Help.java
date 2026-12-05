@@ -134,13 +134,16 @@ final class Help {
             case "board": return """
                     board <name> [--title <text>] [--remove <panel>] [--workspace <folder>]
                     board <name> <session/report#id>... --panel <id> [--sessions <name,name,...>] [--frames <n>]
-                          [--size <pixels>] [--no-stack] [--title <text>] [--note <text>] [--workspace <folder>]
+                          [--size <pixels>] [--no-stack] [--no-search] [--title <text>] [--note <text>] [--workspace <folder>]
                     board <name> --panel <id> --picture <png or jpeg> [--title <text>] [--note <text>] [--workspace <folder>]
                       An agent board for the user to review in SpacePixels (Agent > Open board): boards/<name>.board.json
                       in the workspace, or the file given. With objects, adds or replaces a blink panel that follows
                       them along their joint orbit: <n> cut-outs (3) in every session (all unless named) where the
                       orbit falls in the frames, centred on the prediction, sized to its uncertainty unless --size,
-                      and per session the frames stacked along the orbit (up to 40), unless --no-stack.
+                      and per session the frames stacked along the orbit (up to 40), unless --no-stack. A session
+                      where the objects were not detected is searched along the path, as recover does, when the
+                      prediction is certain to 57"; where found, its cut-outs are centred there and keep the
+                      prediction. --no-search leaves the predictions.
                       With --picture, a picture panel. Without either, lists the panels with the user's marks (real,
                       artefact, unsure), comments and what cannot be shown; --remove and --title change the board.""";
             default: break;

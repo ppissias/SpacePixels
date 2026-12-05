@@ -79,9 +79,12 @@ public final class BoardFrames {
     /**
      * A cut-out as shown: its pixels (first row at the bottom of the image), their sky levels, its frame, and where the
      * given centre falls in the image (x from the left, y from the top, in image pixels; the cut is on whole pixels,
-     * so it can be up to half a pixel from the middle).
+     * so it can be up to half a pixel from the middle). Also where the centre comes from ({@link Board.Cutout#position},
+     * null for an older board), where the orbit predicted the object when the centre is a place found (NaN otherwise),
+     * and the prediction's uncertainty in pixels (NaN when not given).
      */
-    public record Shown(float[][] tile, Cutouts.Levels levels, File frame, double centreX, double centreY) {
+    public record Shown(float[][] tile, Cutouts.Levels levels, File frame, double centreX, double centreY,
+                        String position, double predictedX, double predictedY, double uncertaintyPixels) {
         /** The cut-out drawn with a stretch. */
         public BufferedImage image(Cutouts.Stretch stretch) {
             return Cutouts.render(tile, levels, stretch);
@@ -107,6 +110,13 @@ public final class BoardFrames {
             tile = Cutouts.cut(frame, cx, cy, size);
         }
         int half = size / 2;
-        return new Shown(tile, Cutouts.Levels.of(tile), frame, half + (cutout.x - cx) + 0.5, size - 1 - (half + (cutout.y - cy)) + 0.5);
+        // A frame position in image pixels: the cut puts pixel (cx, cy) at index half, and the first row at the bottom.
+        java.util.function.DoubleUnaryOperator imageX = x -> half + (x - cx) + 0.5;
+        java.util.function.DoubleUnaryOperator imageY = y -> size - 1 - (half + (y - cy)) + 0.5;
+        return new Shown(tile, Cutouts.Levels.of(tile), frame, imageX.applyAsDouble(cutout.x), imageY.applyAsDouble(cutout.y),
+                cutout.position,
+                cutout.predicted == null ? Double.NaN : imageX.applyAsDouble(cutout.predicted.x),
+                cutout.predicted == null ? Double.NaN : imageY.applyAsDouble(cutout.predicted.y),
+                cutout.uncertaintyPixels == null ? Double.NaN : cutout.uncertaintyPixels);
     }
 }

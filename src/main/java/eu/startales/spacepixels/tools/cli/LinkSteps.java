@@ -251,11 +251,8 @@ final class LinkSteps {
     }
 
     /**
-     * Searches one session for the named objects along their joint orbit (JTransient's {@link PathSearch}):
-     * the signal-to-noise on the predicted path and at up to four control places 400 px away on the same frames, the
-     * offset from the prediction, and the position found, as an observation at the middle frame. The verdict:
-     * {@code found} at 5 or more and at least 2 above every control, {@code possible} at 4 or more and at least 1 above
-     * every control, else {@code not found}: a wide search reaches higher noise peaks, which the controls measure.
+     * Searches one session for the named objects along their joint orbit ({@link #search}) and gives the result as
+     * {@code recover} prints it.
      */
     static Map<String, Object> recover(Workspace workspace, List<String> keys, WorkspaceSession session, Double radiusArcsec,
                                        PrintStream log) throws Exception {
@@ -265,6 +262,64 @@ final class LinkSteps {
         ObservingSite site = joint.getFirst().site();
         SessionPath onPath = path(solution, site, session);
         if (onPath == null) throw new CliException(CliException.NEEDS_OPTION, session.name() + " has no plate solution: run 'solve'.");
+        Recovery r = search(workspace, session, onPath, radiusArcsec, log);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("objects", keys);
+        out.put("orbit", elements(solution.orbit()));
+        out.put("session", session.name());
+        out.put("framesOnPath", r.framesOnPath());
+        if (r.radiusArcsec() == null) {
+            out.put("verdict", r.verdict());
+            return out;
+        }
+        out.put("searchRadiusArcsec", WorkspaceSession.round(r.radiusArcsec()));
+        out.put("uncertaintySemiMajorArcsec", WorkspaceSession.round(r.uncertaintyArcsec()));
+        out.put("starWidthPixels", WorkspaceSession.round(r.starWidthPixels()));
+        if (r.snr() == null) { out.put("verdict", r.verdict()); return out; }
+        out.put("snr", WorkspaceSession.round(r.snr()));
+        out.put("offsetArcsec", WorkspaceSession.round(r.offsetArcsec()));
+        out.put("controlSnr", r.controlSnr().stream().map(WorkspaceSession::round).toList());
+        out.put("verdict", r.verdict());
+        FitsFileInformation middle = onPath.files()[r.centre().frame()];
+        var found = onPath.wcs().pixelToSky(r.centre().x() + r.dx(), r.centre().y() + r.dy());
+        Map<String, Object> position = new LinkedHashMap<>();
+        position.put("frame", middle.getFileName());
+        position.put("time", Instant.ofEpochMilli(middle.getObservationTimestamp() + middle.getExposureDurationMillis() / 2).toString());
+        position.put("x", WorkspaceSession.round(r.centre().x() + r.dx()));
+        position.put("y", WorkspaceSession.round(r.centre().y() + r.dy()));
+        position.put("raDegrees", Math.round(found.getRaDegrees() * 1e6) / 1e6);
+        position.put("decDegrees", Math.round(found.getDecDegrees() * 1e6) / 1e6);
+        out.put("position", position);
+        return out;
+    }
+
+    /** A verdict of {@link #search}. */
+    static final String FOUND = "found", POSSIBLE = "possible", NOT_FOUND = "not found";
+
+    /**
+     * What a path search in one session gave: the verdict ({@value #FOUND}, {@value #POSSIBLE}, {@value #NOT_FOUND}, or
+     * "not searched: …" with the reason), the frames on the path, the search radius and the prediction's uncertainty in
+     * arcsec and the star width (null radius when not searched), the signal-to-noise on the path and at the controls
+     * (null snr when no pixels could be used), and the offset of the best place from the prediction in pixels and
+     * arcsec, the same in every frame, measured from the path's middle position {@code centre}.
+     */
+    record Recovery(String verdict, int framesOnPath, Double radiusArcsec, double uncertaintyArcsec, double starWidthPixels,
+                    Double snr, List<Double> controlSnr, double dx, double dy, double offsetArcsec, PathSearch.Position centre) {
+        /** Whether the object was found or possibly found, so the offset means something. */
+        boolean located() {
+            return FOUND.equals(verdict) || POSSIBLE.equals(verdict);
+        }
+    }
+
+    /**
+     * Searches one session along an orbit's path with JTransient's {@link PathSearch}: the signal-to-noise on the
+     * predicted path and at up to four control places 400 px away on the same frames, and the offset from the
+     * prediction. The verdict: {@code found} at 5 or more and at least 2 above every control, {@code possible} at 4 or
+     * more and at least 1 above every control, else {@code not found}: a wide search reaches higher noise peaks, which
+     * the controls measure. The radius is the prediction's uncertainty plus 3", between 5" and 60", unless given.
+     */
+    static Recovery search(Workspace workspace, WorkspaceSession session, SessionPath onPath, Double radiusArcsec,
+                           PrintStream log) throws Exception {
         FitsFileInformation[] files = onPath.files();
         var wcs = onPath.wcs();
         List<PathSearch.Position> path = new ArrayList<>();
@@ -273,14 +328,9 @@ final class LinkSteps {
             if (p.semiMajorArcmin() != null) semiMajor = Math.max(semiMajor, p.semiMajorArcmin());
             path.add(new PathSearch.Position(p.number() - 1, p.x(), p.y()));
         }
-        Map<String, Object> out = new LinkedHashMap<>();
-        out.put("objects", keys);
-        out.put("orbit", elements(solution.orbit()));
-        out.put("session", session.name());
-        out.put("framesOnPath", path.size());
         if (path.size() < 3) {
-            out.put("verdict", "not searched: the path lies in " + path.size() + " frames, three are needed");
-            return out;
+            return new Recovery("not searched: the path lies in " + path.size() + " frames, three are needed", path.size(),
+                    null, semiMajor * 60, 0, null, List.of(), 0, 0, 0, null);
         }
         var centre = path.get(path.size() / 2);
         var a = wcs.pixelToSky(centre.x(), centre.y());
@@ -307,23 +357,16 @@ final class LinkSteps {
         }
         var result = PathSearch.search(index -> readFrame(files[index]), path, radius / scale, fwhm, controls, excluded, cloudSpread);
         var probe = result.path();
-        out.put("searchRadiusArcsec", WorkspaceSession.round(radius));
-        out.put("uncertaintySemiMajorArcsec", WorkspaceSession.round(semiMajor * 60));
-        out.put("starWidthPixels", WorkspaceSession.round(fwhm));
-        if (probe == null) { out.put("verdict", "not searched: no usable pixels on the path"); return out; }
+        if (probe == null) {
+            return new Recovery("not searched: no usable pixels on the path", path.size(), radius, semiMajor * 60, fwhm,
+                    null, List.of(), 0, 0, 0, centre);
+        }
         double controlMax = result.controlMax();
-        out.put("snr", WorkspaceSession.round(probe.snr()));
-        out.put("offsetArcsec", WorkspaceSession.round(Math.hypot(probe.dx(), probe.dy()) * scale));
-        out.put("controlSnr", result.controls().stream().map(c -> WorkspaceSession.round(c.snr())).toList());
         double margin = Double.isNaN(controlMax) ? Double.POSITIVE_INFINITY : probe.snr() - controlMax;
-        out.put("verdict", probe.snr() >= 5 && margin >= 2 ? "found" : probe.snr() >= 4 && margin >= 1 ? "possible" : "not found");
-        FitsFileInformation middle = files[centre.frame()];
-        var found = wcs.pixelToSky(centre.x() + probe.dx(), centre.y() + probe.dy());
-        out.put("position", Map.of("frame", middle.getFileName(),
-                "time", Instant.ofEpochMilli(middle.getObservationTimestamp() + middle.getExposureDurationMillis() / 2).toString(),
-                "x", WorkspaceSession.round(centre.x() + probe.dx()), "y", WorkspaceSession.round(centre.y() + probe.dy()),
-                "raDegrees", Math.round(found.getRaDegrees() * 1e6) / 1e6, "decDegrees", Math.round(found.getDecDegrees() * 1e6) / 1e6));
-        return out;
+        String verdict = probe.snr() >= 5 && margin >= 2 ? FOUND : probe.snr() >= 4 && margin >= 1 ? POSSIBLE : NOT_FOUND;
+        return new Recovery(verdict, path.size(), radius, semiMajor * 60, fwhm, probe.snr(),
+                result.controls().stream().map(c -> c.snr()).toList(), probe.dx(), probe.dy(),
+                Math.hypot(probe.dx(), probe.dy()) * scale, centre);
     }
 
     /** A prepared frame's 16-bit pixels, as JTransient stores them. */

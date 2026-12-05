@@ -67,15 +67,22 @@ final class BoardSteps {
         board.write(file);
     }
 
+    /** The widest prediction uncertainty a session is searched for the object: the path search reaches 60" (3" margin). */
+    static final double SEARCHED_UNCERTAINTY_ARCSEC = 57;
+
     /**
      * Adds (or replaces) a blink panel that follows the named objects along their joint orbit: in every session (all,
      * or those named) where the orbit falls in the frames, {@code frames} cut-outs spread over them, centred on the
      * prediction (64 px, larger for a cut-out whose prediction is uncertain, unless {@code size} is given), and with
      * {@code stack} a cut-out of up to {@value #STACK_FRAMES} frames stacked along the orbit, where a faint mover shows. A
-     * real object stays in the middle while the stars move.
+     * real object stays in the middle while the stars move. With {@code recover}, a session where the objects were not
+     * detected is searched along the path ({@link LinkSteps#search}) when the prediction is certain to
+     * {@value #SEARCHED_UNCERTAINTY_ARCSEC}": where the object is found or possibly found, its cut-outs are centred on
+     * the place found and keep the prediction, so the window can show both.
      */
     static Map<String, Object> follow(Workspace workspace, File file, String id, List<String> keys, List<WorkspaceSession> sessions,
-                                      int frames, Integer size, boolean stack, String title, String note, PrintStream log) throws Exception {
+                                      int frames, Integer size, boolean stack, boolean recover, String title, String note,
+                                      PrintStream log) throws Exception {
         Board board = open(workspace, file);
         var joint = LinkSteps.observations(workspace, keys, log);
         OrbitDetermination.Solution solution = OrbitDetermination.fitSited(joint);
@@ -83,7 +90,8 @@ final class BoardSteps {
         List<String> members = keys.stream().map(k -> k.substring(0, k.indexOf('/'))).distinct().toList();
         record Pick(String session, LinkSteps.PathFrame frame, double scaleArcsec) { }
         List<List<Pick>> bySession = new ArrayList<>();
-        Map<String, List<LinkSteps.PathFrame>> onPath = new LinkedHashMap<>();
+        Map<String, LinkSteps.SessionPath> onPath = new LinkedHashMap<>();
+        Map<String, WorkspaceSession> named = new LinkedHashMap<>();
         double largestUncertaintyPx = 0;
         for (WorkspaceSession session : sessions) {
             if (session.duplicateOf() != null) continue;
@@ -103,7 +111,8 @@ final class BoardSteps {
                 if (f.semiMajorArcmin() != null) largestUncertaintyPx = Math.max(largestUncertaintyPx, f.semiMajorArcmin() * 60 / scale);
             }
             bySession.add(picks);
-            onPath.put(session.name(), path.frames());
+            onPath.put(session.name(), path);
+            named.put(session.name(), session);
         }
         if (bySession.isEmpty()) throw new CliException(CliException.INVALID_INPUT, "The objects' orbit falls in no frame of the sessions.");
         bySession.sort(Comparator.comparing(p -> p.getFirst().frame().time()));
@@ -112,41 +121,84 @@ final class BoardSteps {
         Board.Panel panel = new Board.Panel();
         panel.id = id;
         panel.title = title != null ? title : String.join(" + ", keys.stream().map(BoardSteps::shortKey).toList());
+        panel.objects = List.copyOf(keys);
         panel.blink = new Board.Blink();
         panel.blink.size = chosenSize;
+        List<Map<String, Object>> searches = new ArrayList<>();
+        List<String> foundIn = new ArrayList<>(), notFoundIn = new ArrayList<>();
         for (List<Pick> picks : bySession) {
+            String name = picks.getFirst().session();
+            boolean detected = keys.stream().anyMatch(k -> k.startsWith(name + "/"));
+            LinkSteps.SessionPath path = onPath.get(name);
+            double scale = picks.getFirst().scaleArcsec();
+            LinkSteps.Recovery found = null;
+            String why = null;
+            if (!detected && recover) {
+                double uncertainty = path.frames().stream().map(LinkSteps.PathFrame::semiMajorArcmin)
+                        .filter(java.util.Objects::nonNull).mapToDouble(u -> u * 60).max().orElse(0);
+                if (uncertainty > SEARCHED_UNCERTAINTY_ARCSEC) {
+                    why = String.format(Locale.ROOT, "not searched: the prediction is uncertain by more than the %.0f\" the search covers", SEARCHED_UNCERTAINTY_ARCSEC);
+                } else {
+                    found = LinkSteps.search(workspace, named.get(name), path, null, log);
+                    if (found.snr() == null) why = found.verdict();
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("session", name);
+                    m.put("verdict", found.verdict());
+                    if (found.snr() != null) {
+                        m.put("snr", WorkspaceSession.round(found.snr()));
+                        m.put("controlSnr", found.controlSnr().stream().map(WorkspaceSession::round).toList());
+                        m.put("offsetArcsec", WorkspaceSession.round(found.offsetArcsec()));
+                    }
+                    searches.add(m);
+                    String day = name.length() >= 10 ? name.substring(0, 10) : name;
+                    if (found.located()) foundIn.add(String.format(Locale.ROOT, "%s%s (SNR %.1f, %.1f\" from the prediction)",
+                            LinkSteps.POSSIBLE.equals(found.verdict()) ? "possibly " : "", day, found.snr(), found.offsetArcsec()));
+                    else if (found.snr() != null) notFoundIn.add(day);
+                }
+            }
+            boolean located = found != null && found.located();
+            double dx = located ? found.dx() : 0, dy = located ? found.dy() : 0;
             for (Pick p : picks) {
-                Board.Cutout c = cutout(p.session(), p.frame(), keys);
-                if (size == null && p.frame().semiMajorArcmin() != null) {
-                    // An uncertain prediction gets a larger cut-out of its own, so the object is in it; the others stay small.
-                    int needed = Math.min(Board.MAX_SIZE, 2 * (int) Math.ceil((4 * p.frame().semiMajorArcmin() * 60 / p.scaleArcsec() + 16) / 2));
+                Board.Cutout c = cutout(name, p.frame(), keys);
+                locate(c, p.frame(), scale, detected, found, why);
+                if (size == null && !detected) {
+                    // An uncertain prediction gets a larger cut-out of its own, so the object is in it; a place found
+                    // gets one that holds both it and the prediction. The others stay small.
+                    int needed = located ? 2 * (int) Math.ceil((2 * Math.hypot(dx, dy) + 24) / 2)
+                            : p.frame().semiMajorArcmin() == null ? 0
+                            : 2 * (int) Math.ceil((4 * p.frame().semiMajorArcmin() * 60 / scale + 16) / 2);
+                    needed = Math.min(Board.MAX_SIZE, needed);
                     if (needed > chosenSize) { c.size = needed; largest = Math.max(largest, needed); }
                 }
                 panel.blink.cutouts.add(c);
             }
-            List<LinkSteps.PathFrame> all = onPath.get(picks.getFirst().session());
+            List<LinkSteps.PathFrame> all = path.frames();
             if (stack && all.size() >= 2) {
                 // The frames stacked along the orbit: a faint mover too faint for one frame shows here.
                 int n = all.size(), take = Math.min(STACK_FRAMES, n);
-                Board.Cutout c = cutout(picks.getFirst().session(), all.get(n / 2), keys);
-                c.size = picks.stream().map(p -> p.frame().semiMajorArcmin()).anyMatch(java.util.Objects::nonNull)
-                        ? panel.blink.cutouts.getLast().size : null;
+                Board.Cutout c = cutout(name, all.get(n / 2), keys);
+                locate(c, all.get(n / 2), scale, detected, found, why);
+                c.size = panel.blink.cutouts.getLast().size;
                 c.stack = new ArrayList<>();
                 for (int i = 0; i < take; i++) {
                     var f = all.get(take == 1 ? n / 2 : (int) Math.round(i * (n - 1.0) / (take - 1)));
-                    c.stack.add(new Board.StackFrame(f.file().getFileName(), WorkspaceSession.round(f.x()), WorkspaceSession.round(f.y())));
+                    c.stack.add(new Board.StackFrame(f.file().getFileName(), WorkspaceSession.round(f.x() + dx), WorkspaceSession.round(f.y() + dy)));
                 }
                 c.label = "Stack of " + take + " frames along the orbit · " + c.label;
                 panel.blink.cutouts.add(c);
             }
         }
         var o = solution.orbit();
+        String searched = foundIn.isEmpty() && notFoundIn.isEmpty() ? ""
+                : " A search along the path" + (foundIn.isEmpty() ? "" : " found it on " + String.join(", ", foundIn))
+                + (foundIn.isEmpty() || notFoundIn.isEmpty() ? "" : "; it") + (notFoundIn.isEmpty() ? "" : " did not find it on " + String.join(", ", notFoundIn)) + ".";
         panel.note = note != null ? note : String.format(Locale.ROOT,
                 "Follows %s along their joint orbit (a %.3f AU, e %.3f, i %.2f°, RMS %.2f\") through %d session%s, %d nights with the "
                         + "object detected (%s). The cut-outs are centred on the orbit: a real object stays in the middle while the "
-                        + "stars move.%s", String.join(", ", keys), o.a(), o.e(), o.i(), o.rmsArcsec(),
+                        + "stars move.%s%s", String.join(", ", keys), o.a(), o.e(), o.i(), o.rmsArcsec(),
                 bySession.size(), bySession.size() == 1 ? "" : "s", members.size(), String.join(", ", members),
-                largestUncertaintyPx > 2 ? String.format(Locale.ROOT, " Where it was not detected the prediction is uncertain by up to %.0f px.", largestUncertaintyPx) : "");
+                largestUncertaintyPx > 2 ? String.format(Locale.ROOT, " Where it was not detected the prediction is uncertain by up to %.0f px.", largestUncertaintyPx) : "",
+                searched);
         put(board, panel, file);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("board", file.getPath());
@@ -155,6 +207,7 @@ final class BoardSteps {
         out.put("cutouts", panel.blink.cutouts.size());
         out.put("size", chosenSize);
         out.put("largestSize", largest);
+        out.put("searches", searches);
         return out;
     }
 
@@ -170,6 +223,34 @@ final class BoardSteps {
         String uncertainty = frame.semiMajorArcmin() == null ? "" : String.format(Locale.ROOT, " ±%.1f\"", frame.semiMajorArcmin() * 60);
         c.label = session + " · " + TIME.format(frame.time()) + " UTC · " + (detected != null ? "detected as " + detected : "predicted" + uncertainty);
         return c;
+    }
+
+    /**
+     * Says where a cut-out's centre comes from: detected, or for a session where the object was not detected the place
+     * the path search found (keeping the prediction) or the prediction with its uncertainty, and why it was not found
+     * or searched. The label says the same.
+     */
+    private static void locate(Board.Cutout c, LinkSteps.PathFrame frame, double scaleArcsec, boolean detected,
+                               LinkSteps.Recovery found, String why) {
+        if (detected) { c.position = Board.DETECTED; return; }
+        Double uncertaintyArcsec = frame.semiMajorArcmin() == null ? null : frame.semiMajorArcmin() * 60;
+        if (uncertaintyArcsec != null) c.uncertaintyPixels = WorkspaceSession.round(uncertaintyArcsec / scaleArcsec);
+        String controls = found == null || found.controlSnr().isEmpty() ? ""
+                : String.format(Locale.ROOT, ", controls up to %.1f", found.controlSnr().stream().mapToDouble(Double::doubleValue).max().orElse(0));
+        if (found != null && found.located()) {
+            c.position = LinkSteps.POSSIBLE.equals(found.verdict()) ? Board.POSSIBLE : Board.RECOVERED;
+            c.predicted = new Board.Point(c.x, c.y);
+            c.x = WorkspaceSession.round(frame.x() + found.dx());
+            c.y = WorkspaceSession.round(frame.y() + found.dy());
+            String session = c.label.substring(0, c.label.lastIndexOf(" · "));
+            c.label = String.format(Locale.ROOT, "%s · %s %.1f\" from the prediction%s · SNR %.1f%s", session,
+                    LinkSteps.POSSIBLE.equals(found.verdict()) ? "possibly found" : "found", found.offsetArcsec(),
+                    uncertaintyArcsec == null ? "" : String.format(Locale.ROOT, " (±%.1f\")", uncertaintyArcsec), found.snr(), controls);
+            return;
+        }
+        c.position = Board.PREDICTED;
+        if (found != null && found.snr() != null) c.label += String.format(Locale.ROOT, " · not found (SNR %.1f%s)", found.snr(), controls);
+        else if (why != null) c.label += " · " + why;
     }
 
     /** Adds (or replaces) a picture panel showing an image file (PNG or JPEG). */

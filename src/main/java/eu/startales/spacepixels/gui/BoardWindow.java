@@ -51,6 +51,8 @@ import java.awt.Rectangle;
 import java.awt.RenderingHints;
 import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
+import java.awt.geom.Ellipse2D;
+import java.awt.geom.Line2D;
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.IOException;
@@ -80,6 +82,8 @@ final class BoardWindow extends JFrame {
     private static final Map<File, BoardWindow> OPEN = new HashMap<>();
     /** Mark colours, lighter on a dark theme so they stay readable. */
     private static final Color REAL = shade(0x2e7d32, 0x81c784), ARTEFACT = shade(0xc62828, 0xef9a9a), UNSURE = shade(0xb26a00, 0xffcc80);
+    /** Centre marks on the grey cut-outs: a place measured, and the orbit's prediction. */
+    private static final Color MEASURED = new Color(0x4fc3f7), PREDICTION = new Color(0xffb74d);
     private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("HH:mm:ss");
 
     private final File file;
@@ -302,13 +306,15 @@ final class BoardWindow extends JFrame {
         play.setToolTipText("Play or pause the blink (Space)");
         speed.setToolTipText("How long each cut-out is shown; the board's own speed unless chosen.");
         sideBySide.setToolTipText("Show every cut-out of the blink at once.");
-        centreMarks.setToolTipText("Ticks pointing at where the object is, or is predicted to be, leaving the centre clear.");
+        centreMarks.setToolTipText("<html>Ticks pointing at the object, leaving it clear. Solid blue from the left and above: where it was detected or found; "
+                + "amber when only possibly found.<br>Dashed amber from the right and below: where its orbit predicts it, with a dashed circle "
+                + "for the prediction's uncertainty.</html>");
         previous.addActionListener(e -> { pause(); step(-1); });
         next.addActionListener(e -> { pause(); step(1); });
         play.addActionListener(e -> { if (!updatingControls) applyPlayback(); });
         speed.addActionListener(e -> applyPlayback());
         sideBySide.addActionListener(e -> { applyPlayback(); viewer.repaint(); });
-        centreMarks.addActionListener(e -> viewer.repaint());
+        centreMarks.addActionListener(e -> { updateCaption(); viewer.repaint(); });
         playback.add(previous);
         playback.add(play);
         playback.add(next);
@@ -686,7 +692,18 @@ final class BoardWindow extends JFrame {
         if (s.isEmpty()) { caption.setText(" "); return; }
         Shot shot = s.get(shown);
         caption.setText((s.size() > 1 ? (shown + 1) + " / " + s.size() + " · " : "") + shot.caption
-                + (shot.problem == null ? "" : " · " + shot.problem));
+                + (shot.problem == null ? "" : " · " + shot.problem) + legend(shot));
+    }
+
+    /** What the centre marks of a cut-out mean, for the caption; empty when there is nothing to tell apart. */
+    private String legend(Shot shot) {
+        if (shot.cutout == null || !centreMarks.isSelected() || shot.cutout.position() == null) return "";
+        return switch (shot.cutout.position()) {
+            case Board.PREDICTED -> " · dashed ticks: predicted" + (Double.isFinite(shot.cutout.uncertaintyPixels()) ? ", circle: its uncertainty" : "");
+            case Board.RECOVERED -> " · solid ticks: found, dashed: predicted";
+            case Board.POSSIBLE -> " · solid amber ticks: possibly found, dashed: predicted";
+            default -> "";
+        };
     }
 
     private void step(int by) {
@@ -841,6 +858,40 @@ final class BoardWindow extends JFrame {
             g2.dispose();
         }
 
+        /**
+         * The centre marks: solid ticks from the left and above at a place measured (detected or found; amber when only
+         * possibly found), and dashed amber ticks from the right and below at the orbit's prediction, with a dashed
+         * circle of its uncertainty. The two sets point from opposite sides, so they stay apart when close.
+         */
+        private void paintMarks(Graphics2D g2, BoardFrames.Shown s, int x, int y, int w, int h, double scale) {
+            Graphics2D g = (Graphics2D) g2.create();
+            g.clipRect(x, y, w, h);
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            float width = Math.max(1.5f, UiStyle.space(2));
+            BasicStroke solid = new BasicStroke(width);
+            BasicStroke dashed = new BasicStroke(width, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10f,
+                    new float[]{UiStyle.space(5), UiStyle.space(3)}, 0f);
+            double gap = Math.max(UiStyle.space(8), 3 * scale), len = UiStyle.space(13);
+            double cx = x + s.centreX() * scale, cy = y + s.centreY() * scale;
+            boolean predictedOnly = Board.PREDICTED.equals(s.position());
+            double px = predictedOnly ? cx : x + s.predictedX() * scale, py = predictedOnly ? cy : y + s.predictedY() * scale;
+            if (!predictedOnly) {
+                g.setColor(Board.POSSIBLE.equals(s.position()) ? PREDICTION : MEASURED);
+                g.setStroke(solid);
+                g.draw(new Line2D.Double(cx - gap - len, cy, cx - gap, cy));
+                g.draw(new Line2D.Double(cx, cy - gap - len, cx, cy - gap));
+            }
+            if (Double.isFinite(px) && Double.isFinite(py)) {
+                g.setColor(PREDICTION);
+                g.setStroke(dashed);
+                g.draw(new Line2D.Double(px + gap, py, px + gap + len, py));
+                g.draw(new Line2D.Double(px, py + gap, px, py + gap + len));
+                double r = s.uncertaintyPixels() * scale;
+                if (r > gap + len) g.draw(new Ellipse2D.Double(px - r, py - r, 2 * r, 2 * r));
+            }
+            g.dispose();
+        }
+
         private void paintShot(Graphics2D g2, Shot shot, Rectangle cell, boolean highlighted) {
             int pad = UiStyle.space(6);
             BufferedImage image = shot.image(stretch);
@@ -865,15 +916,7 @@ final class BoardWindow extends JFrame {
                 g2.setStroke(new BasicStroke(2));
                 g2.drawRect(x - 2, y - 2, w + 3, h + 3);
             }
-            if (cutout && centreMarks.isSelected()) {
-                double cx = x + shot.centreX() * scale, cy = y + shot.centreY() * scale;
-                int gap = (int) Math.max(UiStyle.space(8), 3 * scale), len = UiStyle.space(10);
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                g2.setColor(new Color(0x4fc3f7));
-                g2.setStroke(new BasicStroke(Math.max(1.5f, UiStyle.space(2))));
-                g2.drawLine((int) (cx - gap - len), (int) cy, (int) (cx - gap), (int) cy);
-                g2.drawLine((int) cx, (int) (cy - gap - len), (int) cx, (int) (cy - gap));
-            }
+            if (cutout && centreMarks.isSelected()) paintMarks(g2, shot.cutout, x, y, w, h, scale);
             if (captioned) {
                 // The caption's start (session and time) fits under its own cut-out.
                 g2.setColor(UiStyle.imageTextColor());

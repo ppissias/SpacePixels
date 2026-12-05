@@ -84,7 +84,17 @@ public final class Board {
         public Blink blink;
         /** On a frame-check board: the file name of the frame the panel is about. */
         public String frame;
+        /**
+         * The objects the blink follows, as {@code session/report#id}, so the panel can be made again from them (for
+         * example after the orbit gained observations); absent when the agent did not say.
+         */
+        public List<String> objects;
     }
+
+    /** Where a cut-out's centre comes from. */
+    public static final String DETECTED = "detected", RECOVERED = "recovered", POSSIBLE = "possible", PREDICTED = "predicted";
+    /** The known values of {@link Cutout#position}. */
+    public static final List<String> POSITIONS = List.of(DETECTED, RECOVERED, POSSIBLE, PREDICTED);
 
     /** Cut-outs shown one after another. */
     public static final class Blink {
@@ -113,6 +123,29 @@ public final class Board {
          * {@link #y} then give the reference the centre ticks follow.
          */
         public List<StackFrame> stack;
+        /**
+         * Where the centre comes from: {@value #DETECTED} (the object was detected in this session, or the orbit fits
+         * its detections), {@value #RECOVERED} or {@value #POSSIBLE} (found near the prediction by a path search, or
+         * possibly found), or {@value #PREDICTED} (only the orbit's prediction). Absent on older boards, which are drawn
+         * as detected.
+         */
+        public String position;
+        /** For a recovered or possible centre: where the orbit predicted the object, in the frame's pixels. */
+        public Point predicted;
+        /** For a prediction: its uncertainty (the semi-major axis of the error ellipse) in the frame's pixels. */
+        public Double uncertaintyPixels;
+    }
+
+    /** A position in a frame's pixels. */
+    public static final class Point {
+        public double x, y;
+
+        public Point() { }
+
+        public Point(double x, double y) {
+            this.x = x;
+            this.y = y;
+        }
     }
 
     /** One frame of a stacked cut-out, with the object's position in it. */
@@ -184,6 +217,13 @@ public final class Board {
                             problems.add(where + ", stack frame " + (j + 1) + " needs a frame, x and y.");
                         }
                     }
+                    if (c.position != null && !POSITIONS.contains(c.position)) {
+                        problems.add(where + ": position must be one of " + String.join(", ", POSITIONS) + ".");
+                    }
+                    if (c.predicted != null && (!Double.isFinite(c.predicted.x) || !Double.isFinite(c.predicted.y))) {
+                        problems.add(where + ": predicted needs x and y.");
+                    }
+                    if (c.uncertaintyPixels != null && !(c.uncertaintyPixels >= 0)) problems.add(where + ": uncertaintyPixels must be 0 or more.");
                     int size = size(p.blink, c);
                     if (size < MIN_SIZE || size > MAX_SIZE) problems.add(where + ": the size must be " + MIN_SIZE + " to " + MAX_SIZE + " pixels.");
                 }

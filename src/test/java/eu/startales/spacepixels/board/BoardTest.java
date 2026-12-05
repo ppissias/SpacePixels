@@ -65,11 +65,21 @@ public class BoardTest {
         Board.Panel small = blink("c", "s", "", 1, 1);
         small.blink.size = 8;
         bad.panels.add(small);
+        Board.Panel unknown = blink("d", "s", "1", 1, 1);
+        Board.Cutout d = unknown.blink.cutouts.getFirst();
+        d.position = "guessed";
+        d.predicted = new Board.Point(Double.NaN, 2);
+        d.uncertaintyPixels = -1.0;
+        bad.panels.add(unknown);
         String problems = String.join(" | ", bad.problems());
         assertTrue(problems, problems.contains("Panel a: the id is used twice."));
         assertTrue(problems, problems.contains("Panel b needs either a picture or a blink."));
         assertTrue(problems, problems.contains("Panel c, cut-out 1 names no frame."));
         assertTrue(problems, problems.contains("Panel c, cut-out 1: the size must be 16 to 512 pixels."));
+        assertTrue(problems, problems.contains("Panel d, cut-out 1: position must be one of detected, recovered, possible, predicted."));
+        assertTrue(problems, problems.contains("Panel d, cut-out 1: predicted needs x and y."));
+        assertTrue(problems, problems.contains("Panel d, cut-out 1: uncertaintyPixels must be 0 or more."));
+        bad.panels.remove(unknown); // JSON cannot hold its NaN
         bad.write(file);
         try {
             Board.read(file);
@@ -159,6 +169,21 @@ public class BoardTest {
         assertEquals(16 - 1 - 8, brightest[1]);
         assertEquals(8 + 0.3 + 0.5, shown.centreX(), 1e-9);
         assertEquals(7 + 0.5, shown.centreY(), 1e-9);
+        assertNull(shown.position());
+        assertTrue(Double.isNaN(shown.predictedX()) && Double.isNaN(shown.uncertaintyPixels()));
+
+        // A place found keeps the prediction, in the same image coordinates: 3 px right of and 2 px above the centre.
+        c.position = Board.RECOVERED;
+        c.predicted = new Board.Point(43.3, 32);
+        c.uncertaintyPixels = 12.5;
+        BoardFrames.Shown found = BoardFrames.show(root, blink, c);
+        assertEquals(Board.RECOVERED, found.position());
+        assertEquals(found.centreX() + 3, found.predictedX(), 1e-9);
+        assertEquals(found.centreY() - 2, found.predictedY(), 1e-9);
+        assertEquals(12.5, found.uncertaintyPixels(), 0);
+        c.position = null;
+        c.predicted = null;
+        c.uncertaintyPixels = null;
 
         // A stack along a path that moves one pixel a frame adds the object up at the middle.
         frame(night, "frame_000002.fit", 41, 31);
