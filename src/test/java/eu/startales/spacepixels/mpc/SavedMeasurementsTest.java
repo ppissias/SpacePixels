@@ -21,6 +21,44 @@ public class SavedMeasurementsTest {
     @Rule public final TemporaryFolder folder = new TemporaryFolder();
 
     /**
+     * A measurement saved from the command line joins the object's entry with every observation selected, keeps the
+     * rest of the entry and of the file, and never replaces sub-stacks saved before.
+     */
+    @Test
+    public void subStacksAreSavedOnceAndKeepTheRestOfTheEntry() throws Exception {
+        File reportDir = folder.newFolder("detections_2");
+        var m1 = new SubStackAstrometry.Measurement(0, 3, 4, 1_700_000_000_000L, 480_000L, 120.5, 240.25, 8.4, null);
+        var m2 = new SubStackAstrometry.Measurement(4, 7, 4, 1_700_000_600_000L, 480_000L, 123.1, 242.0, 6.2, null);
+        var o1 = new MpcObservation(2, m1.midpointMillis(), m1.exposureMillis(), m1.x(), m1.y(), 83.5, -5.2, 0.12, 0.14, "Gaia3", "K");
+        var o2 = new MpcObservation(6, m2.midpointMillis(), m2.exposureMillis(), m2.x(), m2.y(), 83.6, -5.19, 0.25, 0.26, "Gaia3", "K");
+        var other = new SavedMeasurements.Entry();
+        other.id = "T1";
+        other.selectedIndices = List.of(0, 2);
+        var ticksOnly = new SavedMeasurements.Entry();
+        ticksOnly.id = "FM1";
+        ticksOnly.lightCurve = SavedMeasurements.SavedCurve.from(new LightCurve.Curve("FM1", false, 2.4, 3.6, 12, true, null, List.of()));
+        var entries = new LinkedHashMap<String, SavedMeasurements.Entry>();
+        entries.put("T1", other);
+        entries.put("FM1", ticksOnly);
+        SavedMeasurements.save(reportDir, entries);
+
+        assertTrue(SavedMeasurements.saveSubStacks(reportDir, "FM1", List.of(m1, m2), List.of(o1, o2)));
+        var saved = SavedMeasurements.load(reportDir);
+        assertEquals(List.of(0, 2), saved.get("T1").selectedIndices);
+        assertEquals(2, saved.get("FM1").subStacks.size());
+        assertEquals(List.of(0, 1), saved.get("FM1").selectedIndices);
+        assertNotNull(saved.get("FM1").lightCurve);
+        assertEquals(List.of(o1, o2), saved.get("FM1").restoredSubStackObservations());
+
+        // Measured again: the saved sub-stacks stay.
+        var moved = new MpcObservation(2, m1.midpointMillis(), m1.exposureMillis(), 0, 0, 1, 1, 1, 1, "Gaia3", "K");
+        assertFalse(SavedMeasurements.saveSubStacks(reportDir, "FM1", List.of(m1), List.of(moved)));
+        assertEquals(2, SavedMeasurements.load(reportDir).get("FM1").subStacks.size());
+        assertTrue(SavedMeasurements.saveSubStacks(reportDir, "FM2", List.of(m1), List.of(o1)));
+        assertEquals(Set.of("T1", "FM1", "FM2"), SavedMeasurements.load(reportDir).keySet());
+    }
+
+    /**
      * Sub-stacks, observation selections and light curves (including NaN offsets) survive save and load.
      */
     @Test

@@ -5,6 +5,7 @@ import org.junit.Test;
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -34,6 +35,46 @@ public class NightLinkerTest {
         List<NightLinker.Link> kept = NightLinker.mutuallyBest(links, gates);
         assertEquals(1, kept.size());
         assertEquals("night2/r#T1", kept.getFirst().b().key());
+    }
+
+    /**
+     * A faint mover's saved sub-stacks stand for it only when all three are clear and on its fitted path: one with a
+     * signal-to-noise below 5, one more than 1 FWHM off the path (here 4 px for a FWHM of 3), or fewer than three,
+     * and the linker uses the fitted path instead.
+     */
+    @Test public void subStacksStandForAFaintMoverOnlyWhenAllAreClear() {
+        var motion = new ReportedObjects.Motion(100, 200, 0L, 0.5, -0.25);
+        var mover = new ReportedObjects.ReportedObject("FM1", ReportedObjects.FAINT_MOVER, ReportedObjects.NO_KNOWN_MATCH, List.of(), null,
+                List.of(), null, null, motion);
+        assertTrue(NightLinker.clearSubStacks(night(mover, stacks(motion, 0, 8)), mover));
+        assertTrue(NightLinker.clearSubStacks(night(mover, stacks(motion, 2.5, 8)), mover));
+        assertFalse(NightLinker.clearSubStacks(night(mover, stacks(motion, 4, 8)), mover));
+        assertFalse(NightLinker.clearSubStacks(night(mover, stacks(motion, 0, 4.5)), mover));
+        var two = stacks(motion, 0, 8);
+        two.subStacks = two.subStacks.subList(0, 2);
+        assertFalse(NightLinker.clearSubStacks(night(mover, two), mover));
+        assertFalse(NightLinker.clearSubStacks(night(mover, null), mover));
+    }
+
+    /** Three sub-stacks along the motion, 30 minutes apart, the last moved {@code offset} px across it, with the given signal-to-noise. */
+    private static SavedMeasurements.Entry stacks(ReportedObjects.Motion motion, double offset, double snr) {
+        var entry = new SavedMeasurements.Entry();
+        entry.id = "FM1";
+        entry.subStacks = new java.util.ArrayList<>();
+        for (int k = 0; k < 3; k++) {
+            long t = k * 1_800_000L;
+            double x = motion.x() + motion.vxPerMinute() * t / 60000.0, y = motion.y() + motion.vyPerMinute() * t / 60000.0 + (k == 2 ? offset : 0);
+            var m = new io.github.ppissias.jtransient.core.SubStackAstrometry.Measurement(k * 10, k * 10 + 9, 10, t, 600_000, x, y, snr, null);
+            var o = new MpcObservation(k * 10 + 5, t, 600_000, x, y, 10, 0, 0.1, 0.1, "Gaia3", "K");
+            entry.subStacks.add(SavedMeasurements.SavedSubStack.from(m, o));
+        }
+        return entry;
+    }
+
+    private static NightLinks.Night night(ReportedObjects.ReportedObject mover, SavedMeasurements.Entry entry) {
+        var report = new ReportedObjects.Report(new java.io.File("r"), List.of(), List.of(mover), 3.0);
+        return new NightLinks.Night(report, new AstrometricReduction.Result(null, "none"), null,
+                entry == null ? java.util.Map.of() : java.util.Map.of("FM1", entry));
     }
 
     /** Links that share an object join into one group spanning their nights, in time order. */

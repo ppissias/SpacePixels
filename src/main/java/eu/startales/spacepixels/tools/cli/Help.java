@@ -70,7 +70,8 @@ final class Help {
                       kind, known-object status and names, rate and direction, score, artefact flags (satellite-trail
                       line, stationary, edge) and observations reduced against the Gaia-checked plate solution. Tracks
                       are measured frame by frame; faint movers are measured in sub-stacks with --measure-faint-movers
-                      (this reads the frames, so name the ones you need with --ids).""";
+                      (this reads the frames, so name the ones you need with --ids) and the measurement is saved
+                      beside the report, as the Asteroids & Comets window saves it, unless sub-stacks are saved.""";
             case "identify": return """
                     identify [<session>...] [--report <detections folder>] [--workspace <folder>]
                       Identify all, as in the Asteroids & Comets window: asks JPL and SkyBoT, without a magnitude limit,
@@ -93,7 +94,7 @@ final class Help {
                       together, and a joint RMS within
                       --max-rms (0.35") accepts the mutually best ones. Lists the links and the groups they form.
                       --control moves that session's objects to the opposite side of its field and counts the links
-                      chance gives. Faint movers without measured positions use their fitted path.""";
+                      chance gives. Faint movers use their fitted path unless all their saved sub-stacks are clear.""";
             case "orbit": return """
                     orbit [<session/report#id>...] [--object <name>] [--at <time,time,...>] [--workspace <folder>]
                       Fits one orbit (built-in solver) to the named objects together and predicts it at the given

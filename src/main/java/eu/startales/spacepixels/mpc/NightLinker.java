@@ -1,6 +1,7 @@
 package eu.startales.spacepixels.mpc;
 
 import eu.startales.spacepixels.fits.ObservingSite;
+import io.github.ppissias.jtransient.core.SubStackAstrometry;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -57,8 +58,9 @@ public final class NightLinker {
                        double directionDifference, Double jointRmsArcsec, FindOrb.Orbit orbit) { }
 
     /**
-     * The candidates of one report. Faint movers without measured positions get three positions along their fitted
-     * path (at a sixth, half and five sixths of it), reduced like sub-stack centroids; faint movers whose signal
+     * The candidates of one report. A faint mover's saved sub-stacks are its positions only when all of them are clear
+     * ({@link #clearSubStacks}); otherwise, as when it was not measured, it gets three positions along its fitted
+     * path (at a sixth, half and five sixths of it), reduced like sub-stack centroids. Faint movers whose signal
      * stacks better without motion ({@code stationaryScore > score}) are left out as fixed residuals.
      *
      * @param scores each faint mover's {score, stationary score} by ID; may be empty
@@ -72,6 +74,7 @@ public final class NightLinker {
             double[] score = scores.get(o.id());
             if (o.faintMover() && score != null && score.length > 1 && score[1] > score[0]) continue;
             List<MpcObservation> observations = new ArrayList<>(night.observations(o));
+            if (o.faintMover() && !observations.isEmpty() && !clearSubStacks(night, o)) observations = new ArrayList<>();
             boolean fitted = false;
             if (observations.isEmpty() && o.faintMover()) {
                 observations = fittedPath(night, o, score == null ? Double.NaN : score[0]);
@@ -86,6 +89,32 @@ public final class NightLinker {
                     observations, fitted, night.site(), orbit));
         }
         return out;
+    }
+
+    /**
+     * Whether a faint mover's saved sub-stacks can stand for it: at least {@link FaintMoverSubStacks#SUB_STACKS}, each
+     * with a reduced observation, a signal-to-noise of at least {@link SubStackAstrometry#CLEAR_SNR} and its centroid
+     * within {@link SubStackAstrometry#MAX_OFFSET_FWHM} FWHM of the fitted path. Judged here, not from the saved
+     * verdicts, so measurements saved under an older rule are held to the same one. One slid centroid (on a star
+     * residual or a neighbour) bends a one-night orbit enough to lose a real link, and with fewer than three positions
+     * there is no one-night orbit to predict from.
+     */
+    static boolean clearSubStacks(NightLinks.Night night, ReportedObjects.ReportedObject o) {
+        SavedMeasurements.Entry entry = night.savedMeasurements() == null ? null : night.savedMeasurements().get(o.id());
+        if (entry == null || entry.subStacks == null || entry.subStacks.size() < FaintMoverSubStacks.SUB_STACKS) return false;
+        double limit = SubStackAstrometry.MAX_OFFSET_FWHM * FaintMoverSubStacks.fwhm(night.report());
+        ReportedObjects.Motion motion = o.motion();
+        for (SavedMeasurements.SavedSubStack s : entry.subStacks) {
+            if (s == null || s.observation == null || s.snr == null || !(s.snr >= SubStackAstrometry.CLEAR_SNR)) return false;
+            if (motion != null && Double.isFinite(motion.x()) && Double.isFinite(motion.vxPerMinute())) {
+                double minutes = (s.midpointMillis - motion.referenceMillis()) / 60000.0;
+                double dx = s.x - (motion.x() + motion.vxPerMinute() * minutes), dy = s.y - (motion.y() + motion.vyPerMinute() * minutes);
+                if (Math.hypot(dx, dy) > limit) return false;
+            } else if (s.problem != null) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** Three positions along a faint mover's fitted path, reduced like sub-stack centroids (signal-to-noise score/√3). */

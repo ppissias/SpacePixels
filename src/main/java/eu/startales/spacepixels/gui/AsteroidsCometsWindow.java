@@ -3323,9 +3323,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                     observations.put(object.id(), list);
                     var allIndices = new TreeSet<>(java.util.stream.IntStream.range(0, list.size()).boxed().toList());
                     selected.put(object.id(), allIndices);
-                    var entry = measurementEntry(object.id());
-                    entry.subStacks = SavedMeasurements.pairSubStacks(stacks, list);
-                    entry.selectedIndices = new ArrayList<>(allIndices);
+                    measurementEntry(object.id()).measured(stacks, list);
                     saveMeasurements();
                     problemsArea.setText(" ");
                 } catch (Exception e) {

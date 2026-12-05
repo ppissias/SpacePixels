@@ -13,6 +13,7 @@ import eu.startales.spacepixels.mpc.MpcObservation;
 import eu.startales.spacepixels.mpc.NearbyKnown;
 import eu.startales.spacepixels.mpc.NightLinks;
 import eu.startales.spacepixels.mpc.ReportedObjects;
+import eu.startales.spacepixels.mpc.SavedMeasurements;
 import eu.startales.spacepixels.platesolve.PlateSolutionCorrection;
 import eu.startales.spacepixels.skycatalog.FetchStep;
 import eu.startales.spacepixels.solarsystem.SolarSystemClient;
@@ -273,13 +274,14 @@ final class ObjectSteps {
                         source = "measured";
                     } else if (!night.observations(o).isEmpty()) {
                         observations = night.observations(o);
-                        source = "sub-stacks measured in the window";
+                        source = "saved sub-stacks";
                     } else if (measureFaintMovers && o.faintMover() && o.motion() != null && night.reduction().reduction() != null) {
                         if (files == null) files = frames(session.prepared());
                         log.println(session.name() + ": measuring " + o.id() + " in sub-stacks");
                         var measured = FaintMoverSubStacks.measure(night.report(), o, files, night.reduction().reduction(), () -> false);
                         observations = measured == null ? List.of() : measured.observations();
-                        source = "sub-stacks";
+                        source = measured != null && SavedMeasurements.saveSubStacks(night.report().folder(), o.id(),
+                                measured.measurements(), observations) ? "sub-stacks, saved" : "sub-stacks";
                     } else {
                         source = "none (a faint mover's path is fitted; --measure-faint-movers measures it)";
                     }

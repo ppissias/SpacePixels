@@ -200,6 +200,12 @@ public final class SavedMeasurements {
             return (subStacks == null || subStacks.isEmpty()) && selectedIndices == null && lightCurve == null;
         }
 
+        /** Takes a sub-stack measurement in, with every observation selected, as a fresh measurement is. */
+        public void measured(List<SubStackAstrometry.Measurement> stacks, List<MpcObservation> observations) {
+            subStacks = pairSubStacks(stacks, observations);
+            selectedIndices = new ArrayList<>(java.util.stream.IntStream.range(0, observations.size()).boxed().toList());
+        }
+
         /** Deep copy so a background worker writes a stable snapshot. */
         public Entry copy() {
             var copy = new Entry();
@@ -275,6 +281,27 @@ public final class SavedMeasurements {
         } catch (AtomicMoveNotSupportedException fallback) {
             Files.move(partial.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING);
         }
+    }
+
+    /**
+     * Saves an object's sub-stack measurement beside its report, as the Asteroids &amp; Comets window does, unless
+     * sub-stacks are saved for it already (they are never replaced); what else the object's entry holds stays. True
+     * when saved.
+     */
+    public static boolean saveSubStacks(File reportFolder, String id, List<SubStackAstrometry.Measurement> stacks,
+                                        List<MpcObservation> observations) throws IOException {
+        if (observations.isEmpty()) return false;
+        var entries = load(reportFolder);
+        Entry entry = entries.get(id);
+        if (entry != null && entry.subStacks != null && !entry.subStacks.isEmpty()) return false;
+        if (entry == null) {
+            entry = new Entry();
+            entry.id = id;
+            entries.put(id, entry);
+        }
+        entry.measured(stacks, observations);
+        save(reportFolder, entries);
+        return true;
     }
 
     /** Pairs each sub-stack measurement with its matching reduced observation by midpoint timestamp. */

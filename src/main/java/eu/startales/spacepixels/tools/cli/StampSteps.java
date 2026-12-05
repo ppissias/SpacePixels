@@ -123,6 +123,7 @@ final class StampSteps {
                 log.println(key + ": measuring in sub-stacks");
                 var measured = FaintMoverSubStacks.measure(night.report(), o, files, night.reduction().reduction(), () -> false);
                 observations = measured == null ? List.of() : measured.observations();
+                if (measured != null) SavedMeasurements.saveSubStacks(folder, o.id(), measured.measurements(), observations);
             }
             if (observations.isEmpty()) throw new CliException(CliException.NEEDS_OPTION, key + " has no observations to export.");
             if (night.lacksMeasurements(o)) {
