@@ -440,12 +440,17 @@ Every cut-out, single or stacked, is stretched from its own median and σ (from 
   "board": "candidates-2026-12-01.board.json",
   "marks": {
     "cand-T9": { "mark": "real", "comment": "stays centred on all four nights", "markedAtUtc": "2026-12-01T14:02:31.120Z",
-                 "panelTitle": "T9 over four nights", "panelFingerprint": "5d41a0c2" }
+                 "panelTitle": "T9 over four nights", "panelFingerprint": "5d41a0c2",
+                 "positions": [ { "cutout": 3, "session": "2026-08-27_field_A", "frame": "frame_000002.fit", "stack": false,
+                                  "x": 1006.71, "y": 3935.86, "centroid": true, "snr": 12.4,
+                                  "measuredAtUtc": "2026-12-01T14:03:10.402Z" } ] }
   }
 }
 ```
 
-`mark` is one of the board's marks (`real`, `artefact`, `unsure` unless the board names its own), or null when the user only commented. `panelFingerprint` is the CRC-32 of the panel's JSON when it was marked. If the agent changes the panel later, the mark is shown as out of date, and `board` reports `changedSinceMarked`. A mark stays when its panel is removed. In the window, the keys 1, 2 and 3 mark a panel, 0 clears the mark, N goes to the next unmarked panel, Up and Down move between panels, Left and Right step through the cut-outs, and Space plays or pauses.
+`mark` is one of the board's marks (`real`, `artefact`, `unsure` unless the board names its own), or null when the user only commented. `panelFingerprint` is the CRC-32 of the panel's JSON when it was marked. If the agent changes the panel later, the mark is shown as out of date, and `board` reports `changedSinceMarked`. A mark stays when its panel is removed.
+
+`positions` are where the user found the object, one per cut-out (`cutout` counts the panel's cut-outs from 1), in the frame's pixels. The user clicks on the object in the window, and the window measures the source there: the windowed centroid that JTransient's sub-stack astrometry uses, started at the click, with the frame's FWHM card (4 px without one) and the local sky from a ring around the click. The centroid is kept (`centroid` true, with its signal-to-noise `snr`) when its signal-to-noise is at least 3 and it settles within 2 FWHM of the click; otherwise the click itself is kept (`centroid` false). On a stacked cut-out (`stack`), the place is in its reference frame, the cut-out's `frame`, whose path position the stack is centred on. `board` lists the positions with each panel. A right-click on the cut-out takes its place away. In the window, the keys 1, 2 and 3 mark a panel, 0 clears the mark, N goes to the next unmarked panel, Up and Down move between panels, Left and Right step through the cut-outs, and Space plays or pauses.
 
 ## Output and exit codes
 

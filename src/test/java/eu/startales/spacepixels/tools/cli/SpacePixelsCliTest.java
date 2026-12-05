@@ -621,6 +621,14 @@ public class SpacePixelsCliTest {
         board.write(file);
         var review = new eu.startales.spacepixels.board.BoardReview();
         review.set(board.panel("plot"), eu.startales.spacepixels.board.BoardReview.ARTEFACT, "a satellite");
+        var place = new eu.startales.spacepixels.board.BoardReview.Position();
+        place.session = "prepared";
+        place.frame = "1";
+        place.x = 11.25;
+        place.y = 9.5;
+        place.centroid = true;
+        place.snr = 7.5;
+        review.setPosition(board.panel("T9"), 1, place);
         review.write(eu.startales.spacepixels.board.Board.reviewFile(file));
 
         Run read = run("board", "review", "--workspace", root.getPath());
@@ -630,6 +638,11 @@ public class SpacePixelsCliTest {
         assertEquals("artefact", plot.get("mark").getAsString());
         assertEquals("a satellite", plot.get("comment").getAsString());
         assertFalse(plot.get("changedSinceMarked").getAsBoolean());
+        JsonObject given = read.json.getAsJsonArray("panels").get(1).getAsJsonObject().getAsJsonArray("positions").get(0).getAsJsonObject();
+        assertEquals(1, given.get("cutout").getAsInt());
+        assertEquals(11.25, given.get("x").getAsDouble(), 0);
+        assertTrue(given.get("centroid").getAsBoolean());
+        assertEquals(1, read.json.get("marked").getAsInt());
         String problems = read.json.getAsJsonArray("problems").toString();
         assertEquals(problems, 3, read.json.getAsJsonArray("problems").size());
         assertTrue(problems, problems.contains("T9: cut-out 2: Frame 9 is not among the 5 frames"));

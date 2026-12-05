@@ -1,7 +1,9 @@
 package eu.startales.spacepixels.board;
 
+import eu.startales.spacepixels.detection.DataQualityAreas;
 import eu.startales.spacepixels.fits.FitsInput;
 import eu.startales.spacepixels.preparation.PreparedFolders;
+import io.github.ppissias.jtransient.core.SubStackAstrometry;
 import nom.tam.fits.Fits;
 import nom.tam.fits.Header;
 
@@ -81,13 +83,71 @@ public final class BoardFrames {
      * given centre falls in the image (x from the left, y from the top, in image pixels; the cut is on whole pixels,
      * so it can be up to half a pixel from the middle). Also where the centre comes from ({@link Board.Cutout#position},
      * null for an older board), where the orbit predicted the object when the centre is a place found (NaN otherwise),
-     * and the prediction's uncertainty in pixels (NaN when not given).
+     * and the prediction's uncertainty in pixels (NaN when not given). The tile's first pixel is frame pixel
+     * ({@code originX}, {@code originY}); {@code starWidth} is the frame's FWHM in pixels (its header's, else 4).
      */
     public record Shown(float[][] tile, Cutouts.Levels levels, File frame, double centreX, double centreY,
-                        String position, double predictedX, double predictedY, double uncertaintyPixels) {
+                        String position, double predictedX, double predictedY, double uncertaintyPixels,
+                        int originX, int originY, double starWidth) {
         /** The cut-out drawn with a stretch. */
         public BufferedImage image(Cutouts.Stretch stretch) {
             return Cutouts.render(tile, levels, stretch);
+        }
+
+        /** A place in the image (x from the left, y from the top, image pixels) in the frame's pixels. */
+        public double[] toFrame(double imageX, double imageY) {
+            return new double[]{originX + imageX - 0.5, originY + tile.length - 0.5 - imageY};
+        }
+
+        /** A place in the frame's pixels in the image (x from the left, y from the top, image pixels). */
+        public double[] toImage(double frameX, double frameY) {
+            return new double[]{frameX - originX + 0.5, originY + tile.length - 0.5 - frameY};
+        }
+
+        /**
+         * Measures the source the user clicked on, at a place in the image: JTransient's windowed centroid
+         * ({@link SubStackAstrometry#centroid}) started at the click, with the frame's star width and the local sky in
+         * a ring out to {@value #MEASURE_RADIUS_FWHM} FWHM (at least 10 px). The centroid is kept when its
+         * signal-to-noise is at least {@value #MEASURE_SNR} and it stays within {@value #MEASURE_REACH_FWHM} FWHM of
+         * the click; otherwise the click itself is the place, with what the centroid found.
+         */
+        public Measured measure(double imageX, double imageY) {
+            int size = tile.length;
+            double[][] pixels = new double[size][];
+            for (int y = 0; y < size; y++) {
+                pixels[y] = new double[tile[y].length];
+                for (int x = 0; x < tile[y].length; x++) pixels[y][x] = tile[y][x];
+            }
+            double[] click = toFrame(imageX, imageY);
+            double tx = click[0] - originX, ty = click[1] - originY;
+            var c = SubStackAstrometry.centroid(pixels, tx, ty, starWidth, Math.max(10, MEASURE_RADIUS_FWHM * starWidth));
+            boolean found = c != null && c.snr() >= MEASURE_SNR && Math.hypot(c.x() - tx, c.y() - ty) <= MEASURE_REACH_FWHM * starWidth;
+            double snr = c == null ? Double.NaN : c.snr();
+            return found ? new Measured(originX + c.x(), originY + c.y(), true, snr) : new Measured(click[0], click[1], false, snr);
+        }
+    }
+
+    /** The centroid's sky ring reaches this many FWHM from the click. */
+    static final double MEASURE_RADIUS_FWHM = 5;
+    /** The signal-to-noise a clicked source needs for its centroid to be kept. */
+    static final double MEASURE_SNR = 3;
+    /** How far from the click, in FWHM, the centroid may settle. */
+    static final double MEASURE_REACH_FWHM = 2;
+
+    /**
+     * A place the user clicked, in the frame's pixels: the centroid of the source there ({@code centroid}) or the
+     * click itself, and the centroid's signal-to-noise (NaN when it could not be measured).
+     */
+    public record Measured(double x, double y, boolean centroid, double snr) { }
+
+    /** A frame's star width from its FWHM header card, or 4 pixels without a plausible one. */
+    static double starWidth(File frame) {
+        try (Fits fits = new Fits(frame)) {
+            var card = FitsInput.getImageHDU(fits).getHeader().findCard("FWHM");
+            double fwhm = card == null ? Double.NaN : DataQualityAreas.fwhmCard(card.getValue());
+            return Double.isNaN(fwhm) ? 4 : fwhm;
+        } catch (Exception unreadable) {
+            return 4;
         }
     }
 
@@ -117,6 +177,7 @@ public final class BoardFrames {
                 cutout.position,
                 cutout.predicted == null ? Double.NaN : imageX.applyAsDouble(cutout.predicted.x),
                 cutout.predicted == null ? Double.NaN : imageY.applyAsDouble(cutout.predicted.y),
-                cutout.uncertaintyPixels == null ? Double.NaN : cutout.uncertaintyPixels);
+                cutout.uncertaintyPixels == null ? Double.NaN : cutout.uncertaintyPixels,
+                cx - half, cy - half, starWidth(frame));
     }
 }

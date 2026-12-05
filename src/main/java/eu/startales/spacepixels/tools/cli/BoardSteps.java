@@ -283,8 +283,8 @@ final class BoardSteps {
 
     /**
      * The board with the user's marks: every panel with its kind, what cannot be shown (a missing session, frame or
-     * picture, a centre outside its frame), and its mark, comment and whether the panel changed after it was marked;
-     * marks of panels no longer on the board are listed too.
+     * picture, a centre outside its frame), and its mark, comment, the places the user gave in its cut-outs and whether
+     * the panel changed after it was marked; marks of panels no longer on the board are listed too.
      */
     static Map<String, Object> read(Workspace workspace, File file) throws Exception {
         if (!file.isFile()) throw new CliException(CliException.INVALID_INPUT, "No board " + file + ".");
@@ -337,6 +337,7 @@ final class BoardSteps {
                 m.put("comment", mark.comment);
                 m.put("markedAtUtc", mark.markedAtUtc);
                 m.put("changedSinceMarked", BoardReview.outOfDate(mark, p));
+                if (mark.positions != null) m.put("positions", places(mark.positions));
             }
             panels.add(m);
         }
@@ -351,10 +352,29 @@ final class BoardSteps {
             m.put("title", e.getValue().panelTitle);
             m.put("mark", e.getValue().mark);
             m.put("comment", e.getValue().comment);
+            if (e.getValue().positions != null) m.put("positions", places(e.getValue().positions));
             orphans.add(m);
         }
         out.put("marksOfRemovedPanels", orphans);
         out.put("problems", problems);
+        return out;
+    }
+
+    /** The places the user gave in cut-outs, as the output lists them. */
+    private static List<Map<String, Object>> places(List<BoardReview.Position> positions) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (BoardReview.Position p : positions) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("cutout", p.cutout);
+            m.put("session", p.session);
+            m.put("frame", p.frame);
+            if (p.stack) m.put("stack", true);
+            m.put("x", p.x);
+            m.put("y", p.y);
+            m.put("centroid", p.centroid);
+            if (p.snr != null) m.put("snr", p.snr);
+            out.add(m);
+        }
         return out;
     }
 

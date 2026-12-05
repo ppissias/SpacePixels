@@ -84,6 +84,8 @@ final class BoardWindow extends JFrame {
     private static final Color REAL = shade(0x2e7d32, 0x81c784), ARTEFACT = shade(0xc62828, 0xef9a9a), UNSURE = shade(0xb26a00, 0xffcc80);
     /** Centre marks on the grey cut-outs: a place measured, and the orbit's prediction. */
     private static final Color MEASURED = new Color(0x4fc3f7), PREDICTION = new Color(0xffb74d);
+    /** The ring around a place the user gave. */
+    private static final Color PLACE = new Color(0x81c784);
     private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("HH:mm:ss");
 
     private final File file;
@@ -692,7 +694,53 @@ final class BoardWindow extends JFrame {
         if (s.isEmpty()) { caption.setText(" "); return; }
         Shot shot = s.get(shown);
         caption.setText((s.size() > 1 ? (shown + 1) + " / " + s.size() + " · " : "") + shot.caption
-                + (shot.problem == null ? "" : " · " + shot.problem) + legend(shot));
+                + (shot.problem == null ? "" : " · " + shot.problem) + placeText(shown) + legend(shot));
+    }
+
+    /**
+     * Gives the object's place in a cut-out of the current panel from a click at {@code imageAt} (image pixels, from
+     * the top left), measured as {@link BoardFrames.Shown#measure} does, or with null takes the place away; saves the
+     * review, pauses the blink on that cut-out and says what was saved.
+     */
+    private void placeAt(int index, double[] imageAt) {
+        if (current == null || current.blink == null || index >= current.blink.cutouts.size()) return;
+        Shot shot = viewer.shots.get(index);
+        pause();
+        shown = index;
+        Board.Cutout c = current.blink.cutouts.get(index);
+        String which = "Cut-out " + (index + 1);
+        String told;
+        if (imageAt == null) {
+            if (review.position(current, index + 1) == null) return;
+            review.setPosition(current, index + 1, null);
+            told = which + ": your place was taken away.";
+        } else {
+            BoardFrames.Measured m = shot.cutout.measure(imageAt[0], imageAt[1]);
+            BoardReview.Position place = new BoardReview.Position();
+            place.session = c.session;
+            place.frame = c.frame;
+            place.stack = c.stack != null && !c.stack.isEmpty();
+            place.x = Math.round(m.x() * 100) / 100.0;
+            place.y = Math.round(m.y() * 100) / 100.0;
+            place.centroid = m.centroid();
+            place.snr = Double.isFinite(m.snr()) ? Math.round(m.snr() * 10) / 10.0 : null;
+            review.setPosition(current, index + 1, place);
+            told = m.centroid()
+                    ? String.format(java.util.Locale.ROOT, "%s: the object measured at x %.2f, y %.2f (signal-to-noise %.1f).", which, place.x, place.y, m.snr())
+                    : String.format(java.util.Locale.ROOT, "%s: no clear source at your click%s; the click itself is kept, at x %.2f, y %.2f.", which,
+                            Double.isFinite(m.snr()) ? String.format(java.util.Locale.ROOT, " (signal-to-noise %.1f)", m.snr()) : "", place.x, place.y);
+        }
+        if (write()) saved.setText(told + " Saved to " + reviewFile.getName() + ".");
+        updateCaption();
+        viewer.repaint();
+    }
+
+    /** The place the user gave in the cut-out shown, for the caption; empty when none. */
+    private String placeText(int index) {
+        BoardReview.Position p = current == null ? null : review.position(current, index + 1);
+        if (p == null) return "";
+        return String.format(java.util.Locale.ROOT, " · your place: %.2f, %.2f (%s)", p.x, p.y,
+                p.centroid ? "centroid" + (p.snr == null ? "" : String.format(java.util.Locale.ROOT, ", SNR %.1f", p.snr)) : "your click");
     }
 
     /** What the centre marks of a cut-out mean, for the caption; empty when there is nothing to tell apart. */
@@ -785,17 +833,22 @@ final class BoardWindow extends JFrame {
         write();
     }
 
-    private void write() {
+    /** Saves the review and says so (or why it could not); whether it was saved. */
+    private boolean write() {
         review.board = file.getName();
+        boolean written;
         try {
             review.write(reviewFile);
             saved.setText("Saved to " + reviewFile.getName() + " at " + LocalTime.now().format(CLOCK) + ".");
             saved.setForeground(UiStyle.helpColor());
+            written = true;
         } catch (IOException failure) {
             saved.setText("Your mark could not be saved: " + failure.getMessage());
             saved.setForeground(ARTEFACT);
+            written = false;
         }
         updateCounts();
+        return written;
     }
 
     private static Color shade(int light, int dark) {
@@ -815,14 +868,40 @@ final class BoardWindow extends JFrame {
 
     // ---------------------------------------------------------------- the image
 
-    /** Draws the current cut-out enlarged by a whole factor (pixels stay square and sharp), or all side by side. */
+    /**
+     * Draws the current cut-out enlarged by a whole factor (pixels stay square and sharp), or all side by side. A click
+     * on a cut-out gives the object's place there ({@link #placeAt}); a right-click takes it away.
+     */
     private final class Viewer extends JPanel {
         List<Shot> shots = List.of();
         private String message;
+        /** Where each cut-out was last drawn: its index, its image's corner and size on screen, and its scale. */
+        private record Placed(int index, int x, int y, int w, int h, double scale) { }
+        private final List<Placed> placed = new ArrayList<>();
 
         Viewer() {
             setPreferredSize(new Dimension(UiStyle.space(520), UiStyle.space(420)));
             getAccessibleContext().setAccessibleName("Board picture or blink");
+            setToolTipText("Click on the object to give its place in this cut-out; right-click to take it away.");
+            addMouseListener(new java.awt.event.MouseAdapter() {
+                @Override public void mousePressed(java.awt.event.MouseEvent e) {
+                    for (Placed p : placed) {
+                        if (e.getX() < p.x() || e.getY() < p.y() || e.getX() >= p.x() + p.w() || e.getY() >= p.y() + p.h()) continue;
+                        Shot shot = p.index() < shots.size() ? shots.get(p.index()) : null;
+                        if (shot == null || shot.cutout == null) return;
+                        placeAt(p.index(), javax.swing.SwingUtilities.isRightMouseButton(e) ? null
+                                : new double[]{(e.getX() - p.x()) / p.scale(), (e.getY() - p.y()) / p.scale()});
+                        return;
+                    }
+                }
+            });
+            addMouseMotionListener(new java.awt.event.MouseMotionAdapter() {
+                @Override public void mouseMoved(java.awt.event.MouseEvent e) {
+                    boolean over = placed.stream().anyMatch(p -> e.getX() >= p.x() && e.getY() >= p.y() && e.getX() < p.x() + p.w()
+                            && e.getY() < p.y() + p.h() && p.index() < shots.size() && shots.get(p.index()).cutout != null);
+                    setCursor(java.awt.Cursor.getPredefinedCursor(over ? java.awt.Cursor.CROSSHAIR_CURSOR : java.awt.Cursor.DEFAULT_CURSOR));
+                }
+            });
         }
 
         void show(List<Shot> shots, String message) {
@@ -837,6 +916,7 @@ final class BoardWindow extends JFrame {
             g2.setColor(UIManager.getColor("Panel.background").darker());
             g2.fillRect(0, 0, getWidth(), getHeight());
             g2.setColor(UiStyle.imageTextColor());
+            placed.clear();
             if (shots.isEmpty()) {
                 if (message != null) g2.drawString(message, UiStyle.space(12), UiStyle.space(24));
                 g2.dispose();
@@ -850,10 +930,11 @@ final class BoardWindow extends JFrame {
                 int cellW = getWidth() / columns, cellH = getHeight() / rows;
                 for (int i = 0; i < n; i++) {
                     Rectangle cell = new Rectangle((i % columns) * cellW, (i / columns) * cellH, cellW, cellH);
-                    paintShot(g2, shots.get(i), cell, i == shown);
+                    paintShot(g2, i, shots.get(i), cell, i == shown);
                 }
             } else {
-                paintShot(g2, shots.get(Math.min(shown, shots.size() - 1)), new Rectangle(0, 0, getWidth(), getHeight()), false);
+                int i = Math.min(shown, shots.size() - 1);
+                paintShot(g2, i, shots.get(i), new Rectangle(0, 0, getWidth(), getHeight()), false);
             }
             g2.dispose();
         }
@@ -892,7 +973,20 @@ final class BoardWindow extends JFrame {
             g.dispose();
         }
 
-        private void paintShot(Graphics2D g2, Shot shot, Rectangle cell, boolean highlighted) {
+        /** The place the user gave in a cut-out: a green ring around it, wider than the object, so the object stays clear. */
+        private void paintPlace(Graphics2D g2, BoardFrames.Shown s, BoardReview.Position place, int x, int y, int w, int h, double scale) {
+            double[] at = s.toImage(place.x, place.y);
+            Graphics2D g = (Graphics2D) g2.create();
+            g.clipRect(x, y, w, h);
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g.setColor(PLACE);
+            g.setStroke(new BasicStroke(Math.max(1.5f, UiStyle.space(2))));
+            double r = Math.max(UiStyle.space(7), 1.5 * s.starWidth() * scale);
+            g.draw(new Ellipse2D.Double(x + at[0] * scale - r, y + at[1] * scale - r, 2 * r, 2 * r));
+            g.dispose();
+        }
+
+        private void paintShot(Graphics2D g2, int index, Shot shot, Rectangle cell, boolean highlighted) {
             int pad = UiStyle.space(6);
             BufferedImage image = shot.image(stretch);
             if (image == null) {
@@ -917,6 +1011,11 @@ final class BoardWindow extends JFrame {
                 g2.drawRect(x - 2, y - 2, w + 3, h + 3);
             }
             if (cutout && centreMarks.isSelected()) paintMarks(g2, shot.cutout, x, y, w, h, scale);
+            if (cutout) {
+                placed.add(new Placed(index, x, y, w, h, scale));
+                BoardReview.Position place = current == null ? null : review.position(current, index + 1);
+                if (place != null) paintPlace(g2, shot.cutout, place, x, y, w, h, scale);
+            }
             if (captioned) {
                 // The caption's start (session and time) fits under its own cut-out.
                 g2.setColor(UiStyle.imageTextColor());

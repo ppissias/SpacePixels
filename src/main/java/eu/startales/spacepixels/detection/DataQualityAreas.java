@@ -207,6 +207,21 @@ public final class DataQualityAreas {
         return merged;
     }
 
+    /**
+     * A frame's star width from its FWHM header card's value, in pixels: the value when it is a number from 0.5 to 30
+     * (exclusive), else NaN. Shared with the Board window, which reads one frame's card.
+     */
+    public static double fwhmCard(String value) {
+        try {
+            String text = clean(value);
+            if (text == null) return Double.NaN;
+            double fwhm = Double.parseDouble(text);
+            return fwhm > 0.5 && fwhm < 30 ? fwhm : Double.NaN;
+        } catch (NumberFormatException notANumber) {
+            return Double.NaN;
+        }
+    }
+
     private static String clean(String value) {
         if (value == null) return null;
         String text = value.replace("'", "").trim();
@@ -261,14 +276,8 @@ public final class DataQualityAreas {
     private static double medianFwhm(FitsFileInformation[] frames) {
         List<Double> values = new ArrayList<>();
         for (FitsFileInformation frame : frames) {
-            try {
-                String text = clean(frame.getFitsHeader().get("FWHM"));
-                if (text == null) continue;
-                double fwhm = Double.parseDouble(text);
-                if (fwhm > 0.5 && fwhm < 30) values.add(fwhm);
-            } catch (NumberFormatException ignored) {
-                // a FWHM card that is not a number gives no star width
-            }
+            double fwhm = fwhmCard(frame.getFitsHeader().get("FWHM"));
+            if (!Double.isNaN(fwhm)) values.add(fwhm);
         }
         if (values.isEmpty()) return Double.NaN;
         values.sort(Double::compare);

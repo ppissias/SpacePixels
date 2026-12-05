@@ -12,6 +12,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.util.List;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
@@ -119,6 +120,31 @@ public class BoardTest {
         } catch (IllegalArgumentException expected) {
             // expected
         }
+
+        // Places are kept per cut-out, replaced by a new one, and outlive a cleared mark.
+        BoardReview.Position first = new BoardReview.Position();
+        first.frame = "frame_000002.fit";
+        first.x = 12.5;
+        first.y = 7.25;
+        first.centroid = true;
+        first.snr = 9.1;
+        read.setPosition(panel, 3, first);
+        BoardReview.Position other = new BoardReview.Position();
+        other.x = 1;
+        read.setPosition(panel, 1, other);
+        BoardReview.Position again = new BoardReview.Position();
+        again.x = 13;
+        read.setPosition(panel, 3, again);
+        assertEquals(List.of(1, 3), read.marks.get("FM1").positions.stream().map(q -> q.cutout).toList());
+        assertEquals(13, read.position(panel, 3).x, 0);
+        read.set(panel, BoardReview.REAL, null);
+        read.set(panel, null, null);
+        assertTrue("a cleared mark keeps the places", read.marks.containsKey("FM1"));
+        read.write(reviewFile);
+        assertEquals(13, BoardReview.read(reviewFile).position(panel, 3).x, 0);
+        read.setPosition(panel, 1, null);
+        read.setPosition(panel, 3, null);
+        assertFalse("nothing left removes the entry", read.marks.containsKey("FM1"));
     }
 
     /**
@@ -184,6 +210,20 @@ public class BoardTest {
         c.position = null;
         c.predicted = null;
         c.uncertaintyPixels = null;
+
+        // A click a pixel and a half off the bright pixel measures it; frame and image places convert both ways.
+        assertEquals(4, shown.starWidth(), 0);
+        double[] bright = shown.toImage(40, 30);
+        assertArrayEquals(new double[]{40, 30}, shown.toFrame(bright[0], bright[1]), 1e-9);
+        BoardFrames.Measured m = shown.measure(bright[0] + 1.5, bright[1] - 1);
+        assertTrue(m.centroid());
+        assertEquals(40, m.x(), 0.05);
+        assertEquals(30, m.y(), 0.05);
+        assertTrue(m.snr() > 10);
+        // A click on empty sky keeps the click.
+        BoardFrames.Measured empty = shown.measure(2.5, 2.5);
+        assertFalse(empty.centroid());
+        assertArrayEquals(shown.toFrame(2.5, 2.5), new double[]{empty.x(), empty.y()}, 1e-9);
 
         // A stack along a path that moves one pixel a frame adds the object up at the middle.
         frame(night, "frame_000002.fit", 41, 31);
