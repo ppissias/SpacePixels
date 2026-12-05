@@ -49,6 +49,11 @@ public final class SolarSystemObjects {
      * was used ("IAU code J95, site Home"); never the coordinates themselves.
      */
     public String observer;
+    /**
+     * {@link SolarSystemQuery.Observer#key()} of the observer the positions are for; null in a file written before it
+     * existed, which is then compared by {@link #observer}.
+     */
+    public String observerKey;
     /** The services and their API versions, for example "JPL SB-Ident API 1.1, JPL Horizons API 1.2". */
     public String source;
     public List<Body> bodies = new ArrayList<>();
@@ -368,6 +373,7 @@ public final class SolarSystemObjects {
         merged.endMillis = endMillis;
         merged.magnitudeLimit = magnitudeLimit;
         merged.observer = observer;
+        merged.observerKey = observerKey;
         merged.source = source;
         merged.bodies = new ArrayList<>(bodies == null ? List.of() : bodies);
         merged.problems = problems == null ? new ArrayList<>() : new ArrayList<>(problems);

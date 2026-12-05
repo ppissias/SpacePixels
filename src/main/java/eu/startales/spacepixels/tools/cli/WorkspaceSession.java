@@ -46,12 +46,31 @@ final class WorkspaceSession {
         if (!startRead) {
             startRead = true;
             File[] images = imageFiles(source);
-            Map<String, String> header = images.length == 0 ? Map.of() : headers(images[0]);
-            String time = clean(header.get("DATE-OBS"));
-            String detector = clean(header.getOrDefault("DETPOS", header.get("CCDNUM")));
-            start = time == null ? null : time + (detector == null ? "" : " " + detector);
+            start = images.length == 0 ? null : exposure(images[0]);
         }
         return start;
+    }
+
+    /**
+     * Every image's observation time and detector, as {@link #start} gives the first one's; an image without a time
+     * counts by its file name, so it matches no other session's. Reads every header: for the sessions whose first
+     * exposure is the same, which are rare.
+     */
+    java.util.Set<String> exposures() {
+        java.util.Set<String> out = new java.util.HashSet<>();
+        for (File image : imageFiles(source)) {
+            String exposure = exposure(image);
+            out.add(exposure != null ? exposure : "unread " + image.getAbsolutePath());
+        }
+        return out;
+    }
+
+    /** One image's observation time and detector, or null without a time. */
+    private static String exposure(File image) {
+        Map<String, String> header = headers(image);
+        String time = clean(header.get("DATE-OBS"));
+        String detector = clean(header.getOrDefault("DETPOS", header.get("CCDNUM")));
+        return time == null ? null : time + (detector == null ? "" : " " + detector);
     }
 
     /** The session that counts instead of this one, or null. */

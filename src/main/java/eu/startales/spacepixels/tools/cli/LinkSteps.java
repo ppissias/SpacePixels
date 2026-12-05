@@ -1,5 +1,6 @@
 package eu.startales.spacepixels.tools.cli;
 
+import eu.startales.spacepixels.detection.FrameExclusions;
 import eu.startales.spacepixels.fits.FitsFileInformation;
 import eu.startales.spacepixels.fits.FitsImportService;
 import eu.startales.spacepixels.fits.ObservingSite;
@@ -33,21 +34,25 @@ final class LinkSteps {
     /** Stateless. */
     private LinkSteps() { }
 
-    /** The candidates of the sessions' latest covering reports (tracks, point and trailed movers resolved independently). */
-    static List<NightLinker.Candidate> candidates(Workspace workspace, List<WorkspaceSession> sessions, PrintStream log) throws Exception {
+    /**
+     * The candidates of the sessions' latest covering reports (tracks, point and trailed movers resolved independently);
+     * the selections' notes go into {@code notes}, each with its session.
+     */
+    static List<NightLinker.Candidate> candidates(Workspace workspace, List<WorkspaceSession> sessions, List<String> notes,
+                                                  PrintStream log) throws Exception {
         var s = workspace.settings();
         List<NightLinker.Candidate> all = new ArrayList<>();
         for (WorkspaceSession session : sessions) {
             if (session.duplicateOf() != null) continue;
             ObjectSteps.Selection selection = ObjectSteps.select(session, null);
+            for (String note : selection.notes()) {
+                log.println(session.name() + ": " + note);
+                notes.add(session.name() + ": " + note);
+            }
             for (File report : selection.reports()) {
                 NightLinks.Night night = NightLinks.open(report, s.latitude, s.longitude, s.altitude);
                 List<NightLinker.Candidate> found = NightLinker.candidates(night, session.name(), report.getName(),
-                        ObjectSteps.scores(report), false).stream()
-                        .filter(c -> selection.includes(report,
-                                !eu.startales.spacepixels.mpc.ReportedObjects.TRACK.equals(c.kind()),
-                                eu.startales.spacepixels.mpc.ReportedObjects.TRAILED_FAINT_MOVER.equals(c.kind())))
-                        .toList();
+                        ObjectSteps.scores(report), o -> selection.includes(report, o));
                 log.println(session.name() + "/" + report.getName() + ": " + found.size() + " objects");
                 all.addAll(found);
             }
@@ -62,8 +67,10 @@ final class LinkSteps {
      */
     static Map<String, Object> link(Workspace workspace, List<WorkspaceSession> sessions, NightLinker.Gates gates,
                                     String control, boolean allPairs, PrintStream log) throws Exception {
-        List<NightLinker.Candidate> candidates = candidates(workspace, sessions, log);
+        List<String> notes = new ArrayList<>();
+        List<NightLinker.Candidate> candidates = candidates(workspace, sessions, notes, log);
         Map<String, Object> out = new LinkedHashMap<>();
+        if (!notes.isEmpty()) out.put("reportNotes", notes);
         out.put("gates", gates);
         out.put("objects", candidates.size());
         log.println("Linking " + candidates.size() + " objects...");
@@ -255,14 +262,17 @@ final class LinkSteps {
         List<Map<String, Object>> found = new ArrayList<>();
         for (WorkspaceSession session : sessions) {
             if (session.duplicateOf() != null) continue;
-            SessionPath path = path(solution, site, session);
-            if (path == null || path.frames().isEmpty()) continue;
+            SessionPath path = path(solution, workspace, site, session);
+            if (path == null || (path.frames().isEmpty() && path.excluded() == 0)) continue;
             Map<String, Object> s = new LinkedHashMap<>();
             s.put("session", session.name());
             s.put("framesInside", path.frames().size());
+            if (path.excluded() > 0) s.put("framesExcluded", path.excluded());
             s.put("frames", path.files().length);
-            s.put("first", frame(path.frames().getFirst()));
-            s.put("last", frame(path.frames().getLast()));
+            if (!path.frames().isEmpty()) {
+                s.put("first", frame(path.frames().getFirst()));
+                s.put("last", frame(path.frames().getLast()));
+            }
             found.add(s);
         }
         out.put("sessions", found);
@@ -272,23 +282,35 @@ final class LinkSteps {
     /** One frame where an orbit falls: the frame, its middle time, the pixel position, and the uncertainty (or null). */
     record PathFrame(FitsFileInformation file, int number, Instant time, double x, double y, Double semiMajorArcmin) { }
 
-    /** Where an orbit falls in a session: the frames it lies inside, in order, the session's frames and its plate solution. */
-    record SessionPath(List<PathFrame> frames, FitsFileInformation[] files, WcsCoordinateTransformer wcs) { }
+    /**
+     * Where an orbit falls in a session: the frames it lies inside that the user did not exclude, in order, how many it
+     * lies inside that the user excluded, the session's frames and its plate solution.
+     */
+    record SessionPath(List<PathFrame> frames, int excluded, FitsFileInformation[] files, WcsCoordinateTransformer wcs) { }
 
     /**
      * Where an orbit falls in a prepared session's frames (through the session's plate solution with its correction),
-     * for {@code coverage}, {@code recover} and the board's blinks; null for an unprepared or unsolved session. Whether
-     * a frame is on the path depends on the nominal position alone, so the uncertainty, which propagates every
-     * recovery sample orbit, is worked out only for the frames on the path: most sessions are far from it.
+     * for {@code coverage}, {@code recover} and the board's blinks; null for an unprepared or unsolved session. The
+     * positions are seen from the session's own site (its frames' headers, else the workspace's site, else
+     * {@code fallback}). Frames the user excluded ({@link FrameExclusions}) are left out of the path, so no search,
+     * stack or measurement uses them, and counted; the others keep their numbers. Whether a frame is on the path
+     * depends on the nominal position alone, so the uncertainty, which propagates every recovery sample orbit, is
+     * worked out only for the frames on the path: most sessions are far from it.
      */
-    static SessionPath path(OrbitDetermination.Solution solution, ObservingSite site, WorkspaceSession session) throws Exception {
+    static SessionPath path(OrbitDetermination.Solution solution, Workspace workspace, ObservingSite fallback,
+                            WorkspaceSession session) throws Exception {
         if (session.prepared() == null) return null;
         FitsFileInformation[] files;
         try (FitsImportService importer = new FitsImportService(session.prepared(), null)) { files = importer.readHeaders(); }
         var resolved = WcsSolutionResolver.resolve(null, files, PlateSolutionCorrection.load(session.prepared()));
         if (resolved == null) return null;
         var wcs = resolved.getTransformer();
+        var s = workspace.settings();
+        ObservingSite resolvedSite = ObservingSite.resolve(files, s.latitude, s.longitude, s.altitude);
+        ObservingSite site = resolvedSite != null ? resolvedSite : fallback;
+        FrameExclusions exclusions = FrameExclusions.load(session.prepared());
         List<PathFrame> inside = new ArrayList<>();
+        int excluded = 0;
         for (int k = 0; k < files.length; k++) {
             FitsFileInformation file = files[k];
             Instant mid = Instant.ofEpochMilli(file.getObservationTimestamp() + file.getExposureDurationMillis() / 2);
@@ -302,9 +324,10 @@ final class LinkSteps {
             double[] px = wcs.skyToPixel(p.direction().ra(), p.direction().dec());
             if (px == null) continue;
             if (px[0] < 0 || px[1] < 0 || px[0] >= file.getSizeWidth() || px[1] >= file.getSizeHeight()) continue;
+            if (exclusions.isExcluded(file)) { excluded++; continue; }
             inside.add(new PathFrame(file, k + 1, mid, px[0], px[1], p.ellipse() == null ? null : p.ellipse().semiMajorArcmin()));
         }
-        return new SessionPath(inside, files, wcs);
+        return new SessionPath(inside, excluded, files, wcs);
     }
 
     private static Map<String, Object> frame(PathFrame p) {
@@ -327,7 +350,7 @@ final class LinkSteps {
         var joint = observations(workspace, target, log);
         OrbitDetermination.Solution solution = OrbitDetermination.fitSited(joint);
         ObservingSite site = joint.getFirst().site();
-        SessionPath onPath = path(solution, site, session);
+        SessionPath onPath = path(solution, workspace, site, session);
         if (onPath == null) throw new CliException(CliException.NEEDS_OPTION, session.name() + " has no plate solution: run 'solve'.");
         Recovery r = search(workspace, session, onPath, radiusArcsec, log);
         Map<String, Object> out = new LinkedHashMap<>();
@@ -335,6 +358,7 @@ final class LinkSteps {
         out.put("orbit", elements(solution.orbit()));
         out.put("session", session.name());
         out.put("framesOnPath", r.framesOnPath());
+        if (onPath.excluded() > 0) out.put("framesExcluded", onPath.excluded());
         if (r.radiusArcsec() == null) {
             out.put("verdict", r.verdict());
             return out;

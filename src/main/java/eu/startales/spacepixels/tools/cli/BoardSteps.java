@@ -96,9 +96,10 @@ final class BoardSteps {
         double largestUncertaintyPx = 0;
         for (WorkspaceSession session : sessions) {
             if (session.duplicateOf() != null) continue;
-            LinkSteps.SessionPath path = LinkSteps.path(solution, site, session);
+            LinkSteps.SessionPath path = LinkSteps.path(solution, workspace, site, session);
             if (path == null || path.frames().isEmpty()) continue;
-            log.println(id + ": " + session.name() + ", " + path.frames().size() + " frames on the path");
+            log.println(id + ": " + session.name() + ", " + path.frames().size() + " frames on the path"
+                    + (path.excluded() > 0 ? " (and " + path.excluded() + " excluded)" : ""));
             var middle = path.frames().get(path.frames().size() / 2);
             var a = path.wcs().pixelToSky(middle.x(), middle.y());
             var b = path.wcs().pixelToSky(middle.x() + 1, middle.y());

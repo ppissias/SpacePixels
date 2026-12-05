@@ -168,8 +168,10 @@ public final class Workspace {
     }
 
     /**
-     * Sessions whose first exposure is the same hold the same frames (a raw folder and its aligned copy, a preview
-     * subset): the prepared one counts, else the one with the most images, and the others are marked as duplicates.
+     * Sessions whose first exposure is the same may hold the same frames (a raw folder and its aligned copy, a preview
+     * subset): the prepared one counts, else the one with the most images, and another is marked as its duplicate when
+     * every one of its exposures is among the kept one's. One with an exposure of its own (another visit that happens
+     * to share the first frame, a full set beside a prepared preview) stays a session of its own.
      */
     private static void markDuplicates(List<WorkspaceSession> sessions) {
         java.util.Map<String, List<WorkspaceSession>> byStart = new java.util.HashMap<>();
@@ -179,7 +181,8 @@ public final class Workspace {
             WorkspaceSession keep = group.stream().max(java.util.Comparator
                     .comparing((WorkspaceSession s) -> s.prepared() != null)
                     .thenComparingInt(s -> WorkspaceSession.imageFiles(s.source()).length)).orElseThrow();
-            for (WorkspaceSession s : group) if (s != keep) s.duplicateOf(keep.name());
+            java.util.Set<String> kept = keep.exposures();
+            for (WorkspaceSession s : group) if (s != keep && kept.containsAll(s.exposures())) s.duplicateOf(keep.name());
         }
     }
 

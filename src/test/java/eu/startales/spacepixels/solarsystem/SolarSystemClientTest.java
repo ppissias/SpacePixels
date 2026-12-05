@@ -17,6 +17,7 @@ import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -940,5 +941,25 @@ public class SolarSystemClientTest {
         header.put("CD2_1", "0");
         header.put("CD2_2", Double.toString(SCALE_DEG));
         return header;
+    }
+
+    /** Saved predictions are for one observer: two header sites with the same description differ by key; old files compare the description. */
+    @Test
+    public void savedPredictionsKnowTheirObserver() {
+        var athens = new SolarSystemQuery.Observer(null, new ObservingSite(37.9, 23.7, 120, ObservingSite.FROM_HEADER), "site from the FITS header");
+        var sydney = new SolarSystemQuery.Observer(null, new ObservingSite(-33.9, 151.2, 50, ObservingSite.FROM_HEADER), "site from the FITS header");
+        var code = new SolarSystemQuery.Observer("W84", null, "IAU code W84");
+        assertEquals(athens.key(), new SolarSystemQuery.Observer(null, new ObservingSite(37.9, 23.7, 120, ObservingSite.FROM_CONFIGURATION), "other").key());
+        assertNotEquals(athens.key(), sydney.key());
+        assertNotEquals(athens.key(), code.key());
+        assertFalse(athens.key().contains("37.9"));
+        SolarSystemObjects saved = new SolarSystemObjects();
+        saved.observer = "site from the FITS header";
+        saved.observerKey = athens.key();
+        assertTrue(SolarSystemStore.sameObserver(saved, athens));
+        assertFalse(SolarSystemStore.sameObserver(saved, sydney));
+        saved.observerKey = null;
+        assertTrue(SolarSystemStore.sameObserver(saved, sydney));
+        assertFalse(SolarSystemStore.sameObserver(saved, code));
     }
 }

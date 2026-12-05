@@ -28,6 +28,22 @@ public record SolarSystemQuery(WcsCoordinateTransformer transformer, int width, 
      * in metres. {@code description} names the source without the coordinates.
      */
     public record Observer(String observatoryCode, ObservingSite site, String description) {
+        /**
+         * Which observer this is, as a short hash that changes with the code or the site (to about a metre) and does
+         * not reveal the coordinates: saved predictions are for one observer, and the description alone does not tell
+         * two sites read from FITS headers apart.
+         */
+        public String key() {
+            String text = observatoryCode != null ? "code:" + observatoryCode
+                    : site == null ? "none" : String.format(java.util.Locale.ROOT, "site:%.5f|%.5f|%.0f",
+                    site.latitudeDeg(), site.longitudeDeg(), site.altitudeMeters());
+            try {
+                byte[] hash = java.security.MessageDigest.getInstance("SHA-256").digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                return java.util.HexFormat.of().formatHex(hash, 0, 8);
+            } catch (java.security.NoSuchAlgorithmException impossible) {
+                throw new IllegalStateException(impossible);
+            }
+        }
     }
 
     /** The same query to another depth. */

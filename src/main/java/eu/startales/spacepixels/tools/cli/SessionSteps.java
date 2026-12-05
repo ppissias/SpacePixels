@@ -225,7 +225,12 @@ final class SessionSteps {
             SolarSystemObjects saved = SolarSystemStore.load(prepared);
             // An empty source marks a fetch whose field search failed (saved by earlier versions): fetch it again.
             boolean savedFailed = saved != null && "".equals(saved.source);
-            if (saved == null || savedFailed || saved.magnitudeLimit < query.magnitudeLimit() - 0.05) {
+            // Predictions for another field, time span or observer (the site changed for frames without one in their
+            // headers, or frames were replaced) are fetched again, as the window does not show them either.
+            boolean savedElsewhere = saved != null && !savedFailed
+                    && (!SolarSystemStore.matches(saved, eu.startales.spacepixels.skycatalog.SkyField.of(query.transformer(), query.width(), query.height()),
+                    new long[]{query.startMillis(), query.endMillis()}) || !SolarSystemStore.sameObserver(saved, query.observer()));
+            if (saved == null || savedFailed || savedElsewhere || saved.magnitudeLimit < query.magnitudeLimit() - 0.05) {
                 log.println(String.format(Locale.US, "%s: known asteroids and comets to V %.1f", session.name(), query.magnitudeLimit()));
                 SolarSystemObjects objects = new SolarSystemClient().fetch(query, text -> log.println("  " + text));
                 steps.put("solarSystemSeconds", FetchStep.secondsByStep(objects.fetchSteps));
@@ -239,6 +244,7 @@ final class SessionSteps {
                 if (!objects.problems.isEmpty()) steps.put("solarSystemProblems", objects.problems);
                 steps.put("solarSystem", String.format(Locale.US, "fetched to V %.1f: %d objects%s", objects.magnitudeLimit,
                         objects.bodies == null ? 0 : objects.bodies.size(), saved == null ? "" : savedFailed ? " (replacing a failed fetch)"
+                                : savedElsewhere ? " (replacing predictions for another field, time span or site)"
                                 : String.format(Locale.US, " (replacing predictions to V %.1f)", saved.magnitudeLimit)));
             } else {
                 steps.put("solarSystem", String.format(Locale.US, "existing, to V %.1f", saved.magnitudeLimit));

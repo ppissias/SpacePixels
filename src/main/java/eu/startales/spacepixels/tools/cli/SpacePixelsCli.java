@@ -50,9 +50,10 @@ public final class SpacePixelsCli {
         try {
             a = Arguments.parse(args);
         } catch (CliException wrong) {
-            log.println(wrong.getMessage());
-            log.println(Help.text(null));
-            return wrong.exitCode();
+            // The command, when one was named, for the result: the options are what could not be read.
+            String named = java.util.Arrays.stream(args).filter(arg -> !arg.startsWith("--")).findFirst()
+                    .map(arg -> arg.toLowerCase(Locale.ROOT)).orElse(null);
+            return refused(named, wrong, out, log);
         }
         if (a.command == null || a.command.equals("help") || a.flag("help")) {
             out.println(Help.text(a.command == null || a.command.equals("help") ? (a.positional.isEmpty() ? null : a.positional.get(0)) : a.command));
@@ -61,14 +62,9 @@ public final class SpacePixelsCli {
         try {
             a.requireKnownOptions();
         } catch (CliException wrong) {
-            log.println(wrong.getMessage());
-            log.println(Help.text(a.command));
-            return wrong.exitCode();
+            return refused(a.command, wrong, out, log);
         }
-        Map<String, Object> document = new LinkedHashMap<>();
-        document.put("schemaVersion", SCHEMA_VERSION);
-        document.put("command", a.command);
-        document.put("version", BuildInfo.version("spacepixels"));
+        Map<String, Object> document = start(a.command);
         int code;
         try {
             code = run(a, document, log);
@@ -82,6 +78,29 @@ public final class SpacePixelsCli {
         document.put("exitCode", code);
         out.println(GSON.toJson(document));
         return code;
+    }
+
+    /** The start of every result: the schema, the command and the build. */
+    private static Map<String, Object> start(String command) {
+        Map<String, Object> document = new LinkedHashMap<>();
+        document.put("schemaVersion", SCHEMA_VERSION);
+        document.put("command", command);
+        document.put("version", BuildInfo.version("spacepixels"));
+        return document;
+    }
+
+    /**
+     * A command line that could not be read: the result with the problem on {@code out}, as for any other failure, so
+     * a script reading the result sees why; the usage on {@code log} for a person.
+     */
+    private static int refused(String command, CliException wrong, PrintStream out, PrintStream log) {
+        log.println(wrong.getMessage());
+        log.println(Help.text(command));
+        Map<String, Object> document = start(command);
+        document.put("problem", wrong.getMessage());
+        document.put("exitCode", wrong.exitCode());
+        out.println(GSON.toJson(document));
+        return wrong.exitCode();
     }
 
     private static int run(Arguments a, Map<String, Object> document, PrintStream log) throws Exception {
@@ -446,8 +465,12 @@ public final class SpacePixelsCli {
                     String name = arg.substring(2);
                     String value = null;
                     int eq = name.indexOf('=');
-                    if (eq > 0) { value = name.substring(eq + 1); name = name.substring(0, eq); }
-                    else if (!FLAGS.contains(name)) {
+                    if (eq > 0) {
+                        value = name.substring(eq + 1);
+                        name = name.substring(0, eq);
+                        // A switch is on by being there: --clear=false would otherwise clear.
+                        if (FLAGS.contains(name)) throw new CliException(CliException.INVALID_INPUT, "--" + name + " is a switch and takes no value.");
+                    } else if (!FLAGS.contains(name)) {
                         if (i + 1 >= args.length) throw new CliException(CliException.INVALID_INPUT, "--" + name + " needs a value.");
                         value = args[++i];
                     }

@@ -288,7 +288,7 @@ public final class SolarSystemClient {
     /** The bodies of {@code saved} whose Horizons positions serve {@code query} as they are, by designation key. */
     static Map<String, SolarSystemObjects.Body> reusable(SolarSystemObjects saved, SolarSystemQuery query) {
         Map<String, SolarSystemObjects.Body> out = new HashMap<>();
-        if (saved == null || saved.bodies == null || !Objects.equals(saved.observer, query.observer().description())) return out;
+        if (saved == null || saved.bodies == null || !SolarSystemStore.sameObserver(saved, query.observer())) return out;
         // Horizons samples from the start of the span asked in steps, so its last sample may fall up to a step short of the end.
         long from = query.startMillis() - CLOCK_CHECK_PAD_MILLIS + STEP_MILLIS, to = query.endMillis() + CLOCK_CHECK_PAD_MILLIS - STEP_MILLIS;
         for (SolarSystemObjects.Body body : saved.bodies) {
@@ -645,6 +645,7 @@ public final class SolarSystemClient {
         result.endMillis = query.endMillis();
         result.magnitudeLimit = query.magnitudeLimit();
         result.observer = query.observer().description();
+        result.observerKey = query.observer().key();
         return result;
     }
 

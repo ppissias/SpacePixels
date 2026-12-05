@@ -76,6 +76,16 @@ public final class SolarSystemStore {
     }
 
     /**
+     * Whether saved predictions are for this observer: by {@link SolarSystemObjects#observerKey}, or for a file
+     * written before it, by the observer's description.
+     */
+    public static boolean sameObserver(SolarSystemObjects objects, SolarSystemQuery.Observer observer) {
+        if (objects == null || observer == null) return false;
+        return objects.observerKey != null ? objects.observerKey.equals(observer.key())
+                : java.util.Objects.equals(objects.observer, observer.description());
+    }
+
+    /**
      * Whether saved predictions belong to these frames: the same field, and a span that covers the frames' times
      * ({@code startMillis} to {@code endMillis}, null when the frames have no times).
      */

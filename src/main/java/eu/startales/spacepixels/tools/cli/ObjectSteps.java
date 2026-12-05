@@ -51,9 +51,10 @@ final class ObjectSteps {
      * Coverage-based report selection for a session: resolves ordinary tracks, point faint movers, and trailed faint
      * movers independently across reports (preferring completed faint-mover searches over partial ones, and falling
      * back to partial only when no completed search exists). When a single report is named via {@code --report}, all
-     * three kinds come from that report.
+     * three kinds come from that report. {@code notes} says which older report's faint movers were left out, or could
+     * not be checked, because of what it was detected from.
      */
-    record Selection(List<File> reports, File tracks, File point, File trailed) {
+    record Selection(List<File> reports, File tracks, File point, File trailed, List<String> notes) {
         boolean isEmpty() { return reports.isEmpty(); }
 
         /** Whether {@code object} read from {@code report} belongs to this selection. */
@@ -66,46 +67,86 @@ final class ObjectSteps {
             if (!faintMover) return report.equals(tracks);
             return trailed ? report.equals(this.trailed) : report.equals(point);
         }
+
+        /** Puts the notes into a command's entry, when there are any. */
+        void describe(Map<String, Object> entry) {
+            if (!notes.isEmpty()) entry.put("reportNotes", notes);
+        }
     }
 
     /**
      * Resolves which report(s) cover ordinary tracks, point faint movers, and trailed faint movers for {@code session}
-     * (or selects {@code named} for all three kinds when {@code --report} is given).
+     * (or selects {@code named} for all three kinds when {@code --report} is given). Tracks come from the latest report.
+     * An older report's faint movers are taken only when it was detected from the same inputs as the latest (the
+     * frames, the frames left out, the excluded areas, as the reports record them): after a frame was excluded and only
+     * the point search was run again, an older short-trail search would bring back what the frame produced. A report
+     * from before reports recorded their inputs is taken, with a note that it could not be checked.
      */
     static Selection select(WorkspaceSession session, String named) {
         List<File> all = session.reports();
         if (named != null) {
             for (File report : all) {
-                if (report.getName().equals(named)) return new Selection(List.of(report), report, report, report);
+                if (report.getName().equals(named)) return new Selection(List.of(report), report, report, report, List.of());
             }
             throw new CliException(CliException.INVALID_INPUT, "No report " + named + " in " + session.name() + ".");
         }
-        if (all.isEmpty()) return new Selection(List.of(), null, null, null);
+        if (all.isEmpty()) return new Selection(List.of(), null, null, null, List.of());
         File tracks = all.get(all.size() - 1);
-        File pointCompleted = null, pointPartial = null;
-        File trailedCompleted = null, trailedPartial = null;
+        record Seen(File report, String search, ReportInputs data, Boolean sameInputs) { }
+        List<Seen> seen = new ArrayList<>();
+        ReportInputs latest = null;
         for (File report : all) {
-            String search = String.valueOf(ReportSummary.of(report).get("search"));
-            JsonObject data = readReportData(report);
-            if ("point".equals(search) || "both".equals(search)) {
-                String status = searchStatus(data, "faintMoverSearch");
-                if ("completed".equals(status)) pointCompleted = report;
-                else if (!isSkippedStatus(status)) pointPartial = report;
+            String search = ReportSummary.search(report);
+            if (!"point".equals(search) && !"trailed".equals(search) && !"both".equals(search)) continue;
+            if (latest == null) latest = ReportInputs.of(tracks);
+            ReportInputs data = report.equals(tracks) ? latest : ReportInputs.of(report);
+            Boolean same = report.equals(tracks) ? Boolean.TRUE
+                    : latest.recorded() == null || data.recorded() == null ? null : latest.recorded().equals(data.recorded());
+            seen.add(new Seen(report, search, data, same));
+        }
+        // The report covering a kind of faint mover: the latest completed search, else the latest partial one.
+        java.util.function.BiFunction<Boolean, Boolean, File> covering = (trailedKind, anyInputs) -> {
+            File completed = null, partial = null;
+            for (Seen s : seen) {
+                if (!anyInputs && Boolean.FALSE.equals(s.sameInputs())) continue;
+                String status;
+                if (!trailedKind) {
+                    if (!"point".equals(s.search()) && !"both".equals(s.search())) continue;
+                    status = s.data().pointStatus();
+                } else {
+                    if (!"trailed".equals(s.search()) && !"both".equals(s.search())) continue;
+                    status = s.data().trailedStatus();
+                    if (status == null && "trailed".equals(s.search())) status = s.data().pointStatus();
+                }
+                if ("completed".equals(status)) completed = s.report();
+                else if (!isSkippedStatus(status)) partial = s.report();
             }
-            if ("trailed".equals(search) || "both".equals(search)) {
-                String status = searchStatus(data, "trailedFaintMoverSearch");
-                if (status == null && "trailed".equals(search)) status = searchStatus(data, "faintMoverSearch");
-                if ("completed".equals(status)) trailedCompleted = report;
-                else if (!isSkippedStatus(status)) trailedPartial = report;
+            return completed != null ? completed : partial;
+        };
+        File point = covering.apply(false, false), trailed = covering.apply(true, false);
+        List<String> notes = new ArrayList<>();
+        String[] kinds = {"point", "short-trail"};
+        File[] chosen = {point, trailed};
+        for (int k = 0; k < 2; k++) {
+            File stale = covering.apply(k == 1, true);
+            if (stale != null && !stale.equals(chosen[k])) {
+                notes.add(stale.getName() + ": its " + kinds[k] + " faint movers are left out: it was detected from other "
+                        + "frames, frames left out or excluded areas than " + tracks.getName() + ". Run 'detect' with that "
+                        + "search to search them again.");
+            }
+            File used = chosen[k];
+            if (used != null && !used.equals(tracks) && seen.stream().anyMatch(s -> s.report().equals(used) && s.sameInputs() == null)) {
+                String line = used.getName() + ": its " + kinds[k] + " faint movers are used, but whether it was detected "
+                        + "from the same frames, frames left out and excluded areas as " + tracks.getName()
+                        + " cannot be told: one of them is from before reports recorded them.";
+                notes.add(line);
             }
         }
-        File point = pointCompleted != null ? pointCompleted : pointPartial;
-        File trailed = trailedCompleted != null ? trailedCompleted : trailedPartial;
         List<File> ordered = new ArrayList<>();
         for (File report : all) {
             if (report.equals(tracks) || report.equals(point) || report.equals(trailed)) ordered.add(report);
         }
-        return new Selection(List.copyOf(ordered), tracks, point, trailed);
+        return new Selection(List.copyOf(ordered), tracks, point, trailed, List.copyOf(notes));
     }
 
     /** The distinct report folders chosen by {@link #select(WorkspaceSession, String)}, oldest first. */
@@ -113,19 +154,41 @@ final class ObjectSteps {
         return select(session, named).reports();
     }
 
-    private static JsonObject readReportData(File report) {
-        try {
+    /**
+     * What report selection needs of a report's data: the status of each faint-mover search (lower case, null when it
+     * has none) and the inputs it was detected from as one text (null when the report does not record them). Read
+     * as a stream, so the findings, most of the file, are skipped rather than held.
+     */
+    record ReportInputs(String pointStatus, String trailedStatus, String recorded) {
+        static ReportInputs of(File report) {
             File file = new File(report, "report-data.json");
-            return file.isFile() ? JsonParser.parseString(Files.readString(file.toPath(), StandardCharsets.UTF_8)).getAsJsonObject() : null;
-        } catch (Exception unreadable) {
-            return null;
+            if (!file.isFile()) return new ReportInputs(null, null, null);
+            try (com.google.gson.stream.JsonReader in = new com.google.gson.stream.JsonReader(
+                    Files.newBufferedReader(file.toPath(), StandardCharsets.UTF_8))) {
+                String point = null, trailed = null;
+                com.google.gson.JsonElement frames = null, rejected = null, areas = null;
+                in.beginObject();
+                while (in.hasNext()) {
+                    switch (in.nextName()) {
+                        case "faintMoverSearch" -> point = status(JsonParser.parseReader(in));
+                        case "trailedFaintMoverSearch" -> trailed = status(JsonParser.parseReader(in));
+                        case "inputFrames" -> frames = JsonParser.parseReader(in);
+                        case "rejectedFrames" -> rejected = JsonParser.parseReader(in);
+                        case "excludedAreas" -> areas = JsonParser.parseReader(in);
+                        default -> in.skipValue();
+                    }
+                }
+                return new ReportInputs(point, trailed, frames == null ? null : frames + "|" + rejected + "|" + areas);
+            } catch (Exception unreadable) {
+                return new ReportInputs(null, null, null);
+            }
         }
-    }
 
-    private static String searchStatus(JsonObject data, String key) {
-        if (data == null || !data.has(key) || !data.get(key).isJsonObject()) return null;
-        var status = data.getAsJsonObject(key).get("status");
-        return status == null || status.isJsonNull() ? null : status.getAsString().trim().toLowerCase(java.util.Locale.ROOT);
+        private static String status(com.google.gson.JsonElement search) {
+            if (search == null || !search.isJsonObject()) return null;
+            var status = search.getAsJsonObject().get("status");
+            return status == null || status.isJsonNull() ? null : status.getAsString().trim().toLowerCase(java.util.Locale.ROOT);
+        }
     }
 
     private static boolean isSkippedStatus(String status) {
@@ -144,6 +207,7 @@ final class ObjectSteps {
         entry.put("name", session.name());
         Selection selection = select(session, report);
         if (selection.isEmpty()) return SessionSteps.fail(entry, CliException.NEEDS_OPTION, "No detection report: run 'detect' first.");
+        selection.describe(entry);
         File prepared = session.prepared();
         try {
             var settings = workspace.settings();
@@ -265,6 +329,7 @@ final class ObjectSteps {
         entry.put("name", session.name());
         Selection selection = select(session, report);
         if (selection.isEmpty()) return SessionSteps.fail(entry, CliException.NEEDS_OPTION, "No detection report: run 'detect' first.");
+        selection.describe(entry);
         try {
             var settings = workspace.settings();
             FitsFileInformation[] files = null;

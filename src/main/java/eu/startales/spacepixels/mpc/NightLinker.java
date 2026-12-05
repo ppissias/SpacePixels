@@ -64,13 +64,13 @@ public final class NightLinker {
      * stacks better without motion ({@code stationaryScore > score}) are left out as fixed residuals.
      *
      * @param scores each faint mover's {score, stationary score} by ID; may be empty
-     * @param trailedOnly keep only short-trail faint movers (a short-trail report repeats its point report's tracks)
+     * @param include the objects to take (a report may cover only some kinds), chosen before any orbit is fitted
      */
     public static List<Candidate> candidates(NightLinks.Night night, String session, String report,
-                                             Map<String, double[]> scores, boolean trailedOnly) {
+                                             Map<String, double[]> scores, java.util.function.Predicate<ReportedObjects.ReportedObject> include) {
         List<Candidate> out = new ArrayList<>();
         for (ReportedObjects.ReportedObject o : night.report().objects()) {
-            if (trailedOnly && !o.trailed()) continue;
+            if (!include.test(o)) continue;
             double[] score = scores.get(o.id());
             Positions positions = positions(night, o, score);
             if (positions == null) continue;

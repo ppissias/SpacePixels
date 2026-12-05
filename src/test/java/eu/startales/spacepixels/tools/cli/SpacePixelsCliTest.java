@@ -14,6 +14,7 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -63,6 +64,25 @@ public class SpacePixelsCliTest {
         return root;
     }
 
+    /** A session that shares only its first exposure with another is a visit of its own, not a duplicate. */
+    @Test public void aSessionWithExposuresOfItsOwnIsNoDuplicate() throws Exception {
+        File root = workspace();
+        Path other = Files.createDirectories(root.toPath().resolve("other_visit"));
+        Path later = SyntheticDatasetFactory.createMono16FitsSequence(temporary.newFolder("later").toPath(), "frames", 8);
+        try (var frames = Files.list(root.toPath().resolve("prepared"))) {
+            Files.copy(frames.sorted().findFirst().orElseThrow(), other.resolve("a_first.fit"));
+        }
+        try (var frames = Files.list(later)) {
+            Files.copy(frames.sorted().toList().getLast(), other.resolve("b_later.fit"));
+        }
+        Run init = run("init", root.getPath(), "--site", "W84");
+        assertEquals(init.log, 0, init.exitCode);
+        Map<String, JsonObject> sessions = new HashMap<>();
+        init.json.getAsJsonArray("sessions").forEach(e -> sessions.put(e.getAsJsonObject().get("name").getAsString(), e.getAsJsonObject()));
+        assertFalse(sessions.get("other_visit").toString(), sessions.get("other_visit").has("duplicateOf"));
+        assertEquals("prepared", sessions.get("raw").get("duplicateOf").getAsString());
+    }
+
     /** A mistyped option is refused, not ignored; the command's own options and --workspace are accepted. */
     @Test public void unknownOptionsAreRefused() throws Exception {
         File root = workspace();
@@ -70,6 +90,20 @@ public class SpacePixelsCliTest {
         Run typo = run("detect", "--on-quality-warnng", "stop", "--workspace", root.getPath());
         assertEquals(CliException.INVALID_INPUT, typo.exitCode());
         assertTrue(typo.log(), typo.log().contains("Unknown option --on-quality-warnng for 'detect'"));
+        // The result says why, for a script, as for any other failure.
+        assertEquals("detect", typo.json.get("command").getAsString());
+        assertTrue(typo.json.get("problem").getAsString().contains("--on-quality-warnng"));
+        assertEquals(CliException.INVALID_INPUT, typo.json.get("exitCode").getAsInt());
+        Run noValue = run("inventory", "--workspace");
+        assertEquals(CliException.INVALID_INPUT, noValue.exitCode());
+        assertTrue(noValue.json.get("problem").getAsString().contains("--workspace needs a value"));
+        // A switch takes no value: --clear=false must not clear, --help=false must not print help.
+        for (String[] args : new String[][]{{"exclude", "s1", "--clear=false", "--workspace", root.getPath()},
+                {"inventory", "--help=false", "--workspace", root.getPath()}}) {
+            Run switched = run(args);
+            assertEquals(CliException.INVALID_INPUT, switched.exitCode());
+            assertTrue(switched.json.get("problem").getAsString().contains("is a switch and takes no value"));
+        }
         Run other = run("inventory", "--html", "--workspace", root.getPath());
         assertEquals(CliException.INVALID_INPUT, other.exitCode());
         assertEquals(0, run("inventory", "--workspace", root.getPath()).exitCode());
@@ -582,7 +616,7 @@ public class SpacePixelsCliTest {
         assertEquals(both, selAfterPoint.trailed());
 
         // 6. LinkSteps.candidates agrees with ObjectSteps.select (no duplicates, exact owning report per kind).
-        var linkCandidates = LinkSteps.candidates(workspace, List.of(session), new PrintStream(new ByteArrayOutputStream()));
+        var linkCandidates = LinkSteps.candidates(workspace, List.of(session), new ArrayList<>(), new PrintStream(new ByteArrayOutputStream()));
         Map<String, String> linkReportById = new HashMap<>();
         for (var c : linkCandidates) {
             String key = c.key();
@@ -596,6 +630,32 @@ public class SpacePixelsCliTest {
         assertEquals(both, namedSel.tracks());
         assertEquals(both, namedSel.point());
         assertEquals(both, namedSel.trailed());
+        assertTrue(selAfterPoint.notes().isEmpty());
+
+        // 8. After a frame was left out and only the point search ran again, the short-trail search from before is
+        // left out with a note: it was detected with that frame.
+        File afterExclusion = report(prepared, "detections_20261201_140000",
+                "{\"inputFrames\":[" + framesJson + "],\"rejectedFrames\":[2],\"findings\":[" + trackJson + "],\"faintMovers\":[" + fmJson + "],"
+                        + "\"faintMoverSearch\":{\"status\":\"completed\",\"fwhmPixels\":2.5}}", now + 5_000);
+        Files.writeString(afterExclusion.toPath().resolve("detection_config.json"), "{\"faintMoverMode\":1}");
+        var selAfterExclusion = ObjectSteps.select(session, null);
+        assertEquals(List.of(afterExclusion), selAfterExclusion.reports());
+        assertEquals(afterExclusion, selAfterExclusion.point());
+        assertEquals(null, selAfterExclusion.trailed());
+        assertEquals(1, selAfterExclusion.notes().size());
+        assertTrue(selAfterExclusion.notes().getFirst(), selAfterExclusion.notes().getFirst().startsWith(both.getName() + ": its short-trail faint movers are left out"));
+        Run objsAfterExclusion = run("objects", "s1", "--workspace", root.getPath());
+        assertEquals(1, objsAfterExclusion.json.getAsJsonArray("sessions").get(0).getAsJsonObject().getAsJsonArray("reportNotes").size());
+
+        // 9. A report from before reports recorded their inputs cannot be checked: it is used, with a note.
+        File legacy = report(prepared, "detections_20261201_150000",
+                "{\"findings\":[" + trackJson + "]}", now + 6_000);
+        Files.writeString(legacy.toPath().resolve("detection_config.json"), "{\"faintMoverMode\":0}");
+        var selLegacy = ObjectSteps.select(session, null);
+        assertEquals(afterExclusion, selLegacy.point());
+        assertEquals(both, selLegacy.trailed());
+        assertEquals(2, selLegacy.notes().size());
+        assertTrue(selLegacy.notes().stream().allMatch(n -> n.contains("cannot be told")));
     }
 
     /** --search accepts off, point, trailed and both (or null to follow the profile) and refuses anything else. */
