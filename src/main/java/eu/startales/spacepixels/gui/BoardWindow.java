@@ -271,8 +271,12 @@ final class BoardWindow extends JFrame {
         below.add(playback, BorderLayout.CENTER);
         centre.add(below, BorderLayout.SOUTH);
 
+        // Without its own minimum, the picture side would need its longest caption, title or the whole playback row,
+        // and the divider could not move: long texts are cut short instead.
+        centre.setMinimumSize(new Dimension(UiStyle.space(320), UiStyle.space(200)));
         JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, left, centre);
         split.setDividerLocation(UiStyle.space(300));
+        split.setContinuousLayout(true);
         split.setBorder(null);
         root.add(split, BorderLayout.CENTER);
 
