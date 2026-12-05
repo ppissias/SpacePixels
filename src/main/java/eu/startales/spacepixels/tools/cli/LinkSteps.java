@@ -217,7 +217,9 @@ final class LinkSteps {
 
     /**
      * Where an orbit falls in a prepared session's frames (through the session's plate solution with its correction),
-     * for {@code coverage}, {@code recover} and the board's blinks; null for an unprepared or unsolved session.
+     * for {@code coverage}, {@code recover} and the board's blinks; null for an unprepared or unsolved session. Whether
+     * a frame is on the path depends on the nominal position alone, so the uncertainty, which propagates every
+     * recovery sample orbit, is worked out only for the frames on the path: most sessions are far from it.
      */
     static SessionPath path(OrbitDetermination.Solution solution, ObservingSite site, WorkspaceSession session) throws Exception {
         if (session.prepared() == null) return null;
@@ -230,6 +232,11 @@ final class LinkSteps {
         for (int k = 0; k < files.length; k++) {
             FitsFileInformation file = files[k];
             Instant mid = Instant.ofEpochMilli(file.getObservationTimestamp() + file.getExposureDurationMillis() / 2);
+            // The nominal position predict would give, without its samples.
+            var nominal = RecoveryEphemeris.direction(solution.orbit(), mid, site);
+            if (nominal == null) continue;
+            double[] at = wcs.skyToPixel(nominal.ra(), nominal.dec());
+            if (at == null || at[0] < 0 || at[1] < 0 || at[0] >= file.getSizeWidth() || at[1] >= file.getSizeHeight()) continue;
             RecoveryEphemeris.Point p = RecoveryEphemeris.predict(solution.orbit(), solution.recoverySamples(), mid, site);
             if (p == null) continue;
             double[] px = wcs.skyToPixel(p.direction().ra(), p.direction().dec());
