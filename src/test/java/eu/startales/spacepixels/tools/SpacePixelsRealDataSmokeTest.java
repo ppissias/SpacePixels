@@ -37,7 +37,7 @@ public class SpacePixelsRealDataSmokeTest {
 
     /** The short asteroid sequence exercises tracking and complete report export. */
     @Test public void apophisTrackingAndReport() throws Exception {
-        var result = checkDataset("Apophis", 15, 14, false, false);
+        var result = checkDataset("Apophis", 15, 15, false, false);
         assertMovingTarget(result, 14, 619.71, 400.35, 604.34, 368.48);
     }
 
@@ -61,17 +61,17 @@ public class SpacePixelsRealDataSmokeTest {
 
     /** The small Filter3 session is the empty-result control. */
     @Test public void m31bEmptyResultAndReport() throws Exception {
-        var result = checkDataset("m31-b-reg", 38, 32, false, true);
+        var result = checkDataset("m31-b-reg", 38, 34, false, true);
         assertTrue("m31-b tracks", result.getPipelineResult().tracks.isEmpty());
         assertTrue("m31-b anomalies", result.getPipelineResult().anomalies.isEmpty());
     }
 
     /** The crowded stellar field exercises photometry readiness, measurements and CSV exports. */
     @Test public void m5PhotometryAndReport() throws Exception {
-        var result = checkDataset("m5-reg", 36, 32, true, false);
+        var result = checkDataset("m5-reg", 36, 35, true, false);
         var variables = result.getPipelineResult().variableStarAnalysis;
         assertEquals(PhotometricReadiness.Verdict.LIMITED, variables.readiness.verdict);
-        assertEquals("Measured stars in the reference field", 418, variables.stars.size());
+        assertEquals("Measured stars in the reference field", 422, variables.stars.size());
         assertEquals("Scored candidates in the reference run", 0, variables.candidates.size());
     }
 
@@ -104,6 +104,12 @@ public class SpacePixelsRealDataSmokeTest {
             var config = profile.getDetectionConfig();
             config.enableVariableStarDetection = true;
             config.enableFaintMoverSearch = false;
+            // This test checks that V3 is found, not the readiness limit: the crop's stars that are bright enough for
+            // the linearity check span 1.9 mag of linear response (median over the frames), just under the default
+            // 2.0. With the depth rule of quality control a 39th frame is kept, its median stack puts the two
+            // brightest stars, saturated in most frames, above the saturation limit, and their light no longer
+            // stretches the range as it did.
+            config.linearityMinRangeMag = 1.8;
             SpacePixelsPipelineResult result = new DefaultSpacePixelsPipelineApi().run(
                     SpacePixelsPipelineRequest.builder(croppedDir.toFile()).detectionConfig(config)
                             .inputPreparationMode(InputPreparationMode.AUTO_PREPARE_TO_16BIT_MONO)
