@@ -749,7 +749,7 @@ final class SessionSteps {
 
     private static FitsFileInformation[] read(File folder) throws Exception {
         try (FitsImportService importer = new FitsImportService(folder, null)) {
-            return importer.readFiles();
+            return importer.readHeaders();
         }
     }
 

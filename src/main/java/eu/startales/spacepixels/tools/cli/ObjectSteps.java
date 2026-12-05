@@ -155,6 +155,12 @@ final class ObjectSteps {
             var observer = SolarSystemQuery.observer(files, workspace.config());
             String today = java.time.LocalDate.now(java.time.ZoneOffset.UTC).toString();
             List<Map<String, Object>> out = new ArrayList<>();
+            // Each report's objects and where they are; one question to JPL and SkyBoT then covers all the reports of
+            // the session (its point and short-trail reports share the field and the time).
+            record Asked(File folder, NightLinks.Night night, List<ReportedObjects.ReportedObject> objects,
+                         List<ReportedObjects.ReportedObject> unidentified, KnownObjectIdentification.Search search, Map<String, Object> r) { }
+            List<Asked> asked = new ArrayList<>();
+            List<double[]> around = new ArrayList<>();
             for (File folder : selection.reports()) {
                 NightLinks.Night night = NightLinks.open(folder, settings.latitude, settings.longitude, settings.altitude);
                 var objects = night.report().objects().stream().filter(o -> selection.includes(folder, o)).toList();
@@ -171,47 +177,60 @@ final class ObjectSteps {
                     r.put("problem", nothing.getMessage());
                     continue;
                 }
-                log.println(session.name() + ": known objects near " + search.places().size() + " objects of " + folder.getName()
-                        + " (JPL and SkyBoT, no magnitude limit)");
-                SolarSystemObjects fetched = new SolarSystemClient().fetchNear(search.query(), search.around(),
-                        NearbyKnown.RADIUS_ARCSEC, text -> log.println("  " + text));
-                r.put("fetchSeconds", FetchStep.secondsByStep(fetched.fetchSteps));
+                asked.add(new Asked(folder, night, objects, unidentified, search, r));
+                around.addAll(search.around());
+            }
+            if (!asked.isEmpty()) {
+                int places = asked.stream().mapToInt(a -> a.search().places().size()).sum();
+                log.println(session.name() + ": known objects near " + places + " objects of "
+                        + String.join(", ", asked.stream().map(a -> a.folder().getName()).toList()) + " (JPL and SkyBoT, no magnitude limit)");
+                SolarSystemObjects fetched = new SolarSystemClient().fetchNear(asked.getFirst().search().query(), around,
+                        NearbyKnown.RADIUS_ARCSEC, SolarSystemStore.load(prepared), text -> log.println("  " + text));
+                entry.put("fetchSeconds", FetchStep.secondsByStep(fetched.fetchSteps));
                 if (fetched.source == null || fetched.source.isEmpty()) {
                     String why = fetched.problems.isEmpty() ? "JPL did not answer." : String.join(" ", fetched.problems);
                     entry.put("reports", out);
                     return SessionSteps.fail(entry, CliException.EXTERNAL, "The known objects could not be fetched (" + why + "); run identify again later.");
                 }
-                SolarSystemObjects saved = SolarSystemStore.load(prepared);
-                var outcome = KnownObjectIdentification.apply(night.report(), objects, saved, fetched, search, solution, today);
-                if (outcome.merged() && outcome.added() > 0) SolarSystemStore.save(prepared, outcome.used());
-                var later = new LinkedHashMap<>(LaterIdentifications.load(folder));
-                List<Map<String, Object>> changed = new ArrayList<>();
-                for (var c : outcome.confirmed().changed()) {
-                    later.put(c.after().id(), KnownObjectIdentification.entry(c.after(), "Identify all"));
-                    changed.add(change(c.after(), c.before().status()));
+                if (!fetched.problems.isEmpty()) entry.put("problems", fetched.problems);
+                for (Asked a : asked) {
+                    File folder = a.folder();
+                    var objects = a.objects();
+                    var unidentified = a.unidentified();
+                    var search = a.search();
+                    Map<String, Object> r = a.r();
+                    SolarSystemObjects saved = SolarSystemStore.load(prepared);
+                    var outcome = KnownObjectIdentification.apply(a.night().report(), objects, saved, fetched, search, solution, today);
+                    if (outcome.merged() && outcome.added() > 0) SolarSystemStore.save(prepared, outcome.used());
+                    var later = new LinkedHashMap<>(LaterIdentifications.load(folder));
+                    List<Map<String, Object>> changed = new ArrayList<>();
+                    for (var c : outcome.confirmed().changed()) {
+                        later.put(c.after().id(), KnownObjectIdentification.entry(c.after(), "Identify all"));
+                        changed.add(change(c.after(), c.before().status()));
+                    }
+                    for (var p : outcome.possible()) {
+                        later.put(p.id(), KnownObjectIdentification.entry(p, "Identify all"));
+                        changed.add(change(p, objects.stream().filter(o -> o.id().equals(p.id())).findFirst().map(ReportedObjects.ReportedObject::status).orElse(null)));
+                    }
+                    if (!changed.isEmpty()) LaterIdentifications.save(folder, later);
+                    IdentificationChecks.record(folder, IdentificationChecks.Kind.IDENTIFY, "identify", search.places().keySet(),
+                            fetched.problems);
+                    r.put("knownObjectsNearby", outcome.nearby().values().stream().flatMap(List::stream)
+                            .map(m -> m.name()).distinct().count());
+                    r.put("addedToPredictions", outcome.added());
+                    r.put("changed", changed);
+                    r.put("withoutKnownNearby", unidentified.stream().filter(o -> outcome.nearby().getOrDefault(o.id(), List.of())
+                            .stream().noneMatch(NearbyKnown.Match::motionAgrees)).count());
+                    List<Map<String, Object>> nearby = new ArrayList<>();
+                    for (var e : outcome.nearby().entrySet()) {
+                        if (e.getValue().isEmpty()) continue;
+                        Map<String, Object> n = new LinkedHashMap<>();
+                        n.put("id", e.getKey());
+                        n.put("known", e.getValue().stream().map(KnownObjectIdentification::describe).toList());
+                        nearby.add(n);
+                    }
+                    r.put("nearby", nearby);
                 }
-                for (var p : outcome.possible()) {
-                    later.put(p.id(), KnownObjectIdentification.entry(p, "Identify all"));
-                    changed.add(change(p, objects.stream().filter(o -> o.id().equals(p.id())).findFirst().map(ReportedObjects.ReportedObject::status).orElse(null)));
-                }
-                if (!changed.isEmpty()) LaterIdentifications.save(folder, later);
-                IdentificationChecks.record(folder, IdentificationChecks.Kind.IDENTIFY, "identify", search.places().keySet(),
-                        fetched.problems);
-                r.put("knownObjectsNearby", fetched.bodies.size());
-                r.put("addedToPredictions", outcome.added());
-                r.put("changed", changed);
-                r.put("withoutKnownNearby", unidentified.stream().filter(o -> outcome.nearby().getOrDefault(o.id(), List.of())
-                        .stream().noneMatch(NearbyKnown.Match::motionAgrees)).count());
-                List<Map<String, Object>> nearby = new ArrayList<>();
-                for (var e : outcome.nearby().entrySet()) {
-                    if (e.getValue().isEmpty()) continue;
-                    Map<String, Object> n = new LinkedHashMap<>();
-                    n.put("id", e.getKey());
-                    n.put("known", e.getValue().stream().map(KnownObjectIdentification::describe).toList());
-                    nearby.add(n);
-                }
-                r.put("nearby", nearby);
-                if (!fetched.problems.isEmpty()) r.put("problems", fetched.problems);
             }
             entry.put("reports", out);
             entry.put("status", "identified");
@@ -377,7 +396,7 @@ final class ObjectSteps {
 
     private static FitsFileInformation[] frames(File prepared) throws Exception {
         try (FitsImportService importer = new FitsImportService(prepared, null)) {
-            return importer.readFiles();
+            return importer.readHeaders();
         }
     }
 

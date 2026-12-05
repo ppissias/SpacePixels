@@ -2836,12 +2836,13 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         }
         var query = search.query();
         List<double[]> around = search.around();
+        var saved = predictions.get();
         identifyAllButton.setText("Cancel Identify all");
         compareLabel.setText("Asking JPL and SkyBoT for the known objects near the findings…");
         identifyWorker = new SwingWorker<eu.startales.spacepixels.solarsystem.SolarSystemObjects, String>() {
             @Override protected eu.startales.spacepixels.solarsystem.SolarSystemObjects doInBackground() throws Exception {
                 return new SolarSystemClient().fetchNear(query, around, eu.startales.spacepixels.mpc.NearbyKnown.RADIUS_ARCSEC,
-                        text -> publish(text));
+                        saved, text -> publish(text));
             }
 
             @Override protected void process(List<String> stages) {

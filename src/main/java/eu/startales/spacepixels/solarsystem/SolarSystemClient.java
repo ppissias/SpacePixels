@@ -40,6 +40,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.BiFunction;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -265,12 +266,43 @@ public final class SolarSystemClient {
      */
     public SolarSystemObjects fetchNear(SolarSystemQuery query, List<double[]> places, double radiusArcsec, Progress progress)
             throws InterruptedException {
-        return fetch(query, List.copyOf(places), radiusArcsec, progress);
+        return fetch(query, List.copyOf(places), radiusArcsec, null, progress);
+    }
+
+    /**
+     * As {@link #fetchNear(SolarSystemQuery, List, double, Progress)}, but an object whose JPL Horizons positions are
+     * already in {@code saved} (the session's predictions, for the same observer, over the whole span asked) keeps them
+     * instead of being asked again. The field searches are always asked: newly designated objects come from them.
+     */
+    public SolarSystemObjects fetchNear(SolarSystemQuery query, List<double[]> places, double radiusArcsec, SolarSystemObjects saved,
+                                        Progress progress) throws InterruptedException {
+        return fetch(query, List.copyOf(places), radiusArcsec, saved, progress);
     }
 
     /** {@link #fetch} for the whole field when {@code near} is null, else {@link #fetchNear}. */
     private SolarSystemObjects fetch(SolarSystemQuery query, List<double[]> near, double radiusArcsec, Progress progress)
             throws InterruptedException {
+        return fetch(query, near, radiusArcsec, null, progress);
+    }
+
+    /** The bodies of {@code saved} whose Horizons positions serve {@code query} as they are, by designation key. */
+    static Map<String, SolarSystemObjects.Body> reusable(SolarSystemObjects saved, SolarSystemQuery query) {
+        Map<String, SolarSystemObjects.Body> out = new HashMap<>();
+        if (saved == null || saved.bodies == null || !Objects.equals(saved.observer, query.observer().description())) return out;
+        // Horizons samples from the start of the span asked in steps, so its last sample may fall up to a step short of the end.
+        long from = query.startMillis() - CLOCK_CHECK_PAD_MILLIS + STEP_MILLIS, to = query.endMillis() + CLOCK_CHECK_PAD_MILLIS - STEP_MILLIS;
+        for (SolarSystemObjects.Body body : saved.bodies) {
+            if (body == null || body.orbitSolution == null || body.samples == null || body.samples.isEmpty()) continue;
+            if (body.samples.getFirst().timeMillis > from || body.samples.getLast().timeMillis < to) continue;
+            for (String key : SolarSystemObjects.designationKeys(body.name)) out.putIfAbsent(key, body);
+        }
+        return out;
+    }
+
+    private SolarSystemObjects fetch(SolarSystemQuery query, List<double[]> near, double radiusArcsec, SolarSystemObjects saved,
+                                     Progress progress) throws InterruptedException {
+        Map<String, SolarSystemObjects.Body> reusable = reusable(saved, query);
+        int reused = 0;
         SolarSystemObjects result = baseResult(query);
         ObservingSite site = query.observer().site();
         String horizon = site == null ? null : site.horizonProblem(result.field.centerRa, result.field.centerDec,
@@ -378,7 +410,13 @@ public final class SolarSystemClient {
                 Candidate candidate = crossing.get(i);
                 SolarSystemObjects.Body body = null;
                 String targetName = null;
-                if (i < refined && failuresInRow >= HORIZONS_FAILURES_BEFORE_STOP) {
+                SolarSystemObjects.Body kept = i < refined ? SolarSystemObjects.designationKeys(candidate.name()).stream()
+                        .map(reusable::get).filter(Objects::nonNull).findFirst().orElse(null) : null;
+                if (kept != null) {
+                    body = copy(kept);
+                    reused++;
+                    nextHorizons = i + 1;
+                } else if (i < refined && failuresInRow >= HORIZONS_FAILURES_BEFORE_STOP) {
                     notAskedAfterFailures++;
                     nextHorizons = i + 1;
                 } else if (i < refined) {
@@ -407,12 +445,19 @@ public final class SolarSystemClient {
                     addUniqueBody(result.bodies, bodyKeys, body, candidate.name(), targetName);
                 }
             }
-            result.fetchSteps.add(horizonsSummary(horizonsOk, refined - notAskedAfterFailures, false).elapsed(horizonsNanos / 1_000_000));
+            if (reused == 0 || refined - notAskedAfterFailures - reused > 0) {
+                result.fetchSteps.add(horizonsSummary(horizonsOk, refined - notAskedAfterFailures - reused, false).elapsed(horizonsNanos / 1_000_000));
+            }
+            if (reused > 0) {
+                result.fetchSteps.add(FetchStep.of("JPL Horizons", "Saved positions", FetchStep.Status.SUCCEEDED,
+                        count(reused, "object") + " from the session's predictions",
+                        "Their Horizons positions for this observer and span were already saved, so they were not asked again.", null, null));
+            }
             result.fetchSteps.addAll(objectFailures);
             if (!objectFailures.isEmpty()) {
                 result.problems.add(String.format(Locale.US, "JPL Horizons could not give positions for %d of %d objects; "
                         + "they use the field search's position and rate as straight-line motion, without an uncertainty.",
-                        objectFailures.size(), refined - notAskedAfterFailures));
+                        objectFailures.size(), refined - notAskedAfterFailures - reused));
             }
             if (notAskedAfterFailures > 0) {
                 String why = String.format(Locale.US, "JPL Horizons failed for %d objects in a row, so the remaining %d were not "
@@ -434,6 +479,7 @@ public final class SolarSystemClient {
             if (fieldVersion != null) sources.add("JPL SB-Ident API " + fieldVersion);
             if (skybotAnswered) sources.add("IMCCE SkyBoT");
             if (horizonsVersion != null) sources.add("JPL Horizons API " + horizonsVersion);
+            else if (reused > 0) sources.add("JPL Horizons (saved positions)");
             result.source = String.join(", ", sources);
             return result;
         } catch (InterruptedException interrupted) {
@@ -600,6 +646,17 @@ public final class SolarSystemClient {
         result.magnitudeLimit = query.magnitudeLimit();
         result.observer = query.observer().description();
         return result;
+    }
+
+    /** A copy of a saved body, so the result does not share it with the saved predictions. */
+    private static SolarSystemObjects.Body copy(SolarSystemObjects.Body saved) {
+        SolarSystemObjects.Body body = new SolarSystemObjects.Body();
+        body.name = saved.name;
+        body.comet = saved.comet;
+        body.orbitSolution = saved.orbitSolution;
+        body.addedBy = saved.addedBy;
+        body.samples = new ArrayList<>(saved.samples);
+        return body;
     }
 
     private HorizonsReply askHorizons(SolarSystemQuery query, Candidate candidate) throws InterruptedException {

@@ -72,23 +72,47 @@ public final class NightLinker {
         for (ReportedObjects.ReportedObject o : night.report().objects()) {
             if (trailedOnly && !o.trailed()) continue;
             double[] score = scores.get(o.id());
-            if (o.faintMover() && score != null && score.length > 1 && score[1] > score[0]) continue;
-            List<MpcObservation> observations = new ArrayList<>(night.observations(o));
-            if (o.faintMover() && !observations.isEmpty() && !clearSubStacks(night, o)) observations = new ArrayList<>();
-            boolean fitted = false;
-            if (observations.isEmpty() && o.faintMover()) {
-                observations = fittedPath(night, o, score == null ? Double.NaN : score[0]);
-                fitted = true;
-            }
-            if (observations.size() < 2) continue;
-            FindOrb.Orbit orbit = null;
-            if (observations.size() >= 3) {
-                try { orbit = OrbitDetermination.fit(observations, night.site()).orbit(); } catch (RuntimeException none) { }
-            }
+            Positions positions = positions(night, o, score);
+            if (positions == null) continue;
+            List<MpcObservation> observations = positions.observations();
             out.add(new Candidate(session, report, o.id(), o.kind(), o.status(), o.names(), score == null ? null : score[0],
-                    observations, fitted, night.site(), orbit));
+                    observations, positions.fitted(), night.site(), oneNightOrbit(observations, night.site())));
         }
         return out;
+    }
+
+    /** An object's positions for linking, and whether they lie along its fitted path rather than being measured. */
+    public record Positions(List<MpcObservation> observations, boolean fitted) { }
+
+    /**
+     * An object's positions as {@link #candidates} takes them, without fitting its one-night orbit: measured positions,
+     * a faint mover's saved sub-stacks when all are clear, else its fitted path; null for a faint mover that stacks better
+     * without motion (a fixed residual) or an object with fewer than two positions.
+     *
+     * @param score the faint mover's {score, stationary score}; may be null
+     */
+    public static Positions positions(NightLinks.Night night, ReportedObjects.ReportedObject o, double[] score) {
+        if (o.faintMover() && score != null && score.length > 1 && score[1] > score[0]) return null;
+        List<MpcObservation> observations = new ArrayList<>(night.observations(o));
+        if (o.faintMover() && !observations.isEmpty() && !clearSubStacks(night, o)) observations = new ArrayList<>();
+        boolean fitted = false;
+        if (observations.isEmpty() && o.faintMover()) {
+            observations = fittedPath(night, o, score == null ? Double.NaN : score[0]);
+            fitted = true;
+        }
+        return observations.size() < 2 ? null : new Positions(observations, fitted);
+    }
+
+    /**
+     * The one-night orbit the gates predict from, or null: with fewer than three positions, when the fit fails, or for an
+     * object slower than the default {@link Gates#minimumArcsecPerHour}, which the gates turn away before any
+     * prediction (a fixed residual: fitting it costs time and decides nothing).
+     */
+    private static FindOrb.Orbit oneNightOrbit(List<MpcObservation> observations, ObservingSite site) {
+        if (observations.size() < 3) return null;
+        double[] r = rate(observations);
+        if (r == null || Math.hypot(r[0], r[1]) < Gates.defaults().minimumArcsecPerHour()) return null;
+        try { return OrbitDetermination.fit(observations, site).orbit(); } catch (RuntimeException none) { return null; }
     }
 
     /**
@@ -139,12 +163,22 @@ public final class NightLinker {
 
     /** Every gated pair of candidates from different sessions (or reports of different nights) with its joint fit. */
     public static List<Link> link(List<Candidate> candidates, Gates gates) {
+        return link(candidates, gates, null);
+    }
+
+    /**
+     * As {@link #link(List, Gates)}, only for the pairs with an object of {@code session} (all pairs when null). The
+     * links {@link #mutuallyBest} keeps for that session's objects depend on no other pairs: each side's best is chosen
+     * towards the other's report, which is that session's.
+     */
+    public static List<Link> link(List<Candidate> candidates, Gates gates, String session) {
         List<Link> links = new ArrayList<>();
         for (int i = 0; i < candidates.size(); i++) {
             Candidate a = candidates.get(i);
             for (int j = i + 1; j < candidates.size(); j++) {
                 Candidate b = candidates.get(j);
                 if (a.session().equals(b.session())) continue;
+                if (session != null && !a.session().equals(session) && !b.session().equals(session)) continue;
                 Candidate first = a.middleMillis() <= b.middleMillis() ? a : b, second = first == a ? b : a;
                 Link link = gate(first, second, gates);
                 if (link != null) links.add(link);
@@ -166,6 +200,9 @@ public final class NightLinker {
         double sa = Math.hypot(ra[0], ra[1]), sb = Math.hypot(rb[0], rb[1]);
         if (Math.min(sa, sb) < gates.minimumArcsecPerHour()) return null;
         if (separationArcsec(lra, ldec, bm.raDegrees(), bm.decDegrees()) > 0.5 * sa * Math.abs(hours) + 600) return null;
+        // The rates and directions first: they cost nothing, the orbit's prediction below does.
+        double dpa = Math.abs(((Math.toDegrees(Math.atan2(ra[0], ra[1])) - Math.toDegrees(Math.atan2(rb[0], rb[1]))) + 540) % 360 - 180);
+        if (Math.abs(sa - sb) > Math.max(6, 0.35 * Math.max(sa, sb)) || (Math.max(sa, sb) >= gates.directionFromArcsecPerHour() && dpa > 25)) return null;
         boolean slow = sa < gates.slowArcsecPerHour() && sb < gates.slowArcsecPerHour();
         double offset = Double.POSITIVE_INFINITY;
         if (a.orbit() != null) {
@@ -175,8 +212,6 @@ public final class NightLinker {
         if (slow) offset = Math.min(offset, separationArcsec(lra, ldec, bm.raDegrees(), bm.decDegrees()) / 60);
         double gate = days < 0.5 ? gates.offsetArcmin() : gates.offsetArcmin() + gates.offsetArcminPerDay() * days;
         if (!(offset <= gate)) return null;
-        double dpa = Math.abs(((Math.toDegrees(Math.atan2(ra[0], ra[1])) - Math.toDegrees(Math.atan2(rb[0], rb[1]))) + 540) % 360 - 180);
-        if (Math.abs(sa - sb) > Math.max(6, 0.35 * Math.max(sa, sb)) || (Math.max(sa, sb) >= gates.directionFromArcsecPerHour() && dpa > 25)) return null;
         List<OrbitDetermination.SitedObservation> joint = new ArrayList<>();
         for (MpcObservation o : a.observations()) joint.add(new OrbitDetermination.SitedObservation(o, a.site()));
         for (MpcObservation o : b.observations()) joint.add(new OrbitDetermination.SitedObservation(o, b.site()));
@@ -251,10 +286,7 @@ public final class NightLinker {
             List<MpcObservation> moved = new ArrayList<>();
             for (MpcObservation m : c.observations()) moved.add(new MpcObservation(m.frameNumber(), m.midpointMillis(), m.exposureMillis(),
                     m.x(), m.y(), ((m.raDegrees() + dra) % 360 + 360) % 360, m.decDegrees() + ddec, m.rmsRaArcsec(), m.rmsDecArcsec(), m.astCat(), m.notes()));
-            FindOrb.Orbit orbit = null;
-            if (moved.size() >= 3) {
-                try { orbit = OrbitDetermination.fit(moved, c.site()).orbit(); } catch (RuntimeException none) { }
-            }
+            FindOrb.Orbit orbit = oneNightOrbit(moved, c.site());
             out.add(new Candidate(c.session(), c.report(), c.id(), c.kind(), c.status(), c.names(), c.score(), moved, c.fittedPath(), c.site(), orbit));
         }
         return out;

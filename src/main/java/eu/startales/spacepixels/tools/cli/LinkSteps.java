@@ -10,6 +10,7 @@ import eu.startales.spacepixels.mpc.MpcObservation;
 import eu.startales.spacepixels.mpc.NightLinker;
 import eu.startales.spacepixels.mpc.NightLinks;
 import eu.startales.spacepixels.mpc.OrbitDetermination;
+import eu.startales.spacepixels.mpc.ReportedObjects;
 import eu.startales.spacepixels.mpc.RecoveryEphemeris;
 import eu.startales.spacepixels.platesolve.PlateSolutionCorrection;
 import io.github.ppissias.jtransient.core.PathSearch;
@@ -19,6 +20,7 @@ import java.io.PrintStream;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -83,7 +85,7 @@ final class LinkSteps {
         if (allPairs) out.put("allGatedPairs", links.stream().map(LinkSteps::link).toList());
         if (control != null) {
             log.println("Control: " + control + "'s objects mirrored about its field centre...");
-            List<NightLinker.Link> chance = NightLinker.mutuallyBest(NightLinker.link(NightLinker.mirrored(candidates, control), gates), gates)
+            List<NightLinker.Link> chance = NightLinker.mutuallyBest(NightLinker.link(NightLinker.mirrored(candidates, control), gates, control), gates)
                     .stream().filter(l -> l.a().session().equals(control) || l.b().session().equals(control)).toList();
             long real = accepted.stream().filter(l -> l.a().session().equals(control) || l.b().session().equals(control)).count();
             out.put("control", Map.of("session", control, "linksWithItsObjects", real, "chanceLinks", chance.size(),
@@ -144,27 +146,40 @@ final class LinkSteps {
         return joint;
     }
 
-    /** The observations of objects named by key (session/report#id), with their sites, from the workspace's reports. */
+    /**
+     * The observations of objects named by key (session/report#id), with their sites, from the workspace's reports: the
+     * positions the linker takes for each ({@link NightLinker#positions}), each report opened once.
+     */
     static List<OrbitDetermination.SitedObservation> observations(Workspace workspace, List<String> keys, PrintStream log) throws Exception {
         if (keys.isEmpty()) throw new CliException(CliException.INVALID_INPUT, "Name the objects as session/report#id (from 'link' or 'objects').");
-        List<String> sessionNames = keys.stream().map(k -> k.substring(0, Math.max(0, k.indexOf('/')))).distinct().toList();
-        List<NightLinker.Candidate> candidates = new ArrayList<>();
-        for (String name : sessionNames) {
-            WorkspaceSession session = workspace.sessions(List.of(name)).getFirst();
-            for (String key : keys) {
-                if (!key.startsWith(name + "/")) continue;
-                String report = key.substring(key.indexOf('/') + 1, key.indexOf('#'));
-                var s = workspace.settings();
-                File folder = new File(session.prepared(), report);
-                if (!folder.isDirectory()) throw new CliException(CliException.INVALID_INPUT, "No report " + report + " in " + name + ".");
-                NightLinks.Night night = NightLinks.open(folder, s.latitude, s.longitude, s.altitude);
-                NightLinker.candidates(night, name, report, ObjectSteps.scores(folder), false).stream()
-                        .filter(c -> c.key().equals(key)).findFirst().ifPresentOrElse(candidates::add,
-                                () -> { throw new CliException(CliException.INVALID_INPUT, "No object " + key + " with positions."); });
-            }
-        }
+        var s = workspace.settings();
+        Map<String, WorkspaceSession> sessions = new HashMap<>();
+        Map<File, NightLinks.Night> nights = new HashMap<>();
+        Map<File, Map<String, double[]>> scores = new HashMap<>();
         List<OrbitDetermination.SitedObservation> joint = new ArrayList<>();
-        for (NightLinker.Candidate c : candidates) for (MpcObservation o : c.observations()) joint.add(new OrbitDetermination.SitedObservation(o, c.site()));
+        for (String key : keys) {
+            int slash = key.indexOf('/'), hash = key.indexOf('#');
+            if (slash < 0 || hash < slash) throw new CliException(CliException.INVALID_INPUT, "Not an object key (session/report#id): " + key);
+            String name = key.substring(0, slash), report = key.substring(slash + 1, hash);
+            WorkspaceSession session = sessions.get(name);
+            if (session == null) {
+                session = workspace.sessions(List.of(name)).getFirst();
+                sessions.put(name, session);
+            }
+            File folder = new File(session.prepared(), report);
+            if (!folder.isDirectory()) throw new CliException(CliException.INVALID_INPUT, "No report " + report + " in " + name + ".");
+            NightLinks.Night night = nights.get(folder);
+            if (night == null) {
+                night = NightLinks.open(folder, s.latitude, s.longitude, s.altitude);
+                nights.put(folder, night);
+                scores.put(folder, ObjectSteps.scores(folder));
+            }
+            String id = key.substring(hash + 1);
+            ReportedObjects.ReportedObject o = night.object(id);
+            NightLinker.Positions positions = o == null ? null : NightLinker.positions(night, o, scores.get(folder).get(id));
+            if (positions == null) throw new CliException(CliException.INVALID_INPUT, "No object " + key + " with positions.");
+            for (MpcObservation m : positions.observations()) joint.add(new OrbitDetermination.SitedObservation(m, night.site()));
+        }
         joint.sort(Comparator.comparingLong(o -> o.observation().midpointMillis()));
         return joint;
     }
@@ -269,7 +284,7 @@ final class LinkSteps {
     static SessionPath path(OrbitDetermination.Solution solution, ObservingSite site, WorkspaceSession session) throws Exception {
         if (session.prepared() == null) return null;
         FitsFileInformation[] files;
-        try (FitsImportService importer = new FitsImportService(session.prepared(), null)) { files = importer.readFiles(); }
+        try (FitsImportService importer = new FitsImportService(session.prepared(), null)) { files = importer.readHeaders(); }
         var resolved = WcsSolutionResolver.resolve(null, files, PlateSolutionCorrection.load(session.prepared()));
         if (resolved == null) return null;
         var wcs = resolved.getTransformer();

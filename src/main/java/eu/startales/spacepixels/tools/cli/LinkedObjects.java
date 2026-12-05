@@ -327,7 +327,7 @@ final class LinkedObjects {
         File folder = BoardFrames.framesFolder(base, session);
         String frameName = BoardFrames.frame(folder, frame).getName();
         FitsFileInformation[] files;
-        try (FitsImportService importer = new FitsImportService(folder, null)) { files = importer.readFiles(); }
+        try (FitsImportService importer = new FitsImportService(folder, null)) { files = importer.readHeaders(); }
         int index = -1;
         for (int i = 0; i < files.length; i++) if (files[i].getFileName().equals(frameName)) index = i;
         if (index < 0) {

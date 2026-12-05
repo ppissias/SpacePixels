@@ -17,6 +17,7 @@ import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
@@ -761,6 +762,61 @@ public class SolarSystemClientTest {
         assertEquals("2 objects in all: the near ones", 2, asked.stream().filter(url -> url.contains("horizons.api")).count());
         assertTrue(result.problems.toString(), result.problems.stream().anyMatch(p -> p.contains("1 of 2")));
         assertEquals("JPL SB-Ident API 1.1, IMCCE SkyBoT, JPL Horizons API 1.2", result.source);
+    }
+
+    /**
+     * An object whose Horizons positions the session's predictions already hold, for the same observer over the whole
+     * span, keeps them and is not asked again; the field searches are still asked. Saved for another observer, or
+     * without Horizons positions, it is asked.
+     */
+    @Test
+    public void fetchNearKeepsSavedHorizonsPositions() throws Exception {
+        List<String> asked = new ArrayList<>();
+        SolarSystemClient client = new SolarSystemClient((uri, timeout) -> {
+            String url = URLDecoder.decode(uri.toString(), StandardCharsets.UTF_8);
+            asked.add(url);
+            if (url.startsWith(SolarSystemClient.SKYBOT)) return "[]";
+            if (url.contains("sb_ident.api") && url.contains("sb-group=neo")) return fieldAnswer(List.of());
+            if (url.contains("sb_ident.api")) {
+                return fieldAnswer(List.of(row("1001 Gaussia (1923 OA)", "10:00:00.00", "+20 00'00.0\"", "20.4", "27.0", "14.4")));
+            }
+            if (url.contains("COMMAND='1001;'")) {
+                return horizonsAnswer("1001 Gaussia (1923 OA)", "JPL#43", "APmag", List.of(
+                        new double[]{-10, 150.0, 20.0, 20.4, 0.3, 0.3}, new double[]{70, 150.016, 20.008, 20.4, 0.3, 0.3}));
+            }
+            throw new AssertionError("Unexpected request: " + url);
+        });
+        SolarSystemQuery unlimited = new SolarSystemQuery(TRANSFORMER, 2000, 1600, START, END, Double.POSITIVE_INFINITY,
+                query().observer());
+        SolarSystemObjects saved = new SolarSystemObjects();
+        saved.observer = unlimited.observer().description();
+        var body = new SolarSystemObjects.Body();
+        body.name = "1001 Gaussia (1923 OA)";
+        body.orbitSolution = "JPL#42";
+        // As Horizons gives them: from 14 h before the span, in steps, the last a few minutes short of 14 h after it.
+        for (long t : new long[]{START - SolarSystemClient.CLOCK_CHECK_PAD_MILLIS, START, END,
+                END + SolarSystemClient.CLOCK_CHECK_PAD_MILLIS - 4 * 60_000L}) {
+            var sample = new SolarSystemObjects.Sample();
+            sample.timeMillis = t;
+            sample.ra = 150.0;
+            sample.dec = 20.0;
+            body.samples.add(sample);
+        }
+        saved.bodies = new ArrayList<>(List.of(body));
+
+        SolarSystemObjects result = client.fetchNear(unlimited, List.<double[]>of(new double[]{150.0, 20.0}), 60, saved, text -> { });
+        assertTrue("the field search is asked", asked.stream().anyMatch(url -> url.contains("sb_ident.api")));
+        assertTrue("Horizons is not asked", asked.stream().noneMatch(url -> url.contains("horizons.api")));
+        assertEquals("JPL#42", result.bodies.getFirst().orbitSolution);
+        assertNotSame(body, result.bodies.getFirst());
+        assertEquals(FetchStep.Status.SUCCEEDED, step(result.fetchSteps, "JPL Horizons", "Saved positions").status);
+        assertTrue(result.source, result.source.contains("JPL Horizons (saved positions)"));
+
+        asked.clear();
+        saved.observer = "another site";
+        result = client.fetchNear(unlimited, List.<double[]>of(new double[]{150.0, 20.0}), 60, saved, text -> { });
+        assertEquals(1, asked.stream().filter(url -> url.contains("horizons.api")).count());
+        assertEquals("JPL#43", result.bodies.getFirst().orbitSolution);
     }
 
     @Test

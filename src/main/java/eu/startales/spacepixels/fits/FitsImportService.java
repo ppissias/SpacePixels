@@ -68,6 +68,15 @@ public final class FitsImportService implements AutoCloseable {
         return checkCalibration(metadata(inputs, "Interactive import"));
     }
 
+    /**
+     * The validated metadata of the folder's frames, in frame order, read in parallel as {@link #readFiles} reads them
+     * headless, but without the sampled calibration check, which reads pixels and only warns: for steps that need the
+     * headers of a prepared folder, whose frames were checked when they were prepared.
+     */
+    public FitsFileInformation[] readHeaders() throws Exception {
+        return metadata(FitsInput.inspect(FitsInput.list(directory), executor, true), "Headers");
+    }
+
     /** Returns validated metadata in frame order without keeping it in the importer. */
     private static FitsFileInformation[] metadata(FitsInput.Input[] inputs, String stage) throws IOException {
         FitsFileInformation[] metadata = Arrays.stream(inputs)

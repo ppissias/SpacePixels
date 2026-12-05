@@ -49,7 +49,7 @@ final class StampSteps {
             ObjectSteps.Selection selection = ObjectSteps.select(session, report);
             if (selection.isEmpty()) return SessionSteps.fail(entry, CliException.NEEDS_OPTION, "No detection report: run 'detect' first.");
             FitsFileInformation[] files;
-            try (FitsImportService importer = new FitsImportService(session.prepared(), null)) { files = importer.readFiles(); }
+            try (FitsImportService importer = new FitsImportService(session.prepared(), null)) { files = importer.readHeaders(); }
             List<Map<String, Object>> written = new ArrayList<>();
             File folder = new File(session.prepared(), "stamps");
             for (File r : selection.reports()) {
@@ -120,7 +120,7 @@ final class StampSteps {
             List<MpcObservation> observations = night.observations(o);
             if (observations.isEmpty() && o.faintMover() && night.reduction().reduction() != null) {
                 FitsFileInformation[] files;
-                try (FitsImportService importer = new FitsImportService(session.prepared(), null)) { files = importer.readFiles(); }
+                try (FitsImportService importer = new FitsImportService(session.prepared(), null)) { files = importer.readHeaders(); }
                 log.println(key + ": measuring in sub-stacks");
                 var measured = FaintMoverSubStacks.measure(night.report(), o, files, night.reduction().reduction(), () -> false);
                 observations = measured == null ? List.of() : measured.observations();
