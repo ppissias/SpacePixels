@@ -90,6 +90,24 @@ public class LinkedExportTest {
         assertEquals(1, LinkedExport.includedNights(second, List.of(first), false));
     }
 
+    @Test
+    public void placesOnOtherNightsJoinTheObjectsTracklet() {
+        var first = night(START, "T9", ReportedObjects.NO_KNOWN_MATCH, List.of(), null);
+        var second = night(START + 4 * DAY, "T6", ReportedObjects.NO_KNOWN_MATCH, List.of(), null);
+        var place = new MpcObservation(0, START - 2 * DAY, 60_000, 5, 5, 337.5, -20.8, 0.1, 0.1, "Gaia3", "K");
+        var together = LinkedExport.object(List.of("a#T9", "b#T6"), List.of(first, second), List.of(place));
+        assertEquals(1, together.size());
+        assertEquals(7, together.getFirst().tracklet().observations().size());
+        assertEquals(place, together.getFirst().tracklet().observations().getFirst());
+        assertEquals(first.night().trkSub(first.object()), together.getFirst().tracklet().trkSub());
+
+        var known = night(START + 4 * DAY, "T6", ReportedObjects.KNOWN, List.of("649341"), null);
+        var named = LinkedExport.object(List.of("a#T9", "b#T6"), List.of(first, known), List.of(place));
+        assertEquals(3, named.size());
+        assertEquals("649341", named.getLast().tracklet().permID());
+        assertEquals(List.of(place), named.getLast().tracklet().observations());
+    }
+
     private static MpcRecords.Entry submitted(String designation) {
         var entry = new MpcRecords.Entry();
         entry.submittedUtc = "2022-08-22";

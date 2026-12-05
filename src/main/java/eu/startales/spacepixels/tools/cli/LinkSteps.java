@@ -333,6 +333,20 @@ final class LinkSteps {
         position.put("raDegrees", Math.round(found.getRaDegrees() * 1e6) / 1e6);
         position.put("decDegrees", Math.round(found.getDecDegrees() * 1e6) / 1e6);
         out.put("position", position);
+        if (r.located()) {
+            // The place found, measured in sub-stacks along the path (up to the board's stack of frames, spread over it).
+            List<LinkSteps.PathFrame> all = onPath.frames();
+            int take = Math.min(BoardSteps.STACK_FRAMES, all.size());
+            List<eu.startales.spacepixels.board.Board.StackFrame> path = new ArrayList<>();
+            for (int i = 0; i < take; i++) {
+                var f = all.get(take == 1 ? all.size() / 2 : (int) Math.round(i * (all.size() - 1.0) / (take - 1)));
+                path.add(new eu.startales.spacepixels.board.Board.StackFrame(f.file().getFileName(), f.x() + r.dx(), f.y() + r.dy()));
+            }
+            List<String> skipped = new ArrayList<>();
+            var measured = LinkedObjects.measure(workspace, workspace.root(), session.name(), path, skipped);
+            out.put("measurements", measured.stream().map(LinkedObjects::describe).toList());
+            if (!skipped.isEmpty()) out.put("skipped", skipped);
+        }
         return out;
     }
 

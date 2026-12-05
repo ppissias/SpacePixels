@@ -50,13 +50,8 @@ final class LinkedObjects {
      * offset's rounding (a uniform ±0.5 px, σ 0.29 px) is added to its uncertainty.
      */
     static final double WHOLE_PIXEL_SIGMA = Math.sqrt(1 / 12.0);
-    /**
-     * How far, in pixels, the object can lie from a search's whole-pixel place: half a pixel on each axis. A centroid
-     * measured there is kept within this plus three of its own errors; further, it has slid onto a neighbouring source.
-     */
-    static final double SEARCH_ROUNDING_PIXELS = Math.sqrt(0.5);
-    /** The signal-to-noise a search's place counts with at most when its centroid is not kept. */
-    static final double MAX_UNMEASURED_SNR = 5;
+    /** A recovered night is measured in up to this many sub-stacks of consecutive frames along the path. */
+    static final int SUB_STACKS = 3;
     private static final Pattern NAME = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,63}");
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
 
@@ -200,33 +195,36 @@ final class LinkedObjects {
         out.put("file", file(workspace, object.name).getPath());
         out.put("detections", object.detections);
         List<Map<String, Object>> places = new ArrayList<>();
-        for (Place p : object.places) {
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("source", p.source);
-            m.put("from", p.from);
-            m.put("session", p.session);
-            m.put("frame", p.frame);
-            if (p.stack) m.put("stack", true);
-            m.put("x", WorkspaceSession.round(p.x));
-            m.put("y", WorkspaceSession.round(p.y));
-            m.put("centroid", p.centroid);
-            if (p.snr != null) m.put("snr", WorkspaceSession.round(p.snr));
-            m.put("time", p.time);
-            m.put("raDegrees", Math.round(p.raDegrees * 1e6) / 1e6);
-            m.put("decDegrees", Math.round(p.decDegrees * 1e6) / 1e6);
-            m.put("uncertaintyArcsec", WorkspaceSession.round(p.uncertaintyArcsec));
-            places.add(m);
-        }
+        for (Place p : object.places) places.add(describe(p));
         out.put("places", places);
         return out;
     }
 
+    /** One place as listed. */
+    static Map<String, Object> describe(Place p) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        if (p.source != null) m.put("source", p.source);
+        if (p.from != null) m.put("from", p.from);
+        m.put("session", p.session);
+        m.put("frame", p.frame);
+        if (p.stack) m.put("stack", true);
+        m.put("x", WorkspaceSession.round(p.x));
+        m.put("y", WorkspaceSession.round(p.y));
+        m.put("centroid", p.centroid);
+        if (p.snr != null) m.put("snr", WorkspaceSession.round(p.snr));
+        m.put("time", p.time);
+        m.put("raDegrees", Math.round(p.raDegrees * 1e6) / 1e6);
+        m.put("decDegrees", Math.round(p.decDegrees * 1e6) / 1e6);
+        m.put("uncertaintyArcsec", WorkspaceSession.round(p.uncertaintyArcsec));
+        return m;
+    }
+
     /**
      * Takes a board panel into the object: the panel's objects as detections; in each session without a detection,
-     * the places the user clicked, else the place the path search found (measured with the centroid a click uses, on
-     * the stack along the orbit when the panel has one, else on the middle cut-out; the search's place, with its
-     * rounding, when the centroid moves further than the rounding and its own errors allow). A possible find is left
-     * out unless clicked. Places taken from this panel before are replaced.
+     * the places the user clicked, else where the path search found it, measured in up to {@value #SUB_STACKS}
+     * sub-stacks along the path ({@link BoardFrames#measureAlong}: the frames of the panel's stack along the orbit, or
+     * its cut-outs) and, when none shows it clearly there, the search's place with its rounding. A possible find is
+     * left out unless clicked. Places taken from this panel before are replaced.
      */
     private static void fromBoard(Workspace workspace, ObjectFile object, File boardFile, String panelId, List<String> skipped,
                                   PrintStream log) throws Exception {
@@ -276,25 +274,47 @@ final class LinkedObjects {
                 skipped.add(entry.getKey() + ": the path search possibly found it; click it in the Board window to take it.");
                 continue;
             }
-            Board.Cutout chosen = found.stream().filter(c -> c.stack != null && !c.stack.isEmpty()).findFirst()
-                    .orElse(found.get(found.size() / 2));
-            BoardFrames.Shown shown = BoardFrames.show(base, panel.blink, chosen);
-            double[] centre = shown.toImage(chosen.x, chosen.y);
-            BoardFrames.Measured m = shown.measure(centre[0], centre[1]);
-            boolean kept = m.centroid() && Math.hypot(m.x() - chosen.x, m.y() - chosen.y)
-                    <= SEARCH_ROUNDING_PIXELS + 3 * shown.starWidth() / (2.3548 * m.snr());
-            double x = kept ? m.x() : chosen.x, y = kept ? m.y() : chosen.y;
-            double snr = kept ? m.snr() : Double.isFinite(m.snr()) ? Math.min(Math.max(1, m.snr()), MAX_UNMEASURED_SNR) : 1;
-            Place p = place(workspace, base, chosen.session, chosen.frame, chosen.stack != null && !chosen.stack.isEmpty(), x, y, kept,
-                    Double.isFinite(m.snr()) ? m.snr() : null, shown.starWidth(), snr, kept ? 0 : WHOLE_PIXEL_SIGMA, skipped);
-            if (p == null) continue;
-            p.source = RECOVERED;
-            p.from = from;
-            object.places.add(p);
-            log.println(object.name + ": " + entry.getKey() + " " + (kept ? "measured" : m.centroid()
-                    ? "taken from the search (the centroid moved too far)" : "taken from the search") + " at "
-                    + Math.round(x * 10) / 10.0 + ", " + Math.round(y * 10) / 10.0);
+            Board.Cutout stacked = found.stream().filter(c -> c.stack != null && !c.stack.isEmpty()).findFirst().orElse(null);
+            List<Board.StackFrame> path = new ArrayList<>();
+            if (stacked != null) path.addAll(stacked.stack);
+            else for (Board.Cutout c : found) path.add(new Board.StackFrame(c.frame, c.x, c.y));
+            List<Place> measured = measure(workspace, base, entry.getKey(), path, skipped);
+            if (measured.isEmpty()) {
+                // No sub-stack showed it clearly where the search put it: the search's place, with its rounding.
+                Board.Cutout chosen = stacked != null ? stacked : found.get(found.size() / 2);
+                BoardFrames.Shown shown = BoardFrames.show(base, panel.blink, chosen);
+                Place p = place(workspace, base, chosen.session, chosen.frame, stacked != null, chosen.x, chosen.y, false, null,
+                        shown.starWidth(), 1, WHOLE_PIXEL_SIGMA, skipped);
+                if (p == null) continue;
+                measured = List.of(p);
+                log.println(object.name + ": " + entry.getKey() + " taken from the search at " + Math.round(chosen.x * 10) / 10.0
+                        + ", " + Math.round(chosen.y * 10) / 10.0);
+            } else {
+                log.println(object.name + ": " + entry.getKey() + " measured in " + measured.size() + " of "
+                        + Math.min(SUB_STACKS, path.size()) + (path.size() <= SUB_STACKS ? " frames" : " sub-stacks"));
+            }
+            for (Place p : measured) {
+                p.source = RECOVERED;
+                p.from = from;
+                object.places.add(p);
+            }
         }
+    }
+
+    /**
+     * The places of an object measured in up to {@value #SUB_STACKS} sub-stacks along its path in a session (frames
+     * with the object's place in each), each reduced at its middle frame; sub-stacks where it does not show clearly
+     * where the path puts it are left out.
+     */
+    static List<Place> measure(Workspace workspace, File base, String session, List<Board.StackFrame> path, List<String> skipped) throws Exception {
+        List<Place> places = new ArrayList<>();
+        File folder = BoardFrames.framesFolder(base, session);
+        for (BoardFrames.Along a : BoardFrames.measureAlong(folder, path, SUB_STACKS)) {
+            if (!a.centroid()) continue;
+            Place p = place(workspace, base, session, a.frame(), a.frames() > 1, a.x(), a.y(), true, a.snr(), a.starWidth(), a.snr(), 0, skipped);
+            if (p != null) places.add(p);
+        }
+        return places;
     }
 
     /**

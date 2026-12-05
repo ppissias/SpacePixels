@@ -88,7 +88,7 @@ public final class BoardFrames {
      */
     public record Shown(float[][] tile, Cutouts.Levels levels, File frame, double centreX, double centreY,
                         String position, double predictedX, double predictedY, double uncertaintyPixels,
-                        int originX, int originY, double starWidth) {
+                        int originX, int originY, double starWidth, double alignX, double alignY) {
         /** The cut-out drawn with a stretch. */
         public BufferedImage image(Cutouts.Stretch stretch) {
             return Cutouts.render(tile, levels, stretch);
@@ -123,8 +123,81 @@ public final class BoardFrames {
             var c = SubStackAstrometry.centroid(pixels, tx, ty, starWidth, Math.max(10, MEASURE_RADIUS_FWHM * starWidth));
             boolean found = c != null && c.snr() >= MEASURE_SNR && Math.hypot(c.x() - tx, c.y() - ty) <= MEASURE_REACH_FWHM * starWidth;
             double snr = c == null ? Double.NaN : c.snr();
-            return found ? new Measured(originX + c.x(), originY + c.y(), true, snr) : new Measured(click[0], click[1], false, snr);
+            return found ? new Measured(originX + c.x() - alignX, originY + c.y() - alignY, true, snr)
+                    : new Measured(click[0], click[1], false, snr);
         }
+    }
+
+    /**
+     * How far a stack shows its object from the reference frame's place, in pixels: each frame is cut at its own place
+     * rounded to a whole pixel, so the stacked object sits at the mean of the frames' roundings rather than at the
+     * reference's. Zero for one frame.
+     */
+    static double[] alignment(List<Board.StackFrame> stack, double referenceX, double referenceY) {
+        if (stack == null || stack.isEmpty()) return new double[]{0, 0};
+        double fx = 0, fy = 0;
+        for (Board.StackFrame f : stack) {
+            fx += f.x - Math.round(f.x);
+            fy += f.y - Math.round(f.y);
+        }
+        return new double[]{fx / stack.size() - (referenceX - Math.round(referenceX)), fy / stack.size() - (referenceY - Math.round(referenceY))};
+    }
+
+    /**
+     * How far, in pixels, an object can lie from a path search's whole-pixel place: half a pixel on each axis. A
+     * centroid measured there is kept within this plus three of its own errors; further, it has slid onto a
+     * neighbouring source.
+     */
+    public static final double SEARCH_ROUNDING_PIXELS = Math.sqrt(0.5);
+
+    /**
+     * One sub-stack measured along a path: its reference frame (the middle one) and number of frames, the object's
+     * place in the reference frame's pixels (the measured centroid, or the path's place when {@code centroid} is
+     * false), the centroid's signal-to-noise (NaN when it could not be measured) and the star width.
+     */
+    public record Along(String frame, int frames, double x, double y, boolean centroid, double snr, double starWidth) { }
+
+    /**
+     * Measures an object along its path in up to {@code groups} sub-stacks of consecutive frames, each the mean of
+     * its frames cut at their places on the path (as a stacked cut-out is): JTransient's windowed centroid started
+     * where the path puts the object, with the reference frame's star width. The centroid is kept when its
+     * signal-to-noise is at least {@value #MEASURE_SNR} and it lies within {@link #SEARCH_ROUNDING_PIXELS} plus three
+     * of its own errors of the path, which is where a search found it; the stack's whole-pixel alignment is undone.
+     */
+    public static List<Along> measureAlong(File folder, List<Board.StackFrame> path, int groups) throws Exception {
+        List<Along> out = new ArrayList<>();
+        int n = path.size(), k = Math.min(groups, n);
+        for (int g = 0; g < k; g++) {
+            List<Board.StackFrame> sub = path.subList(g * n / k, (g + 1) * n / k);
+            Board.StackFrame reference = sub.get(sub.size() / 2);
+            File referenceFile = frame(folder, reference.frame);
+            double width = starWidth(referenceFile);
+            double radius = Math.max(10, MEASURE_RADIUS_FWHM * width);
+            int size = 2 * (int) Math.ceil(radius) + 16, half = size / 2;
+            List<File> files = new ArrayList<>();
+            List<int[]> centres = new ArrayList<>();
+            double fracX = 0, fracY = 0;
+            for (Board.StackFrame f : sub) {
+                files.add(frame(folder, f.frame));
+                centres.add(new int[]{(int) Math.round(f.x), (int) Math.round(f.y)});
+                fracX += f.x - Math.round(f.x);
+                fracY += f.y - Math.round(f.y);
+            }
+            float[][] tile = Cutouts.stack(files, centres, size);
+            double[][] pixels = new double[size][];
+            for (int y = 0; y < size; y++) {
+                pixels[y] = new double[size];
+                for (int x = 0; x < size; x++) pixels[y][x] = tile[y][x];
+            }
+            // Where the path puts the object in the stack: the mean of the frames' roundings from the middle.
+            double tx = half + fracX / sub.size(), ty = half + fracY / sub.size();
+            var c = SubStackAstrometry.centroid(pixels, tx, ty, width, radius);
+            boolean kept = c != null && c.snr() >= MEASURE_SNR
+                    && Math.hypot(c.x() - tx, c.y() - ty) <= SEARCH_ROUNDING_PIXELS + 3 * width / (2.3548 * c.snr());
+            out.add(new Along(reference.frame, sub.size(), kept ? reference.x + c.x() - tx : reference.x,
+                    kept ? reference.y + c.y() - ty : reference.y, kept, c == null ? Double.NaN : c.snr(), width));
+        }
+        return out;
     }
 
     /** The centroid's sky ring reaches this many FWHM from the click. */
@@ -141,7 +214,7 @@ public final class BoardFrames {
     public record Measured(double x, double y, boolean centroid, double snr) { }
 
     /** A frame's star width from its FWHM header card, or 4 pixels without a plausible one. */
-    static double starWidth(File frame) {
+    public static double starWidth(File frame) {
         try (Fits fits = new Fits(frame)) {
             var card = FitsInput.getImageHDU(fits).getHeader().findCard("FWHM");
             double fwhm = card == null ? Double.NaN : DataQualityAreas.fwhmCard(card.getValue());
@@ -170,6 +243,7 @@ public final class BoardFrames {
             tile = Cutouts.cut(frame, cx, cy, size);
         }
         int half = size / 2;
+        double[] align = alignment(cutout.stack, cutout.x, cutout.y);
         // A frame position in image pixels: the cut puts pixel (cx, cy) at index half, and the first row at the bottom.
         java.util.function.DoubleUnaryOperator imageX = x -> half + (x - cx) + 0.5;
         java.util.function.DoubleUnaryOperator imageY = y -> size - 1 - (half + (y - cy)) + 0.5;
@@ -178,6 +252,6 @@ public final class BoardFrames {
                 cutout.predicted == null ? Double.NaN : imageX.applyAsDouble(cutout.predicted.x),
                 cutout.predicted == null ? Double.NaN : imageY.applyAsDouble(cutout.predicted.y),
                 cutout.uncertaintyPixels == null ? Double.NaN : cutout.uncertaintyPixels,
-                cx - half, cy - half, starWidth(frame));
+                cx - half, cy - half, starWidth(frame), align[0], align[1]);
     }
 }

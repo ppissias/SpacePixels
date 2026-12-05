@@ -12,6 +12,7 @@ import eu.startales.spacepixels.mpc.MpcRecords;
 import eu.startales.spacepixels.mpc.NightLinks;
 import eu.startales.spacepixels.mpc.ReportedObjects;
 import eu.startales.spacepixels.mpc.SavedMeasurements;
+import io.github.ppissias.jtransient.core.SubStackAstrometry;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
@@ -91,13 +92,16 @@ final class StampSteps {
      * Writes the named objects' observations as an MPC ADES PSV file: tracks' measured positions, faint movers'
      * sub-stacks (measured now when the window has not), the observations ticked in the window, else its spread
      * selection, unless every observation is asked for. With {@code oneObject} the keys are the nights of one object,
-     * which go into the file by the window's rule ({@link LinkedExport}); else each key is an object of its own. What
+     * which go into the file by the window's rule ({@link LinkedExport}); else each key is an object of its own. A
+     * linked object's places ({@code places}, from its object file; the keys are then its nights) go in with it when
+     * they are measured centroids of signal-to-noise {@value SubStackAstrometry#CLEAR_SNR} or more; the others are
+     * listed as left out. What
      * the user recorded about the MPC beside each report names or leaves out nights as in the window. The submission
      * details come from the SpacePixels settings and the workspace's site; the checker's problems are listed, and the
      * file is written as it is.
      */
     static Map<String, Object> export(Workspace workspace, List<String> keys, File out, boolean allObservations, boolean oneObject,
-                                      PrintStream log) throws Exception {
+                                      List<LinkedObjects.Place> places, PrintStream log) throws Exception {
         if (keys.isEmpty()) throw new CliException(CliException.INVALID_INPUT, "Name the objects as session/report#id.");
         if (keys.stream().distinct().count() < keys.size()) throw new CliException(CliException.INVALID_INPUT, "An object is named twice.");
         var s = workspace.settings();
@@ -134,9 +138,31 @@ final class StampSteps {
                         + " in the Asteroids & Comets window; name all its nights with --one-object to send them together.");
             }
         }
+        List<MpcObservation> extra = new ArrayList<>();
+        List<Map<String, Object>> leftOut = new ArrayList<>();
+        Map<String, Integer> perSession = new LinkedHashMap<>();
+        for (LinkedObjects.Place p : places) {
+            String why = !p.centroid ? "not a measured centroid"
+                    : p.snr == null || p.snr < SubStackAstrometry.CLEAR_SNR
+                    ? String.format(java.util.Locale.ROOT, "signal-to-noise %.1f, below %.0f", p.snr == null ? 0 : p.snr, SubStackAstrometry.CLEAR_SNR)
+                    : !NightLinks.sameSite(nights.getFirst().night().site(), p.site()) ? "observed from another site" : null;
+            if (why != null) {
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("session", p.session);
+                m.put("time", p.time);
+                m.put("reason", why);
+                leftOut.add(m);
+                continue;
+            }
+            extra.add(p.observation());
+            perSession.merge(p.session, 1, Integer::sum);
+        }
+        perSession.forEach((session, count) -> {
+            if (count == 1) notes.add(session + ": one observation of the object; the MPC asks for a few a night.");
+        });
         List<LinkedExport.Tracklet> exported = new ArrayList<>();
         if (oneObject) {
-            exported.addAll(LinkedExport.object(keys, nights));
+            exported.addAll(LinkedExport.object(keys, nights, extra));
         } else {
             for (int i = 0; i < keys.size(); i++) {
                 exported.add(LinkedExport.tracklet(keys.get(i), nights.get(i), nights.get(i).chosen(), List.of(), false));
@@ -153,11 +179,14 @@ final class StampSteps {
             for (int i = 0; i < keys.size(); i++) {
                 if (nights.get(i).chosen().stream().anyMatch(t.tracklet().observations()::contains)) in.add(keys.get(i));
             }
+            long placed = t.tracklet().observations().stream().filter(extra::contains).count();
+            String label = in.isEmpty() ? keys.getFirst() : in.getFirst();
             Map<String, Object> object = new LinkedHashMap<>();
-            object.put("key", in.getFirst());
+            object.put("key", label);
             if (in.size() > 1) object.put("keys", in);
             object.put("observations", t.tracklet().observations().size());
-            object.put("named", MpcExport.describe(t.tracklet(), in.getFirst().substring(in.getFirst().indexOf('#') + 1)));
+            if (placed > 0) object.put("places", placed);
+            object.put("named", MpcExport.describe(t.tracklet(), label.substring(label.indexOf('#') + 1)));
             objects.add(object);
         }
         AdesPsv.Context context = MpcExport.context(workspace.config());
@@ -167,6 +196,7 @@ final class StampSteps {
         result.put("file", out.getPath());
         result.put("objects", objects);
         result.put("notes", notes);
+        if (!places.isEmpty()) result.put("placesLeftOut", leftOut);
         result.put("problems", problems);
         return result;
     }

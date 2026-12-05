@@ -198,6 +198,15 @@ public final class LinkedExport {
      * not marked submitted; a designated or identified object's nights each in its own tracklet under that name.
      */
     public static List<Tracklet> object(List<String> labels, List<Night> nights) {
+        return object(labels, nights, List.of());
+    }
+
+    /**
+     * As {@link #object(List, List)}, with further measured observations of the object on nights without a report
+     * ({@code extra}, for example places recovered along its orbit): in the one tracklet of an unidentified object, or
+     * in a tracklet of their own under its designation or identification.
+     */
+    public static List<Tracklet> object(List<String> labels, List<Night> nights, List<MpcObservation> extra) {
         if (labels.size() != nights.size() || nights.isEmpty()) throw new IllegalArgumentException("One label per night.");
         var order = new ArrayList<Integer>();
         for (int i = 0; i < nights.size(); i++) order.add(i);
@@ -207,7 +216,15 @@ public final class LinkedExport {
         var others = new ArrayList<Night>();
         for (int i : order) if (i != ownIndex) others.add(nights.get(i));
         String all = String.join(", ", labels);
-        if (unidentified(own, others)) return List.of(tracklet(labels.get(ownIndex), own, own.chosen(), others, false));
+        if (unidentified(own, others)) {
+            Tracklet one = tracklet(labels.get(ownIndex), own, own.chosen(), others, false);
+            if (extra.isEmpty() || one.tracklet() == null) return List.of(one);
+            var merged = new ArrayList<>(one.tracklet().observations());
+            merged.addAll(extra);
+            merged.sort(Comparator.comparingLong(MpcObservation::midpointMillis));
+            String trkSub = one.tracklet().trkSub() != null ? one.tracklet().trkSub() : own.own(own.object(), List.of()).trkSub();
+            return List.of(new Tracklet(new AdesPsv.Tracklet(null, null, trkSub, merged), one.notes(), one.problems()));
+        }
 
         var result = new ArrayList<Tracklet>();
         String designation = designation(own, others);
@@ -234,6 +251,12 @@ public final class LinkedExport {
                 }
             }
             result.add(new Tracklet(tracklet, notes, problems));
+        }
+        if (!extra.isEmpty()) {
+            var sorted = new ArrayList<>(extra);
+            sorted.sort(Comparator.comparingLong(MpcObservation::midpointMillis));
+            var tracklet = designation != null ? MpcRecords.tracklet(designation, sorted) : own.own(named, sorted);
+            result.add(new Tracklet(tracklet, List.of(), List.of()));
         }
         return result;
     }

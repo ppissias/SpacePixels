@@ -120,20 +120,23 @@ final class Help {
                       the frames' star-free residuals are added along the predicted path at every offset within the
                       radius (the prediction's uncertainty + 3", 5" to 60", unless given), and the same search runs at
                       up to four control places 400 px away. Gives the signal-to-noise, the controls', the offset and
-                      the position found; found at 5 or more and 2 above every control, possible at 4 and 1 above.""";
+                      the position found; found at 5 or more and 2 above every control, possible at 4 and 1 above.
+                      Where found, measures it in up to 3 sub-stacks along the path, reduced like detections.""";
             case "stamps": return """
                     stamps [<session>...] --ids <id,id,...> [--report <detections folder>] [--size <pixels>]
                            [--workspace <folder>]
                       Writes a PNG per object into the session's stamps folder: cut-outs (64 px unless --size) from the
                       first, middle and last frames of its path and the mean of all its frames shifted along the path.""";
             case "export": return """
-                    export <session/report#id>... --out <file.psv> [--one-object] [--all-observations]
-                           [--workspace <folder>]
+                    export [<session/report#id>...] --out <file.psv> [--one-object] [--object <name>]
+                           [--all-observations] [--workspace <folder>]
                       Writes the objects' observations as an MPC ADES PSV file (the observations ticked in the
                       window, else six spread ones, unless --all-observations), with the submission details of your
                       SpacePixels settings, and lists what the MPC's checks would object to. Faint movers are measured
                       in sub-stacks when needed. --one-object: the keys are the nights of one object; an unidentified
-                      object's nights go into one tracklet under the earliest night's ID, as the MPC asks.""";
+                      object's nights go into one tracklet under the earliest night's ID, as the MPC asks.
+                      --object: a linked object (see 'object'), its nights as one object, with its places measured
+                      as centroids of signal-to-noise 5 or more; the others are listed as left out.""";
             case "exclude": return """
                     exclude [<session>] [--folder <dir>] [--frames <n or file,...>] [--board <frame-check board>]
                             [--include] [--clear] [--workspace <folder>]

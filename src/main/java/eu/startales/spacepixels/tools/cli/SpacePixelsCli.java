@@ -203,7 +203,16 @@ public final class SpacePixelsCli {
             }
             case "export": {
                 if (a.option("out") == null) throw new CliException(CliException.INVALID_INPUT, "export needs --out <file.psv>.");
-                document.putAll(StampSteps.export(workspace, a.positional, new File(a.option("out")), a.flag("all-observations"), a.flag("one-object"), log));
+                List<LinkedObjects.Place> places = List.of();
+                List<String> keys = a.positional;
+                boolean oneObject = a.flag("one-object");
+                if (a.option("object") != null) {
+                    var target = LinkedObjects.target(workspace, a.positional, a.option("object"));
+                    keys = target.keys();
+                    places = LinkedObjects.read(workspace, a.option("object")).places;
+                    oneObject = true;
+                }
+                document.putAll(StampSteps.export(workspace, keys, new File(a.option("out")), a.flag("all-observations"), oneObject, places, log));
                 return CliException.OK;
             }
             case "exclude": {
