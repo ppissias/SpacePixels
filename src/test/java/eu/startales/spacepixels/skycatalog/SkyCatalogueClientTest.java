@@ -14,7 +14,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
-/** Reads answers as the services give them (samples from real queries of the klangwolde-2 and M81 fields). */
+/** Reads answers as the services give them (samples from real queries of two test fields). */
 public class SkyCatalogueClientTest {
 
     @Test

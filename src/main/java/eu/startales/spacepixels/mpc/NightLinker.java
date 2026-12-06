@@ -19,12 +19,12 @@ import java.util.Set;
  * joint orbit's residuals decide. Mutually best pairs are joined into groups that may span several nights. A control
  * run with one night's objects moved to the opposite side of its field estimates how many links chance alone gives.
  *
- * <p>The gates, measured on DECam data at 0.26"/px (2026-11-30): the nights at most {@link Gates#maxDays} apart; the
+ * <p>The gates, measured on survey test data at 0.26"/px (2026-11-30): the nights at most {@link Gates#maxDays} apart; the
  * prediction within {@link Gates#offsetArcmin} plus {@link Gates#offsetArcminPerDay} per day (one-night orbits are
  * that uncertain); for objects slower than {@link Gates#slowArcsecPerHour} also a straight-line prediction, since a
  * one-night orbit of a distant object is nearly unconstrained; rates within the larger of 6"/h and 35 %; directions
  * within 25° (from {@link Gates#directionFromArcsecPerHour}); no object slower than {@link Gates#minimumArcsecPerHour}
- * (over one night it cannot be told from a fixed residual: on DECam data such pairs linked as often with the control's
+ * (over one night it cannot be told from a fixed residual: on the test data such pairs linked as often with the control's
  * mirrored positions as without); and a joint RMS of at most {@link Gates#maxRmsArcsec}.
  */
 public final class NightLinker {
@@ -34,7 +34,7 @@ public final class NightLinker {
     /** Linking limits. */
     public record Gates(double maxDays, double offsetArcmin, double offsetArcminPerDay, double slowArcsecPerHour,
                         double maxRmsArcsec, double minimumArcsecPerHour, double directionFromArcsecPerHour) {
-        /** The limits measured on DECam survey data. */
+        /** The limits measured on survey test data. */
         public static Gates defaults() { return new Gates(10, 0.5, 0.35, 15, 0.35, 1, 2); }
     }
 

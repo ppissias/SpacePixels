@@ -50,8 +50,8 @@ import java.util.regex.Pattern;
  * Identification API finds the objects in the field at the middle of the observing span; a second search, for
  * near-Earth objects only, covers {@value #NEO_MARGIN_DEG}° around the field. That catches fast ones that cross the
  * field during the night, and older frames need it too: the search picks its candidates by moving current orbits as
- * simple two-body orbits, which for a near-Earth object with a close approach in between can be degrees off (Apophis
- * on 2021-03-06: 4.4°, more than the search's own error estimate), and an object it does not pick is never computed
+ * simple two-body orbits, which for a near-Earth object with a close approach in between can be degrees off (4.4°
+ * for one such object in a test session, more than the search's own error estimate), and an object it does not pick is never computed
  * precisely. The near-Earth population is small, so the wide search stays quick. IMCCE's SkyBoT cone search then
  * looks again over the field; its catalogue and JPL's differ for some objects (recent designations, very faint ones),
  * so the objects it finds that JPL did not are added, matched by designation. JPL Horizons then

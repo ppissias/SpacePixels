@@ -16,7 +16,7 @@ import static org.junit.Assert.assertTrue;
 
 /** The settings page warns before a run when the fastest motion needs more trial motions than the engine searches. */
 public class FaintMoverMotionLimitTest {
-    /** 115 frames over about 283 minutes, as the B1m session of 2022-08-24. */
+    /** 115 frames over about 283 minutes, as in a deep test session. */
     private static FitsFileInformation[] session() {
         var files = new FitsFileInformation[115];
         Instant start = Instant.parse("2022-08-24T23:00:00Z");

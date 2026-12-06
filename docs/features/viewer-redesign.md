@@ -165,5 +165,5 @@ Each step is tested, checked on screen and committed separately.
 - Every legend swatch matches its marker on the image.
 - A layer switched in Preview Frame shows the same state when Blink opens.
 - Save to settings is disabled until a trial value changes; Revert restores the saved values.
-- Blink stepping skips excluded frames, and the Klangwolke-2 frame list and timeline show the gap after frame 18.
+- Blink stepping skips excluded frames, and on a test session the frame list and timeline show the gap after frame 18.
 - All previous shortcuts still work.

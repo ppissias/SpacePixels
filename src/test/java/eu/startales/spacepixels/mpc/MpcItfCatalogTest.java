@@ -67,7 +67,7 @@ public class MpcItfCatalogTest {
 
     @Test
     public void matchesSameNightAndNearbyNightsAndRejectsDistractors() throws Exception {
-        // B1m T9-like object at 2022-08-24T05:44:19 UTC (~day 24.23911): RA=357.04052, Dec=-1.78763, dRA*cos=-24.60"/h, dDec=-3.44"/h
+        // A test-session object at 2022-08-24T05:44:19 UTC (~day 24.23911): RA=357.04052, Dec=-1.78763, dRA*cos=-24.60"/h, dDec=-3.44"/h
         long epochMillis = LocalDate.of(2022, 8, 24).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
                 + Math.round(0.23911 * 86_400_000.0);
         var t9 = new MpcItfCatalog.FindingQuery("T9", epochMillis, 357.04052, -1.78763, -24.60, -3.44);

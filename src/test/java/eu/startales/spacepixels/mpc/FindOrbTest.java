@@ -12,7 +12,7 @@ import static org.junit.Assert.fail;
 
 /** Reads Find_Orb's total.json, refuses a result for other observations, and draws orbits where they belong. */
 public class FindOrbTest {
-    /** Shaped like Find_Orb's total.json for six DECam observations (values from a real fit, trimmed). */
+    /** Shaped like Find_Orb's total.json for six test observations (values from a real fit, trimmed). */
     private static final String TOTAL = """
             {"num": 1, "ids": ["S082401"], "objects": {"S082401": {"object": "S082401", "Find_Orb_version_iso": "2025-11-17T00:00:00Z",
               "elements": {"central body": "Sun", "frame": "J2000 ecliptic", "epoch_iso": "2022-08-24T00:00:00Z", "epoch": 2459815.5,

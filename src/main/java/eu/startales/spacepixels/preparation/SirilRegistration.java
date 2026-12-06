@@ -12,7 +12,7 @@ import java.util.Map;
  * The per-image registration Siril writes into a sequence file ({@code <name>_.seq}): for each image, the homography
  * that maps its pixels onto the reference image's. Siril counts rows from the top of the image; {@link #toFits}
  * converts a homography to FITS pixel coordinates (0-based, rows from the bottom), checked against the frames' own
- * plate solutions to better than 0.1 px on DECam frames.
+ * plate solutions to better than 0.1 px on test frames.
  */
 public final class SirilRegistration {
     /** Stateless parser. */

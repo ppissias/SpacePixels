@@ -29,45 +29,46 @@ import static org.junit.Assert.*;
 
 /**
  * Release smoke for Tier 1 of the local reference inventory, on scratch copies.
- * Outcomes use the distributed detection profile. Photometry is enabled for m5-reg and the cropped M81 check.
- * Klangwolke-2 and B1m are the two golden references and are outside this task.
+ * Outcomes use the distributed detection profile. Photometry is enabled for the globular cluster and the cropped
+ * variable-star check. The two golden references are outside this task. The sessions are loaded by their folder names
+ * in the inventory.
  */
 public class SpacePixelsRealDataSmokeTest {
     @Rule public final TemporaryFolder temporary = new TemporaryFolder();
 
     /** The short asteroid sequence exercises tracking and complete report export. */
-    @Test public void apophisTrackingAndReport() throws Exception {
+    @Test public void asteroidTrackingAndReport() throws Exception {
         var result = checkDataset("Apophis", 15, 15, false, false);
         assertMovingTarget(result, 14, 619.71, 400.35, 604.34, 368.48);
     }
 
     /** The compact spacecraft sequence keeps two streak tracks on the default profile. */
-    @Test public void integralStreakAndReport() throws Exception {
+    @Test public void spacecraftStreakAndReport() throws Exception {
         var result = checkDataset("Integral-spacecraft-challenge", 35, 35, false, false);
-        assertEquals("Integral streak tracks", 2L,
+        assertEquals("Spacecraft streak tracks", 2L,
                 result.getPipelineResult().tracks.stream().filter(track -> track.isStreakTrack).count());
-        assertEquals("Integral anomalies", 0, result.getPipelineResult().anomalies.size());
+        assertEquals("Spacecraft anomalies", 0, result.getPipelineResult().anomalies.size());
     }
 
     /**
      * The six-frame session warns about uncalibrated hot pixels and, on the default profile,
      * keeps one anomaly and no track. The auto-tuned baseline is a separate, heavier result.
      */
-    @Test public void iTelescopeHotPixelsAndReport() throws Exception {
+    @Test public void hotPixelSessionAndReport() throws Exception {
         var result = checkDataset("iTelescope-slow-mover-hot-pixels", 6, 6, false, false);
-        assertTrue("iTelescope tracks", result.getPipelineResult().tracks.isEmpty());
-        assertEquals("iTelescope anomalies", 1, result.getPipelineResult().anomalies.size());
+        assertTrue("Hot-pixel session tracks", result.getPipelineResult().tracks.isEmpty());
+        assertEquals("Hot-pixel session anomalies", 1, result.getPipelineResult().anomalies.size());
     }
 
     /** The small Filter3 session is the empty-result control. */
-    @Test public void m31bEmptyResultAndReport() throws Exception {
+    @Test public void galaxyEmptyResultAndReport() throws Exception {
         var result = checkDataset("m31-b-reg", 38, 34, false, true);
-        assertTrue("m31-b tracks", result.getPipelineResult().tracks.isEmpty());
-        assertTrue("m31-b anomalies", result.getPipelineResult().anomalies.isEmpty());
+        assertTrue("Galaxy session tracks", result.getPipelineResult().tracks.isEmpty());
+        assertTrue("Galaxy session anomalies", result.getPipelineResult().anomalies.isEmpty());
     }
 
     /** The crowded stellar field exercises photometry readiness, measurements and CSV exports. */
-    @Test public void m5PhotometryAndReport() throws Exception {
+    @Test public void globularClusterPhotometryAndReport() throws Exception {
         var result = checkDataset("m5-reg", 36, 35, true, false);
         var variables = result.getPipelineResult().variableStarAnalysis;
         assertEquals(PhotometricReadiness.Verdict.LIMITED, variables.readiness.verdict);
@@ -76,24 +77,24 @@ public class SpacePixelsRealDataSmokeTest {
     }
 
     /**
-     * A 1600x1600 crop of the M81 session around known VSX variable V3 (full-frame X=2789.5, Y=3941.9)
+     * A 1600x1600 crop of a galaxy-field session around a known VSX variable, V3 (full-frame X=2789.5, Y=3941.9)
      * verifies real variable-star detection, comparison neighbourhood crops, and photometry exports quickly.
      */
-    @Test public void m81CroppedVariableStarAndReport() throws Exception {
+    @Test public void croppedVariableStarAndReport() throws Exception {
         Path source = dataset("M81-kumar-L-dataset-registered");
         var images = FitsInput.list(source.toFile());
-        assertEquals("M81 source frame count", 41, images.length);
+        assertEquals("Source frame count", 41, images.length);
         int cropX = 2000;
         int cropY = 2550;
         int cropSize = 1600;
         double expectedX = 2789.5 - cropX;
         double expectedY = 3941.9 - cropY;
 
-        Path croppedDir = temporary.newFolder("m81-crop").toPath();
+        Path croppedDir = temporary.newFolder("variable-crop").toPath();
         for (var image : images) {
             cropFits16Bit(image.toPath(), croppedDir.resolve(image.getName()), cropX, cropY, cropSize, cropSize);
         }
-        Path home = temporary.newFolder("home-m81").toPath();
+        Path home = temporary.newFolder("home-variable-crop").toPath();
         String previousHome = System.getProperty("user.home");
         try {
             System.setProperty("user.home", home.toString());
@@ -115,13 +116,13 @@ public class SpacePixelsRealDataSmokeTest {
                             .inputPreparationMode(InputPreparationMode.AUTO_PREPARE_TO_16BIT_MONO)
                             .generateReport(true).build());
             var pipeline = result.getPipelineResult();
-            assertFalse("M81 crop stopped after quality control", pipeline.tooFewFrames);
+            assertFalse("The crop stopped after quality control", pipeline.tooFewFrames);
             var variables = pipeline.variableStarAnalysis;
             assertNotEquals(PhotometricReadiness.Verdict.NOT_READY, variables.readiness.verdict);
-            System.out.printf(Locale.ROOT, "Real-data smoke M81-crop: kept=%d, photometry=%s, stars=%d, candidates=%d%n",
+            System.out.printf(Locale.ROOT, "Real-data smoke variable-star crop: kept=%d, photometry=%s, stars=%d, candidates=%d%n",
                     pipeline.telemetry.totalFramesKept, variables.readiness.verdict,
                     variables.stars.size(), variables.candidates.size());
-            assertTrue("Known M81 variable V3 must be detected as HIGH_CONFIDENCE near (" + expectedX + ", " + expectedY + ")",
+            assertTrue("Known variable V3 must be detected as HIGH_CONFIDENCE near (" + expectedX + ", " + expectedY + ")",
                     variables.candidates.stream().anyMatch(c ->
                             c.tier == VariabilityTier.HIGH_CONFIDENCE
                                     && Math.hypot(c.x - expectedX, c.y - expectedY) <= 3.0));

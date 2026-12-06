@@ -146,7 +146,7 @@ public class FrameCalibrationInspectorTest {
 
     /**
      * Saturated stars whose level lies below the 16-bit limit after scaling (noisy flat cores) and a bright bad
-     * column fixed on the sensor are not references: the field's real shift is still measured. A DECam session
+     * column fixed on the sensor are not references: the field's real shift is still measured. A test session
      * shifted by 84 px read as aligned before (0 px).
      */
     @Test public void saturatedCoresAndBadColumnsDoNotHideAShift() throws Exception {
@@ -305,22 +305,22 @@ public class FrameCalibrationInspectorTest {
         assertTrue("whynot hot pixel count must be substantial", result.hotPixelCount() >= 50);
     }
 
-    /** Opt-in main calibrated benchmark must stay unflagged. */
+    /** Opt-in: the wide-field golden reference, a calibrated benchmark, must stay unflagged. */
     @Test
-    public void realBenchmarkDatasetKlangwolke2HasNoWarnings() throws Exception {
+    public void realWideFieldBenchmarkHasNoWarnings() throws Exception {
         String testDataRoot = System.getProperty("spacepixels.testdata.root");
         Assume.assumeTrue("Test data root is not available", testDataRoot != null && Files.isDirectory(Path.of(testDataRoot)));
 
-        File kw2Dir = new File(new File(testDataRoot, "klangwolke-2"), "_16bit_converted");
-        Assume.assumeTrue("klangwolke-2 _16bit_converted dataset is missing", kw2Dir.isDirectory());
+        File wideFieldDir = new File(new File(testDataRoot, "klangwolke-2"), "_16bit_converted");
+        Assume.assumeTrue("The wide-field benchmark dataset is missing", wideFieldDir.isDirectory());
 
-        File[] files = FitsInput.list(kw2Dir);
+        File[] files = FitsInput.list(wideFieldDir);
         FrameCalibrationInspector.InspectionResult result = FrameCalibrationInspector.inspect(files);
 
         assertNotNull(result);
-        assertFalse("klangwolke-2 must NOT be flagged as uncalibrated", result.isUncalibrated());
-        assertFalse("klangwolke-2 must NOT be flagged as misaligned", result.isMisaligned());
-        assertFalse("klangwolke-2 must not trigger any quality warnings", result.hasWarning());
+        assertFalse("The wide-field benchmark must NOT be flagged as uncalibrated", result.isUncalibrated());
+        assertFalse("The wide-field benchmark must NOT be flagged as misaligned", result.isMisaligned());
+        assertFalse("The wide-field benchmark must not trigger any quality warnings", result.hasWarning());
     }
 
     /** Opt-in reference coverage includes every other required clean dataset. */

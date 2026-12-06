@@ -104,7 +104,7 @@ public class ObservingSiteTest {
     }
 
     /**
-     * A DECam session at Cerro Tololo (2022-08-24, 05:12 to 09:57 UTC, field at RA 357.18°, Dec -1.79°): the real site
+     * A test session at Cerro Tololo (2022-08-24, 05:12 to 09:57 UTC, field at RA 357.18°, Dec -1.79°): the real site
      * sees it; the same coordinates typed without their signs put the site in Central Asia, in daylight, where the
      * field is far below the horizon.
      */

@@ -10,7 +10,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
-/** TAN-SIP solutions, against astropy's all_pix2world on the header of a real frame (dc-reg, 2502 × 1624). */
+/** TAN-SIP solutions, against astropy's all_pix2world on the header of a real test frame (2502 × 1624). */
 public class WcsSipTest {
 
     /** {x, y, RA, Dec} from astropy 7 with this header. */

@@ -392,7 +392,7 @@ final class KnownSolarSystemReport {
      * prediction's 3σ uncertainty there. At most {@value #OUTLIER_FRACTION} of the frames (rounded down, so none for
      * tracks under ten frames) may lie outside their limit, none beyond twice it, and the RMS of the distances must be
      * within the largest limit. One stray centroid, for example where the track passes a star, no longer breaks the
-     * identification of a long track: on a DECam session a known asteroid with 62 frames was rejected by two frames
+     * identification of a long track: on a test session a known asteroid with 62 frames was rejected by two frames
      * 3.4 and 3.6 px off against a limit of 3.1 px, with an RMS of 1.0 px.
      */
     static boolean agrees(List<Residual> residuals, double reviewFloor) {
