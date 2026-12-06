@@ -17,6 +17,7 @@ A request is a proposal until the maintainer decides on it. A settled choice is 
 | [F38](#f38-agent-board-the-agent-shows-results-and-the-user-reviews-them) | Agent board: the agent shows results and the user reviews them | Step 1 implemented 2026-12-01: board and review files, Board window (Agent ▾), `spacepixels-cli board` with orbit-following blinks; later steps proposed |
 | [F40](#f40-sessions-with-changing-transparency-and-seeing) | Sessions with changing transparency and seeing | Noted 2026-12-02 from two cloudy test nights; proposals, not decided |
 | [F45](#f45-faster-and-more-resilient-solar-system-predictions) | Faster and more resilient solar-system predictions | Requested 2026-12-03; stage 1 (User-Agent, one JPL request at a time, retries, timings) implemented 2026-12-03; Horizons reuse within a session done 2026-12-05; stages 2–4 proposed |
+| [F51](#f51-support-gaia-dr4-alongside-dr3) | Support Gaia DR4 alongside DR3 | Requested 2026-12-07. Repair the Heidelberg DR3 route and add DR4 as an opt-in catalogue. |
 
 Registration quality is owned by JTransient: [registration quality](../JTransient/FEATURE-REQUESTS.md#pt-5-registration-quality-and-shared-jitter-tolerances). ST-7 is closed: the maintainer confirmed that the [existing single faint-streak retention](../JTransient/ALGORITHM.md#135-faint-streak-search), using the shared elongation/size and shape checks, meets the request; no separate threshold is needed. The requested [plain-English scientific photometry overview](../JTransient/ALGORITHM.md#photometry-in-plain-english) is now in the algorithm reference. Application settings, reports and callers must follow any agreed engine changes in the same work.
 
@@ -506,4 +507,25 @@ The `identify` measurement over the test sessions, with step times, is still to 
 - Whether the SkyBoT fallback is automatic (recorded in `problems` and `fetchSteps`), as proposed, or a policy, and whether a "SkyBoT first" fast mode is wanted.
 - How close in time and on the sky sessions must be to share a field search.
 - For Stage 4, MPC or JPL elements, and the epoch gap beyond which local predictions defer to SkyBoT and JPL.
+
+## F51. Support Gaia DR4 alongside DR3
+
+**Request (2026-12-07).** Let users choose Gaia DR4 when fetching a session's sky catalogue, with Gaia DR3 as the initial default. Use the chosen release for overlays, the plate correction, field-depth estimates and catalogue-based photometry. Keep saved DR3 sessions usable without a new fetch.
+
+### Restore the Heidelberg DR3 route
+
+SpacePixels explicitly asks for `gaiadr3.gaia_source` in both the main star query and the field-depth queries. ARI Heidelberg moved older releases to a separate TAP service when it put DR4 online on 2026-12-02. Its existing `/tap/sync` endpoint serves DR4 and rejects the DR3 table with HTTP 400. The reported fetch recovered through VizieR Harvard. ESA's timeout was a separate service failure.
+
+Point SpacePixels' Heidelberg DR3 requests to `https://gaia.ari.uni-heidelberg.de/dr3_tap/sync` and keep the existing DR3 ADQL and CSV parsing. Live one-row probes verified the corrected route with both SpacePixels query shapes. The DR4 probe returned a row only after explicitly selecting `gaiadr4.gaia_source` on Heidelberg's DR4 endpoint. [ARI release notice](https://gaia.ari.uni-heidelberg.de/news.html) · [ARI DR3 TAP](https://gaia.ari.uni-heidelberg.de/dr3_tap.html) · [Current SpacePixels endpoint](src/main/java/eu/startales/spacepixels/skycatalog/SkyCatalogueClient.java#L94)
+
+### Proposed DR4 support
+
+1. **One release choice for the fetch.** Offer DR3 and DR4 in **Fetch Sky Catalogue** and expose the same choice to workspace `solve`. Query the main `gaiadr4.gaia_source` table for positions, proper motions, G, BP−RP, source ID and `ref_epoch`. Use the selected release for the main star list, depth patches and any deeper stars requested for plate fitting. Reuse ESA's authenticated TAP session when credentials are configured. Fail over to another provider that offers the selected release, such as ARI. If all providers fail, keep the previous usable catalogue and report its release. [Gaia DR4 data model](https://gea.esac.esa.int/archive/documentation/GDR4/Gaia_archive/chap_datamodel/sec_dm_main_source_catalogue/ssec_dm_gaia_source.html)
+2. **Carry the release and epoch through every consumer.** Persist both with the catalogue and show the actual release in the fetch summary, inventory and reports. Read older catalogues as DR3 at J2016.0. Use the recorded epoch for proper-motion propagation in overlays, plate fitting and report matching. DR4 uses J2017.5. Store source IDs as text and qualify them by release. Use the published cross-match if a workflow needs to compare source identities between releases. Ensure older SpacePixels builds cannot silently interpret a DR4 file as DR3. [Current epoch](src/main/java/eu/startales/spacepixels/skycatalog/SkyCatalogue.java#L24) · [ESA cross-match guidance](https://gea.esac.esa.int/archive/documentation/GDR4/Catalogue_consolidation/chap_cu9dr3xm/sec_cu9dr3xm_motivation/)
+3. **Record the catalogue used for each reduction.** Refit the plate correction when a session changes release. Tie saved astrometry to the correction used to produce it, so reopening an older report or exporting stored measurements preserves their provenance. For MPC submission, continue to use observations reduced against DR3 until the MPC publishes an accepted DR4 `astCat` value. SpacePixels currently writes `Gaia3`, and the MPC's list checked on 2026-12-07 has no DR4 code. [Astrometric reduction](src/main/java/eu/startales/spacepixels/mpc/AstrometricReduction.java#L25) · [MPC accepted ADES values](https://docs.minorplanetcenter.net/mpc-ops-docs/observations/valid-ades-values/#astcat-photcat-star-catalogs)
+
+### Verification
+
+- Check both query paths with recorded CSV responses, including missing proper motions or colour, and verify that a high-proper-motion star projects correctly from each release's epoch. Test same-release fallback, loading legacy DR3 files and invalidating the plate correction after a release change.
+- Run both releases on the same wide and deep reference sessions. Compare matched-star coverage, plate residuals on stars held out of the fit, photometric zero-point scatter, and main-field and depth-patch completeness. Check saved observations and ADES export after switching releases. Use those results to decide whether DR4 should become the default.
 
