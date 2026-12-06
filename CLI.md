@@ -11,6 +11,12 @@ Each command does one step for every session (or the sessions you name), with th
 
 The command line is new in 2026.12-01 ([feature request F04](FEATURE-REQUESTS.md#f04-command-line-for-asteroid-searches-by-ai-agents)).
 
+### Arguments from a file
+
+An argument `@<file>` is replaced by the file's lines, one argument per line: `spacepixels-cli @board-args.txt`. The file is UTF-8 text; blank lines are skipped, and lines are otherwise taken as written, without quoting and without reading further `@` files. `@@text` gives an argument that starts with `@`. Files and ordinary arguments can be mixed: `spacepixels-cli board candidates @panel.txt --workspace <folder>`.
+
+On Windows, put any argument that contains `"` in such a file. The installer's `spacepixels-cli.exe` splits an argument at its quotes and joins the arguments after it. The archive's `spacepixels-cli.bat` passes them on, but with an odd number of `"`, `cmd` can take `&`, `|`, `<` or `>` in the text as its own instructions. A `--note` or `--title` with arcseconds (`0.048"`) is the usual case.
+
 ## The workspace
 
 A workspace is either a single session folder holding calibrated frames directly, or a parent folder whose subfolders each hold one **session** (the calibrated frames of one detector over one night or one block of a night). Single-folder detection (`detect --folder <dir>`) also runs directly on any aligned folder without creating a workspace.

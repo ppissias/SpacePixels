@@ -167,7 +167,23 @@ def registerToolStartScripts = { String taskName, String launcherName, String to
         mainClass = toolMainClass
         classpath = files(tasks.named('jar')) + configurations.runtimeClasspath
         defaultJvmOpts = launcherJvmArgs
-        outputDir = layout.buildDirectory.dir("generated-scripts/${launcherName}").get().asFile
+        def scriptFolder = layout.buildDirectory.dir("generated-scripts/${launcherName}").get().asFile
+        outputDir = scriptFolder
+        // cmd reads the line that starts Java again after putting the arguments in it, and every " switches its
+        // quoting. An argument with an odd number of them made Gradle's "& call :exitWithErrorLevel & goto ..."
+        // after %* more arguments for the tool. Nothing follows %* here; the exit code is passed on the same way.
+        doLast {
+            def script = new File(scriptFolder, "${launcherName}.bat")
+            def text = script.getText('ISO-8859-1')
+            def generated = 'endlocal & "%JAVA_EXE%"'
+            def ending = ' %* & call :exitWithErrorLevel & goto exitWithErrorLevel'
+            if (!text.contains(generated) || !text.contains(ending)) {
+                throw new GradleException("Gradle's Windows start script changed; check ${script} for the arguments' line.")
+            }
+            text = text.replace("@rem endlocal doesn't take effect until after the line is parsed and variables are expanded\r\n", '')
+                    .replace('@rem which allows us to clear the local environment before executing the java command\r\n', '')
+            script.setText(text.replace(generated, '"%JAVA_EXE%"').replace(ending, ' %*\r\ngoto exitWithErrorLevel'), 'ISO-8859-1')
+        }
     }
 }
 

@@ -860,6 +860,30 @@ public class SpacePixelsCliTest {
     }
 
     /**
+     * Arguments read from a file reach the command whole, with quotes and characters the Windows launchers would
+     * split or act on; blank lines are skipped, a byte-order mark is dropped, and @@ gives an argument starting with @.
+     */
+    @Test public void argumentFilesPassTextWhole() throws Exception {
+        File root = workspace();
+        assertEquals(0, run("init", root.getPath(), "--site", "W84").exitCode);
+        File png = temporary.newFile("plot.png");
+        javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(20, 10, java.awt.image.BufferedImage.TYPE_BYTE_GRAY), "png", png);
+        String note = "RMS 0.048\", a 6.2; 0.168\" & b | c > d ±1° \"";
+        File arguments = temporary.newFile("args.txt");
+        Files.writeString(arguments.toPath(), "\uFEFFboard\nreview\n\n--panel\nplot\r\n--note\n" + note + "\n--picture\n" + png.getPath() + "\n",
+                StandardCharsets.UTF_8);
+        Run picture = run("@" + arguments.getPath(), "--title", "@@home", "--workspace", root.getPath());
+        assertEquals(picture.json.toString(), 0, picture.exitCode);
+        var board = eu.startales.spacepixels.board.Board.read(new File(root, "boards/review" + eu.startales.spacepixels.board.Board.SUFFIX));
+        assertEquals(note, board.panel("plot").note);
+        assertEquals("@home", board.panel("plot").title);
+
+        Run missing = run("board", "@" + new File(root, "nosuch.txt").getPath());
+        assertEquals(CliException.INVALID_INPUT, missing.exitCode);
+        assertTrue(missing.json.toString(), missing.json.get("problem").getAsString().startsWith("Cannot read the argument file"));
+    }
+
+    /**
      * init works on a single session folder directly; PreparedFolders resolves prepared_<timestamp> (newest completed
      * mono16 wins) and direct mono16 frame_*.fit, while rejecting non-mono16 frame_*.fit so prepare runs first.
      * Publishing and removing working folders is tested in SessionPreparationTest.

@@ -48,10 +48,11 @@ public final class SpacePixelsCli {
     static int execute(String[] args, PrintStream out, PrintStream log) {
         Arguments a;
         try {
+            args = withArgumentFiles(args);
             a = Arguments.parse(args);
         } catch (CliException wrong) {
             // The command, when one was named, for the result: the options are what could not be read.
-            String named = java.util.Arrays.stream(args).filter(arg -> !arg.startsWith("--")).findFirst()
+            String named = java.util.Arrays.stream(args).filter(arg -> !arg.startsWith("--") && !arg.startsWith("@")).findFirst()
                     .map(arg -> arg.toLowerCase(Locale.ROOT)).orElse(null);
             return refused(named, wrong, out, log);
         }
@@ -78,6 +79,38 @@ public final class SpacePixelsCli {
         document.put("exitCode", code);
         out.println(GSON.toJson(document));
         return code;
+    }
+
+    /**
+     * The arguments with each {@code @file} replaced by the file's lines, one argument per line (UTF-8; blank lines
+     * are skipped, nothing else is changed). A note or title with {@code "} cannot pass safely through the Windows
+     * launchers, which split or extend the arguments at quotes; from a file it reaches the command whole. A file's
+     * lines are not read for further files. {@code @@text} gives the argument {@code @text}.
+     */
+    static String[] withArgumentFiles(String[] args) throws CliException {
+        List<String> expanded = new ArrayList<>();
+        for (String arg : args) {
+            if (arg.startsWith("@@")) {
+                expanded.add(arg.substring(1));
+            } else if (arg.startsWith("@") && arg.length() > 1) {
+                Path file = Path.of(arg.substring(1));
+                List<String> lines;
+                try {
+                    lines = java.nio.file.Files.readAllLines(file, java.nio.charset.StandardCharsets.UTF_8);
+                } catch (java.io.IOException | RuntimeException unreadable) {
+                    throw new CliException(CliException.INVALID_INPUT, "Cannot read the argument file " + file.toAbsolutePath()
+                            + " (" + unreadable.getClass().getSimpleName() + (unreadable.getMessage() == null ? "" : ": " + unreadable.getMessage())
+                            + "). It must be UTF-8 text with one argument per line.");
+                }
+                for (int i = 0; i < lines.size(); i++) {
+                    String line = i == 0 && lines.get(0).startsWith("\uFEFF") ? lines.get(0).substring(1) : lines.get(i);
+                    if (!line.isBlank()) expanded.add(line);
+                }
+            } else {
+                expanded.add(arg);
+            }
+        }
+        return expanded.toArray(String[]::new);
     }
 
     /** The start of every result: the schema, the command and the build. */

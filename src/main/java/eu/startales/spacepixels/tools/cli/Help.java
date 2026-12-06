@@ -177,7 +177,8 @@ final class Help {
                 SpacePixels command line: headless detection for single folders and multi-session workspaces.
                 Every command prints one JSON document; progress goes to the error stream. Exit codes: 0 done,
                 1 internal error, 2 invalid input, 3 a setting or an earlier step is needed, 4 an external service
-                or tool failed, 5 some sessions failed.
+                or tool failed, 5 some sessions failed. @<file> reads arguments from a UTF-8 file, one per line;
+                on Windows, use it for any text with " (the launchers split or extend arguments at quotes).
 
                   init <folder>      make a folder (single session or parent of sessions) a workspace
                   inventory          list the sessions and what each needs next
