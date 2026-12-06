@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -68,6 +69,82 @@ public class BoardTextTest {
         assertEquals(List.of(new BoardText.Group("a", 0, 2), new BoardText.Group("b", 2, 5), new BoardText.Group("c", 5, 6)), groups);
         assertEquals("b · Original detection", BoardText.heading(panel, groups.get(1)));
         assertEquals("a · Prediction", BoardText.heading(panel, groups.get(0)));
+    }
+
+    /** Recorded session results decide the status, whatever the label says. */
+    @Test
+    public void recordedResultsDecideTheStatus() {
+        Board.Panel panel = panel(List.of("night2/detections_1#T9"));
+        panel.sessions = List.of(result("night1", Board.NOT_FOUND), result("night3", Board.NOT_SEARCHED));
+        assertEquals(BoardText.Status.NOT_FOUND, BoardText.status(panel, cutout("night1", Board.PREDICTED, "night1 · 01:00 UTC · predicted ±3.0\"")));
+        assertEquals(BoardText.Status.NOT_SEARCHED, BoardText.status(panel, cutout("night3", Board.PREDICTED, null)));
+    }
+
+    /**
+     * The summary names the original detection and the one linked to it, the joint orbit and what it rests on, one
+     * line for each other session (found, not found, too uncertain to show), the verdict's question, and then the
+     * agent's note.
+     */
+    @Test
+    public void theSummaryNamesTheOriginalTheLinkAndEveryOtherSession() {
+        Board.Panel panel = panel(List.of("night2/detections_1#T9", "night4/detections_2#FM8"));
+        panel.orbit = new Board.Orbit();
+        panel.orbit.a = 3.063;
+        panel.orbit.e = 0.059;
+        panel.orbit.i = 8.08;
+        panel.orbit.rmsArcsec = 0.05;
+        panel.orbit.observations = 59;
+        panel.orbit.places = 0;
+        panel.orbit.arcDays = 4.2;
+        Board.SessionResult found = result("night1", Board.FOUND);
+        found.snr = 16.8;
+        found.controlSnr = 5.4;
+        found.offsetArcsec = 3.0;
+        found.uncertaintyArcsec = 38.3;
+        Board.SessionResult far = result("night9", Board.TOO_UNCERTAIN);
+        far.uncertaintyArcsec = 423129.0;
+        panel.sessions = List.of(found, result("night2", Board.ORIGINAL), result("night4", Board.DETECTED), result("night5", Board.NOT_FOUND), far);
+        panel.note = "Program <X> & co.";
+        String html = BoardText.summaryHtml(panel);
+        assertTrue(html, html.contains("<b>Original detection:</b> night2 · track T9"));
+        assertTrue(html, html.contains("<b>Also detected:</b> night4 · faint mover FM8, linked to the original detection"));
+        assertTrue(html, html.contains("a 3.06 AU, e 0.06, i 8.1° · fitted to 59 observations over 4.2 days · RMS 0.05\""));
+        assertTrue(html, html.contains("Found by search") && html.contains("3.0\" from the prediction (±38.3″), signal-to-noise 16.8, noise peaks up to 5.4"));
+        assertTrue(html, html.contains("Not found") && html.contains("night5"));
+        assertTrue(html, html.contains("Not shown") && html.contains("too uncertain here (±118°)"));
+        assertTrue(html, html.contains("Your verdict: is this one real object"));
+        assertTrue("the note is escaped and comes last", html.contains("<b>Agent's note:</b> Program &lt;X&gt; &amp; co.</p></body>"));
+        assertEquals("the original and the linked detection are not among the other sessions", 1, html.split("night2", -1).length - 1);
+    }
+
+    /** A prediction that could be anywhere gets no cut-out: by its pixels, or on older boards by its label. */
+    @Test
+    public void predictionsThatCouldBeAnywhereAreNotShown() {
+        Board.Cutout wide = cutout("n", Board.PREDICTED, null);
+        wide.uncertaintyPixels = Board.LOOKABLE_UNCERTAINTY_PIXELS + 1;
+        assertFalse(BoardText.shown(wide));
+        Board.Cutout corner = cutout("n", Board.PREDICTED, "n · 2025-08-29 05:30 UTC · predicted ±423129.2\" · not searched: the prediction is uncertain");
+        corner.uncertaintyPixels = 0.0;
+        assertFalse("an older board's prediction that was not a number", BoardText.shown(corner));
+        Board.Cutout near = cutout("n", Board.PREDICTED, "n · 2025-08-29 05:30 UTC · predicted ±80.0\" · not searched");
+        near.uncertaintyPixels = 100.0;
+        assertTrue(BoardText.shown(near));
+        assertTrue(BoardText.shown(cutout("n", Board.DETECTED, null)));
+    }
+
+    /** A cut-out's recorded time gives the overview's caption. */
+    @Test
+    public void theRecordedTimeGivesTheCaption() {
+        Board.Cutout c = cutout("n", Board.DETECTED, null);
+        c.time = "2022-08-24T05:13:41.500Z";
+        assertEquals("05:13 UTC", BoardText.caption(c));
+    }
+
+    private static Board.SessionResult result(String session, String result) {
+        Board.SessionResult r = new Board.SessionResult();
+        r.session = session;
+        r.result = result;
+        return r;
     }
 
     private static Board.Panel panel(List<String> objects) {

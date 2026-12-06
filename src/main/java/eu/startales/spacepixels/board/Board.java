@@ -89,6 +89,49 @@ public final class Board {
          * example after the orbit gained observations); absent when the agent did not say.
          */
         public List<String> objects;
+        /** Optional: the joint orbit the blink follows, as the window summarises it. */
+        public Orbit orbit;
+        /**
+         * Optional: what happened in each session the orbit falls in, in time order, including those given no cut-out
+         * because the prediction is too uncertain there; the window's summary and the cut-outs' statuses come from it.
+         */
+        public List<SessionResult> sessions;
+    }
+
+    /** A blink's joint orbit: its elements, its fit and what it is fitted to. */
+    public static final class Orbit {
+        /** Semi-major axis (AU), eccentricity, inclination (degrees) and the fit's RMS (arcseconds). */
+        public Double a, e, i, rmsArcsec;
+        /** How many observations it is fitted to, how many of them are measured places, and the days they span. */
+        public Integer observations, places;
+        public Double arcDays;
+    }
+
+    /** What happened in a session: the original detection, another detection, the path search's result, or why there was none. */
+    public static final String ORIGINAL = "original", FOUND = "found", NOT_FOUND = "not found", NOT_SEARCHED = "not searched",
+            TOO_UNCERTAIN = "too uncertain";
+    /** The known values of {@link SessionResult#result}. */
+    public static final List<String> RESULTS = List.of(ORIGINAL, Board.DETECTED, FOUND, Board.POSSIBLE, NOT_FOUND, NOT_SEARCHED, TOO_UNCERTAIN);
+    /**
+     * The largest prediction uncertainty, in pixels, whose circle still fits in the largest cut-out: a session where
+     * the prediction is more uncertain gets no cut-out, since it could show any patch of sky.
+     */
+    public static final double LOOKABLE_UNCERTAINTY_PIXELS = MAX_SIZE / 2.0 - 8;
+
+    /** One session of a blink and what happened there. */
+    public static final class SessionResult {
+        public String session;
+        /** One of {@link #RESULTS}: {@value #ORIGINAL}, {@value #DETECTED} (also detected), {@value #FOUND},
+         *  {@value #POSSIBLE}, {@value #NOT_FOUND}, {@value #NOT_SEARCHED} or {@value #TOO_UNCERTAIN}. */
+        public String result;
+        /** The detections of the blink's objects in this session ({@code session/report#id}). */
+        public List<String> objects;
+        /** The middle of the frames the orbit falls in (ISO 8601, UTC). */
+        public String time;
+        /** The path search: the signal-to-noise found, the highest control's, and the offset from the prediction. */
+        public Double snr, controlSnr, offsetArcsec;
+        /** The prediction's uncertainty (the semi-major axis of its error ellipse), for a session without a detection. */
+        public Double uncertaintyArcsec;
     }
 
     /** Where a cut-out's centre comes from. */
@@ -134,6 +177,8 @@ public final class Board {
         public Point predicted;
         /** For a prediction: its uncertainty (the semi-major axis of the error ellipse) in the frame's pixels. */
         public Double uncertaintyPixels;
+        /** Optional: the frame's middle time (ISO 8601, UTC), for the window's captions. */
+        public String time;
     }
 
     /** A position in a frame's pixels. */
@@ -226,6 +271,13 @@ public final class Board {
                     if (c.uncertaintyPixels != null && !(c.uncertaintyPixels >= 0)) problems.add(where + ": uncertaintyPixels must be 0 or more.");
                     int size = size(p.blink, c);
                     if (size < MIN_SIZE || size > MAX_SIZE) problems.add(where + ": the size must be " + MIN_SIZE + " to " + MAX_SIZE + " pixels.");
+                }
+                if (p.sessions != null) for (int k = 0; k < p.sessions.size(); k++) {
+                    SessionResult r = p.sessions.get(k);
+                    if (r == null || blank(r.session)) problems.add(name + ", session " + (k + 1) + " names no session.");
+                    else if (r.result == null || !RESULTS.contains(r.result)) {
+                        problems.add(name + ", session " + r.session + ": result must be one of " + String.join(", ", RESULTS) + ".");
+                    }
                 }
                 if (p.blink.frameMillis != null && (p.blink.frameMillis < 50 || p.blink.frameMillis > 10_000)) {
                     problems.add(name + ": frameMillis must be 50 to 10000.");

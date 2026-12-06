@@ -63,6 +63,42 @@ public class LinkStepsTest {
         }
     }
 
+    /**
+     * A session's prediction is searched up to 57" of uncertainty, shown to look at while its circle fits in the largest
+     * cut-out, and too uncertain beyond: the board gives such a session no cut-out, since it could show any patch of sky.
+     */
+    @Test public void aPredictionIsSearchedShownOrTooUncertainByItsUncertainty() throws Exception {
+        File root = temporary.newFolder("root");
+        ObservingSite site = new ObservingSite(37.9, 23.7, 120, ObservingSite.FROM_CONFIGURATION);
+        var centre = RecoveryEphemeris.direction(ORBIT, Instant.parse("2026-04-08T00:00:17Z"), site);
+        SyntheticDatasetFactory.createSolvedMono16FitsSequence(root.toPath(), "night", 6, centre.ra(), centre.dec());
+        Workspace workspace = Workspace.create(root, "", "37.9", "23.7", "120", null, null);
+        var solution = new OrbitDetermination.Solution(ORBIT, List.of(ORBIT), List.of(ORBIT));
+        LinkSteps.SessionPath path = LinkSteps.path(solution, workspace, site, workspace.sessions().getFirst());
+
+        LinkSteps.Reach exact = LinkSteps.reach(path);
+        assertEquals("one orbit has no spread", LinkSteps.SEARCHABLE, exact.verdict());
+        double scale = exact.scaleArcsec();
+        double lookablePixels = eu.startales.spacepixels.board.Board.LOOKABLE_UNCERTAINTY_PIXELS;
+        org.junit.Assert.assertTrue("the synthetic frames' pixels are large enough for the three cases", lookablePixels * scale > 60);
+        assertEquals(LinkSteps.SEARCHABLE, LinkSteps.reach(uncertain(path, 50)).verdict());
+        LinkSteps.Reach look = LinkSteps.reach(uncertain(path, 0.9 * lookablePixels * scale));
+        assertEquals(LinkSteps.LOOKABLE, look.verdict());
+        assertEquals(0.9 * lookablePixels, look.uncertaintyPixels(), 1e-6);
+        assertEquals(LinkSteps.TOO_UNCERTAIN, LinkSteps.reach(uncertain(path, 1.1 * lookablePixels * scale)).verdict());
+    }
+
+    /** The path with every frame's uncertainty set to this many arcseconds, the largest on the middle frame. */
+    private static LinkSteps.SessionPath uncertain(LinkSteps.SessionPath path, double arcsec) {
+        List<LinkSteps.PathFrame> frames = new java.util.ArrayList<>();
+        for (int i = 0; i < path.frames().size(); i++) {
+            LinkSteps.PathFrame f = path.frames().get(i);
+            double u = i == path.frames().size() / 2 ? arcsec : arcsec / 2;
+            frames.add(new LinkSteps.PathFrame(f.file(), f.number(), f.time(), f.x(), f.y(), u / 60));
+        }
+        return new LinkSteps.SessionPath(frames, path.excluded(), path.files(), path.wcs());
+    }
+
     private static List<Integer> numbers(LinkSteps.SessionPath path) {
         return path.frames().stream().map(LinkSteps.PathFrame::number).toList();
     }

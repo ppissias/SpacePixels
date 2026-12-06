@@ -272,11 +272,45 @@ final class LinkSteps {
             if (!path.frames().isEmpty()) {
                 s.put("first", frame(path.frames().getFirst()));
                 s.put("last", frame(path.frames().getLast()));
+                Reach reach = reach(path);
+                s.put("prediction", reach.verdict());
+                if (reach.uncertaintyArcsec() > 0) s.put("uncertaintyArcsec", WorkspaceSession.round(reach.uncertaintyArcsec()));
             }
             found.add(s);
         }
         out.put("sessions", found);
         return out;
+    }
+
+    /** A prediction the path search covers ({@code recover}, and {@code board} where the object was not detected). */
+    static final String SEARCHABLE = "searchable";
+    /** A prediction too uncertain to search, whose uncertainty circle still fits in the largest cut-out. */
+    static final String LOOKABLE = "lookable";
+    /** A prediction that could be anywhere in the frame or beyond: {@code board} gives it no cut-out. */
+    static final String TOO_UNCERTAIN = "too uncertain";
+    /** The largest uncertainty, in arcseconds, that the path search covers. */
+    static final double SEARCHED_UNCERTAINTY_ARCSEC = 57;
+
+    /**
+     * How far an orbit's prediction can be followed in a session: its largest uncertainty over the frames on the path
+     * (the semi-major axis of the error ellipse), in arcseconds and in the frames' pixels, and whether that is
+     * {@value #SEARCHABLE} (up to {@value #SEARCHED_UNCERTAINTY_ARCSEC}"), {@value #LOOKABLE} (its circle fits in the
+     * largest cut-out) or {@value #TOO_UNCERTAIN}.
+     */
+    record Reach(String verdict, double uncertaintyArcsec, double uncertaintyPixels, double scaleArcsec) { }
+
+    /** The reach of a session path with at least one frame. */
+    static Reach reach(SessionPath path) {
+        var middle = path.frames().get(path.frames().size() / 2);
+        var a = path.wcs().pixelToSky(middle.x(), middle.y());
+        var b = path.wcs().pixelToSky(middle.x() + 1, middle.y());
+        double scale = eu.startales.spacepixels.util.SkyMath.separationArcsec(a.getRaDegrees(), a.getDecDegrees(), b.getRaDegrees(), b.getDecDegrees());
+        double arcsec = path.frames().stream().map(PathFrame::semiMajorArcmin).filter(java.util.Objects::nonNull)
+                .mapToDouble(u -> u * 60).max().orElse(0);
+        double pixels = arcsec / scale;
+        String verdict = arcsec <= SEARCHED_UNCERTAINTY_ARCSEC ? SEARCHABLE
+                : pixels <= eu.startales.spacepixels.board.Board.LOOKABLE_UNCERTAINTY_PIXELS ? LOOKABLE : TOO_UNCERTAIN;
+        return new Reach(verdict, arcsec, pixels, scale);
     }
 
     /** One frame where an orbit falls: the frame, its middle time, the pixel position, and the uncertainty (or null). */
@@ -318,11 +352,12 @@ final class LinkSteps {
             var nominal = RecoveryEphemeris.direction(solution.orbit(), mid, site);
             if (nominal == null) continue;
             double[] at = wcs.skyToPixel(nominal.ra(), nominal.dec());
-            if (at == null || at[0] < 0 || at[1] < 0 || at[0] >= file.getSizeWidth() || at[1] >= file.getSizeHeight()) continue;
+            // A position that is not a number (a degenerate prediction) is on no frame: every comparison with it is false.
+            if (at == null || !Double.isFinite(at[0]) || !Double.isFinite(at[1]) || at[0] < 0 || at[1] < 0 || at[0] >= file.getSizeWidth() || at[1] >= file.getSizeHeight()) continue;
             RecoveryEphemeris.Point p = RecoveryEphemeris.predict(solution.orbit(), solution.recoverySamples(), mid, site);
             if (p == null) continue;
             double[] px = wcs.skyToPixel(p.direction().ra(), p.direction().dec());
-            if (px == null) continue;
+            if (px == null || !Double.isFinite(px[0]) || !Double.isFinite(px[1])) continue;
             if (px[0] < 0 || px[1] < 0 || px[0] >= file.getSizeWidth() || px[1] >= file.getSizeHeight()) continue;
             if (exclusions.isExcluded(file)) { excluded++; continue; }
             inside.add(new PathFrame(file, k + 1, mid, px[0], px[1], p.ellipse() == null ? null : p.ellipse().semiMajorArcmin()));

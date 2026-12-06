@@ -376,7 +376,7 @@ A short trend may remain useful even when no period is supported. Do not force a
 
 A board is a file, so it can also sit in any folder, for example beside a session opened in the window. SpacePixels does not wake the agent in step 1: the agent reads the marks when the user tells it to. Opening the board from the agent's side is the later **show** step, and asking the agent from inside SpacePixels the later assistant.
 
-### Step 2: a clearer board (decided 2026-12-06)
+### Step 2: a clearer board (decided 2026-12-06, implemented 2026-12-07)
 
 **Request (2026-12-06).** A blink that plays by itself is confusing; stretch controls should be dragged, not typed; the text under a cut-out did not wrap; and each panel should say at once which detection is the original, where the object was also detected, what the joint orbit rests on, what happened in the other sessions, and what each cut-out shows and asks of the user.
 
@@ -390,6 +390,8 @@ A board is a file, so it can also sit in any folder, for example beside a sessio
 - **A structured summary for each panel** instead of the generated paragraph: the original detection, the detections linked to it, the joint orbit and what it is fitted to, and one line for each other session with its result. The board file gets the facts as optional fields (the orbit and each session's result) and the window writes the words.
 - **No cut-outs where the prediction cannot point anywhere.** Up to 57" of uncertainty a session is searched; up to what the largest cut-out holds it is shown as a prediction to look at; beyond that it gets no cut-out and is listed as too uncertain. `coverage` says the same for each session.
 - **Order:** the window first (it helps existing boards at once), then the fields, the command and the migration of existing boards.
+
+**Implemented (2026-12-07)**, as decided; [MANUAL](MANUAL.md#7-other-tools) and [CLI.md](CLI.md#agent-boards) describe it. On the way: the cut-outs aimed at a frame's corner were predictions that came out as no number, which passed every "inside the frame" check; such frames are now on no path. Older boards keep working: the window derives the statuses and the summary from the cut-outs, and hides predictions that could be anywhere.
 
 ### Later steps (proposed, not decided)
 

@@ -104,6 +104,9 @@ final class BoardWindow extends JFrame {
     private final JLabel panelTitle = new JLabel();
     /** The panel's summary and the agent's note. */
     private final JEditorPane note = new JEditorPane("text/html", "");
+    private JScrollPane noteScroll;
+    /** The summary above, the cut-outs below. */
+    private final JSplitPane summarySplit = new JSplitPane(JSplitPane.VERTICAL_SPLIT);
     private final Viewer viewer = new Viewer();
     /** The cut-out shown: its status, then what it shows and asks, its label and the user's place. */
     private final JLabel cutoutStatus = new JLabel(" ");
@@ -126,6 +129,8 @@ final class BoardWindow extends JFrame {
     private final JLabel blackValue = new JLabel(), whiteValue = new JLabel(), strengthValue = new JLabel();
     /** Whether the blink shows all its cut-outs at once; a panel opens so. */
     private boolean overview = true;
+    /** The cut-outs worth showing, by index: not those whose prediction could be anywhere. */
+    private List<Integer> visible = List.of();
     private final JPanel stretchRow = new JPanel(new FlowLayout(FlowLayout.LEFT, UiStyle.space(6), 0));
     /** How the cut-outs are drawn; changed only on the EDT. */
     private Cutouts.Stretch stretch = Cutouts.Stretch.FIXED;
@@ -308,7 +313,7 @@ final class BoardWindow extends JFrame {
         note.putClientProperty(JEditorPane.HONOR_DISPLAY_PROPERTIES, Boolean.TRUE);
         note.setFont(UiStyle.bodyFont());
         note.getAccessibleContext().setAccessibleName("Panel summary and the agent's note");
-        JScrollPane noteScroll = new JScrollPane(note);
+        noteScroll = new JScrollPane(note);
         noteScroll.setBorder(null);
         noteScroll.setOpaque(false);
         noteScroll.getViewport().setOpaque(false);
@@ -373,7 +378,9 @@ final class BoardWindow extends JFrame {
         pictures.add(below, BorderLayout.SOUTH);
         pictures.setMinimumSize(new Dimension(UiStyle.space(200), UiStyle.space(160)));
 
-        JSplitPane centre = new JSplitPane(JSplitPane.VERTICAL_SPLIT, words, pictures);
+        JSplitPane centre = summarySplit;
+        centre.setTopComponent(words);
+        centre.setBottomComponent(pictures);
         centre.setDividerLocation(UiStyle.space(170));
         centre.setResizeWeight(0);
         centre.setContinuousLayout(true);
@@ -639,8 +646,9 @@ final class BoardWindow extends JFrame {
         shown = 0;
         updatingControls = true;
         panelTitle.setText(panel == null ? " " : panel.title == null || panel.title.isBlank() ? panel.id : panel.title);
-        note.setText(panel == null ? "" : BoardText.summaryHtml(panel));
+        note.setText(panel == null ? "" : BoardText.summaryHtml(panel, BoardWindow::css));
         note.setCaretPosition(0);
+        javax.swing.SwingUtilities.invokeLater(this::fitSummary);
         BoardReview.Mark m = panel == null ? null : review.marks.get(panel.id);
         showMark(m == null ? null : m.mark);
         comment.setText(m == null || m.comment == null ? "" : m.comment);
@@ -656,6 +664,19 @@ final class BoardWindow extends JFrame {
         updateTools();
         updatingControls = false;
         load(panel);
+    }
+
+    /**
+     * Moves the divider so the panel's summary shows whole, up to 45 % of the height (a longer one scrolls), leaving the
+     * rest to the cut-outs.
+     */
+    private void fitSummary() {
+        int width = noteScroll.getViewport().getWidth();
+        if (width <= 0 || summarySplit.getHeight() <= 0) return;
+        note.setSize(width, Short.MAX_VALUE);
+        int wanted = panelTitle.getPreferredSize().height + note.getPreferredSize().height + UiStyle.space(12);
+        int most = (int) (summarySplit.getHeight() * 0.45);
+        summarySplit.setDividerLocation(Math.max(UiStyle.space(60), Math.min(wanted, most)));
     }
 
     /** Enables or disables a container's controls, and those inside it. */
@@ -770,6 +791,10 @@ final class BoardWindow extends JFrame {
         File base = BoardFrames.base(file, snapshot);
         for (Board.Cutout c : panel.blink.cutouts) {
             String label = c.label == null || c.label.isBlank() ? c.session + " · frame " + c.frame : c.label;
+            if (!BoardText.shown(c)) {
+                made.add(new Shot(null, null, label, "Not shown: the orbit is too uncertain here to point at the object."));
+                continue;
+            }
             try {
                 made.add(new Shot(BoardFrames.show(base, panel.blink, c), null, label, null));
             } catch (Exception failure) {
@@ -781,15 +806,20 @@ final class BoardWindow extends JFrame {
     }
 
     private void showShots(List<Shot> made) {
-        shown = Math.min(shown, Math.max(0, made.size() - 1));
-        viewer.show(made, null);
+        List<Integer> worth = new ArrayList<>();
+        for (int i = 0; i < made.size(); i++) {
+            if (current == null || current.blink == null || i >= current.blink.cutouts.size() || BoardText.shown(current.blink.cutouts.get(i))) worth.add(i);
+        }
+        visible = worth;
+        shown = visible.isEmpty() ? 0 : visible.contains(shown) ? shown : visible.getFirst();
+        viewer.show(made, visible.isEmpty() ? "No cut-out can show the object: its orbit is too uncertain in every session of this panel." : null);
         updateTools();
         updateDetail();
     }
 
     /** Shows every cut-out of the blink at once, grouped by session. */
     private void showOverview() {
-        if (viewer.shots.size() < 2) return;
+        if (visible.size() < 2) return;
         overview = true;
         updateTools();
         updateDetail();
@@ -798,7 +828,7 @@ final class BoardWindow extends JFrame {
 
     /** Shows one cut-out alone, leaving the overview. */
     private void showAlone(int index) {
-        if (index < 0 || index >= viewer.shots.size()) return;
+        if (!visible.contains(index)) return;
         overview = false;
         shown = index;
         updateTools();
@@ -808,15 +838,15 @@ final class BoardWindow extends JFrame {
 
     /** Whether the overview is showing: a blink of several cut-outs, not one chosen to see alone. */
     private boolean inOverview() {
-        return overview && viewer.shots.size() > 1;
+        return overview && visible.size() > 1;
     }
 
     /** The toolbar for what is shown: which cut-out, and zoom only for one cut-out or a picture. */
     private void updateTools() {
-        int n = viewer.shots.size();
+        int n = visible.size();
         boolean alone = !inOverview() && n > 0;
         overviewButton.setEnabled(n > 1 && !inOverview());
-        which.setText(n > 1 ? (inOverview() ? n + " cut-outs" : (shown + 1) + " / " + n) : " ");
+        which.setText(n > 1 ? (inOverview() ? n + " cut-outs" : (visible.indexOf(shown) + 1) + " / " + n) : " ");
         for (JComponent c : List.of(zoomOut, zoomFit, zoomIn)) c.setEnabled(alone);
     }
 
@@ -826,7 +856,7 @@ final class BoardWindow extends JFrame {
      */
     private void updateDetail() {
         List<Shot> s = viewer.shots;
-        if (s.isEmpty() || current == null) {
+        if (s.isEmpty() || current == null || visible.isEmpty()) {
             cutoutStatus.setText(" ");
             detail.setText("");
             return;
@@ -834,14 +864,17 @@ final class BoardWindow extends JFrame {
         if (inOverview()) {
             cutoutStatus.setText("Overview");
             cutoutStatus.setForeground(UIManager.getColor("Label.foreground"));
+            int hidden = s.size() - visible.size();
             detail.setText("Every cut-out of the panel, grouped by session. Click a cut-out, or press Left or Right, to see it alone: "
-                    + "there you can zoom, and click on the object to give its place.");
+                    + "there you can zoom, and click on the object to give its place."
+                    + (hidden == 0 ? "" : " " + hidden + (hidden == 1 ? " cut-out is" : " cut-outs are")
+                    + " not shown: the orbit is too uncertain there to point at the object."));
             return;
         }
         Shot shot = s.get(shown);
         Board.Cutout c = current.blink == null || shown >= current.blink.cutouts.size() ? null : current.blink.cutouts.get(shown);
         BoardText.Status status = c == null ? null : BoardText.status(current, c);
-        cutoutStatus.setText(status == null ? (c == null ? " " : "Cut-out " + (shown + 1) + " of " + s.size()) : status.word);
+        cutoutStatus.setText(status == null ? (c == null ? " " : "Cut-out " + (visible.indexOf(shown) + 1) + " of " + visible.size()) : status.word);
         cutoutStatus.setForeground(status == null ? UIManager.getColor("Label.foreground") : tone(status.tone));
         StringBuilder text = new StringBuilder();
         String explained = c == null ? "" : BoardText.explain(current, c);
@@ -853,6 +886,12 @@ final class BoardWindow extends JFrame {
         if (explained.isEmpty()) text.append(legend(shot));
         detail.setText(text.toString());
         detail.setCaretPosition(0);
+    }
+
+    /** A status's colour for the summary's HTML. */
+    private static String css(BoardText.Tone tone) {
+        Color c = tone(tone);
+        return String.format("#%02x%02x%02x", c.getRed(), c.getGreen(), c.getBlue());
     }
 
     /** The colour of a status: like a measured place, a possible find, or a prediction. */
@@ -922,9 +961,10 @@ final class BoardWindow extends JFrame {
 
     /** Shows the next or previous cut-out alone; from the overview, the one last shown (the first at first). */
     private void step(int by) {
-        int n = viewer.shots.size();
+        int n = visible.size();
         if (n == 0) return;
-        showAlone(inOverview() ? shown : Math.floorMod(shown + by, n));
+        int at = Math.max(0, visible.indexOf(shown));
+        showAlone(visible.get(inOverview() ? at : Math.floorMod(at + by, n)));
     }
 
     private void move(int by) {
@@ -1159,7 +1199,7 @@ final class BoardWindow extends JFrame {
             g2.fillRect(0, 0, getWidth(), getHeight());
             g2.setColor(UiStyle.imageTextColor());
             placed.clear();
-            if (shots.isEmpty()) {
+            if (shots.isEmpty() || visible.isEmpty()) {
                 if (message != null) g2.drawString(message, UiStyle.space(12), UiStyle.space(24));
                 g2.dispose();
                 return;
@@ -1179,9 +1219,15 @@ final class BoardWindow extends JFrame {
          * chosen so the cut-outs are as large as the window allows.
          */
         private void paintOverview(Graphics2D g2) {
+            // Each session's cut-outs worth showing.
             List<BoardText.Group> groups = new ArrayList<>();
+            List<List<Integer>> members = new ArrayList<>();
             for (BoardText.Group group : BoardText.groups(current.blink)) {
-                if (group.from() < shots.size()) groups.add(new BoardText.Group(group.session(), group.from(), Math.min(group.to(), shots.size())));
+                List<Integer> in = new ArrayList<>();
+                for (int i = group.from(); i < group.to(); i++) if (visible.contains(i)) in.add(i);
+                if (in.isEmpty()) continue;
+                groups.add(new BoardText.Group(group.session(), in.getFirst(), in.getFirst() + in.size()));
+                members.add(in);
             }
             var metrics = g2.getFontMetrics();
             int pad = UiStyle.space(4), heading = metrics.getHeight() + UiStyle.space(4), caption = metrics.getHeight() + 2;
@@ -1224,7 +1270,7 @@ final class BoardWindow extends JFrame {
                     g2.setColor(status == null ? UIManager.getColor("Label.foreground") : tone(status.tone));
                     g2.drawString(fit(metrics, BoardText.heading(current, group), blockW - 2 * pad), left + pad, top + metrics.getAscent() + UiStyle.space(2));
                     for (int i = 0; i < group.size(); i++) {
-                        int index = group.from() + i;
+                        int index = members.get(k).get(i);
                         Rectangle cell = new Rectangle(left + (i % columns) * cellW, top + heading + (i / columns) * cellH, cellW, cellH);
                         paintCell(g2, index, shots.get(index), cell, index == shown);
                     }
