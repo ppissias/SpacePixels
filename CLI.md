@@ -389,7 +389,7 @@ spacepixels-cli exclude [<session>] [--folder <dir>] [--frames <n or file,...>] 
                         [--include] [--clear] [--workspace <folder>]
 ```
 
-Leaves frames out of quality control, detection and Auto-Tune, as unticking **Use** in the window does ([feature request F48](FEATURE-REQUESTS.md#f48-excluding-frames-and-finding-frames-with-many-false-detections)). The frames stay in the session with their numbers and are listed as rejected with the reason "Excluded by the user"; they do not count towards the session's quality limits. The files are not changed. The list is saved as `excluded_frames.json` beside the frames: a workspace session's prepared frames, or the folder of `--folder`. Later runs, from the command line or the window, keep it, and a workspace `detect` runs again once it changes.
+Leaves frames out of quality control, detection and Auto-Tune, as unticking **Use** in the window does ([manual](MANUAL.md#excluding-frames)). The frames stay in the session with their numbers and are listed as rejected with the reason "Excluded by the user"; they do not count towards the session's quality limits. The files are not changed. The list is saved as `excluded_frames.json` beside the frames: a workspace session's prepared frames, or the folder of `--folder`. Later runs, from the command line or the window, keep it, and a workspace `detect` runs again once it changes.
 
 - `--frames` names frames by number, as reports give them (1 is the first frame in time order), or by file name, comma-separated.
 - `--board` excludes the frames marked **Exclude** on a frame-check board (`frame-check.board.json`, which `detect` writes beside its report). The board names its frames' folder, so `--folder` is not needed.

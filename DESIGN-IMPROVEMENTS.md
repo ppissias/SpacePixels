@@ -15,6 +15,7 @@ Every item here is a proposal until the maintainer decides on it. When an item i
 | [JT-04](#shared-logging-review-jt-04) | Shared logging review across all three repositories | Medium | Review first |
 | [SP-26](#sp-26-review-of-the-sky-catalogue-fallback-services) | Unify sky-catalogue fallback chains (Item 6) | Medium | Small |
 | [SP-27](#sp-27-asteroids--comets-window-review) | Asteroids & Comets window review | Medium | Small |
+| [SP-28](#sp-28-the-windows-live-session-as-the-input-snapshot) | The window's live session as the input snapshot (open from F41) | Low | Decide first |
 
 Keep dependency maintenance (SP-21 and SP-22) separate from refactorings, according to each item's timing.
 
@@ -54,3 +55,7 @@ SpacePixels' part covers GUI/CLI output, `DebugOutput`, library diagnostic bridg
 **Code review (2026-11-17); Items 2–6 completed (2026-11-19).** Completed items are archived in [docs/archive/design-improvements-completed.md](docs/archive/design-improvements-completed.md#sp-27-asteroids--comets-window-review-items-26). Only the point below remains open for maintainer review:
 
 - **Compute orbit ignores "This night only".** The ADES file leaves out linked nights when that box is ticked, and it leaves out a night already marked submitted. `openFindOrb` still adds every linked night whose site matches, and the paste for the online Find_Orb does the same. The fitted orbit and the file can describe different observations. Held open to decide whether the orbit should match the file or intentionally keep linked nights.
+
+### SP-28. The window's live session as the input snapshot
+
+**Open from F41 (2026-12-02).** The [entry-point rules](DEVELOPER.md#entry-points-to-the-engine) give each operation one pipeline that starts from an input snapshot. Still to decide: whether the window's live-session values (unsaved edits, the session's sidecars held in memory) become that snapshot, passed to the shared pipeline, as F41 proposed. F41's other steps are done.
