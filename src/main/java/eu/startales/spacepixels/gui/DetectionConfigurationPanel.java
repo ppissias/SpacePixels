@@ -97,6 +97,8 @@ public class DetectionConfigurationPanel extends JPanel {
     private JCheckBox chkFaintMoverAutoMaxSpeed;
     private JSpinner spinFaintMoverMinMotion, spinFaintMoverMaxSpeed, spinFaintMoverTimeLimit;
     private WrappingHelpLabel faintMoverMinInfo, faintMoverAutoInfo, faintMoverMaxInfo, faintMoverTimeInfo;
+    /** The speeds drawn on the session's middle frame. */
+    private FaintMoverMotionView faintMoverMotion;
     private WrappingHelpLabel faintMoverGpuStatus;
     private JLabel faintMoverEstimate;
     private SwingWorker<GpuDiagnostics.ProbeSummary, Void> faintMoverGpuProbeWorker;
@@ -1603,6 +1605,8 @@ public class DetectionConfigurationPanel extends JPanel {
         }, value -> spinFaintMoverMaxSpeed.setValue(faintMoverDisplayNumber(value * faintMoverSpeedScale)));
         addSettingRow(panel, FaintMoversSettings.MAX_SPEED.id(), FaintMoversSettings.MAX_SPEED.title(), FaintMoversSettings.MAX_SPEED.help(), false, spinFaintMoverMaxSpeed);
         faintMoverMaxInfo = addFaintMoverMotionInfo(spinFaintMoverMaxSpeed, "Fastest motion equivalents");
+        faintMoverMotion = new FaintMoverMotionView();
+        panel.add(faintMoverMotion);
         JSpinner score = addTypedDouble(panel, FaintMoversSettings.MIN_SCORE, Double.MIN_VALUE, Double.MAX_VALUE, 0.5);
         JCheckBox frameLimit = addTypedCheckbox(panel, FaintMoversSettings.FRAME_LIMIT);
         JSpinner cloudSpread = addTypedDouble(panel, FaintMoversSettings.CLOUD_SPREAD, 0.0, Double.MAX_VALUE, 0.01);
@@ -1683,8 +1687,80 @@ public class DetectionConfigurationPanel extends JPanel {
         return exact;
     }
 
-    /** Refreshes metadata-only units and estimates on the EDT, preserving the canonical setting and saved baseline. */
+    /** Refreshes the faint-mover units, estimates and motion pictures on the EDT. */
     private void refreshFaintMoverContext() {
+        refreshFaintMoverText();
+        refreshMotionPictures();
+    }
+
+    /**
+     * Shows the speeds searched on the session's middle kept frame: the fastest of each search that runs (the
+     * automatic estimate, or the setting) and the slowest, as the estimates above work them out.
+     */
+    private void refreshMotionPictures() {
+        if (faintMoverMotion == null) return;
+        int mode = selectedFaintMoverMode();
+        faintMoverMotion.setVisible(mode != DetectionConfig.FAINT_MOVERS_OFF);
+        if (mode == DetectionConfig.FAINT_MOVERS_OFF) return;
+        var owner = sessions.current();
+        var files = owner == null ? new FitsFileInformation[0] : owner.getFiles();
+        File middle = middleKeptFrame(owner, files);
+        if (middle == null) {
+            faintMoverMotion.update(null, FaintMoverMotionView.Inputs.unavailable("Import frames to see the motion on the sky."));
+            return;
+        }
+        var session = FaintMoverRuntimeEstimate.importedSession(files);
+        double starSize = faintMoverStarSize(owner);
+        boolean assumed = !(Double.isFinite(starSize) && starSize > 0);
+        double width = assumed ? FaintMoverRuntimeEstimate.ASSUMED_FWHM_PIXELS : starSize;
+        double[] exposures = java.util.Arrays.stream(files).filter(java.util.Objects::nonNull)
+                .mapToDouble(f -> f.getExposureDurationMillis() / 60000.0).filter(m -> m > 0).sorted().toArray();
+        double exposure = exposures.length == 0 ? Double.NaN : exposures[exposures.length / 2];
+        GpuDiagnostics.ResolvedStatus gpuStatus = resolveFaintMoverGpuStatus();
+        int maxMotions = effectiveFaintMoverMaxMotions(gpuStatus);
+        boolean auto = jTransientConfig.faintMoverAutoMaxSpeed;
+        List<FaintMoverMotionView.Fastest> fastest = new ArrayList<>();
+        double span = session.hasSpan() ? session.spanMinutes() : Double.NaN;
+        double slowest = jTransientConfig.faintMoverMinDisplacementFwhm * width;
+        String slowestSource = "your Slowest motion";
+        if (mode != DetectionConfig.FAINT_MOVERS_TRAIL) {
+            var autoSpeed = auto ? FaintMoverRuntimeEstimate.autoMaxSpeed(files, jTransientConfig, starSize, maxMotions) : null;
+            fastest.add(new FaintMoverMotionView.Fastest("Point", autoSpeed != null ? autoSpeed.speedPixelsPerMinute()
+                    : jTransientConfig.faintMoverMaxSpeedPixelsPerMinute, autoSpeed != null ? "automatic, estimated" : "your Fastest motion",
+                    FaintMoverMotionView.POINT));
+        }
+        if (mode == DetectionConfig.FAINT_MOVERS_TRAIL || mode == DetectionConfig.FAINT_MOVERS_BOTH) {
+            var trail = FaintMoverRuntimeEstimate.trailEstimate(files, jTransientConfig, starSize, maxMotions,
+                    effectiveFaintMoverGpuSpeedup(gpuStatus));
+            if (trail.unavailableReason() == null) {
+                fastest.add(new FaintMoverMotionView.Fastest("Trailed", trail.maxSpeedPixelsPerMinute(),
+                        auto ? "automatic, estimated" : "your Fastest motion, at most 6 star widths per exposure", FaintMoverMotionView.TRAILED));
+                if (mode == DetectionConfig.FAINT_MOVERS_TRAIL) {
+                    slowest = trail.minSpeedPixelsPerMinute() * span;
+                    slowestSource = "trailed search: 2 star widths per exposure";
+                }
+            } else if (mode == DetectionConfig.FAINT_MOVERS_TRAIL) {
+                faintMoverMotion.update(middle, FaintMoverMotionView.Inputs.unavailable(trail.unavailableReason()));
+                return;
+            }
+        }
+        faintMoverMotion.update(middle, new FaintMoverMotionView.Inputs(null, session.midMinutes(), span, exposure, width,
+                assumed, faintMoverAngularScale, fastest, slowest, slowestSource));
+    }
+
+    /** The middle of the session's kept frames in time order, or null without frames. */
+    private static File middleKeptFrame(ProcessingSession owner, FitsFileInformation[] files) {
+        if (owner == null || files == null || files.length == 0) return null;
+        boolean[] excluded = owner.getExcludedFrames().flags(files);
+        List<FitsFileInformation> kept = new ArrayList<>();
+        for (int i = 0; i < files.length; i++) if (files[i] != null && !excluded[i]) kept.add(files[i]);
+        if (kept.isEmpty()) return null;
+        kept.sort(java.util.Comparator.comparingLong(FitsFileInformation::getObservationTimestamp));
+        return new File(kept.get(kept.size() / 2).getFilePath());
+    }
+
+    /** Refreshes metadata-only units and estimates on the EDT, preserving the canonical setting and saved baseline. */
+    private void refreshFaintMoverText() {
         if (spinFaintMoverMaxSpeed == null || faintMoverMinInfo == null || faintMoverMaxInfo == null || faintMoverEstimate == null) return;
         var owner = sessions.current();
         var files = owner == null ? new FitsFileInformation[0] : owner.getFiles();
@@ -2210,6 +2286,7 @@ public class DetectionConfigurationPanel extends JPanel {
     /** A new session, or none: the Overview shows it, and the master stack of the last one is dropped. */
     void sessionChanged(FitsFileInformation[] filesInfo) {
         stretchSamples.sourceChanged();
+        if (faintMoverMotion != null) faintMoverMotion.forgetFrame();
         if (faintMoverSky != null) faintMoverSky.removeListener(faintMoverSkyListener);
         var owner = sessions.current();
         faintMoverSky = owner == null ? null : owner.getSkyCatalogue();

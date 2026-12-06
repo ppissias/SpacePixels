@@ -267,6 +267,44 @@ public class SettingsMechanicsTest extends MechanicsTestCase {
         return GuiActionRunner.execute(label::getText);
     }
 
+    /**
+     * The Faint movers page draws the speeds searched on the session's middle frame, and hides the pictures while the
+     * search is off.
+     */
+    @Test(timeout = 180_000)
+    public void faintMoverSpeedsAreDrawnOnTheMiddleFrame() throws Exception {
+        importSyntheticSequence();
+        window().tabbedPane().selectTab("Detection Settings");
+        showPage("Faint Movers (experimental)");
+        JLabel first = motionPicture("Fastest, first 5 frames");
+        JLabel slowest = motionPicture("Slowest, whole session");
+        waitFor("the pictures are drawn", () -> GuiActionRunner.execute(() -> first.getIcon() != null && slowest.getIcon() != null));
+        assertTrue(GuiActionRunner.execute(() -> slowest.getAccessibleContext().getAccessibleDescription()).contains("star widths"));
+        assertTrue(GuiActionRunner.execute(() -> first.getAccessibleContext().getAccessibleDescription()).contains("Point:"));
+        String shots = System.getenv("SPACEPIXELS_SHOTS");
+        if (shots != null) {
+            var image = GuiActionRunner.execute(() -> eu.startales.spacepixels.gui.AppearanceTestSupport.snapshot(application().getFrame()));
+            javax.imageio.ImageIO.write(image, "png", java.nio.file.Files.createDirectories(java.nio.file.Path.of(shots))
+                    .resolve("faint-mover-motion.png").toFile());
+        }
+        var mode = window().comboBox(VisibleText.comboBox("Faint-mover search")).target();
+        GuiActionRunner.execute(() -> mode.setSelectedItem(io.github.ppissias.jtransient.config.DetectionConfig.FAINT_MOVERS_OFF));
+        waitFor("no pictures while the search is off", () -> !GuiActionRunner.execute(first::isShowing));
+        GuiActionRunner.execute(() -> mode.setSelectedItem(io.github.ppissias.jtransient.config.DetectionConfig.FAINT_MOVERS_POINT));
+        waitFor("the pictures are back", () -> GuiActionRunner.execute(first::isShowing));
+    }
+
+    /** One of the Faint movers page's motion pictures, by its name. */
+    private JLabel motionPicture(String name) {
+        return window().label(new GenericTypeMatcher<>(JLabel.class, false) {
+            @Override
+            protected boolean isMatching(JLabel label) {
+                // The picture, not its heading, whose accessible name is its text.
+                return name.equals(label.getAccessibleContext().getAccessibleName()) && !name.equals(label.getText());
+            }
+        }).target();
+    }
+
     /** Opens the page and requires one of its controls to be on screen. */
     private void requireVisible(String page, String control) {
         showPage(page);
