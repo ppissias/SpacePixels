@@ -142,6 +142,12 @@ public final class SyntheticDatasetFactory {
      * The reference pixel is the centre of the {@link #DEFAULT_WIDTH} by {@link #DEFAULT_HEIGHT} frame.
      */
     public static Path createSolvedMono16FitsSequence(Path rootDirectory, String directoryName, int frameCount) throws Exception {
+        return createSolvedMono16FitsSequence(rootDirectory, directoryName, frameCount, 56.0d, 24.0d);
+    }
+
+    /** As {@link #createSolvedMono16FitsSequence(Path, String, int)}, with the frame centre at {@code ra}, {@code dec}. */
+    public static Path createSolvedMono16FitsSequence(Path rootDirectory, String directoryName, int frameCount,
+                                                      double ra, double dec) throws Exception {
         Path sequenceDirectory = Files.createDirectories(rootDirectory.resolve(directoryName));
         for (int i = 0; i < frameCount; i++) {
             Map<String, Object> headers = standardHeaderValues(i);
@@ -149,8 +155,8 @@ public final class SyntheticDatasetFactory {
             headers.put("CTYPE2", "DEC--TAN");
             headers.put("CRPIX1", (DEFAULT_WIDTH + 1) / 2.0d);
             headers.put("CRPIX2", (DEFAULT_HEIGHT + 1) / 2.0d);
-            headers.put("CRVAL1", 56.0d);
-            headers.put("CRVAL2", 24.0d);
+            headers.put("CRVAL1", ra);
+            headers.put("CRVAL2", dec);
             headers.put("CD1_1", -0.001d);
             headers.put("CD1_2", 0.0d);
             headers.put("CD2_1", 0.0d);

@@ -223,14 +223,10 @@ final class SessionSteps {
 
             SolarSystemQuery query = SolarSystemDepth.choose(SolarSystemQuery.of(files, config), files, catalogue).query();
             SolarSystemObjects saved = SolarSystemStore.load(prepared);
-            // An empty source marks a fetch whose field search failed (saved by earlier versions): fetch it again.
-            boolean savedFailed = saved != null && "".equals(saved.source);
-            // Predictions for another field, time span or observer (the site changed for frames without one in their
-            // headers, or frames were replaced) are fetched again, as the window does not show them either.
-            boolean savedElsewhere = saved != null && !savedFailed
-                    && (!SolarSystemStore.matches(saved, eu.startales.spacepixels.skycatalog.SkyField.of(query.transformer(), query.width(), query.height()),
-                    new long[]{query.startMillis(), query.endMillis()}) || !SolarSystemStore.sameObserver(saved, query.observer()));
-            if (saved == null || savedFailed || savedElsewhere || saved.magnitudeLimit < query.magnitudeLimit() - 0.05) {
+            SavedPredictions state = savedPredictions(saved, query);
+            boolean savedFailed = state == SavedPredictions.FAILED;
+            boolean savedElsewhere = state == SavedPredictions.ELSEWHERE;
+            if (state != SavedPredictions.CURRENT) {
                 log.println(String.format(Locale.US, "%s: known asteroids and comets to V %.1f", session.name(), query.magnitudeLimit()));
                 SolarSystemObjects objects = new SolarSystemClient().fetch(query, text -> log.println("  " + text));
                 steps.put("solarSystemSeconds", FetchStep.secondsByStep(objects.fetchSteps));
@@ -257,6 +253,25 @@ final class SessionSteps {
         } catch (Exception failure) {
             return fail(entry, CliException.EXTERNAL, "Solving failed: " + failure.getMessage());
         }
+    }
+
+    /** What {@code solve} makes of a session's saved known-object predictions; only {@code CURRENT} is kept. */
+    enum SavedPredictions { NONE, FAILED, ELSEWHERE, SHALLOWER, CURRENT }
+
+    /**
+     * Whether saved predictions still serve {@code query}. An empty source marks a fetch whose field search failed
+     * (saved by earlier versions). Predictions for another field, time span or observer (the site changed for frames
+     * without one in their headers, or frames were replaced) are fetched again, as the window does not show them
+     * either; so are predictions shallower than the query.
+     */
+    static SavedPredictions savedPredictions(SolarSystemObjects saved, SolarSystemQuery query) {
+        if (saved == null) return SavedPredictions.NONE;
+        if ("".equals(saved.source)) return SavedPredictions.FAILED;
+        if (!SolarSystemStore.matches(saved, SkyField.of(query.transformer(), query.width(), query.height()),
+                new long[]{query.startMillis(), query.endMillis()}) || !SolarSystemStore.sameObserver(saved, query.observer())) {
+            return SavedPredictions.ELSEWHERE;
+        }
+        return saved.magnitudeLimit < query.magnitudeLimit() - 0.05 ? SavedPredictions.SHALLOWER : SavedPredictions.CURRENT;
     }
 
     /**
