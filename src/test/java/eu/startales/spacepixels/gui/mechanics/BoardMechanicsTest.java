@@ -60,6 +60,29 @@ public class BoardMechanicsTest extends MechanicsTestCase {
         var list = boardWindow.list("boardPanels");
         assertEquals(2, (int) GuiActionRunner.execute(() -> list.target().getModel().getSize()));
 
+        // A blink opens as the overview; Right shows its first cut-out alone, and Show overview goes back.
+        var overview = boardWindow.button(VisibleText.button("Show overview"));
+        waitFor("the blink's three cut-outs", () -> GuiActionRunner.execute(() -> "3 cut-outs".equals(
+                boardWindow.label(VisibleText.labelExactly("3 cut-outs")).target().getText())));
+        waitFor("the blink's overview", () -> !GuiActionRunner.execute(() -> overview.target().isEnabled()));
+        list.focus();
+        robot().pressAndReleaseKeys(KeyEvent.VK_RIGHT);
+        waitFor("the first cut-out alone", () -> GuiActionRunner.execute(() -> overview.target().isEnabled()));
+        boardWindow.label(VisibleText.labelExactly("1 / 3")).requireVisible();
+        robot().pressAndReleaseKeys(KeyEvent.VK_RIGHT);
+        boardWindow.label(VisibleText.labelExactly("2 / 3")).requireVisible();
+        overview.click();
+        waitFor("the overview again", () -> !GuiActionRunner.execute(() -> overview.target().isEnabled()));
+        // The stretch is set by dragging sliders, each with its value beside it.
+        var black = boardWindow.slider(new GenericTypeMatcher<>(javax.swing.JSlider.class, true) {
+            /** The black point slider. */
+            @Override protected boolean isMatching(javax.swing.JSlider s) {
+                return "Black point, sigma below the sky".equals(s.getAccessibleContext().getAccessibleName());
+            }
+        });
+        black.slideTo(8);
+        boardWindow.label(VisibleText.labelExactly("4.0σ")).requireVisible();
+
         File reviewFile = Board.reviewFile(file);
         list.focus();
         robot().pressAndReleaseKeys(KeyEvent.VK_1);

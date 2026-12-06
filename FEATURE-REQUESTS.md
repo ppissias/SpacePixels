@@ -376,6 +376,21 @@ A short trend may remain useful even when no period is supported. Do not force a
 
 A board is a file, so it can also sit in any folder, for example beside a session opened in the window. SpacePixels does not wake the agent in step 1: the agent reads the marks when the user tells it to. Opening the board from the agent's side is the later **show** step, and asking the agent from inside SpacePixels the later assistant.
 
+### Step 2: a clearer board (decided 2026-12-06)
+
+**Request (2026-12-06).** A blink that plays by itself is confusing; stretch controls should be dragged, not typed; the text under a cut-out did not wrap; and each panel should say at once which detection is the original, where the object was also detected, what the joint orbit rests on, what happened in the other sessions, and what each cut-out shows and asks of the user.
+
+**Decisions (made, 2026-12-06).**
+
+- **No animation.** The user steps through the cut-outs (◀ ▶, Left and Right); the board file's `frameMillis` is no longer used.
+- **Overview first.** A blink opens as an overview of all its cut-outs, grouped by session under a heading with the session's status. Clicking a cut-out, or Left or Right, shows it alone; **Show overview**, at the top below the panel's text, goes back. A click places the object only on a cut-out shown alone.
+- **Zoom.** A cut-out shown alone zooms with the mouse wheel (around the pointer), −, + and **Fit**, by whole factors so pixels stay square, and is moved by dragging.
+- **Sliders** for the black and white points and the asinh strength, each with its value beside it.
+- **A status and a question for each cut-out:** original detection, also detected, found by search, possibly found, not found, or prediction, with what to look at and what to do, in wrapping text.
+- **A structured summary for each panel** instead of the generated paragraph: the original detection, the detections linked to it, the joint orbit and what it is fitted to, and one line for each other session with its result. The board file gets the facts as optional fields (the orbit and each session's result) and the window writes the words.
+- **No cut-outs where the prediction cannot point anywhere.** Up to 57" of uncertainty a session is searched; up to what the largest cut-out holds it is shown as a prediction to look at; beyond that it gets no cut-out and is listed as too uncertain. `coverage` says the same for each session.
+- **Order:** the window first (it helps existing boards at once), then the fields, the command and the migration of existing boards.
+
 ### Later steps (proposed, not decided)
 
 - **Show from the agent.** A command (`spacepixels-cli show ...`) that brings the running SpacePixels to a board panel, a session or an object, through a small local connection.

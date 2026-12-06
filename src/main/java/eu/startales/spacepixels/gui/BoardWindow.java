@@ -3,6 +3,7 @@ package eu.startales.spacepixels.gui;
 import eu.startales.spacepixels.board.Board;
 import eu.startales.spacepixels.board.BoardFrames;
 import eu.startales.spacepixels.board.BoardReview;
+import eu.startales.spacepixels.board.BoardText;
 import eu.startales.spacepixels.board.Cutouts;
 
 import javax.imageio.ImageIO;
@@ -15,22 +16,20 @@ import javax.swing.DefaultListCellRenderer;
 import javax.swing.DefaultListModel;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
-import javax.swing.JComboBox;
 import javax.swing.JComponent;
+import javax.swing.JEditorPane;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JSlider;
-import javax.swing.JSpinner;
 import javax.swing.JSplitPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.JToggleButton;
 import javax.swing.KeyStroke;
 import javax.swing.ListSelectionModel;
-import javax.swing.SpinnerNumberModel;
 import javax.swing.SwingWorker;
 import javax.swing.Timer;
 import javax.swing.UIManager;
@@ -69,7 +68,10 @@ import java.util.prefs.Preferences;
  * The Board window (F38): shows an agent board's panels, a picture or a blink each with the agent's note, and saves
  * the user's marks (real, artefact, unsure, or the board's own, such as exclude and keep on a frame check) and comments to the review file beside the board. The board is read
  * again when its file changes, so panels appear while the agent works; the review file is only ever written here.
- * Keys: 1 real, 2 artefact, 3 unsure, 0 clear, N next unmarked, Up/Down panels, Left/Right cut-outs, Space play.
+ * A blink opens as an overview of its cut-outs, grouped by session; choosing one shows it alone, to zoom, pan and
+ * click on the object. Nothing plays by itself: the user steps through the cut-outs.
+ * Keys: 1 real, 2 artefact, 3 unsure, 0 clear, N next unmarked, Up/Down panels, Left/Right cut-outs, O overview,
+ * + and - zoom, F fit.
  * Opened from the Agent menu with no session needed.
  */
 final class BoardWindow extends JFrame {
@@ -100,18 +102,30 @@ final class BoardWindow extends JFrame {
     private final DefaultListModel<Board.Panel> panels = new DefaultListModel<>();
     private final JList<Board.Panel> list = new JList<>(panels);
     private final JLabel panelTitle = new JLabel();
-    private final JTextArea note = new JTextArea();
+    /** The panel's summary and the agent's note. */
+    private final JEditorPane note = new JEditorPane("text/html", "");
     private final Viewer viewer = new Viewer();
-    private final JLabel caption = new JLabel(" ");
+    /** The cut-out shown: its status, then what it shows and asks, its label and the user's place. */
+    private final JLabel cutoutStatus = new JLabel(" ");
+    private final JTextArea detail = new JTextArea();
+    private final JButton overviewButton = new JButton("Show overview");
     private final JButton previous = new JButton("◀");
-    private final JToggleButton play = new JToggleButton("Pause");
+    private final JLabel which = new JLabel(" ");
     private final JButton next = new JButton("▶");
-    private final JComboBox<String> speed = new JComboBox<>(new String[]{"Board speed", "0.25 s", "0.5 s", "1 s", "2 s"});
-    private final JCheckBox sideBySide = new JCheckBox("Side by side");
+    private final JButton zoomOut = new JButton("−");
+    private final JButton zoomFit = new JButton("Fit");
+    private final JButton zoomIn = new JButton("+");
     private final JCheckBox centreMarks = new JCheckBox("Centre marks", true);
-    private final SpinnerNumberModel blackSigma = new SpinnerNumberModel(Cutouts.Stretch.FIXED.blackSigma(), 0.0, 20.0, 0.5);
-    private final SpinnerNumberModel whiteSigma = new SpinnerNumberModel(Cutouts.Stretch.FIXED.whiteSigma(), 1.0, 10000.0, 1.0);
+    /** The white points the slider offers, in σ: finer near the sky, coarser for compressing bright stars. */
+    private static final double[] WHITE_POINTS = {1, 1.5, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50, 60, 80, 100, 120, 150,
+            200, 250, 300, 400, 500, 600, 800, 1000, 1500, 2000, 3000, 5000, 10000};
+    /** Black point in half σ (0 to 20 σ), white point as an index of {@link #WHITE_POINTS}, and the asinh strength. */
+    private final JSlider black = new JSlider(0, 40, 4);
+    private final JSlider white = new JSlider(0, WHITE_POINTS.length - 1, 7);
     private final JSlider strength = new JSlider(0, 100, Cutouts.Stretch.FIXED.strength());
+    private final JLabel blackValue = new JLabel(), whiteValue = new JLabel(), strengthValue = new JLabel();
+    /** Whether the blink shows all its cut-outs at once; a panel opens so. */
+    private boolean overview = true;
     private final JPanel stretchRow = new JPanel(new FlowLayout(FlowLayout.LEFT, UiStyle.space(6), 0));
     /** How the cut-outs are drawn; changed only on the EDT. */
     private Cutouts.Stretch stretch = Cutouts.Stretch.FIXED;
@@ -153,7 +167,6 @@ final class BoardWindow extends JFrame {
             return size() > KEPT_PANELS;
         }
     };
-    private final Timer blinkTimer = new Timer(Board.DEFAULT_FRAME_MILLIS, e -> step(1));
     private final Timer watchTimer = new Timer(1000, e -> reloadIfChanged());
     private final Timer commentTimer = new Timer(700, e -> saveComment());
     private Board.Panel current;
@@ -233,7 +246,6 @@ final class BoardWindow extends JFrame {
             @Override public void windowClosed(java.awt.event.WindowEvent e) {
                 saveComment();
                 watchTimer.stop();
-                blinkTimer.stop();
                 commentTimer.stop();
                 OPEN.remove(BoardWindow.this.file);
             }
@@ -287,50 +299,87 @@ final class BoardWindow extends JFrame {
         left.add(nextUnmarked, BorderLayout.SOUTH);
         left.setMinimumSize(new Dimension(UiStyle.space(220), UiStyle.space(200)));
 
-        JPanel centre = new JPanel(new BorderLayout(0, UiStyle.space(6)));
+        // The panel's title and summary above, the cut-outs below: the divider between them moves, and a long summary
+        // scrolls.
         JPanel words = new JPanel(new BorderLayout(0, UiStyle.space(4)));
         panelTitle.setFont(UiStyle.sectionFont());
         note.setEditable(false);
-        note.setLineWrap(true);
-        note.setWrapStyleWord(true);
         note.setOpaque(false);
+        note.putClientProperty(JEditorPane.HONOR_DISPLAY_PROPERTIES, Boolean.TRUE);
         note.setFont(UiStyle.bodyFont());
-        note.setRows(3);
-        note.getAccessibleContext().setAccessibleName("Agent's note");
+        note.getAccessibleContext().setAccessibleName("Panel summary and the agent's note");
+        JScrollPane noteScroll = new JScrollPane(note);
+        noteScroll.setBorder(null);
+        noteScroll.setOpaque(false);
+        noteScroll.getViewport().setOpaque(false);
         words.add(panelTitle, BorderLayout.NORTH);
-        words.add(note, BorderLayout.CENTER);
-        centre.add(words, BorderLayout.NORTH);
-        centre.add(viewer, BorderLayout.CENTER);
+        words.add(noteScroll, BorderLayout.CENTER);
+        words.setMinimumSize(new Dimension(UiStyle.space(200), UiStyle.space(40)));
 
-        JPanel playback = new JPanel(new FlowLayout(FlowLayout.LEFT, UiStyle.space(6), 0));
-        previous.setToolTipText("Previous cut-out (Left)");
-        next.setToolTipText("Next cut-out (Right)");
-        play.setToolTipText("Play or pause the blink (Space)");
-        speed.setToolTipText("How long each cut-out is shown; the board's own speed unless chosen.");
-        sideBySide.setToolTipText("Show every cut-out of the blink at once.");
+        JPanel tools = new JPanel(new WrapLayout(FlowLayout.LEFT, UiStyle.space(6), UiStyle.space(2)));
+        overviewButton.setToolTipText("Every cut-out of the panel at once, grouped by session (O). Click one to see it alone.");
+        previous.setToolTipText("Previous cut-out, shown alone (Left)");
+        next.setToolTipText("Next cut-out, shown alone (Right)");
+        zoomOut.setToolTipText("Zoom out (-); the mouse wheel zooms around the pointer");
+        zoomIn.setToolTipText("Zoom in (+); the mouse wheel zooms around the pointer, and dragging moves the cut-out");
+        zoomFit.setToolTipText("Fit the cut-out to the window (F)");
+        overviewButton.getAccessibleContext().setAccessibleName("Show overview");
+        zoomOut.getAccessibleContext().setAccessibleName("Zoom out");
+        zoomIn.getAccessibleContext().setAccessibleName("Zoom in");
         centreMarks.setToolTipText("<html>Ticks pointing at the object, leaving it clear. Solid blue from the left and above: where it was detected or found; "
                 + "amber when only possibly found.<br>Dashed amber from the right and below: where its orbit predicts it, with a dashed circle "
                 + "for the prediction's uncertainty.</html>");
-        previous.addActionListener(e -> { pause(); step(-1); });
-        next.addActionListener(e -> { pause(); step(1); });
-        play.addActionListener(e -> { if (!updatingControls) applyPlayback(); });
-        speed.addActionListener(e -> applyPlayback());
-        sideBySide.addActionListener(e -> { applyPlayback(); viewer.repaint(); });
-        centreMarks.addActionListener(e -> { updateCaption(); viewer.repaint(); });
-        playback.add(previous);
-        playback.add(play);
-        playback.add(next);
-        playback.add(speed);
-        playback.add(sideBySide);
-        playback.add(centreMarks);
-        JPanel below = new JPanel(new BorderLayout());
-        below.add(caption, BorderLayout.NORTH);
-        below.add(playback, BorderLayout.CENTER);
+        overviewButton.addActionListener(e -> showOverview());
+        previous.addActionListener(e -> step(-1));
+        next.addActionListener(e -> step(1));
+        zoomOut.addActionListener(e -> viewer.zoomBy(-1, Double.NaN, Double.NaN));
+        zoomIn.addActionListener(e -> viewer.zoomBy(1, Double.NaN, Double.NaN));
+        zoomFit.addActionListener(e -> viewer.fit());
+        centreMarks.addActionListener(e -> { updateDetail(); viewer.repaint(); });
+        // Only the overview above the cut-outs; stepping, zoom and the marks below them.
+        tools.add(overviewButton);
+        JPanel steps = new JPanel(new WrapLayout(FlowLayout.LEFT, UiStyle.space(6), UiStyle.space(2)));
+        steps.add(previous);
+        steps.add(which);
+        steps.add(next);
+        steps.add(Box.createHorizontalStrut(UiStyle.space(6)));
+        steps.add(new JLabel("Zoom:"));
+        steps.add(zoomOut);
+        steps.add(zoomFit);
+        steps.add(zoomIn);
+        steps.add(Box.createHorizontalStrut(UiStyle.space(6)));
+        steps.add(centreMarks);
+
+        cutoutStatus.setFont(UiStyle.bodyFont().deriveFont(java.awt.Font.BOLD));
+        detail.setEditable(false);
+        detail.setLineWrap(true);
+        detail.setWrapStyleWord(true);
+        detail.setOpaque(false);
+        detail.setFont(UiStyle.bodyFont());
+        detail.setFocusable(false);
+        detail.getAccessibleContext().setAccessibleName("What the cut-out shows");
+        JPanel cutoutWords = new JPanel(new BorderLayout(0, UiStyle.space(2)));
+        cutoutWords.add(cutoutStatus, BorderLayout.NORTH);
+        cutoutWords.add(detail, BorderLayout.CENTER);
+        JPanel below = new JPanel(new BorderLayout(0, UiStyle.space(4)));
+        below.add(steps, BorderLayout.NORTH);
+        below.add(cutoutWords, BorderLayout.CENTER);
         buildStretch();
         below.add(stretchRow, BorderLayout.SOUTH);
-        centre.add(below, BorderLayout.SOUTH);
 
-        // Without its own minimum, the picture side would need its longest caption, title or the whole playback row,
+        JPanel pictures = new JPanel(new BorderLayout(0, UiStyle.space(6)));
+        pictures.add(tools, BorderLayout.NORTH);
+        pictures.add(viewer, BorderLayout.CENTER);
+        pictures.add(below, BorderLayout.SOUTH);
+        pictures.setMinimumSize(new Dimension(UiStyle.space(200), UiStyle.space(160)));
+
+        JSplitPane centre = new JSplitPane(JSplitPane.VERTICAL_SPLIT, words, pictures);
+        centre.setDividerLocation(UiStyle.space(170));
+        centre.setResizeWeight(0);
+        centre.setContinuousLayout(true);
+        centre.setBorder(null);
+
+        // Without its own minimum, the picture side would need its longest caption, title or the whole toolbar,
         // and the divider could not move: long texts are cut short instead.
         centre.setMinimumSize(new Dimension(UiStyle.space(320), UiStyle.space(200)));
         JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, left, centre);
@@ -341,7 +390,7 @@ final class BoardWindow extends JFrame {
 
         JPanel marks = new JPanel();
         marks.setLayout(new BoxLayout(marks, BoxLayout.Y_AXIS));
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEFT, UiStyle.space(6), 0));
+        JPanel buttons = new JPanel(new WrapLayout(FlowLayout.LEFT, UiStyle.space(6), UiStyle.space(2)));
         buttons.add(new JLabel("Your verdict:"));
         for (int i = 0; i < markButtons.size(); i++) {
             JToggleButton b = markButtons.get(i);
@@ -393,9 +442,18 @@ final class BoardWindow extends JFrame {
         key("3", () -> markKey(2));
         key("0", () -> mark(null));
         key("N", this::nextUnmarked);
-        key("SPACE", () -> { play.setSelected(!play.isSelected()); applyPlayback(); });
-        key("LEFT", () -> { pause(); step(-1); });
-        key("RIGHT", () -> { pause(); step(1); });
+        key("LEFT", () -> step(-1));
+        key("RIGHT", () -> step(1));
+        // On the panel list they step through the cut-outs too: otherwise the list's scroll pane takes them to scroll
+        // sideways before the window sees them.
+        for (String stroke : List.of("LEFT", "RIGHT")) {
+            list.getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke(stroke), "board." + stroke);
+            list.getActionMap().put("board." + stroke, getRootPane().getActionMap().get("board." + stroke));
+        }
+        key("O", this::showOverview);
+        key("F", viewer::fit);
+        for (String in : List.of("EQUALS", "ADD", "shift EQUALS")) key(in, () -> viewer.zoomBy(1, Double.NaN, Double.NaN));
+        for (String out : List.of("MINUS", "SUBTRACT")) key(out, () -> viewer.zoomBy(-1, Double.NaN, Double.NaN));
         key("UP", () -> move(-1));
         key("DOWN", () -> move(1));
     }
@@ -406,48 +464,78 @@ final class BoardWindow extends JFrame {
      */
     private void buildStretch() {
         Cutouts.Stretch remembered = rememberedStretch();
-        blackSigma.setValue(remembered.blackSigma());
-        whiteSigma.setValue(remembered.whiteSigma());
+        black.setValue((int) Math.round(remembered.blackSigma() * 2));
+        white.setValue(whiteIndex(remembered.whiteSigma()));
         strength.setValue(remembered.strength());
-        stretch = remembered;
-        JSpinner black = new JSpinner(blackSigma), white = new JSpinner(whiteSigma);
-        JSpinner strengthField = new JSpinner(new SpinnerNumberModel(strength.getValue(), 0, 100, 1));
-        ((JSpinner.DefaultEditor) black.getEditor()).getTextField().setColumns(3);
-        ((JSpinner.DefaultEditor) white.getEditor()).getTextField().setColumns(4);
-        ((JSpinner.DefaultEditor) strengthField.getEditor()).getTextField().setColumns(3);
-        black.setToolTipText("Black point: σ below each cut-out's sky (its median). Every cut-out is stretched from its own sky, so a blink stays comparable.");
+        stretch = currentStretch();
+        black.setToolTipText("Black point: σ below each cut-out's sky (its median). Every cut-out is stretched from its own sky, so cut-outs stay comparable.");
         white.setToolTipText("White point: σ above each cut-out's sky. With a strength, raise it (to 100 or more) so stars are compressed instead of cut off.");
         strength.setToolTipText("Asinh strength, as in the viewers' Asinh stretch: 0 is a straight line, higher lifts faint light near the sky.");
-        strengthField.setToolTipText(strength.getToolTipText());
         black.getAccessibleContext().setAccessibleName("Black point, sigma below the sky");
         white.getAccessibleContext().setAccessibleName("White point, sigma above the sky");
         strength.getAccessibleContext().setAccessibleName("Asinh strength");
-        strengthField.getAccessibleContext().setAccessibleName("Asinh strength");
-        strength.setPreferredSize(new Dimension(UiStyle.space(110), strength.getPreferredSize().height));
-        strength.addChangeListener(e -> { strengthField.setValue(strength.getValue()); applyStretch(); });
-        strengthField.addChangeListener(e -> strength.setValue((Integer) strengthField.getValue()));
-        blackSigma.addChangeListener(e -> applyStretch());
-        whiteSigma.addChangeListener(e -> applyStretch());
+        for (JSlider s : List.of(black, white, strength)) {
+            s.setPreferredSize(new Dimension(UiStyle.space(120), s.getPreferredSize().height));
+            s.addChangeListener(e -> applyStretch());
+        }
+        showStretchValues();
+        for (JLabel value : List.of(blackValue, whiteValue, strengthValue)) {
+            value.setForeground(UiStyle.helpColor());
+            // Wide enough for the longest value, so the row does not move while a slider is dragged.
+            value.setPreferredSize(new Dimension(value.getFontMetrics(value.getFont()).stringWidth("10000σ") + UiStyle.space(4),
+                    value.getPreferredSize().height));
+        }
         JButton reset = new JButton("Reset");
         reset.setToolTipText("Back to the fixed stretch: 2σ below to 8σ above the sky, straight.");
         reset.addActionListener(e -> {
-            blackSigma.setValue(Cutouts.Stretch.FIXED.blackSigma());
-            whiteSigma.setValue(Cutouts.Stretch.FIXED.whiteSigma());
+            black.setValue((int) Math.round(Cutouts.Stretch.FIXED.blackSigma() * 2));
+            white.setValue(whiteIndex(Cutouts.Stretch.FIXED.whiteSigma()));
             strength.setValue(Cutouts.Stretch.FIXED.strength());
         });
-        stretchRow.add(new JLabel("Stretch: black"));
-        stretchRow.add(black);
-        stretchRow.add(new JLabel("σ, white"));
-        stretchRow.add(white);
-        stretchRow.add(new JLabel("σ, asinh"));
-        stretchRow.add(strength);
-        stretchRow.add(strengthField);
+        stretchRow.setLayout(new WrapLayout(FlowLayout.LEFT, UiStyle.space(6), UiStyle.space(2)));
+        stretchRow.add(new JLabel("Stretch:"));
+        stretchRow.add(sliderGroup("black", black, blackValue));
+        stretchRow.add(sliderGroup("white", white, whiteValue));
+        stretchRow.add(sliderGroup("asinh", strength, strengthValue));
         stretchRow.add(reset);
+    }
+
+    /** A slider with its name and value, kept together when the row wraps. */
+    private static JPanel sliderGroup(String name, JSlider slider, JLabel value) {
+        JPanel group = new JPanel(new FlowLayout(FlowLayout.LEFT, UiStyle.space(4), 0));
+        group.add(new JLabel(name));
+        group.add(slider);
+        group.add(value);
+        return group;
+    }
+
+    /** The slider position of the white point nearest to this one (in σ, on a logarithmic scale). */
+    private static int whiteIndex(double sigma) {
+        int best = 0;
+        for (int i = 1; i < WHITE_POINTS.length; i++) {
+            if (Math.abs(Math.log(WHITE_POINTS[i] / sigma)) < Math.abs(Math.log(WHITE_POINTS[best] / sigma))) best = i;
+        }
+        return best;
+    }
+
+    /** The stretch the sliders give. */
+    private Cutouts.Stretch currentStretch() {
+        return new Cutouts.Stretch(black.getValue() / 2.0, WHITE_POINTS[white.getValue()], strength.getValue());
+    }
+
+    /** Writes the sliders' values beside them. */
+    private void showStretchValues() {
+        Cutouts.Stretch s = currentStretch();
+        blackValue.setText(String.format(java.util.Locale.ROOT, "%.1fσ", s.blackSigma()));
+        whiteValue.setText(s.whiteSigma() == Math.rint(s.whiteSigma())
+                ? String.format(java.util.Locale.ROOT, "%.0fσ", s.whiteSigma()) : String.format(java.util.Locale.ROOT, "%.1fσ", s.whiteSigma()));
+        strengthValue.setText(Integer.toString(s.strength()));
     }
 
     /** Takes the stretch row's values, redraws and remembers them. */
     private void applyStretch() {
-        Cutouts.Stretch chosen = new Cutouts.Stretch(blackSigma.getNumber().doubleValue(), whiteSigma.getNumber().doubleValue(), strength.getValue());
+        showStretchValues();
+        Cutouts.Stretch chosen = currentStretch();
         if (chosen.equals(stretch)) return;
         stretch = chosen;
         preferences().put(STRETCH_KEY, chosen.blackSigma() + "," + chosen.whiteSigma() + "," + chosen.strength());
@@ -551,7 +639,7 @@ final class BoardWindow extends JFrame {
         shown = 0;
         updatingControls = true;
         panelTitle.setText(panel == null ? " " : panel.title == null || panel.title.isBlank() ? panel.id : panel.title);
-        note.setText(panel == null || panel.note == null ? "" : panel.note);
+        note.setText(panel == null ? "" : BoardText.summaryHtml(panel));
         note.setCaretPosition(0);
         BoardReview.Mark m = panel == null ? null : review.marks.get(panel.id);
         showMark(m == null ? null : m.mark);
@@ -560,11 +648,22 @@ final class BoardWindow extends JFrame {
         outOfDate.setText(panel != null && BoardReview.outOfDate(m, panel)
                 ? "The agent changed this panel after you marked it." : " ");
         boolean blink = panel != null && panel.blink != null;
-        play.setSelected(blink && panel.blink.cutouts.size() > 1);
-        for (JComponent c : List.of(previous, play, next, speed, sideBySide)) c.setEnabled(blink);
-        for (Component c : stretchRow.getComponents()) c.setEnabled(blink);
+        boolean several = blink && panel.blink.cutouts.size() > 1;
+        overview = several;
+        for (JComponent c : List.of(overviewButton, previous, next)) c.setEnabled(several);
+        enable(stretchRow, blink);
+        viewer.resetZoom();
+        updateTools();
         updatingControls = false;
         load(panel);
+    }
+
+    /** Enables or disables a container's controls, and those inside it. */
+    private static void enable(java.awt.Container container, boolean enabled) {
+        for (Component c : container.getComponents()) {
+            c.setEnabled(enabled);
+            if (c instanceof java.awt.Container inner) enable(inner, enabled);
+        }
     }
 
     private void showMark(String mark) {
@@ -627,14 +726,13 @@ final class BoardWindow extends JFrame {
 
     /** Makes the panel's images off the event thread (cut-outs read their frames), then shows them. */
     private void load(Board.Panel panel) {
-        blinkTimer.stop();
         if (loading != null) loading.cancel(true);
-        if (panel == null) { viewer.show(List.of(), "No panels yet."); caption.setText(" "); return; }
+        if (panel == null) { viewer.show(List.of(), "No panels yet."); updateDetail(); return; }
         String key = Board.fingerprint(panel);
         List<Shot> ready = shots.get(key);
         if (ready != null) { showShots(ready); return; }
         viewer.show(List.of(), panel.blink != null ? "Cutting " + panel.blink.cutouts.size() + " cut-outs from their frames…" : "Reading the picture…");
-        caption.setText(" ");
+        updateDetail();
         Board snapshot = board;
         loading = new SwingWorker<>() {
             @Override protected List<Shot> doInBackground() {
@@ -685,27 +783,95 @@ final class BoardWindow extends JFrame {
     private void showShots(List<Shot> made) {
         shown = Math.min(shown, Math.max(0, made.size() - 1));
         viewer.show(made, null);
-        updateCaption();
-        applyPlayback();
+        updateTools();
+        updateDetail();
     }
 
-    private void updateCaption() {
+    /** Shows every cut-out of the blink at once, grouped by session. */
+    private void showOverview() {
+        if (viewer.shots.size() < 2) return;
+        overview = true;
+        updateTools();
+        updateDetail();
+        viewer.repaint();
+    }
+
+    /** Shows one cut-out alone, leaving the overview. */
+    private void showAlone(int index) {
+        if (index < 0 || index >= viewer.shots.size()) return;
+        overview = false;
+        shown = index;
+        updateTools();
+        updateDetail();
+        viewer.repaint();
+    }
+
+    /** Whether the overview is showing: a blink of several cut-outs, not one chosen to see alone. */
+    private boolean inOverview() {
+        return overview && viewer.shots.size() > 1;
+    }
+
+    /** The toolbar for what is shown: which cut-out, and zoom only for one cut-out or a picture. */
+    private void updateTools() {
+        int n = viewer.shots.size();
+        boolean alone = !inOverview() && n > 0;
+        overviewButton.setEnabled(n > 1 && !inOverview());
+        which.setText(n > 1 ? (inOverview() ? n + " cut-outs" : (shown + 1) + " / " + n) : " ");
+        for (JComponent c : List.of(zoomOut, zoomFit, zoomIn)) c.setEnabled(alone);
+    }
+
+    /**
+     * The text under the pictures: in the overview, how to use it; for one cut-out, its status, what it shows and
+     * asks, its label (with any problem), the user's place and what the centre marks mean.
+     */
+    private void updateDetail() {
         List<Shot> s = viewer.shots;
-        if (s.isEmpty()) { caption.setText(" "); return; }
+        if (s.isEmpty() || current == null) {
+            cutoutStatus.setText(" ");
+            detail.setText("");
+            return;
+        }
+        if (inOverview()) {
+            cutoutStatus.setText("Overview");
+            cutoutStatus.setForeground(UIManager.getColor("Label.foreground"));
+            detail.setText("Every cut-out of the panel, grouped by session. Click a cut-out, or press Left or Right, to see it alone: "
+                    + "there you can zoom, and click on the object to give its place.");
+            return;
+        }
         Shot shot = s.get(shown);
-        caption.setText((s.size() > 1 ? (shown + 1) + " / " + s.size() + " · " : "") + shot.caption
-                + (shot.problem == null ? "" : " · " + shot.problem) + placeText(shown) + legend(shot));
+        Board.Cutout c = current.blink == null || shown >= current.blink.cutouts.size() ? null : current.blink.cutouts.get(shown);
+        BoardText.Status status = c == null ? null : BoardText.status(current, c);
+        cutoutStatus.setText(status == null ? (c == null ? " " : "Cut-out " + (shown + 1) + " of " + s.size()) : status.word);
+        cutoutStatus.setForeground(status == null ? UIManager.getColor("Label.foreground") : tone(status.tone));
+        StringBuilder text = new StringBuilder();
+        String explained = c == null ? "" : BoardText.explain(current, c);
+        if (!explained.isEmpty()) text.append(explained).append('\n');
+        text.append(shot.caption);
+        if (shot.problem != null) text.append(" · ").append(shot.problem);
+        text.append(placeText(shown));
+        // The question already says what the ticks mean; a blink written by hand gets the legend instead.
+        if (explained.isEmpty()) text.append(legend(shot));
+        detail.setText(text.toString());
+        detail.setCaretPosition(0);
+    }
+
+    /** The colour of a status: like a measured place, a possible find, or a prediction. */
+    private static Color tone(BoardText.Tone tone) {
+        return switch (tone) {
+            case MEASURED -> shade(0x0277bd, 0x4fc3f7);
+            case POSSIBLE -> shade(0xb26a00, 0xffb74d);
+            case PREDICTION -> UiStyle.helpColor();
+        };
     }
 
     /**
      * Gives the object's place in a cut-out of the current panel from a click at {@code imageAt} (image pixels, from
      * the top left), measured as {@link BoardFrames.Shown#measure} does, or with null takes the place away; saves the
-     * review, pauses the blink on that cut-out and says what was saved.
+     * review and says what was saved.
      */
     private void placeAt(int index, double[] imageAt) {
         if (current == null || current.blink == null || index >= current.blink.cutouts.size()) return;
         Shot shot = viewer.shots.get(index);
-        pause();
         shown = index;
         Board.Cutout c = current.blink.cutouts.get(index);
         String which = "Cut-out " + (index + 1);
@@ -731,11 +897,11 @@ final class BoardWindow extends JFrame {
                             Double.isFinite(m.snr()) ? String.format(java.util.Locale.ROOT, " (signal-to-noise %.1f)", m.snr()) : "", place.x, place.y);
         }
         if (write()) saved.setText(told + " Saved to " + reviewFile.getName() + ".");
-        updateCaption();
+        updateDetail();
         viewer.repaint();
     }
 
-    /** The place the user gave in the cut-out shown, for the caption; empty when none. */
+    /** The place the user gave in the cut-out shown, for the text under it; empty when none. */
     private String placeText(int index) {
         BoardReview.Position p = current == null ? null : review.position(current, index + 1);
         if (p == null) return "";
@@ -743,7 +909,7 @@ final class BoardWindow extends JFrame {
                 p.centroid ? "centroid" + (p.snr == null ? "" : String.format(java.util.Locale.ROOT, ", SNR %.1f", p.snr)) : "your click");
     }
 
-    /** What the centre marks of a cut-out mean, for the caption; empty when there is nothing to tell apart. */
+    /** What the centre marks of a cut-out mean, for the text under it; empty when there is nothing to tell apart. */
     private String legend(Shot shot) {
         if (shot.cutout == null || !centreMarks.isSelected() || shot.cutout.position() == null) return "";
         return switch (shot.cutout.position()) {
@@ -754,34 +920,11 @@ final class BoardWindow extends JFrame {
         };
     }
 
+    /** Shows the next or previous cut-out alone; from the overview, the one last shown (the first at first). */
     private void step(int by) {
         int n = viewer.shots.size();
         if (n == 0) return;
-        shown = Math.floorMod(shown + by, n);
-        updateCaption();
-        viewer.repaint();
-    }
-
-    private void pause() {
-        updatingControls = true;
-        play.setSelected(false);
-        updatingControls = false;
-        applyPlayback();
-    }
-
-    private void applyPlayback() {
-        play.setText(play.isSelected() ? "Pause" : "Play");
-        boolean blinking = current != null && current.blink != null && play.isSelected() && !sideBySide.isSelected() && viewer.shots.size() > 1;
-        int millis = switch (speed.getSelectedIndex()) {
-            case 1 -> 250;
-            case 2 -> 500;
-            case 3 -> 1000;
-            case 4 -> 2000;
-            default -> current != null && current.blink != null && current.blink.frameMillis != null ? current.blink.frameMillis : Board.DEFAULT_FRAME_MILLIS;
-        };
-        blinkTimer.setDelay(millis);
-        if (blinking && !blinkTimer.isRunning()) blinkTimer.start();
-        if (!blinking) blinkTimer.stop();
+        showAlone(inOverview() ? shown : Math.floorMod(shown + by, n));
     }
 
     private void move(int by) {
@@ -869,8 +1012,10 @@ final class BoardWindow extends JFrame {
     // ---------------------------------------------------------------- the image
 
     /**
-     * Draws the current cut-out enlarged by a whole factor (pixels stay square and sharp), or all side by side. A click
-     * on a cut-out gives the object's place there ({@link #placeAt}); a right-click takes it away.
+     * Draws a blink's overview, its cut-outs grouped by session under a heading each, or one cut-out (or the picture)
+     * alone: fitted, or zoomed by whole factors (pixels stay square and sharp) and moved by dragging. In the overview a
+     * click shows that cut-out alone; alone, a click gives the object's place there ({@link #placeAt}) and a right-click
+     * takes it away.
      */
     private final class Viewer extends JPanel {
         List<Shot> shots = List.of();
@@ -878,15 +1023,50 @@ final class BoardWindow extends JFrame {
         /** Where each cut-out was last drawn: its index, its image's corner and size on screen, and its scale. */
         private record Placed(int index, int x, int y, int w, int h, double scale) { }
         private final List<Placed> placed = new ArrayList<>();
+        /** The zoom of a cut-out shown alone, in screen pixels per image pixel; 0 fits it to the window. */
+        private double zoom;
+        /** The view's centre, in image pixels from the image's centre. */
+        private double panX, panY;
+        /** The scale the cut-out alone was last drawn at, which zooming starts from. */
+        private double drawnScale = 1;
+        /** Where a press started and the view then; a drag once the pointer has moved a few pixels. */
+        private java.awt.Point pressedAt;
+        private double pressedPanX, pressedPanY;
+        private boolean dragged;
 
         Viewer() {
-            setPreferredSize(new Dimension(UiStyle.space(520), UiStyle.space(420)));
-            getAccessibleContext().setAccessibleName("Board picture or blink");
-            setToolTipText("Click on the object to give its place in this cut-out; right-click to take it away.");
-            addMouseListener(new java.awt.event.MouseAdapter() {
+            setPreferredSize(new Dimension(UiStyle.space(520), UiStyle.space(380)));
+            getAccessibleContext().setAccessibleName("Board picture or cut-outs");
+            setToolTipText("");
+            var mouse = new java.awt.event.MouseAdapter() {
                 @Override public void mousePressed(java.awt.event.MouseEvent e) {
+                    pressedAt = e.getPoint();
+                    pressedPanX = panX;
+                    pressedPanY = panY;
+                    dragged = false;
+                }
+
+                @Override public void mouseDragged(java.awt.event.MouseEvent e) {
+                    if (pressedAt == null || inOverview() || shots.isEmpty()) return;
+                    int dx = e.getX() - pressedAt.x, dy = e.getY() - pressedAt.y;
+                    if (!dragged && Math.hypot(dx, dy) < UiStyle.space(4)) return;
+                    dragged = true;
+                    if (zoom <= 0) zoom = drawnScale;
+                    panX = pressedPanX - dx / drawnScale;
+                    panY = pressedPanY - dy / drawnScale;
+                    setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.MOVE_CURSOR));
+                    repaint();
+                }
+
+                @Override public void mouseReleased(java.awt.event.MouseEvent e) {
+                    boolean click = pressedAt != null && !dragged;
+                    pressedAt = null;
+                    dragged = false;
+                    pointer(e.getX(), e.getY());
+                    if (!click) return;
                     for (Placed p : placed) {
                         if (e.getX() < p.x() || e.getY() < p.y() || e.getX() >= p.x() + p.w() || e.getY() >= p.y() + p.h()) continue;
+                        if (inOverview()) { showAlone(p.index()); return; }
                         Shot shot = p.index() < shots.size() ? shots.get(p.index()) : null;
                         if (shot == null || shot.cutout == null) return;
                         placeAt(p.index(), javax.swing.SwingUtilities.isRightMouseButton(e) ? null
@@ -894,19 +1074,81 @@ final class BoardWindow extends JFrame {
                         return;
                     }
                 }
-            });
-            addMouseMotionListener(new java.awt.event.MouseMotionAdapter() {
+
                 @Override public void mouseMoved(java.awt.event.MouseEvent e) {
-                    boolean over = placed.stream().anyMatch(p -> e.getX() >= p.x() && e.getY() >= p.y() && e.getX() < p.x() + p.w()
-                            && e.getY() < p.y() + p.h() && p.index() < shots.size() && shots.get(p.index()).cutout != null);
-                    setCursor(java.awt.Cursor.getPredefinedCursor(over ? java.awt.Cursor.CROSSHAIR_CURSOR : java.awt.Cursor.DEFAULT_CURSOR));
+                    pointer(e.getX(), e.getY());
                 }
-            });
+
+                @Override public void mouseWheelMoved(java.awt.event.MouseWheelEvent e) {
+                    if (e.getWheelRotation() != 0) zoomBy(e.getWheelRotation() < 0 ? 1 : -1, e.getX(), e.getY());
+                }
+            };
+            addMouseListener(mouse);
+            addMouseMotionListener(mouse);
+            addMouseWheelListener(mouse);
+        }
+
+        /** What a click does where the pointer is, as a cursor. */
+        private void pointer(int x, int y) {
+            Placed over = at(x, y);
+            setCursor(java.awt.Cursor.getPredefinedCursor(over == null ? java.awt.Cursor.DEFAULT_CURSOR
+                    : inOverview() ? java.awt.Cursor.HAND_CURSOR : java.awt.Cursor.CROSSHAIR_CURSOR));
+        }
+
+        private Placed at(int x, int y) {
+            for (Placed p : placed) {
+                if (x >= p.x() && y >= p.y() && x < p.x() + p.w() && y < p.y() + p.h()
+                        && p.index() < shots.size() && shots.get(p.index()).cutout != null) return p;
+            }
+            return null;
+        }
+
+        @Override public String getToolTipText(java.awt.event.MouseEvent e) {
+            if (at(e.getX(), e.getY()) == null) return null;
+            return inOverview() ? "Click to see this cut-out alone."
+                    : "Click on the object to give its place here; right-click takes it away. Drag to move, wheel to zoom.";
         }
 
         void show(List<Shot> shots, String message) {
             this.shots = shots;
             this.message = message;
+            repaint();
+        }
+
+        /** Fits the next cut-out shown alone to the window. */
+        void resetZoom() {
+            zoom = 0;
+            panX = panY = 0;
+        }
+
+        /** Fits the cut-out shown alone to the window. */
+        void fit() {
+            resetZoom();
+            repaint();
+        }
+
+        /**
+         * Zooms the cut-out shown alone one step in (direction 1) or out (-1): by whole factors from 1, by halves
+         * below, keeping the image point under ({@code atX}, {@code atY}) in place (the view's centre when NaN).
+         */
+        void zoomBy(int direction, double atX, double atY) {
+            if (inOverview() || shots.isEmpty()) return;
+            BufferedImage image = shots.get(Math.min(shown, shots.size() - 1)).image(stretch);
+            if (image == null) return;
+            double from = drawnScale;
+            double to = direction > 0
+                    ? (from < 1 - 1e-9 ? Math.min(1, from * 2) : Math.floor(from + 1e-9) + 1)
+                    : (from > 1 + 1e-9 ? Math.ceil(from - 1e-9) - 1 : from / 2);
+            to = Math.max(1.0 / 16, Math.min(64, to));
+            if (Math.abs(to - from) < 1e-9) return;
+            double cx = getWidth() / 2.0, cy = getHeight() / 2.0;
+            double mx = Double.isNaN(atX) ? cx : atX, my = Double.isNaN(atY) ? cy : atY;
+            // The image point under the pointer stays there.
+            double x0 = cx - (image.getWidth() / 2.0 + panX) * from, y0 = cy - (image.getHeight() / 2.0 + panY) * from;
+            double ix = (mx - x0) / from, iy = (my - y0) / from;
+            panX = (cx - (mx - ix * to)) / to - image.getWidth() / 2.0;
+            panY = (cy - (my - iy * to)) / to - image.getHeight() / 2.0;
+            zoom = to;
             repaint();
         }
 
@@ -922,21 +1164,80 @@ final class BoardWindow extends JFrame {
                 g2.dispose();
                 return;
             }
-            if (sideBySide.isSelected() && shots.size() > 1) {
-                int n = shots.size();
-                int columns = (int) Math.ceil(Math.sqrt(n * (double) getWidth() / Math.max(1, getHeight())));
-                columns = Math.max(1, Math.min(n, columns));
-                int rows = (int) Math.ceil(n / (double) columns);
-                int cellW = getWidth() / columns, cellH = getHeight() / rows;
-                for (int i = 0; i < n; i++) {
-                    Rectangle cell = new Rectangle((i % columns) * cellW, (i / columns) * cellH, cellW, cellH);
-                    paintShot(g2, i, shots.get(i), cell, i == shown);
-                }
+            if (inOverview() && current != null && current.blink != null) {
+                paintOverview(g2);
             } else {
                 int i = Math.min(shown, shots.size() - 1);
-                paintShot(g2, i, shots.get(i), new Rectangle(0, 0, getWidth(), getHeight()), false);
+                paintAlone(g2, i, shots.get(i));
             }
             g2.dispose();
+        }
+
+        /**
+         * Every cut-out, each session's under its heading (the session and what was found there). The sessions' blocks
+         * fill rows of one or more blocks, in order; the number of blocks per row and of cut-outs per block row are
+         * chosen so the cut-outs are as large as the window allows.
+         */
+        private void paintOverview(Graphics2D g2) {
+            List<BoardText.Group> groups = new ArrayList<>();
+            for (BoardText.Group group : BoardText.groups(current.blink)) {
+                if (group.from() < shots.size()) groups.add(new BoardText.Group(group.session(), group.from(), Math.min(group.to(), shots.size())));
+            }
+            var metrics = g2.getFontMetrics();
+            int pad = UiStyle.space(4), heading = metrics.getHeight() + UiStyle.space(4), caption = metrics.getHeight() + 2;
+            int gap = UiStyle.space(10);
+            int widest = groups.stream().mapToInt(BoardText.Group::size).max().orElse(1);
+            int blocks = 1, columns = 1;
+            double best = -1;
+            for (int b = 1; b <= groups.size(); b++) {
+                // Blocks side by side only where their headings still have room.
+                if (b > 1 && (getWidth() - (b - 1) * gap) / b < UiStyle.space(220)) break;
+                for (int c = 1; c <= widest; c++) {
+                    int blockRows = (groups.size() + b - 1) / b, cellRows = 0;
+                    for (int r = 0; r < blockRows; r++) {
+                        int most = 0;
+                        for (int k = r * b; k < Math.min(groups.size(), (r + 1) * b); k++) most = Math.max(most, (groups.get(k).size() + c - 1) / c);
+                        cellRows += most;
+                    }
+                    double cellW = (getWidth() - (b - 1) * gap) / (double) (b * c);
+                    double cellH = (getHeight() - blockRows * heading) / (double) Math.max(1, cellRows);
+                    double side = Math.min(cellW - 2 * pad, cellH - 2 * pad - caption);
+                    if (side > best + 0.5) { best = side; blocks = b; columns = c; }
+                }
+            }
+            int blockRows = (groups.size() + blocks - 1) / blocks, cellRows = 0;
+            int[] rowsOf = new int[blockRows];
+            for (int r = 0; r < blockRows; r++) {
+                for (int k = r * blocks; k < Math.min(groups.size(), (r + 1) * blocks); k++) {
+                    rowsOf[r] = Math.max(rowsOf[r], (groups.get(k).size() + columns - 1) / columns);
+                }
+                cellRows += rowsOf[r];
+            }
+            int blockW = (getWidth() - (blocks - 1) * gap) / blocks, cellW = blockW / columns;
+            int cellH = Math.max(1, (getHeight() - blockRows * heading) / Math.max(1, cellRows));
+            int top = 0;
+            for (int r = 0; r < blockRows; r++) {
+                for (int k = r * blocks; k < Math.min(groups.size(), (r + 1) * blocks); k++) {
+                    BoardText.Group group = groups.get(k);
+                    int left = (k - r * blocks) * (blockW + gap);
+                    BoardText.Status status = BoardText.status(current, current.blink.cutouts.get(group.from()));
+                    g2.setColor(status == null ? UIManager.getColor("Label.foreground") : tone(status.tone));
+                    g2.drawString(fit(metrics, BoardText.heading(current, group), blockW - 2 * pad), left + pad, top + metrics.getAscent() + UiStyle.space(2));
+                    for (int i = 0; i < group.size(); i++) {
+                        int index = group.from() + i;
+                        Rectangle cell = new Rectangle(left + (i % columns) * cellW, top + heading + (i / columns) * cellH, cellW, cellH);
+                        paintCell(g2, index, shots.get(index), cell, index == shown);
+                    }
+                }
+                top += heading + rowsOf[r] * cellH;
+            }
+        }
+
+        /** Text shortened with an ellipsis to fit a width. */
+        private String fit(java.awt.FontMetrics metrics, String text, int room) {
+            if (metrics.stringWidth(text) <= room) return text;
+            while (!text.isEmpty() && metrics.stringWidth(text + "…") > room) text = text.substring(0, text.length() - 1);
+            return text + "…";
         }
 
         /**
@@ -986,48 +1287,65 @@ final class BoardWindow extends JFrame {
             g.dispose();
         }
 
-        private void paintShot(Graphics2D g2, int index, Shot shot, Rectangle cell, boolean highlighted) {
-            int pad = UiStyle.space(6);
+        /** One cut-out of the overview in its cell, with its short caption (the time, or the stack) under it. */
+        private void paintCell(Graphics2D g2, int index, Shot shot, Rectangle cell, boolean highlighted) {
+            int pad = UiStyle.space(4);
+            var metrics = g2.getFontMetrics();
             BufferedImage image = shot.image(stretch);
             if (image == null) {
                 g2.setColor(ARTEFACT);
-                g2.drawString(shot.problem == null ? "Not available" : shot.problem, cell.x + pad, cell.y + pad + UiStyle.space(14));
+                g2.drawString(fit(metrics, shot.problem == null ? "Not available" : shot.problem, cell.width - 2 * pad),
+                        cell.x + pad, cell.y + pad + metrics.getAscent());
                 return;
             }
-            boolean captioned = sideBySide.isSelected() && shots.size() > 1;
-            int captionSpace = captioned ? g2.getFontMetrics().getHeight() + 2 : 0;
-            double fit = Math.min((cell.width - 2.0 * pad) / image.getWidth(), (cell.height - 2.0 * pad - captionSpace) / image.getHeight());
-            // Enlarged by a whole factor with sharp pixels (cut-outs stay square), reduced smoothly to fit.
-            boolean cutout = !Double.isNaN(shot.centreX());
+            int caption = metrics.getHeight() + 2;
+            double fit = Math.min((cell.width - 2.0 * pad) / image.getWidth(), (cell.height - 2.0 * pad - caption) / image.getHeight());
             double scale = fit >= 1 ? Math.floor(fit) : fit;
             int w = (int) Math.round(image.getWidth() * scale), h = (int) Math.round(image.getHeight() * scale);
-            int x = cell.x + (cell.width - w) / 2, y = cell.y + (cell.height - captionSpace - h) / 2;
-            g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, scale >= 1
-                    ? RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR : RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-            g2.drawImage(image, x, y, w, h, null);
+            int x = cell.x + (cell.width - w) / 2, y = cell.y + pad + Math.max(0, (cell.height - 2 * pad - caption - h) / 2);
+            draw(g2, index, shot, image, x, y, w, h, scale);
             if (highlighted) {
                 g2.setColor(UIManager.getColor("Component.focusColor") == null ? Color.ORANGE : UIManager.getColor("Component.focusColor"));
                 g2.setStroke(new BasicStroke(2));
                 g2.drawRect(x - 2, y - 2, w + 3, h + 3);
             }
-            if (cutout && centreMarks.isSelected()) paintMarks(g2, shot.cutout, x, y, w, h, scale);
-            if (cutout) {
-                placed.add(new Placed(index, x, y, w, h, scale));
-                BoardReview.Position place = current == null ? null : review.position(current, index + 1);
-                if (place != null) paintPlace(g2, shot.cutout, place, x, y, w, h, scale);
+            Board.Cutout c = current.blink.cutouts.get(index);
+            String text = BoardText.caption(c) + (review.position(current, index + 1) != null ? " · your place" : "");
+            g2.setColor(UiStyle.imageTextColor());
+            String shortened = fit(metrics, text, cell.width - 2 * pad);
+            g2.drawString(shortened, cell.x + (cell.width - metrics.stringWidth(shortened)) / 2, y + h + metrics.getAscent() + 2);
+        }
+
+        /** The cut-out (or picture) shown alone: fitted, or at the user's zoom around the user's centre. */
+        private void paintAlone(Graphics2D g2, int index, Shot shot) {
+            int pad = UiStyle.space(6);
+            BufferedImage image = shot.image(stretch);
+            if (image == null) {
+                g2.setColor(ARTEFACT);
+                g2.drawString(shot.problem == null ? "Not available" : shot.problem, pad, pad + UiStyle.space(14));
+                return;
             }
-            if (captioned) {
-                // The caption's start (session and time) fits under its own cut-out.
-                g2.setColor(UiStyle.imageTextColor());
-                var metrics = g2.getFontMetrics();
-                String text = shot.caption;
-                int room = cell.width - 2 * pad;
-                if (metrics.stringWidth(text) > room) {
-                    while (!text.isEmpty() && metrics.stringWidth(text + "…") > room) text = text.substring(0, text.length() - 1);
-                    text = text + "…";
-                }
-                g2.drawString(text, cell.x + pad, y + h + metrics.getAscent() + 2);
-            }
+            double fit = Math.min((getWidth() - 2.0 * pad) / image.getWidth(), (getHeight() - 2.0 * pad) / image.getHeight());
+            double scale = zoom > 0 ? zoom : fit >= 1 ? Math.floor(fit) : fit;
+            if (zoom <= 0) { panX = 0; panY = 0; }
+            drawnScale = scale;
+            int w = (int) Math.round(image.getWidth() * scale), h = (int) Math.round(image.getHeight() * scale);
+            int x = (int) Math.round(getWidth() / 2.0 - (image.getWidth() / 2.0 + panX) * scale);
+            int y = (int) Math.round(getHeight() / 2.0 - (image.getHeight() / 2.0 + panY) * scale);
+            draw(g2, index, shot, image, x, y, w, h, scale);
+        }
+
+        /** Draws an image at a place and scale, with its centre marks and the user's place, and keeps where it is. */
+        private void draw(Graphics2D g2, int index, Shot shot, BufferedImage image, int x, int y, int w, int h, double scale) {
+            // Enlarged by a whole factor with sharp pixels (cut-outs stay square), reduced smoothly.
+            g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, scale >= 1
+                    ? RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR : RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            g2.drawImage(image, x, y, w, h, null);
+            if (Double.isNaN(shot.centreX())) return;
+            if (centreMarks.isSelected()) paintMarks(g2, shot.cutout, x, y, w, h, scale);
+            placed.add(new Placed(index, x, y, w, h, scale));
+            BoardReview.Position place = current == null ? null : review.position(current, index + 1);
+            if (place != null) paintPlace(g2, shot.cutout, place, x, y, w, h, scale);
         }
     }
 
