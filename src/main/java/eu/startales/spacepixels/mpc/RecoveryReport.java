@@ -11,9 +11,17 @@ package eu.startales.spacepixels.mpc;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import eu.startales.spacepixels.config.AppConfig;
 import eu.startales.spacepixels.fits.FitsFileInformation;
+import eu.startales.spacepixels.fits.FitsImportService;
+import eu.startales.spacepixels.fits.WcsSolutionResolver;
+import eu.startales.spacepixels.solarsystem.SolarSystemClient;
+import eu.startales.spacepixels.solarsystem.SolarSystemObjects;
+import eu.startales.spacepixels.solarsystem.SolarSystemQuery;
 
 import java.io.File;
 import java.io.IOException;
@@ -35,8 +43,9 @@ import java.util.Map;
  *
  * <p>The track's places are the sub-stacks along the motion found whose centroid is clear at a signal-to-noise of
  * {@value #EXPORT_SNR} or more, when at least two are; otherwise the whole stack's place at the middle frame, which
- * refines the orbit but is not exported. The export also needs the known objects in the searched region checked
- * ({@link #exportBlock}).</p>
+ * refines the orbit but is not exported. The export also needs the known objects near the find checked
+ * ({@link #checkKnown}), and none of them within {@value NearbyKnown#RADIUS_ARCSEC}″ moving as the find does, unless it
+ * is the object itself as identified: the find may otherwise be that object ({@link #exportBlock}).</p>
  */
 public final class RecoveryReport {
     /** The folder name's start. */
@@ -57,8 +66,18 @@ public final class RecoveryReport {
     /** One sub-stack measurement along the motion found: its middle frame, place, whether the centroid is clear, signal-to-noise and star width. */
     public record SubStack(String frame, double x, double y, boolean centroid, double snr, double starWidth) { }
 
-    /** What a recovery report says about itself. */
-    public record Info(String object, String verdict, double snr, int clearSubStacks, boolean knownObjectsChecked, String confirmedUtc) {
+    /**
+     * What a recovery report says about itself: the object, the verdict, the signal-to-noise, the clear sub-stacks, whether
+     * the known objects were checked, when it was kept, the other known objects near the find that move as it does
+     * ({@code name, offset″}), and those that are the object itself as identified.
+     */
+    public record Info(String object, String verdict, double snr, int clearSubStacks, boolean knownObjectsChecked, String confirmedUtc,
+                       List<String> agreeingKnown, List<String> itself) {
+        public Info {
+            agreeingKnown = agreeingKnown == null ? List.of() : List.copyOf(agreeingKnown);
+            itself = itself == null ? List.of() : List.copyOf(itself);
+        }
+
         /** Why the night cannot be exported, or null when it can. */
         public String exportBlock() {
             if (!TargetedSearch.FOUND.equals(verdict)) return "the recovery was not found clearly";
@@ -66,7 +85,11 @@ public final class RecoveryReport {
                 return "the recovery is seen only in the whole stack (fewer than " + EXPORT_SUB_STACKS + " sub-stacks at signal-to-noise "
                         + (int) EXPORT_SNR + "): it refines the orbit but is not exported";
             }
-            if (!knownObjectsChecked) return "the recovery has not been checked against the known objects in the searched region";
+            if (!knownObjectsChecked) return "the recovery has not been checked against the known objects near the find";
+            if (!agreeingKnown.isEmpty()) {
+                return "a known object near the find moves as it does (" + String.join("; ", agreeingKnown)
+                        + "): the find may be that object";
+            }
             return null;
         }
     }
@@ -77,15 +100,17 @@ public final class RecoveryReport {
      * Writes a confirmed recovery beside the session's frames and gives its folder.
      *
      * @param framesFolder the session's prepared frames
-     * @param files        the session's frames, in their order (frame numbers count from 1)
+     * @param path         where the orbit falls in the session: its frames, plate solution and frames on the path
      * @param object       the object recovered, as the user knows it (its report and identifier)
      * @param result       the targeted search's result; it must be {@value TargetedSearch#FOUND}
      * @param measured     the sub-stack measurements along the motion found
      * @param now          when it is written
      */
-    public static File write(File framesFolder, FitsFileInformation[] files, String object, TargetedSearch.Result result,
+    public static File write(File framesFolder, TargetedSearch.SessionPath path, String object, TargetedSearch.Result result,
                              List<SubStack> measured, Instant now) throws IOException {
         if (!TargetedSearch.FOUND.equals(result.verdict())) throw new IllegalArgumentException("Only a found recovery is kept.");
+        FitsFileInformation[] files = path.files();
+        NearbyKnown.Place sky = place(path, result);
         File folder = new File(framesFolder, PREFIX + STAMP.format(now));
         for (int k = 2; folder.exists(); k++) folder = new File(framesFolder, PREFIX + STAMP.format(now) + "_" + k);
         if (!folder.mkdirs()) throw new IOException("The folder " + folder + " cannot be made.");
@@ -128,6 +153,15 @@ public final class RecoveryReport {
         recovery.put("motions", result.motions());
         recovery.put("places", result.offsets());
         if (result.beyondLimit()) recovery.put("beyondSearchLimit", true);
+        if (sky != null) {
+            Map<String, Object> at = new LinkedHashMap<>();
+            at.put("timeMillis", path.frames().get(result.framesOnPath() / 2).time().toEpochMilli());
+            at.put("raDegrees", sky.ra());
+            at.put("decDegrees", sky.dec());
+            at.put("raRateArcsecPerHour", round(sky.raRateArcsecPerHour()));
+            at.put("decRateArcsecPerHour", round(sky.decRateArcsecPerHour()));
+            recovery.put("place", at);
+        }
         recovery.put("subStacks", measured.stream().map(m -> {
             Map<String, Object> s = new LinkedHashMap<>();
             s.put("frame", m.frame());
@@ -146,6 +180,151 @@ public final class RecoveryReport {
         data.put("findings", List.of(finding));
         Files.writeString(new File(folder, FILE).toPath(), GSON.toJson(data), StandardCharsets.UTF_8);
         return folder;
+    }
+
+    /**
+     * The find on the sky in the middle frame on the path, with its rates from the first and last frames' places; null
+     * when the plate solution gives no answer.
+     */
+    static NearbyKnown.Place place(TargetedSearch.SessionPath path, TargetedSearch.Result result) {
+        int n = result.framesOnPath(), mid = n / 2;
+        if (path.wcs() == null || n == 0) return null;
+        double[] at = result.at(mid), first = result.at(0), last = result.at(n - 1);
+        var here = path.wcs().pixelToSky(at[0], at[1]);
+        if (here == null) return null;
+        double hours = (path.frames().get(n - 1).time().toEpochMilli() - path.frames().getFirst().time().toEpochMilli()) / 3_600_000.0;
+        double raRate = 0, decRate = 0;
+        var a = path.wcs().pixelToSky(first[0], first[1]);
+        var b = path.wcs().pixelToSky(last[0], last[1]);
+        if (hours > 0 && a != null && b != null) {
+            double dRa = b.getRaDegrees() - a.getRaDegrees();
+            if (dRa > 180) dRa -= 360;
+            if (dRa < -180) dRa += 360;
+            raRate = dRa * Math.cos(Math.toRadians(here.getDecDegrees())) * 3600 / hours;
+            decRate = (b.getDecDegrees() - a.getDecDegrees()) * 3600 / hours;
+        }
+        return new NearbyKnown.Place(here.getRaDegrees(), here.getDecDegrees(), raRate, decRate);
+    }
+
+    /** What to ask about the known objects near a kept find: the session's question, the find's place and its time. */
+    public record KnownCheck(SolarSystemQuery query, NearbyKnown.Place place, long timeMillis) { }
+
+    /**
+     * The question about the known objects near a kept find, over the session's field and span, without a magnitude
+     * limit, as Identify all asks it.
+     *
+     * @throws IOException when the report has no place or the frames cannot be read
+     */
+    public static KnownCheck knownCheck(File reportFolder, SolarSystemQuery.Observer observer) throws IOException {
+        JsonObject recovery = recovery(reportFolder);
+        if (recovery == null) throw new IOException(reportFolder.getName() + " is not a recovery report.");
+        JsonObject at = recovery.has("place") && recovery.get("place").isJsonObject() ? recovery.getAsJsonObject("place") : null;
+        if (at == null) throw new IOException("The recovery has no place on the sky to look around.");
+        FitsFileInformation[] files;
+        try (FitsImportService importer = new FitsImportService(reportFolder.getAbsoluteFile().getParentFile(), null)) {
+            files = importer.readHeaders();
+        } catch (Exception unreadable) {
+            throw new IOException("The session's frames cannot be read: " + unreadable.getMessage(), unreadable);
+        }
+        var resolved = WcsSolutionResolver.resolveUncorrected(null, files);
+        long[] span = SolarSystemQuery.observingSpan(files);
+        if (resolved == null || span == null) throw new IOException("The session's frames have no plate solution or no times.");
+        var query = new SolarSystemQuery(resolved.getTransformer(), files[0].getSizeWidth(), files[0].getSizeHeight(), span[0], span[1],
+                Double.POSITIVE_INFINITY, observer);
+        var place = new NearbyKnown.Place(at.get("raDegrees").getAsDouble(), at.get("decDegrees").getAsDouble(),
+                at.get("raRateArcsecPerHour").getAsDouble(), at.get("decRateArcsecPerHour").getAsDouble());
+        return new KnownCheck(query, place, at.get("timeMillis").getAsLong());
+    }
+
+    /**
+     * Records what the known-object services answered: the known objects within {@value NearbyKnown#RADIUS_ARCSEC}″ of
+     * the find, whether each moves as it does and whether it is the object itself ({@code objectNames}, its
+     * identifications), and that the check was made. Gives the report's state afterwards.
+     *
+     * @throws IOException when the services did not answer (nothing is recorded) or the report cannot be written
+     */
+    public static Info recordKnown(File reportFolder, KnownCheck check, SolarSystemObjects fetched, List<String> objectNames,
+                                   Instant now) throws IOException {
+        if (fetched == null || fetched.source == null || fetched.source.isEmpty()) {
+            String why = fetched == null || fetched.problems.isEmpty() ? "JPL did not answer." : String.join(" ", fetched.problems);
+            throw new IOException("The known objects could not be fetched (" + why + "); check again later.");
+        }
+        var matches = NearbyKnown.near(check.place(), NearbyKnown.at(fetched.bodies, check.timeMillis()));
+        File file = new File(reportFolder, FILE);
+        JsonObject data = JsonParser.parseString(Files.readString(file.toPath(), StandardCharsets.UTF_8)).getAsJsonObject();
+        JsonObject recovery = data.getAsJsonObject("recovery");
+        recovery.addProperty("knownObjectsChecked", true);
+        recovery.addProperty("knownCheckedUtc", now.toString());
+        JsonArray near = new JsonArray();
+        for (var m : matches) {
+            JsonObject k = new JsonObject();
+            k.addProperty("name", m.name());
+            k.addProperty("offsetArcsec", round(m.offsetArcsec()));
+            if (m.magnitude() != null) k.addProperty("magnitude", m.magnitude());
+            k.addProperty("motionAgrees", m.motionAgrees());
+            if (objectNames != null && objectNames.stream().anyMatch(n -> sameName(n, m.name()))) k.addProperty("isObject", true);
+            near.add(k);
+        }
+        recovery.add("knownNearby", near);
+        Files.writeString(file.toPath(), GSON.toJson(data), StandardCharsets.UTF_8);
+        return load(reportFolder);
+    }
+
+    /**
+     * Asks JPL and SkyBoT about the known objects near a kept find, without a magnitude limit, and records the answer
+     * ({@link #recordKnown}). Takes from seconds to a minute or two.
+     *
+     * @throws IOException when the question cannot be asked or was not answered
+     * @throws InterruptedException when the thread is interrupted
+     */
+    public static Info checkKnown(File reportFolder, AppConfig config, List<String> objectNames, SolarSystemClient.Progress progress)
+            throws IOException, InterruptedException {
+        FitsFileInformation[] files;
+        try (FitsImportService importer = new FitsImportService(reportFolder.getAbsoluteFile().getParentFile(), null)) {
+            files = importer.readHeaders();
+        } catch (Exception unreadable) {
+            throw new IOException("The session's frames cannot be read: " + unreadable.getMessage(), unreadable);
+        }
+        SolarSystemQuery.Observer observer;
+        try {
+            observer = SolarSystemQuery.observer(files, config);
+        } catch (IllegalArgumentException noSite) {
+            throw new IOException(noSite.getMessage());
+        }
+        KnownCheck check = knownCheck(reportFolder, observer);
+        var fetched = new SolarSystemClient().fetchNear(check.query(), List.<double[]>of(new double[]{check.place().ra(), check.place().dec()}),
+                NearbyKnown.RADIUS_ARCSEC, progress);
+        return recordKnown(reportFolder, check, fetched, objectNames, Instant.now());
+    }
+
+    /** Whether two names of an object agree: the same once brackets, spaces and case are set aside, or one within the other. */
+    static boolean sameName(String a, String b) {
+        if (a == null || b == null) return false;
+        String x = a.replaceAll("[()\\s]", "").toLowerCase(java.util.Locale.ROOT);
+        String y = b.replaceAll("[()\\s]", "").toLowerCase(java.util.Locale.ROOT);
+        if (x.length() < 4 || y.length() < 4) return x.equals(y);
+        return x.contains(y) || y.contains(x);
+    }
+
+    /** The known objects near a kept find, worded for the user: none, or each with its distance and whether it moves alike. */
+    public static String knownWords(Info info) {
+        if (info == null || !info.knownObjectsChecked()) return "The known objects near the find have not been checked.";
+        String itself = info.itself().isEmpty() ? "" : "The find is where " + String.join("; ", info.itself())
+                + " is predicted, as the object is identified. ";
+        if (info.agreeingKnown().isEmpty()) {
+            return itself + "No other known object within " + (int) NearbyKnown.RADIUS_ARCSEC + "″ of the find moves as it does.";
+        }
+        return "Known objects near the find that move as it does: " + String.join("; ", info.agreeingKnown())
+                + ". The find may be one of them; it is not exported.";
+    }
+
+    private static JsonObject recovery(File reportFolder) {
+        try {
+            JsonObject data = JsonParser.parseString(Files.readString(new File(reportFolder, FILE).toPath(), StandardCharsets.UTF_8)).getAsJsonObject();
+            return data.has("recovery") && data.get("recovery").isJsonObject() ? data.getAsJsonObject("recovery") : null;
+        } catch (IOException | RuntimeException unreadable) {
+            return null;
+        }
     }
 
     private static Map<String, Object> position(int frameNumber, double x, double y, double fwhm, double snr) {
@@ -169,18 +348,26 @@ public final class RecoveryReport {
 
     /** What a report folder's recovery says, or null when it is not a recovery report (or cannot be read). */
     public static Info load(File reportFolder) {
-        if (reportFolder == null) return null;
-        File file = new File(reportFolder, FILE);
-        if (!file.isFile()) return null;
+        if (reportFolder == null || !new File(reportFolder, FILE).isFile()) return null;
+        JsonObject r = recovery(reportFolder);
+        if (r == null) return null;
         try {
-            JsonObject data = JsonParser.parseString(Files.readString(file.toPath(), StandardCharsets.UTF_8)).getAsJsonObject();
-            if (!data.has("recovery") || !data.get("recovery").isJsonObject()) return null;
-            JsonObject r = data.getAsJsonObject("recovery");
+            List<String> agreeing = new ArrayList<>(), itself = new ArrayList<>();
+            if (r.has("knownNearby") && r.get("knownNearby").isJsonArray()) {
+                for (JsonElement e : r.getAsJsonArray("knownNearby")) {
+                    JsonObject k = e.getAsJsonObject();
+                    if (k.has("motionAgrees") && k.get("motionAgrees").getAsBoolean()) {
+                        String named = k.get("name").getAsString() + ", " + Math.round(k.get("offsetArcsec").getAsDouble()) + "″";
+                        if (k.has("isObject") && k.get("isObject").getAsBoolean()) itself.add(named);
+                        else agreeing.add(named);
+                    }
+                }
+            }
             return new Info(r.has("object") ? r.get("object").getAsString() : null, r.get("verdict").getAsString(),
                     r.has("snr") ? r.get("snr").getAsDouble() : Double.NaN, r.has("clearSubStacks") ? r.get("clearSubStacks").getAsInt() : 0,
                     r.has("knownObjectsChecked") && r.get("knownObjectsChecked").getAsBoolean(),
-                    r.has("confirmedUtc") ? r.get("confirmedUtc").getAsString() : null);
-        } catch (IOException | RuntimeException unreadable) {
+                    r.has("confirmedUtc") ? r.get("confirmedUtc").getAsString() : null, agreeing, itself);
+        } catch (RuntimeException unreadable) {
             return null;
         }
     }

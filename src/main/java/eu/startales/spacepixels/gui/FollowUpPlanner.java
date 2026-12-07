@@ -55,12 +55,13 @@ final class FollowUpPlanner extends JDialog {
      * {@code observed} are the fit's observations; {@code open3d} opens the 3D orbit at a time, and {@code stars} fetches
      * Gaia stars, both possibly null. {@code faintMover}: the object was found only by the faint-mover search, so it
      * may be too faint to be detected on its own on another night. {@code recovered} links a recovery kept from the
-     * Search a session tab to the object and fits again (null where none can be kept, such as a trial orbit).
+     * Search a session tab to the object, fits again and checks the known objects near it (null where none can be
+     * kept, such as a trial orbit).
      */
     record Inputs(String id, FindOrb.Orbit orbit, List<FindOrb.Orbit> samples, int nights, Instant latest,
                   ObservingSite site, RecoveryPlanner.CameraContext camera, List<FollowUpSkyViews.Observed> observed,
                   MpcItfCatalog.FindingMatches itf, Instant itfSnapshot, Consumer<String> savePlan,
-                  Consumer<Instant> open3d, StarFetcher stars, boolean faintMover, Consumer<java.io.File> recovered) { }
+                  Consumer<Instant> open3d, StarFetcher stars, boolean faintMover, SessionSearchPanel.Keeper recovered) { }
 
     /** The largest chart, in degrees across, for which Gaia stars are fetched. */
     static final double MAX_GAIA_WIDTH_DEGREES = 1.5;

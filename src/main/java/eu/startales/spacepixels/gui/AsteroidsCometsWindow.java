@@ -2588,7 +2588,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         if (orbitNights.getOrDefault(id, 1) > 1) for (var other : nightsOf(id)) others.add(other.chosen());
         openFollowUpPlanner(id, orbit, recoveryEnsemble, orbitNights.getOrDefault(id, 1), latest,
                 observedPositions(chosenObservations(shown), others), itfMatches.get(id), recoveryCameraContext(shown), id,
-                shown.faintMover(), folder -> linkRecovery(id, folder), jd -> {
+                shown.faintMover(), recoveryKeeper(id), jd -> {
                     showOrbitWindow();
                     if (orbitWindow != null) orbitWindow.showTime(jd);
                 });
@@ -2598,7 +2598,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
     private void openFollowUpPlanner(String id, FindOrb.Orbit orbit, List<FindOrb.Orbit> ensemble, int nights, long latest,
                                      List<FollowUpSkyViews.Observed> observed, MpcItfCatalog.FindingMatches itf,
                                      RecoveryPlanner.CameraContext camera, String saveId, boolean faintMover,
-                                     java.util.function.Consumer<File> recovered, java.util.function.DoubleConsumer open3dAtJd) {
+                                     SessionSearchPanel.Keeper recovered, java.util.function.DoubleConsumer open3dAtJd) {
         if (followUpPlanner != null) followUpPlanner.dispose();
         var appConfigSnapshot = settings == null ? null : settings.getConfig().copy();
         var inputs = new FollowUpPlanner.Inputs(id, orbit, ensemble, nights, Instant.ofEpochMilli(latest), resolvedSite(), camera,
@@ -3659,6 +3659,21 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                 if (shown == object) chooseLinkedObject(object, other);
             }
         }.execute();
+    }
+
+    /** What keeping a recovery of the object does: links it here, and asks about the known objects near the find. */
+    private SessionSearchPanel.Keeper recoveryKeeper(String objectId) {
+        return new SessionSearchPanel.Keeper() {
+            @Override public void link(File folder) {
+                linkRecovery(objectId, folder);
+            }
+
+            @Override public eu.startales.spacepixels.mpc.RecoveryReport.Info checkKnown(File folder) throws Exception {
+                var object = report.objects().stream().filter(o -> o.id().equals(objectId)).findFirst().orElse(null);
+                return eu.startales.spacepixels.mpc.RecoveryReport.checkKnown(folder, settings.getConfig(),
+                        object == null || object.names() == null ? List.of() : object.names(), text -> { });
+            }
+        };
     }
 
     /**

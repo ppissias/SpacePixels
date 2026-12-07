@@ -23,7 +23,7 @@ import static org.junit.Assert.*;
 public class RecoveryReportTest {
     @Rule public final TemporaryFolder temporary = new TemporaryFolder();
 
-    private record Found(File session, FitsFileInformation[] files, TargetedSearch.Result result) { }
+    private record Found(File session, FitsFileInformation[] files, TargetedSearch.SessionPath path, TargetedSearch.Result result) { }
 
     private Found found() throws Exception {
         var solution = TargetedSearchTest.solution(0.0066);
@@ -36,7 +36,7 @@ public class RecoveryReportTest {
         assertEquals(TargetedSearch.FOUND, result.verdict());
         FitsFileInformation[] files;
         try (FitsImportService importer = new FitsImportService(session, null)) { files = importer.readHeaders(); }
-        return new Found(session, files, result);
+        return new Found(session, files, path, result);
     }
 
     /** A zero plate correction, as when the session's plate solution was checked against Gaia and needed none. */
@@ -75,7 +75,7 @@ public class RecoveryReportTest {
     /** Two clear sub-stacks become the track's places; the night reads back and reduces like a detection report. */
     @Test public void readsBackLikeADetectionReport() throws Exception {
         var f = found();
-        File folder = RecoveryReport.write(f.session(), f.files(), "T7 of the first night", f.result(),
+        File folder = RecoveryReport.write(f.session(), f.path(), "T7 of the first night", f.result(),
                 subStacks(f.result(), f.files(), 7, 6, 3), Instant.parse("2026-04-12T01:02:03Z"));
         assertEquals("recovery_20260412_010203", folder.getName());
         var report = ReportedObjects.load(folder);
@@ -100,7 +100,7 @@ public class RecoveryReportTest {
     /** With fewer than two clear sub-stacks the whole stack's place is kept: it refines the orbit but is not exported. */
     @Test public void aWholeStackFindIsKeptButNotExported() throws Exception {
         var f = found();
-        File folder = RecoveryReport.write(f.session(), f.files(), "T7", f.result(), subStacks(f.result(), f.files(), 6, 4, 3), Instant.now());
+        File folder = RecoveryReport.write(f.session(), f.path(), "T7", f.result(), subStacks(f.result(), f.files(), 6, 4, 3), Instant.now());
         var object = ReportedObjects.load(folder).objects().getFirst();
         assertEquals(1, object.positions().size());
         assertEquals(f.result().centre().number(), object.positions().getFirst().frameNumber());
@@ -110,9 +110,9 @@ public class RecoveryReportTest {
     /** The export leaves out a recovered night that does not meet the rule, and takes it once it does. */
     @Test public void theExportFollowsTheRule() throws Exception {
         var f = found();
-        File blocked = RecoveryReport.write(f.session(), f.files(), "T7", f.result(), subStacks(f.result(), f.files(), 7, 6, 3),
+        File blocked = RecoveryReport.write(f.session(), f.path(), "T7", f.result(), subStacks(f.result(), f.files(), 7, 6, 3),
                 Instant.parse("2026-04-12T01:00:00Z"));
-        File checked = RecoveryReport.write(f.session(), f.files(), "T7", f.result(), subStacks(f.result(), f.files(), 7, 6, 3),
+        File checked = RecoveryReport.write(f.session(), f.path(), "T7", f.result(), subStacks(f.result(), f.files(), 7, 6, 3),
                 Instant.parse("2026-04-12T02:00:00Z"));
         File data = new File(checked, "report-data.json");
         var json = JsonParser.parseString(Files.readString(data.toPath(), StandardCharsets.UTF_8)).getAsJsonObject();
@@ -130,6 +130,70 @@ public class RecoveryReportTest {
         assertNotNull(together.tracklet());
         assertEquals("only the exportable night's places", 2, together.tracklet().observations().size());
         assertTrue(together.notes().toString(), together.notes().stream().anyMatch(n -> n.contains("is left out")));
+    }
+
+    /**
+     * The known objects near the find are recorded once the services answer: none moving alike lets the night be
+     * exported; one within 1′ moving as the find does blocks it.
+     */
+    @Test public void theKnownObjectsNearTheFindDecideTheExport() throws Exception {
+        var f = found();
+        File folder = RecoveryReport.write(f.session(), f.path(), "T7", f.result(), subStacks(f.result(), f.files(), 7, 6, 3), Instant.now());
+        var observer = new eu.startales.spacepixels.solarsystem.SolarSystemQuery.Observer("500", null, "test");
+        var check = RecoveryReport.knownCheck(folder, observer);
+        var p = check.place();
+        assertTrue(Double.isFinite(p.ra()) && Double.isFinite(p.raRateArcsecPerHour()));
+        assertTrue("the find moves", Math.hypot(p.raRateArcsecPerHour(), p.decRateArcsecPerHour()) > 1);
+
+        try {
+            RecoveryReport.recordKnown(folder, check, new eu.startales.spacepixels.solarsystem.SolarSystemObjects(), List.of(), Instant.now());
+            fail("an unanswered question records nothing");
+        } catch (java.io.IOException expected) {
+            assertFalse(RecoveryReport.load(folder).knownObjectsChecked());
+        }
+
+        // A known object 2′ away, and one 20″ away moving the other way: neither is the find.
+        var fetched = new eu.startales.spacepixels.solarsystem.SolarSystemObjects();
+        fetched.source = "test";
+        fetched.bodies.add(body("(1) Far", check, 120, 0, 1));
+        fetched.bodies.add(body("(2) Crossing", check, 20, 0, -1));
+        var info = RecoveryReport.recordKnown(folder, check, fetched, List.of(), Instant.now());
+        assertTrue(info.knownObjectsChecked());
+        assertNull(info.exportBlock(), info.exportBlock());
+        assertTrue(RecoveryReport.knownWords(info).startsWith("No other known object"));
+
+        // One 30″ away moving as the find does may be the find.
+        fetched.bodies.add(body("(3) Alike", check, 30, 0, 1));
+        info = RecoveryReport.recordKnown(folder, check, fetched, List.of(), Instant.now());
+        assertNotNull(info.exportBlock());
+        assertTrue(info.exportBlock(), info.exportBlock().contains("(3) Alike, 30″"));
+
+        // Unless it is the object itself, as identified: then it confirms the find.
+        info = RecoveryReport.recordKnown(folder, check, fetched, List.of("3 Alike"), Instant.now());
+        assertNull(info.exportBlock(), info.exportBlock());
+        assertEquals(List.of("(3) Alike, 30″"), info.itself());
+        assertTrue(RecoveryReport.knownWords(info), RecoveryReport.knownWords(info).startsWith("The find is where (3) Alike"));
+        assertTrue(RecoveryReport.sameName("(2022 QJ95)", "2022 QJ95"));
+        assertTrue(RecoveryReport.sameName("194 Prokne (A879 FA)", "194 Prokne"));
+        assertFalse(RecoveryReport.sameName("(1) Ceres", "(2) Pallas"));
+    }
+
+    /** A known object {@code eastArcsec} east of the find at its time, moving at {@code direction} times the find's rates. */
+    private static eu.startales.spacepixels.solarsystem.SolarSystemObjects.Body body(String name, RecoveryReport.KnownCheck check,
+                                                                                    double eastArcsec, double northArcsec, double direction) {
+        var b = new eu.startales.spacepixels.solarsystem.SolarSystemObjects.Body();
+        b.name = name;
+        var p = check.place();
+        double cos = Math.cos(Math.toRadians(p.dec()));
+        for (int h = -2; h <= 2; h++) {
+            var s = new eu.startales.spacepixels.solarsystem.SolarSystemObjects.Sample();
+            s.timeMillis = check.timeMillis() + h * 3_600_000L;
+            s.ra = p.ra() + (eastArcsec + direction * p.raRateArcsecPerHour() * h) / 3600 / cos;
+            s.dec = p.dec() + (northArcsec + direction * p.decRateArcsecPerHour() * h) / 3600;
+            s.magnitude = 20.0;
+            b.samples.add(s);
+        }
+        return b;
     }
 
     private static LinkedExport.Night night(File folder) throws Exception {

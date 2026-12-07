@@ -1,6 +1,7 @@
 package eu.startales.spacepixels.gui;
 
 import eu.startales.spacepixels.mpc.OrbitDetermination;
+import eu.startales.spacepixels.mpc.RecoveryReport;
 import eu.startales.spacepixels.mpc.TargetedSearch;
 import eu.startales.spacepixels.mpc.TargetedSearchTest;
 import org.junit.Rule;
@@ -24,7 +25,7 @@ public class SessionSearchPanelTest {
         return panel(solution, null);
     }
 
-    private static SessionSearchPanel panel(OrbitDetermination.Solution solution, java.util.function.Consumer<File> kept) throws Exception {
+    private static SessionSearchPanel panel(OrbitDetermination.Solution solution, SessionSearchPanel.Keeper kept) throws Exception {
         var panel = new AtomicReference<SessionSearchPanel>();
         SwingUtilities.invokeAndWait(() -> panel.set(new SessionSearchPanel(() -> TargetedSearch.Fitted.of(solution), () -> TargetedSearchTest.SITE,
                 "T7", kept)));
@@ -43,7 +44,15 @@ public class SessionSearchPanelTest {
                 SessionSearchPanel.preparedFolder(report).getCanonicalFile());
 
         var handed = new AtomicReference<File>();
-        var tab = panel(solution, handed::set);
+        var asked = new AtomicReference<File>();
+        var tab = panel(solution, new SessionSearchPanel.Keeper() {
+            @Override public void link(File folder) { handed.set(folder); }
+
+            @Override public RecoveryReport.Info checkKnown(File folder) throws Exception {
+                asked.set(folder);
+                throw new java.io.IOException("JPL did not answer.");
+            }
+        });
         try {
             SwingUtilities.invokeAndWait(() -> tab.open(report));
             tab.awaitWork();
@@ -71,10 +80,15 @@ public class SessionSearchPanelTest {
             assertTrue(tab.keepButton().isVisible() && tab.keepButton().isEnabled());
             SwingUtilities.invokeAndWait(tab::keepShown);
             tab.awaitWork();
+            SwingUtilities.invokeAndWait(() -> { });
+            tab.awaitWork();
             assertNotNull(handed.get());
+            assertEquals("the known objects are asked about next", handed.get(), asked.get());
+            assertTrue(tab.verdictText(), tab.verdictText().contains("were not checked: JPL did not answer."));
+            assertTrue("can be asked again", tab.checkKnownButton().isVisible() && tab.checkKnownButton().isEnabled());
             assertEquals(session.getCanonicalFile(), handed.get().getParentFile().getCanonicalFile());
-            assertTrue(handed.get().getName().startsWith(eu.startales.spacepixels.mpc.RecoveryReport.PREFIX));
-            var info = eu.startales.spacepixels.mpc.RecoveryReport.load(handed.get());
+            assertTrue(handed.get().getName().startsWith(RecoveryReport.PREFIX));
+            var info = RecoveryReport.load(handed.get());
             assertEquals("T7", info.object());
             assertFalse("kept once", tab.keepButton().isEnabled());
             // The stack along the motion found peaks in its middle, above its noise and above a control's stack.

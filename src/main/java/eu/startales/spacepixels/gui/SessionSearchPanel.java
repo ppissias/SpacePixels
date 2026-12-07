@@ -34,7 +34,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
@@ -62,8 +61,18 @@ final class SessionSearchPanel extends JPanel {
     private final Supplier<TargetedSearch.Fitted> fit;
     private final Supplier<ObservingSite> site;
     private final String object;
-    private final Consumer<File> kept;
+    private final Keeper kept;
     private final JButton keep = new JButton("Keep as a recovered night…");
+    private final JButton checkKnown = new JButton("Check known objects");
+
+    /** What keeping a find does beyond writing it: links it to the object, and asks about the known objects near it. */
+    interface Keeper {
+        /** Links the kept recovery's report folder to the object and fits again; on the event thread. */
+        void link(File folder);
+
+        /** Asks the known-object services about the find and records the answer; on the search thread, may take a minute. */
+        RecoveryReport.Info checkKnown(File folder) throws Exception;
+    }
     private final ExecutorService searcher = Executors.newSingleThreadExecutor(task -> {
         Thread thread = new Thread(task, "SpacePixels session search");
         thread.setDaemon(true);
@@ -85,16 +94,18 @@ final class SessionSearchPanel extends JPanel {
     private TargetedSearch.Plan widePlan;
     private Review review;
     private File keptFolder;
+    private String keptText;
+    private RecoveryReport.Info knownInfo;
     private volatile AtomicBoolean running;
 
     /**
      * @param fit    the orbit and ensemble searched for (asked for when a session is chosen)
      * @param site   the site the predictions are seen from when the session's frames do not give one
      * @param object the object as the user knows it, written into a kept recovery
-     * @param kept   links a kept recovery's report folder to the object and fits again (on the event thread); null when
-     *               a find cannot be kept here (a trial orbit)
+     * @param kept   links a kept recovery to the object and checks the known objects near it; null when a find cannot
+     *               be kept here (a trial orbit)
      */
-    SessionSearchPanel(Supplier<TargetedSearch.Fitted> fit, Supplier<ObservingSite> site, String object, Consumer<File> kept) {
+    SessionSearchPanel(Supplier<TargetedSearch.Fitted> fit, Supplier<ObservingSite> site, String object, Keeper kept) {
         super(new BorderLayout());
         this.fit = fit;
         this.site = site;
@@ -102,6 +113,8 @@ final class SessionSearchPanel extends JPanel {
         this.kept = kept;
         keep.setToolTipText("Keep this find as a small recovery report beside the session, link it to the object and fit its orbit again");
         keep.addActionListener(e -> keepFind());
+        checkKnown.setToolTipText("Ask JPL and SkyBoT which known objects lie near the find: the export needs this");
+        checkKnown.addActionListener(e -> checkKnownObjects());
         setBorder(BorderFactory.createEmptyBorder(UiStyle.space(8), UiStyle.space(8), UiStyle.space(8), UiStyle.space(8)));
         choose.setToolTipText("A session's folder of prepared, plate-solved frames, or a report folder (detections_…) in it");
         choose.addActionListener(e -> chooseFolder());
@@ -127,7 +140,7 @@ final class SessionSearchPanel extends JPanel {
         top.add(left(row(search, wide, cancel)));
         top.add(Box.createVerticalStrut(UiStyle.space(6)));
         top.add(left(verdictLabel));
-        top.add(left(row(keep)));
+        top.add(left(row(keep, checkKnown)));
 
         // The review keeps its own height: the space left over stays below it.
         JPanel body = new JPanel(new BorderLayout());
@@ -362,6 +375,7 @@ final class SessionSearchPanel extends JPanel {
     private void showReview(Review built) {
         review = built;
         keptFolder = null;
+        knownInfo = null;
         var r = built.result();
         verdictLabel.setText(verdictHtml(r));
         pictures.removeAll();
@@ -438,7 +452,7 @@ final class SessionSearchPanel extends JPanel {
         long clear = measured.stream().filter(m -> m.centroid() && m.snr() >= RecoveryReport.EXPORT_SNR).count();
         String export = clear >= RecoveryReport.EXPORT_SUB_STACKS
                 ? "Its " + clear + " clear sub-stacks are kept as its places. It can be sent to the MPC once checked against the "
-                + "known objects in the searched region."
+                + "known objects near it, which is asked next."
                 : "It is seen clearly only in the whole stack, so its place at the middle frame is kept: it refines the orbit but "
                 + "is not sent to the MPC.";
         String text = "<html><div style='width:" + UiStyle.space(420) + "px'>Keep this find of " + escape(object) + " as a recovered night? "
@@ -455,14 +469,41 @@ final class SessionSearchPanel extends JPanel {
         TargetedSearch.SessionPath onPath = path;
         File frames = prepared;
         run(token -> {
-            File folder = RecoveryReport.write(frames, onPath.files(), object, current.result(), measured, java.time.Instant.now());
+            File folder = RecoveryReport.write(frames, onPath, object, current.result(), measured, java.time.Instant.now());
             return () -> {
-                verdictLabel.setText(verdictHtml(current.result()).replace("</html>", "<br>Kept in " + escape(folder.getName())
-                        + " and linked to " + escape(object) + ".</html>"));
                 keptFolder = folder;
-                kept.accept(folder);
+                keptText = "Kept in " + folder.getName() + " and linked to " + object + ".";
+                showKept(null);
+                kept.link(folder);
+                SwingUtilities.invokeLater(this::checkKnownObjects);
             };
         });
+    }
+
+    /** Asks about the known objects near the kept find, and shows the answer or why there is none. */
+    private void checkKnownObjects() {
+        File folder = keptFolder;
+        if (folder == null || kept == null || running != null) return;
+        TargetedSearch.Result result = review == null ? null : review.result();
+        verdictLabel.setText(verdictHtml(result).replace("</html>", "<br>" + escape(keptText)
+                + "<br>Asking JPL and SkyBoT about the known objects near the find…</html>"));
+        run(token -> {
+            RecoveryReport.Info info;
+            try {
+                info = kept.checkKnown(folder);
+            } catch (java.io.IOException failed) {
+                String why = failed.getMessage();
+                return () -> showKept("The known objects were not checked: " + why);
+            }
+            return () -> showKept(RecoveryReport.knownWords(info));
+        });
+    }
+
+    private void showKept(String known) {
+        TargetedSearch.Result result = review == null ? null : review.result();
+        verdictLabel.setText(verdictHtml(result).replace("</html>", "<br>" + escape(keptText)
+                + (known == null ? "" : "<br>" + escape(known)) + "</html>"));
+        knownInfo = RecoveryReport.load(keptFolder);
     }
 
     private void clearResult() {
@@ -513,6 +554,8 @@ final class SessionSearchPanel extends JPanel {
         boolean busy = running != null;
         keep.setVisible(kept != null);
         keep.setEnabled(!busy && review != null && TargetedSearch.FOUND.equals(review.result().verdict()) && keptFolder == null);
+        checkKnown.setVisible(kept != null && keptFolder != null);
+        checkKnown.setEnabled(!busy && keptFolder != null && (knownInfo == null || !knownInfo.knownObjectsChecked()));
         choose.setEnabled(!busy);
         search.setEnabled(!busy && plan != null && plan.refusal() == null);
         wide.setVisible(widePlan != null);
@@ -541,6 +584,7 @@ final class SessionSearchPanel extends JPanel {
     JButton wideButton() { return wide; }
     JButton keepButton() { return keep; }
     File keptFolder() { return keptFolder; }
+    JButton checkKnownButton() { return checkKnown; }
 
     /** Keeps the shown find without asking, for tests. */
     void keepShown() {
