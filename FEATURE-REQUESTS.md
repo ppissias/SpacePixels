@@ -592,7 +592,7 @@ The command line and the planner use the same measure: the semi-major axis of th
 
 | Level | Limit | Question it answers |
 |---|---|---|
-| Searchable | up to 57" | Can the path search look for it in frames already taken? The search radius is the uncertainty plus 3", at most 60". |
+| Searchable | up to 3′ (57" until step 2) | Can the targeted search look for it in frames already taken? |
 | In one field | the ellipse fits in the camera's field, with a margin | Does one pointing cover it? Depends on the camera. |
 | Mosaic | up to 2° | How many pointings cover it (the existing mosaic plan). |
 | Too uncertain | beyond 2° | The planner's slider stops here. |
@@ -611,6 +611,37 @@ The command line's `lookable` (the circle fits in the largest cut-out) stays as 
 
 From the planner or the Asteroids & Comets window, choose a later session and search it along the prediction, with the code that `recover` uses moved out of the command line into a shared class. The window shows the signal over the searched offsets, the best stack beside the controls, the verdict, and **Add as a night**, which links the new observations and refits the orbit. Beyond 57", the search would run along several of the ensemble's orbits, each with its own rate and direction, and show the best few, with the controls searched the same number of times. JTransient would prepare the frames once for all the paths.
 
+**Measured (2026-12-07): how the uncertainty grows.** A numbered asteroid in the golden DECam session (98 positions over 4.3 h), fitted with the built-in solver and compared with JPL's positions; the second night was simulated from JPL's positions with 0.1" noise:
+
+| Days after the latest night | One night: 3σ semi-major | One night: real error | Two nights 2 days apart: 3σ semi-major | Two nights: real error |
+|---|---|---|---|---|
+| 1 | 44" | 2" | 1.2" | 0.4" |
+| 2 | 1.5′ | 5" | 3" | 1" |
+| 3 | 2.8′ | 8" | 6" | 2" |
+| 5 | 11′ | 16" | 15" | 6" |
+| 7 | 27′ | 26" | 29" | 12" |
+| 10 | 1.1° | 48" | 58" | 24" |
+| 14 | 2.8° | 1.5′ | 1.9′ | 48" |
+| 30 | | | 9.4′ | 4.0′ |
+
+The real position was always inside the ellipse. Over a 5-hour session after one night, the ensemble's orbits drift apart by up to 25" on day 2 (a 15-minute visit: about a twentieth of that). A 0.9-hour arc gave a 176° ellipse from the first day, because more than half of its ensemble are near-Earth orbits that count as much as the likely ones, while the prediction itself was 1" off.
+
+**Decision (made, 2026-12-07).** A fixed limit in arcseconds, not one that depends on the dataset: "I would be more in favour of an arcsecond limit". The targeted search reaches 3′ of 3σ uncertainty ("Sounds good for 3'"): after one night of a few hours, about three nights; after two nights, about two and a half weeks.
+
+**Decision (made, 2026-12-07).** The planning limit and the search limit must fit together: "it would not make sense to plan an observation but later when we actually do the observation, not be able to recover". A planned night is recovered in one of two ways: by detection and **Link another night…**, which has no uncertainty limit but needs the object to be detected on its own, or by the targeted search, up to 3′, which also works for a few frames or a faint object. The planner keeps its 2° limit and marks both stretches on the time line: **targeted search possible** up to 3′, **only if detected** beyond. Its side panel gives the way of recovery at the chosen time, and, for an object found only as a faint mover, advises planning within the targeted-search stretch. The search, `recover`, `coverage` and `board` refuse beyond 3′ with the same words.
+
+**Decision (made, 2026-12-07)**, "as recommended":
+- 3′ takes effect everywhere at once, together with JTransient's search over the ellipse (not a circle) with the frames prepared once, since a 3′ circle on a fine pixel scale would be about 1.5 million offsets.
+- Board cut-outs: centred on the found place when the search finds the object; otherwise on the prediction with the ellipse drawn, saying when the region is larger than the cut-out.
+- Short arcs: a separate request, after F52 (weight the ensemble by likelihood, or use a 99 % region); until then the planner says the uncertainty of a short arc is overstated.
+- A recovered night is kept as a small recovery report beside the session, holding only that object; an existing detection report is not changed. Linking, refitting, the planner, the follow-up list and the export treat it like any other night.
+- MPC export of a recovered night: the verdict is found and confirmed by the user, and at least two sub-stack centroids each reach a signal-to-noise of 5; a known object in the region must be checked first. A recovery seen only in the whole stack refines the orbit but is not exported.
+- A possible result is not stored: the window says more frames are needed.
+- A folder of a few frames without a report goes through the existing session preparation (conversion, alignment, plate solving, Gaia correction), without detection, plus a look-up of known objects at the predicted place.
+- The search is a **Search a session** tab in the Follow-up planner. Several motions are followed only when the ensemble's drift over the session passes half a star width, at most 20. The control places lie outside the whole searched region and are searched with the same offsets and motions.
+
+Order within this step: JTransient (ellipse, motions, frames prepared once); the shared search class with `recover` on it; 3′ everywhere; the planner's stretches and **Recovery** line; the **Search a session** tab with its review; the recovery report and the export rule.
+
 ### Follow-up list
 
 Objects are added and removed by the user, from the Asteroids & Comets window or the planner; nothing is added automatically. Each entry shows the object, its latest observation, the next usable dark window and the date its prediction passes 2°. Opening an entry opens the planner without opening its report.
@@ -626,5 +657,5 @@ The maintainer agreed to these proposals:
 ### Suggested order
 
 1. The shared rule and the planner window (implemented 2026-12-07: `PredictionReach`, `FollowUpForecast`, `FollowUpPlanner`; the command line's 57" comes from the shared rule).
-2. The recovery search in the window.
+2. The recovery search in the window (decided 2026-12-07, in progress).
 3. The follow-up list.
