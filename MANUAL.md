@@ -998,7 +998,7 @@ The side panel gives, for the chosen time:
 - the predicted magnitude;
 - the 3σ uncertainty, and how many camera fields cover it.
 
-It also says how far the prediction can be used, the same levels as in the command line: **searchable in frames already taken** (up to 57", what the path search of `spacepixels-cli recover` covers), **in one camera field**, **needs several camera fields**, or **too uncertain to plan** beyond 2°.
+It also says how far the prediction can be used, the same levels as in the command line: **searchable in frames already taken** (up to 3′, what the targeted search of `spacepixels-cli recover` covers), **in one camera field**, **needs several camera fields**, or **too uncertain to plan** beyond 2°.
 
 **Copy pointing** copies the position, time and uncertainty as one line. **Open 3D orbit** shows the orbit among the planets at the same time.
 
