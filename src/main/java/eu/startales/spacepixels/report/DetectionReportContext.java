@@ -217,9 +217,19 @@ final class DetectionReportContext {
                 }
             }
             progress.step(1, 2, "building the enhanced stack");
+            short[][] median = masterStackData;
+            int keptCount = kept.size();
+            // The same picture is offered at each step of the stack; the live view takes it when its turn has come.
+            Runnable picture = () -> eu.startales.spacepixels.detection.RunPreviewScope.offerInBackground(() -> eu.startales.spacepixels.detection.RunPreview.of(
+                    eu.startales.spacepixels.detection.PreviewThumbnails.frame(median, settings.getAutoStretchBlackSigma(),
+                            settings.getAutoStretchWhiteSigma()),
+                    "Report: building the enhanced stack from " + keptCount + " kept frames · picture: their median"));
+            picture.run();
             try {
-                stack = EnhancedStack.build(kept, masterStackData, dataArea,
-                        () -> progress.step(1, 2, "building the enhanced stack"));
+                stack = EnhancedStack.build(kept, masterStackData, dataArea, () -> {
+                    progress.step(1, 2, "building the enhanced stack");
+                    picture.run();
+                });
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
                 throw new java.util.concurrent.CancellationException("The enhanced stack was interrupted");

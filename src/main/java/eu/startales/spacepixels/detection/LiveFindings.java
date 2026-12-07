@@ -110,6 +110,25 @@ public final class LiveFindings implements PipelineStageObserver, AutoCloseable 
         }
     }
 
+    /** Shows the median reference while the engine finds its stationary stars; the engine does not change it later. */
+    @Override
+    public void referenceBuilt(short[][] medianStack) {
+        if (medianStack == null || medianStack.length == 0) {
+            return;
+        }
+        reference = medianStack;
+        if (!sink.wantsPreview(false)) {
+            return;
+        }
+        try {
+            worker.execute(() -> render(() -> RunPreview.of(PreviewThumbnails.frame(medianStack,
+                    settings.getAutoStretchBlackSigma(), settings.getAutoStretchWhiteSigma()),
+                    "Stationary-sky reference: the median of the kept frames · finding its stationary stars")));
+        } catch (RejectedExecutionException closed) {
+            // The run has ended; the picture is no longer wanted.
+        }
+    }
+
     /** Reserves the dialog's one picture slot. The engine builds a snapshot only after this returns true. */
     @Override
     public boolean wantsUpdate() {

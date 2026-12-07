@@ -83,21 +83,26 @@ public class LivePreviewPipelineTest {
         assertNull(sink.received.get(running).image());
         int firstReport = captions.size();
         for (int index = 0; index < captions.size(); index++) {
-            if (captions.get(index).startsWith("Report picture: ")) {
+            if (captions.get(index).startsWith("Report")) {
                 firstReport = Math.min(firstReport, index);
             }
         }
         assertTrue(captions.toString(), firstReport < captions.size());
+        assertTrue("the registration shows its frames: " + captions, captions.subList(running + 1, firstReport).stream()
+                .anyMatch(caption -> caption.startsWith("Measuring drift and registration · frame ")));
+        assertTrue("report animations show their frames: " + captions,
+                captions.stream().anyMatch(caption -> caption.startsWith("Report animation: ")));
         // The engine's stages hand their pictures to a worker, which finishes them before the report starts.
         assertTrue(captions.toString(), captions.subList(running + 1, firstReport).stream()
                 .anyMatch(caption -> caption.startsWith("Stationary-sky reference: the median of the kept frames")));
         for (int index = running + 1; index < firstReport; index++) {
             String caption = captions.get(index);
             assertTrue(caption, caption.startsWith("Stationary-sky reference: the median of the kept frames")
-                    || caption.startsWith("Star mask: ") || caption.contains("provisional") || caption.startsWith("No "));
+                    || caption.startsWith("Measuring drift and registration · frame ") || caption.startsWith("Star mask: ") || caption.contains("provisional") || caption.startsWith("No "));
         }
         for (String caption : captions.subList(firstReport, captions.size())) {
-            assertTrue("no live finding after the report started: " + caption, caption.startsWith("Report picture: "));
+            assertTrue("no live finding after the report started: " + caption, caption.startsWith("Report picture: ")
+                    || caption.startsWith("Report animation: ") || caption.startsWith("Report: "));
             assertFalse("shape and mask diagrams are skipped", caption.contains("shape") || caption.contains("mask"));
         }
         for (RunPreview preview : sink.received) {

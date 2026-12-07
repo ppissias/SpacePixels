@@ -68,6 +68,10 @@ public final class QualityControlService {
             paths[index] = Path.of(files[index].getFilePath());
             stamps[index] = Stamp.read(paths[index]);
         }
+        // The check reads every frame twice (registration, then quality); the live view shows the frame just read.
+        RunPreviewSink previews = RunPreviewScope.currentSink();
+        var reads = new java.util.concurrent.atomic.AtomicInteger();
+        var stretch = eu.startales.spacepixels.config.VisualizationSettings.defaults();
         try (var engine = new JTransientEngine(); var diagnostics = DebugOutput.openEngineDiagnostics()) {
             var result = engine.evaluateFrameQuality(files.length, index -> {
                 CancellationScope.check();
@@ -80,6 +84,10 @@ public final class QualityControlService {
                         throw new IOException("Frame dimensions changed since import: " + paths[index].getFileName());
                     checkUnchanged(paths[index], stamps[index]);
                     String name = paths[index].getFileName().toString();
+                    String step = reads.incrementAndGet() <= files.length ? "registration and coverage" : "measuring";
+                    RunPreviewScope.offerInBackground(previews, () -> RunPreview.of(PreviewThumbnails.frame(pixels,
+                                    stretch.getAutoStretchBlackSigma(), stretch.getAutoStretchWhiteSigma()),
+                            "Quality check · " + step + " · frame " + (index + 1) + " of " + files.length));
                     return new ImageFrame(index, name, pixels, files[index].getObservationTimestamp(),
                             files[index].getExposureDurationMillis(), frames.isExcluded(name));
                 }

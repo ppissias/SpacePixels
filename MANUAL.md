@@ -265,14 +265,17 @@ Click **Detect Moving Targets**, on the Main tab or at the top of Detection Sett
 
 Below the progress bar, the **Live view** shows a small picture of the work under way. A new picture appears at most once every 3 seconds, including when the stage changes. A short stage may show nothing, and the last picture stays until a new one is allowed. Nothing is repeated in a loop.
 
-- a frame as it loads, with its number and observation time;
+- a frame as it loads, with its number and observation time, and each frame the quality check reads before Auto-Tune;
+- while drift and registration are measured, the frame just measured;
 - during source extraction, the frame just processed, with detected sources ringed;
-- the stationary-sky reference (the median of the kept frames) once the detection has built it;
+- the stationary-sky reference (the median of the kept frames) as soon as it is built, while its stationary stars are found, and again while the report builds the enhanced stack;
 - during **Faint Streak Search**, a completed frame with provisional streak candidates ringed. The progress text shows how many frames have been searched;
 - one picture from the running stage: a slow-mover candidate, the star mask or a track found so far, a local-rescue candidate, or photometry measurements. During photometry the view cycles through sampled stars and can show a variable-star crop beside its current light curve; a candidate and its curve can also appear when photometry finishes. Candidates are marked **provisional**: later stages and your report choices can still leave a finding out. The caption gives the counts so far, and a stage that finds nothing says so;
-- the report's pictures, such as the track map and object crops, as they are written.
+- the report's pictures, such as the track map and object crops, as they are written; an animation's frames as they are written; and each object whose light curve is being measured.
 
-During **Faint-mover search**, the view shows a bounded crop of an example input frame, the active tile and a trial-motion line. The line is a search hypothesis, not a retained candidate. Updates share the three-second picture limit. Progress text reports estimated work within the phase and completed tiles, including while one tile is still searching. Completion, a skipped search and time-limited partial coverage have distinct messages.
+The pictures are drawn away from the detection's own work: on a large test session they added about a second to a run of more than ten minutes.
+
+During **Faint-mover search**, the view shows a bounded crop of an example input frame, the active tile and a trial-motion line. The trailed search does the same, after showing each frame as its residuals are prepared, and the tile timed to choose the fastest motion is shown too. The line is a search hypothesis, not a retained candidate. Updates share the three-second picture limit. Progress text reports estimated work within the phase and completed tiles, including while one tile is still searching. Completion, a skipped search and time-limited partial coverage have distinct messages.
 
 The text above the picture is the progress. **Hide picture** removes the view and the work of making its pictures, and SpacePixels remembers the choice. **Detect Iteratively** shows the same view, including its optional Auto-Tune, clears it at the start of each pass and names the pass in the caption. The pictures are copies for display only: the tuned settings, detection results and report are the same with the view shown or hidden.
 

@@ -193,8 +193,12 @@ public class GifSequenceWriter implements AutoCloseable {
         try (ImageOutputStream output = new FileImageOutputStream(outputFile);
              GifSequenceWriter writer = new GifSequenceWriter(output, type, delayMs, true)) {
             writer.writeToSequence(first);
+            offerFrame(first, outputFile, 1);
+            int written = 1;
             while (frames.hasNext()) {
-                writer.writeToSequence(frames.next());
+                BufferedImage next = frames.next();
+                writer.writeToSequence(next);
+                offerFrame(next, outputFile, ++written);
             }
         }
 
@@ -204,6 +208,18 @@ public class GifSequenceWriter implements AutoCloseable {
             registry.register(metadata);
         }
         return metadata;
+    }
+
+    /**
+     * Offers a frame being written to the live view, when it wants a picture, captioned from the file's name ("moving
+     * track 3 object centric"); the frame is copied at once, so a reused buffer cannot change it.
+     */
+    private static void offerFrame(BufferedImage frame, File outputFile, int number) {
+        String name = outputFile.getName();
+        int extension = name.lastIndexOf('.');
+        String title = (extension > 0 ? name.substring(0, extension) : name).replace('_', ' ');
+        eu.startales.spacepixels.detection.RunPreviewScope.offer(false, () -> eu.startales.spacepixels.detection.RunPreview.of(
+                eu.startales.spacepixels.detection.PreviewThumbnails.fit(frame), "Report animation: " + title + " · frame " + number));
     }
 
     private static AnimationMetadata buildSheetsFromGif(File gifFile, File parent, int delayMs, int defaultType) throws IOException {

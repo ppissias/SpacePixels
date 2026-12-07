@@ -10,6 +10,9 @@
 package eu.startales.spacepixels.detection;
 
 import java.util.Objects;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -22,6 +25,14 @@ import java.util.logging.Logger;
 public final class RunPreviewScope implements AutoCloseable {
     private static final Logger LOGGER = Logger.getLogger(RunPreviewScope.class.getName());
     private static final ThreadLocal<RunPreviewSink> CURRENT = new ThreadLocal<>();
+    /** Draws pictures of whole frames away from the run's threads, one at a time. */
+    private static final ExecutorService BACKGROUND = Executors.newSingleThreadExecutor(task -> {
+        Thread thread = new Thread(task, "SpacePixels run pictures");
+        thread.setDaemon(true);
+        return thread;
+    });
+    /** Whether a background picture is being drawn; offers made meanwhile are dropped. */
+    private static final AtomicBoolean DRAWING = new AtomicBoolean();
 
     private final Thread owner = Thread.currentThread();
     private final RunPreviewSink previous;
@@ -81,6 +92,43 @@ public final class RunPreviewScope implements AutoCloseable {
         } catch (RuntimeException failure) {
             LOGGER.log(Level.FINE, "Skipped a live-view picture", failure);
         }
+    }
+
+    /**
+     * As {@link #offer}, for a picture that takes tens of milliseconds to draw, such as a whole frame: the calling thread
+     * only asks whether one is wanted, and the picture is drawn on a background thread. While one is being drawn,
+     * further offers are dropped. {@code sink} may be null, for none; worker threads pass the sink their run captured.
+     */
+    public static void offerInBackground(RunPreviewSink sink, Supplier<RunPreview> maker) {
+        if (sink == null || !DRAWING.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            if (!sink.wantsPreview(false)) {
+                DRAWING.set(false);
+                return;
+            }
+            BACKGROUND.execute(() -> {
+                try {
+                    RunPreview preview = maker.get();
+                    if (preview != null) {
+                        sink.preview(preview);
+                    }
+                } catch (RuntimeException failure) {
+                    LOGGER.log(Level.FINE, "Skipped a live-view picture", failure);
+                } finally {
+                    DRAWING.set(false);
+                }
+            });
+        } catch (RuntimeException failure) {
+            DRAWING.set(false);
+            LOGGER.log(Level.FINE, "Skipped a live-view picture", failure);
+        }
+    }
+
+    /** {@link #offerInBackground(RunPreviewSink, Supplier)} with this thread's sink. */
+    public static void offerInBackground(Supplier<RunPreview> maker) {
+        offerInBackground(CURRENT.get(), maker);
     }
 
     @Override

@@ -54,6 +54,18 @@ final class ReportLightCurves {
     static ReportLightCurves none() { return new ReportLightCurves(); }
 
     /** Measures every object of the report data already written in {@code context.exportDir}. */
+    /** Offers the live view, when it wants a picture, the object being measured in its middle frame. */
+    private static void offerPicture(DetectionReportContext context, ReportedObjects.ReportedObject object) {
+        var position = object.positions().get(object.positions().size() / 2);
+        int index = position.frameNumber() - 1;
+        if (index < 0 || index >= context.rawFrames.size()) return;
+        eu.startales.spacepixels.detection.RunPreviewScope.offer(false, () -> eu.startales.spacepixels.detection.RunPreview.of(
+                eu.startales.spacepixels.detection.PreviewThumbnails.fit(TrackVisualizationRenderer.createDisplayImage(
+                        TrackVisualizationRenderer.animationCrop(context, index, (int) Math.round(position.x()),
+                                (int) Math.round(position.y()), 96, 96), context.settings)),
+                "Report: measuring the light curve of " + object.id() + " · frame " + position.frameNumber()));
+    }
+
     static ReportLightCurves measure(DetectionReportContext context) {
         var result = new ReportLightCurves();
         if (context.rawFrames == null || context.rawFrames.isEmpty()) return result;
@@ -87,6 +99,7 @@ final class ReportLightCurves {
                 result.problems.put(object.id(), "too few positions to draw a curve");
                 continue;
             }
+            offerPicture(context, object);
             try {
                 double fwhm = LightCurve.fwhm(report, object);
                 var samples = LightCurve.samples(report, object);

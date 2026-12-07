@@ -78,11 +78,8 @@ final class TrackVisualizationRenderer {
     }
 
     static AnimationMetadata saveAnimatedGif(List<BufferedImage> frames, File outputFile, VisualizationSettings settings, AnimationRegistry registry) throws IOException {
-        AnimationMetadata meta = GifSequenceWriter.saveAnimatedGif(frames, outputFile, settings.getGifBlinkSpeedMs(), registry);
-        if (!frames.isEmpty()) {
-            offerPreview(frames.get(0), outputFile);
-        }
-        return meta;
+        // The writer offers its frames to the live view as it writes them.
+        return GifSequenceWriter.saveAnimatedGif(frames, outputFile, settings.getGifBlinkSpeedMs(), registry);
     }
 
     /**
