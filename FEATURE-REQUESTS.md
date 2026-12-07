@@ -669,11 +669,17 @@ Order within this step: JTransient (ellipse, motions, frames prepared once); the
 - **Keeping:** **Keep as a recovered night…** (found only, after a confirmation that says whether the night can be exported) writes `recovery_<time>/report-data.json` beside the session's frames (`RecoveryReport`). It holds the session's frames, one track `T1`, and a `recovery` block with the search's result, the sub-stacks and `knownObjectsChecked`.
 - **Places:** the sub-stacks at SNR 5 or more when at least two are; else the whole stack's place at the middle frame, its error widened by the 0.5 px rounding of the search.
 - **Linking:** the Asteroids & Comets window links it to the object (`NightLinks.link`) and fits again; **Link another night…** and the export read it like any report.
-- **Export rule:** `LinkedExport` leaves out a recovery that is not exportable, with a note giving the reason, and refuses one exported alone. `knownObjectsChecked` stays false until the known-object look-up exists, so no recovered night is exported yet.
+- **Export rule:** `LinkedExport` leaves out a recovery that is not exportable, with a note giving the reason, and refuses one exported alone.
+- **Known-object look-up (2026-12-07):**
+  - The kept report records the find's sky place and rates in the middle frame.
+  - After keeping, the tab asks JPL and SkyBoT (`fetchNear`, no magnitude limit, 1′) and records `knownNearby` and `knownObjectsChecked`. **Check known objects** asks again when the services did not answer.
+  - A known object within 1′ moving as the find does blocks the export: the find may be that object. One that matches the object's own identification confirms it instead.
+  - **Real-data check:** a real session and the wide search for a known asteroid. JPL and SkyBoT answered in 114 s and named that asteroid at 0″, moving alike.
+  - **Not available yet:** the command line cannot ask; it exports a recovered night only once the tab has checked it.
 
 Next:
-- the known-object look-up at the found place, which sets `knownObjectsChecked`;
-- a few-frame folder without preparation.
+- a few-frame folder without preparation;
+- the command line's known-object check for a recovery report (perhaps through `identify`).
 
 ### Follow-up list
 
@@ -690,7 +696,7 @@ The maintainer agreed to these proposals:
 ### Suggested order
 
 1. The shared rule and the planner window (implemented 2026-12-07: `PredictionReach`, `FollowUpForecast`, `FollowUpPlanner`; the command line's searchable limit, now 3′, comes from the shared rule).
-2. The recovery search in the window (decided 2026-12-07, in progress: the search itself, 3′ everywhere, searching beyond 3′ on request, the planner's stretches, the **Search a session** tab with its review, keeping a find as a recovery report and the export rule are implemented; the known-object look-up and few-frame folders remain).
+2. The recovery search in the window (decided 2026-12-07, in progress: the search itself, 3′ everywhere, searching beyond 3′ on request, the planner's stretches, the **Search a session** tab with its review, keeping a find as a recovery report, the export rule and the known-object look-up are implemented; few-frame folders remain).
 3. The follow-up list.
 
 ### Review notes (2026-12-07)

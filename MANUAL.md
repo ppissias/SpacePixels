@@ -1032,9 +1032,11 @@ The review shows:
 - the signal over all the searched places, with the best place circled;
 - the object measured in up to three sub-stacks along the motion.
 
-**Keep as a recovered night…** keeps a find: a small recovery report (`recovery_<time>`) is written beside the session's frames, holding only this object, and existing reports are not changed. The night is linked to the object, and the orbit is fitted again with it; linking, the planner and the export then treat it like any other night. Its places are the sub-stacks that show the object at a signal-to-noise of 5 or more, when at least two do; else the whole stack's place at the middle frame. The export to the MPC needs:
+**Keep as a recovered night…** keeps a find: a small recovery report (`recovery_<time>`) is written beside the session's frames, holding only this object, and existing reports are not changed. The night is linked to the object, and the orbit is fitted again with it; linking, the planner and the export then treat it like any other night. Its places are the sub-stacks that show the object at a signal-to-noise of 5 or more, when at least two do; else the whole stack's place at the middle frame. After keeping, the tab asks JPL and SkyBoT which known objects lie within 1′ of the find, with no magnitude limit. This can take a minute or two. If the services do not answer, **Check known objects** asks again.
+
+The export to the MPC needs:
 - at least two such sub-stacks: a night seen only in the whole stack refines the orbit, but is not sent;
-- the known objects in the searched region checked.
+- the known objects checked, with none within 1′ moving as the find does. The find might be that object instead. A match with the object's own identification confirms the find and does not count.
 
 A night that does not meet this is left out of the file, with the reason. A possible find is not kept: more frames are needed.
 
