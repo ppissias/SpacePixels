@@ -1016,7 +1016,7 @@ With one night only, the possible positions come from that night's short arc. Th
 
 ##### Searching a later session
 
-**Choose session…** takes the session's folder, or a report folder (`detections_…`) in it. The frames must be prepared and plate-solved, as for detection. The tab says how many frames the predicted path lies in, how uncertain the prediction is there, and what the search covers:
+**Choose session…** takes the session's folder, or a report folder (`detections_…`) in it. The frames must be prepared and plate-solved, as for detection. A few frames are enough, and no detection is needed. For a folder of images that are not prepared yet, the tab says so: import them in the main window and plate-solve one frame there, then choose the folder again. The tab says how many frames the predicted path lies in, how uncertain the prediction is there, and what the search covers:
 - the prediction's 3σ uncertainty ellipse at the middle frame, widened by 3″;
 - the motions it follows: several when the possible orbits move apart during the session, up to 20;
 - the number of places tried.
