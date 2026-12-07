@@ -665,11 +665,15 @@ Order within this step: JTransient (ellipse, motions, frames prepared once); the
   - the two-visit session: found at SNR 10.8 in 1.6 s, 14 motions, controls at most 3.2, sub-stacks at SNR 19, 25 and 7;
   - the known asteroid beyond 3′, searched anyway: found at SNR 20.4 in 1.1 s.
 
+**Implemented (2026-12-07): keeping a find, and the export rule.**
+- **Keeping:** **Keep as a recovered night…** (found only, after a confirmation that says whether the night can be exported) writes `recovery_<time>/report-data.json` beside the session's frames (`RecoveryReport`). It holds the session's frames, one track `T1`, and a `recovery` block with the search's result, the sub-stacks and `knownObjectsChecked`.
+- **Places:** the sub-stacks at SNR 5 or more when at least two are; else the whole stack's place at the middle frame, its error widened by the 0.5 px rounding of the search.
+- **Linking:** the Asteroids & Comets window links it to the object (`NightLinks.link`) and fits again; **Link another night…** and the export read it like any report.
+- **Export rule:** `LinkedExport` leaves out a recovery that is not exportable, with a note giving the reason, and refuses one exported alone. `knownObjectsChecked` stays false until the known-object look-up exists, so no recovered night is exported yet.
+
 Next:
-- confirming a find, kept as a small recovery report beside the session, then linked and refitted like any other night;
-- the export rule;
-- a few-frame folder without preparation;
-- the known-object look-up at the found place.
+- the known-object look-up at the found place, which sets `knownObjectsChecked`;
+- a few-frame folder without preparation.
 
 ### Follow-up list
 
@@ -686,7 +690,7 @@ The maintainer agreed to these proposals:
 ### Suggested order
 
 1. The shared rule and the planner window (implemented 2026-12-07: `PredictionReach`, `FollowUpForecast`, `FollowUpPlanner`; the command line's searchable limit, now 3′, comes from the shared rule).
-2. The recovery search in the window (decided 2026-12-07, in progress: the search itself, 3′ everywhere, searching beyond 3′ on request, the planner's stretches and the **Search a session** tab with its review are implemented; confirming a find into a recovery report, the export rule, few-frame folders and the known-object look-up remain).
+2. The recovery search in the window (decided 2026-12-07, in progress: the search itself, 3′ everywhere, searching beyond 3′ on request, the planner's stretches, the **Search a session** tab with its review, keeping a find as a recovery report and the export rule are implemented; the known-object look-up and few-frame folders remain).
 3. The follow-up list.
 
 ### Review notes (2026-12-07)
