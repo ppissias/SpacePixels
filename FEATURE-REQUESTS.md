@@ -653,7 +653,11 @@ Order within this step: JTransient (ellipse, motions, frames prepared once); the
 - **Board cut-outs:** where the object is not found, they show the ellipse and say when the searched region is larger than the cut-out.
 - **Checked on the golden DECam sessions** against the previous build. The three later sessions of a two-night object are found as before, at SNR 16.7, 10.8 and 8.7 (before: 16.8, 10.0, 8.8), with the same positions within about a pixel. The session of two visits 5 hours apart follows 14 motions. A known asteroid whose prediction was uncertain by 5.5′ is now refused; with `--radius 60` it is found as before.
 
-Next: the planner's stretches and **Recovery** line, the **Search a session** tab with its review, then the recovery report and the export rule.
+**Implemented (2026-12-07): searching beyond 3′ on request, and the planner's stretches.**
+- **Beyond 3′:** `recover --whole-ellipse` searches the whole ellipse with the same motions. The area is cut by JTransient's `Area.within` to the offsets that keep the middle frame's position on the frames. `TargetedSearch.plan` gives the area, motions and places tried before any pixels are read, for the tab's warning. When no control place fits beside a region that fills the frames, the best other peak of the same search (`SignalMap.peakAway`, at least three star widths from the find) stands in, provided the region holds at least six times the places near the find. On the golden DECam data, the known asteroid uncertain by 5.5′ is found in 3 s over 168,000 places, at SNR 20.4 against a control beside the region at 4.5.
+- **Planner:** the time line has a strip, green while the 3σ uncertainty is within 3′ and amber beyond (`FollowUpForecast.searchableUntil`), with the end of the green stretch written under it. The side panel has a **Recovery** line for the chosen time; for an object found only as a faint mover, it advises planning in the green stretch. The one-night note says that the ellipse is usually too large, though the object may lie outside it.
+
+Next: the **Search a session** tab with its review (including **Search the whole ellipse anyway**), then the recovery report and the export rule.
 
 ### Follow-up list
 
@@ -670,20 +674,20 @@ The maintainer agreed to these proposals:
 ### Suggested order
 
 1. The shared rule and the planner window (implemented 2026-12-07: `PredictionReach`, `FollowUpForecast`, `FollowUpPlanner`; the command line's searchable limit, now 3′, comes from the shared rule).
-2. The recovery search in the window (decided 2026-12-07, in progress: the search itself and 3′ everywhere are implemented; the planner's stretches, the **Search a session** tab, the recovery report and the export rule remain).
+2. The recovery search in the window (decided 2026-12-07, in progress: the search itself, 3′ everywhere, searching beyond 3′ on request and the planner's stretches are implemented; the **Search a session** tab, the recovery report and the export rule remain).
 3. The follow-up list.
 
 ### Review notes (2026-12-07)
 
 Findings from a code review of Step 1 and the in-progress Step 2 (`PathSearch` and `TargetedSearch`), to address during Step 2.
 
-**State (2026-12-07):** items 1 and 5–10 are fixed; items 2–4 are open, to fix with the planner work that follows.
+**State (2026-12-07):** all ten items are fixed.
 
 **Follow-up planner (Step 1):**
 1. **All-sky dome night path uses a single timestamp.** `FollowUpSkyViews.Dome.drawPath` (`src/main/java/eu/startales/spacepixels/gui/FollowUpSkyViews.java`) calls `scene.horizontal(...)`, which uses `scene.time()` instead of `point.time()`, freezing Earth's rotation so the night's arc collapses to a sub-pixel dot instead of spanning altitude/azimuth with hour marks. Project each path point at `point.time()`. **Fixed (2026-12-07):** each point is projected at its own time.
-2. **`IllegalPathStateException` on wide ellipses or fields in `Chart`.** `Chart.drawField` and `Chart.ellipsePath` skip null gnomonic projections (`cos <= 0.05`) without a `boolean drawing` guard; if index `0` projects behind the hemisphere (e.g. a wide short-arc ellipse), the next valid point calls `lineTo` on an empty `Path2D` on the EDT. Guard with a `drawing` flag as `drawPath` and `polyline` do. **Open.**
-3. **Plan table updates synchronously on the EDT and resets controls.** `FollowUpPlanner.showTime` rebuilds `RecoveryPlanner.panel(...)` on the EDT whenever the **Plan table** tab is active, running `RecoveryEphemeris.predict` on every slider/Play tick and resetting **Step** and **Rows**. **Open.**
-4. **Shared single worker and stale Gaia caption.** `FollowUpPlanner.fetchGaia` runs a blocking network call on the same single-thread `worker` as `showTime`, stalling slider/chart updates (keep both Gaia fetches and the upcoming **Search a session** tab off that worker). Also, `Chart.draw` keeps captioning `"stars: Gaia to G ... and bundled"` after sliding to a later night far outside the fetched Gaia square. **Open.**
+2. **`IllegalPathStateException` on wide ellipses or fields in `Chart`.** `Chart.drawField` and `Chart.ellipsePath` skip null gnomonic projections (`cos <= 0.05`) without a `boolean drawing` guard; if index `0` projects behind the hemisphere (e.g. a wide short-arc ellipse), the next valid point calls `lineTo` on an empty `Path2D` on the EDT. Guard with a `drawing` flag as `drawPath` and `polyline` do. **Fixed (2026-12-07):** the field outlines and the ellipse start again after points behind the chart; a field with fewer than two corners in front is not drawn.
+3. **Plan table updates synchronously on the EDT and resets controls.** `FollowUpPlanner.showTime` rebuilds `RecoveryPlanner.panel(...)` on the EDT whenever the **Plan table** tab is active, running `RecoveryEphemeris.predict` on every slider/Play tick and resetting **Step** and **Rows**. **Fixed (2026-12-07):** the table is built once per site and camera; a new time moves its start 300 ms after the time rests, keeping **Step** and **Rows**.
+4. **Shared single worker and stale Gaia caption.** `FollowUpPlanner.fetchGaia` runs a blocking network call on the same single-thread `worker` as `showTime`, stalling slider/chart updates (keep both Gaia fetches and the upcoming **Search a session** tab off that worker). Also, `Chart.draw` keeps captioning `"stars: Gaia to G ... and bundled"` after sliding to a later night far outside the fetched Gaia square. **Fixed (2026-12-07):** Gaia is fetched on its own thread, and its stars (and the caption naming them) are shown only while the prediction lies within the fetched square.
 
 **Targeted search and `PathSearch` (Step 2, in progress):**
 5. **Axis-aligned control shifts can leave zero controls for 3′ ellipses.** `TargetedSearch.search` (`src/main/java/eu/startales/spacepixels/mpc/TargetedSearch.java`) shifts along sensor axes by `max(400, maxX - minX + 200)` / `maxY - minY + 200`. At fine pixel scales (e.g. 0.26″/px), a tilted 3′ ellipse spans ~1,000–1,400 px across both axes, pushing axis-aligned shifts off a 2K-wide sensor, leaving `controls` empty and capping verdicts at `possible`. Shift perpendicular to the ellipse's major axis (`axis`, e.g. `±1×` and `±2×` the perpendicular extent plus gap) so controls fit beside a long thin ellipse. **Fixed (2026-12-07):** the controls are shifted across the ellipse's long axis (±1× and ±2× its extent across plus the gap), then along it, up to four.

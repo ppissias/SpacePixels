@@ -987,10 +987,10 @@ The **Follow-up planner** window opens on the first dark hours after the latest 
   - your camera's field, and the further fields along the uncertainty when one field does not cover it;
   - the night's path with hour marks, and your earlier observations when they are on the chart.
 
-  The mouse wheel zooms. **Fetch Gaia stars** adds Gaia stars down to about a magnitude fainter than the object, for charts up to 1.5° across.
-- **Plan table** is the plan as text, starting at the chosen time. It gives the rows of pointings, the exposure guide, the fields along the uncertainty and the ITF notes, with **Copy plan** and **Save plan…**.
+  The mouse wheel zooms. **Fetch Gaia stars** adds Gaia stars down to about a magnitude fainter than the object, for charts up to 1.5° across. They are shown while the prediction stays within the fetched area; fetch again for a later night elsewhere.
+- **Plan table** is the plan as text, starting at the chosen time; it follows the time line once the time rests, and keeps the step and rows you chose. It gives the rows of pointings, the exposure guide, the fields along the uncertainty and the ITF notes, with **Copy plan** and **Save plan…**.
 
-The time line under the views runs from the latest observation to where the prediction stops being useful: where its 3σ uncertainty passes 2° or, at most, 60 days later. The end and its reason are written under the time line. Blue bands mark the dark hours (Sun at least 18° down) with the object at least 15° up. Drag or click on the time line, use the arrow keys (10 minutes) and Page Up/Page Down (a day), type a UTC time, or use **◀ Previous dark**, **Next dark ▶** and **Play**.
+The time line under the views runs from the latest observation to where the prediction stops being useful: where its 3σ uncertainty passes 2° or, at most, 60 days later. The end and its reason are written under the time line. Blue bands mark the dark hours (Sun at least 18° down) with the object at least 15° up. A strip under the time line shows how a night taken then could recover the object: **green** while the 3σ uncertainty is within 3′, so the targeted search can find it in the frames, even a few frames or a faint object; **amber** beyond, where only detection finds it (then **Link another night…**). The end of the green stretch is written under the time line. Drag or click on the time line, use the arrow keys (10 minutes) and Page Up/Page Down (a day), type a UTC time, or use **◀ Previous dark**, **Next dark ▶** and **Play**.
 
 The side panel gives, for the chosen time:
 - the position in sexagesimal and decimal degrees, and the motion;
@@ -999,6 +999,8 @@ The side panel gives, for the chosen time:
 - the 3σ uncertainty, and how many camera fields cover it.
 
 It also says how far the prediction can be used, the same levels as in the command line: **searchable in frames already taken** (up to 3′, what the targeted search of `spacepixels-cli recover` covers), **in one camera field**, **needs several camera fields**, or **too uncertain to plan** beyond 2°.
+
+Under **Recovery** it says how frames taken at that time would recover the object: **targeted search possible** within 3′, or **only if detected** beyond. For an object found only as a faint mover, which may be too faint to be detected on its own, it advises planning a night in the green stretch.
 
 **Copy pointing** copies the position, time and uncertainty as one line. **Open 3D orbit** shows the orbit among the planets at the same time.
 
@@ -1009,7 +1011,7 @@ Under **Observing site** and **Camera field (arcmin)** you can plan for another 
 
 Without a site, the predictions are geocentric, without altitude or dark hours.
 
-With one night only, the possible positions come from that night's short arc, and the object may lie outside them. The window says so, and draws them lighter.
+With one night only, the possible positions come from that night's short arc. Their ellipse is usually larger than the real uncertainty, though the object may also lie outside it. The window says so, and draws them lighter.
 
 The bright stars are the 119,625 stars of the HYG database (Hipparcos, Yale Bright Star and Gliese catalogues), bundled with SpacePixels under CC BY-SA 4.0. They are complete to about magnitude 8.
 
