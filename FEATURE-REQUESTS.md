@@ -18,6 +18,7 @@ A request is a proposal until the maintainer decides on it. A settled choice is 
 | [F40](#f40-sessions-with-changing-transparency-and-seeing) | Sessions with changing transparency and seeing | Noted 2026-12-02 from two cloudy test nights; item 2 (report animations) implemented 2026-12-07, the rest proposals, not decided |
 | [F45](#f45-faster-and-more-resilient-solar-system-predictions) | Faster and more resilient solar-system predictions | Requested 2026-12-03; stage 1 (User-Agent, one JPL request at a time, retries, timings) implemented 2026-12-03; Horizons reuse within a session done 2026-12-05; stages 2–4 proposed |
 | [F51](#f51-support-gaia-dr4-alongside-dr3) | Support Gaia DR4 alongside DR3 | Requested 2026-12-07. Repair the Heidelberg DR3 route, add opt-in DR4, and try IDIA first for SIMBAD. |
+| [F52](#f52-follow-up-planner-recovery-search-in-the-window-and-a-follow-up-list) | Follow-up planner, recovery search in the window and a follow-up list | Requested 2026-12-07; name, bright stars, 2° limit and manual list decided; open points listed |
 
 Registration quality is owned by JTransient: [registration quality](../JTransient/FEATURE-REQUESTS.md#pt-5-registration-quality-and-shared-jitter-tolerances). ST-7 is closed: the maintainer confirmed that the [existing single faint-streak retention](../JTransient/ALGORITHM.md#135-faint-streak-search), using the shared elongation/size and shape checks, meets the request; no separate threshold is needed. The requested [plain-English scientific photometry overview](../JTransient/ALGORITHM.md#photometry-in-plain-english) is now in the algorithm reference. Application settings, reports and callers must follow any agreed engine changes in the same work.
 
@@ -565,3 +566,64 @@ The 2026-12-07 audit used small anonymous queries to check the URL, table and re
 - Check that SIMBAD tries IDIA, Harvard and Strasbourg in that order, stops at the first successful result for each query, and records the attempts in the fetch summary.
 - Run both releases on the same wide and deep reference sessions. Compare matched-star coverage, plate residuals on stars held out of the fit, photometric zero-point scatter, and main-field and depth-patch completeness. Check saved observations and ADES export after switching releases. Use those results to decide whether DR4 should become the default.
 
+
+## F52. Follow-up planner, recovery search in the window and a follow-up list
+
+**Request (2026-12-07).** After finding an unknown moving object, the observer needs to see where it will be on the following nights, and how uncertain that is, in order to plan the next observations. The calculations exist in the Asteroids & Comets window, but **Plan recovery…** shows them only as a table of numbers. The maintainer asked for a window that shows the sky from the observer's site, the observations so far, the orbit and the predicted position with its uncertainty at a chosen time, with a time slider that starts at the latest observation and stops where the prediction becomes too uncertain to use. A linked object observed on several nights uses the same window. Two further gaps were agreed: searching a later session for the object from the window, as `spacepixels-cli recover` does, and a list of the objects awaiting follow-up.
+
+**Decision (made, 2026-12-07).** "Follow-up planner sounds good!" The window is called **Follow-up planner** and replaces the **Plan recovery…** button; the plan table, **Copy plan** and **Save plan…** stay in it.
+
+**Decision (made, 2026-12-07).** Bundle a bright-star catalogue for the sky view, with an acknowledgement: "Yes please bundle and add an acknowledgement".
+
+**Decision (made, 2026-12-07).** The time slider stops at 2° of uncertainty, "we should align with the cli … we should find a common approach".
+
+**Decision (made, 2026-12-07).** "We should be able to explicitly add / remove observations from the follow-up list, it should not add all unknown objects by default."
+
+### What exists
+
+- `RecoveryEphemeris`: position, rate and direction, altitude and azimuth, Sun altitude, Moon distance and phase, the 3σ uncertainty ellipse along the line of variation from the fitted orbit's ensemble, the brightness change and predicted magnitude, mosaic pointings for the camera's field, and the next dark window. N-body propagation, the site's parallax and light travel time are included.
+- `OrbitDetermination`: one-night fits by statistical ranging, whose ensemble gives honest spreads for short arcs, and multi-night least-squares fits with a covariance.
+- `RecoveryPlanner`: the plan as text. `OrbitViewerDialog`: the orbit in 3D with a time animation.
+- `spacepixels-cli coverage`, `recover` and `board` (`LinkSteps`): where an orbit falls in a session's frames, a path search along it with control places (JTransient `PathSearch`), and the levels `searchable`, `lookable` and `too uncertain`.
+
+### One rule for how far a prediction can be used
+
+The command line and the planner use the same measure: the semi-major axis of the 3σ ellipse, from the same ensemble. The levels answer different questions, so they have different limits, all kept in one shared class used by both:
+
+| Level | Limit | Question it answers |
+|---|---|---|
+| Searchable | up to 57" | Can the path search look for it in frames already taken? The search radius is the uncertainty plus 3", at most 60". |
+| In one field | the ellipse fits in the camera's field, with a margin | Does one pointing cover it? Depends on the camera. |
+| Mosaic | up to 2° | How many pointings cover it (the existing mosaic plan). |
+| Too uncertain | beyond 2° | The planner's slider stops here. |
+
+The command line's `lookable` (the circle fits in the largest cut-out) stays as it is: it is about frames already taken, whose field cannot be moved. `coverage` would also report the new levels for planning.
+
+### Proposed window
+
+- **Sky from your site:** an all-sky dome or a horizon view, with horizon, compass points, twilight colour, the Moon, the bundled bright stars and the object's path across the chosen night with hour marks.
+- **Field chart:** a close-up around the prediction with Gaia stars down to about the predicted magnitude (from the existing catalogue fetch, cached; offline, the bright stars and a grid only), the camera's field and the mosaic's pointings, the ensemble as dots with the 1σ and 3σ ellipses, the predicted path, and the detections of earlier nights.
+- **Time slider** from the latest observation to the 2° limit, with the usable dark hours marked; ◀ ▶ for the previous and next dark window; Play.
+- **Side panel:** the numbers at the chosen time, **Copy pointing**, the plan table, and **Open 3D orbit** at the same time.
+- The bright-star catalogue: the Yale Bright Star Catalogue, 5th revised edition (Hoffleit and Warren 1991, about 9,100 stars to magnitude 6.5), bundled as a resource and credited in the acknowledgements, once its terms of use are confirmed.
+
+### Recovery search in the window
+
+From the planner or the Asteroids & Comets window, choose a later session and search it along the prediction, with the code that `recover` uses moved out of the command line into a shared class. The window shows the signal over the searched offsets, the best stack beside the controls, the verdict, and **Add as a night**, which links the new observations and refits the orbit. Beyond 57", the search would run along several of the ensemble's orbits, each with its own rate and direction, and show the best few, with the controls searched the same number of times. JTransient would prepare the frames once for all the paths.
+
+### Follow-up list
+
+Objects are added and removed by the user, from the Asteroids & Comets window or the planner; nothing is added automatically. Each entry shows the object, its latest observation, the next usable dark window and the date its prediction passes 2°. Opening an entry opens the planner without opening its report.
+
+### Open points
+
+- Where the list is kept and whether the command line shares it.
+- The site and equipment for the follow-up: the report's own, or an editable one (a remote telescope, another camera).
+- An upper limit on the slider for well-determined orbits that stay under 2° for months.
+- One-night ensembles can miss plausible positions; how the planner says so.
+
+### Suggested order
+
+1. The shared rule and the planner window.
+2. The recovery search in the window.
+3. The follow-up list.
