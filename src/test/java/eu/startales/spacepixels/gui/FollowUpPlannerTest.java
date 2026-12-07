@@ -47,7 +47,7 @@ public class FollowUpPlannerTest {
         var inputs = new FollowUpPlanner.Inputs("T1", orbit(3), ensemble(), 1, latest, ATHENS,
                 new RecoveryPlanner.CameraContext(60, 40, 2.5),
                 List.of(new FollowUpSkyViews.Observed(latest, observedAt.ra(), observedAt.dec())),
-                null, null, saved::set, opened3d::set, (field, magnitude) -> List.of(), true);
+                null, null, saved::set, opened3d::set, (field, magnitude) -> List.of(), true, null);
         var planner = new AtomicReference<FollowUpPlanner>();
         SwingUtilities.invokeAndWait(() -> planner.set(new FollowUpPlanner(null, inputs)));
         var window = planner.get();

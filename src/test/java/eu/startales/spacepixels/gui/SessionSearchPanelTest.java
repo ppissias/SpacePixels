@@ -21,8 +21,13 @@ public class SessionSearchPanelTest {
     @Rule public final TemporaryFolder temporary = new TemporaryFolder();
 
     private static SessionSearchPanel panel(OrbitDetermination.Solution solution) throws Exception {
+        return panel(solution, null);
+    }
+
+    private static SessionSearchPanel panel(OrbitDetermination.Solution solution, java.util.function.Consumer<File> kept) throws Exception {
         var panel = new AtomicReference<SessionSearchPanel>();
-        SwingUtilities.invokeAndWait(() -> panel.set(new SessionSearchPanel(() -> TargetedSearch.Fitted.of(solution), () -> TargetedSearchTest.SITE)));
+        SwingUtilities.invokeAndWait(() -> panel.set(new SessionSearchPanel(() -> TargetedSearch.Fitted.of(solution), () -> TargetedSearchTest.SITE,
+                "T7", kept)));
         return panel.get();
     }
 
@@ -37,7 +42,8 @@ public class SessionSearchPanelTest {
         assertEquals("a report folder leads to its session's frames", session.getCanonicalFile(),
                 SessionSearchPanel.preparedFolder(report).getCanonicalFile());
 
-        var tab = panel(solution);
+        var handed = new AtomicReference<File>();
+        var tab = panel(solution, handed::set);
         try {
             SwingUtilities.invokeAndWait(() -> tab.open(report));
             tab.awaitWork();
@@ -61,6 +67,16 @@ public class SessionSearchPanelTest {
             assertEquals("a stack per control place", r.controlSnr().size(), review.controlStacks().size());
             assertNotNull("the signal map is drawn", review.map());
             assertFalse("measured in sub-stacks", review.measured().isEmpty());
+            // A found night can be kept: a recovery report beside the frames, handed on to be linked.
+            assertTrue(tab.keepButton().isVisible() && tab.keepButton().isEnabled());
+            SwingUtilities.invokeAndWait(tab::keepShown);
+            tab.awaitWork();
+            assertNotNull(handed.get());
+            assertEquals(session.getCanonicalFile(), handed.get().getParentFile().getCanonicalFile());
+            assertTrue(handed.get().getName().startsWith(eu.startales.spacepixels.mpc.RecoveryReport.PREFIX));
+            var info = eu.startales.spacepixels.mpc.RecoveryReport.load(handed.get());
+            assertEquals("T7", info.object());
+            assertFalse("kept once", tab.keepButton().isEnabled());
             // The stack along the motion found peaks in its middle, above its noise and above a control's stack.
             float sigma = eu.startales.spacepixels.board.Cutouts.Levels.of(review.stack()).sigma();
             assertTrue(peak(review.stack()) + " vs σ " + sigma, peak(review.stack()) > 3 * sigma);

@@ -14,6 +14,7 @@ import eu.startales.spacepixels.board.BoardFrames;
 import eu.startales.spacepixels.board.Cutouts;
 import eu.startales.spacepixels.fits.ObservingSite;
 import eu.startales.spacepixels.mpc.PredictionReach;
+import eu.startales.spacepixels.mpc.RecoveryReport;
 import eu.startales.spacepixels.mpc.TargetedSearch;
 import eu.startales.spacepixels.preparation.PreparedFolders;
 import io.github.ppissias.jtransient.config.DetectionConfig;
@@ -33,6 +34,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
@@ -59,6 +61,9 @@ final class SessionSearchPanel extends JPanel {
 
     private final Supplier<TargetedSearch.Fitted> fit;
     private final Supplier<ObservingSite> site;
+    private final String object;
+    private final Consumer<File> kept;
+    private final JButton keep = new JButton("Keep as a recovered night…");
     private final ExecutorService searcher = Executors.newSingleThreadExecutor(task -> {
         Thread thread = new Thread(task, "SpacePixels session search");
         thread.setDaemon(true);
@@ -79,16 +84,24 @@ final class SessionSearchPanel extends JPanel {
     private TargetedSearch.Plan plan;
     private TargetedSearch.Plan widePlan;
     private Review review;
+    private File keptFolder;
     private volatile AtomicBoolean running;
 
     /**
-     * @param fit  the orbit and ensemble searched for (asked for when a session is chosen)
-     * @param site the site the predictions are seen from when the session's frames do not give one
+     * @param fit    the orbit and ensemble searched for (asked for when a session is chosen)
+     * @param site   the site the predictions are seen from when the session's frames do not give one
+     * @param object the object as the user knows it, written into a kept recovery
+     * @param kept   links a kept recovery's report folder to the object and fits again (on the event thread); null when
+     *               a find cannot be kept here (a trial orbit)
      */
-    SessionSearchPanel(Supplier<TargetedSearch.Fitted> fit, Supplier<ObservingSite> site) {
+    SessionSearchPanel(Supplier<TargetedSearch.Fitted> fit, Supplier<ObservingSite> site, String object, Consumer<File> kept) {
         super(new BorderLayout());
         this.fit = fit;
         this.site = site;
+        this.object = object;
+        this.kept = kept;
+        keep.setToolTipText("Keep this find as a small recovery report beside the session, link it to the object and fit its orbit again");
+        keep.addActionListener(e -> keepFind());
         setBorder(BorderFactory.createEmptyBorder(UiStyle.space(8), UiStyle.space(8), UiStyle.space(8), UiStyle.space(8)));
         choose.setToolTipText("A session's folder of prepared, plate-solved frames, or a report folder (detections_…) in it");
         choose.addActionListener(e -> chooseFolder());
@@ -114,6 +127,7 @@ final class SessionSearchPanel extends JPanel {
         top.add(left(row(search, wide, cancel)));
         top.add(Box.createVerticalStrut(UiStyle.space(6)));
         top.add(left(verdictLabel));
+        top.add(left(row(keep)));
 
         // The review keeps its own height: the space left over stays below it.
         JPanel body = new JPanel(new BorderLayout());
@@ -347,6 +361,7 @@ final class SessionSearchPanel extends JPanel {
 
     private void showReview(Review built) {
         review = built;
+        keptFolder = null;
         var r = built.result();
         verdictLabel.setText(verdictHtml(r));
         pictures.removeAll();
@@ -411,6 +426,45 @@ final class SessionSearchPanel extends JPanel {
         return label;
     }
 
+    /**
+     * After the user agrees, writes the found night as a recovery report beside the session's frames, then hands it to
+     * be linked. A possible find is not kept.
+     */
+    private void keepFind() {
+        Review current = review;
+        if (current == null || !TargetedSearch.FOUND.equals(current.result().verdict()) || kept == null) return;
+        List<RecoveryReport.SubStack> measured = current.measured().stream()
+                .map(a -> new RecoveryReport.SubStack(a.frame(), a.x(), a.y(), a.centroid(), a.snr(), a.starWidth())).toList();
+        long clear = measured.stream().filter(m -> m.centroid() && m.snr() >= RecoveryReport.EXPORT_SNR).count();
+        String export = clear >= RecoveryReport.EXPORT_SUB_STACKS
+                ? "Its " + clear + " clear sub-stacks are kept as its places. It can be sent to the MPC once checked against the "
+                + "known objects in the searched region."
+                : "It is seen clearly only in the whole stack, so its place at the middle frame is kept: it refines the orbit but "
+                + "is not sent to the MPC.";
+        String text = "<html><div style='width:" + UiStyle.space(420) + "px'>Keep this find of " + escape(object) + " as a recovered night? "
+                + "A small recovery report is written beside the session's frames, holding only this object; existing reports "
+                + "are not changed. It is linked to " + escape(object) + " and the orbit is fitted again.<br><br>" + export
+                + "<br><br>Keep it only when the stack shows the object clearly and the controls do not.</div></html>";
+        if (JOptionPane.showConfirmDialog(this, text, "Keep the recovered night", JOptionPane.OK_CANCEL_OPTION,
+                JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) return;
+        keepNow(current, measured);
+    }
+
+    /** Writes the agreed find and hands its folder on. */
+    void keepNow(Review current, List<RecoveryReport.SubStack> measured) {
+        TargetedSearch.SessionPath onPath = path;
+        File frames = prepared;
+        run(token -> {
+            File folder = RecoveryReport.write(frames, onPath.files(), object, current.result(), measured, java.time.Instant.now());
+            return () -> {
+                verdictLabel.setText(verdictHtml(current.result()).replace("</html>", "<br>Kept in " + escape(folder.getName())
+                        + " and linked to " + escape(object) + ".</html>"));
+                keptFolder = folder;
+                kept.accept(folder);
+            };
+        });
+    }
+
     private void clearResult() {
         review = null;
         verdictLabel.setText(" ");
@@ -457,6 +511,8 @@ final class SessionSearchPanel extends JPanel {
 
     private void showState() {
         boolean busy = running != null;
+        keep.setVisible(kept != null);
+        keep.setEnabled(!busy && review != null && TargetedSearch.FOUND.equals(review.result().verdict()) && keptFolder == null);
         choose.setEnabled(!busy);
         search.setEnabled(!busy && plan != null && plan.refusal() == null);
         wide.setVisible(widePlan != null);
@@ -483,4 +539,13 @@ final class SessionSearchPanel extends JPanel {
     String verdictText() { return verdictLabel.getText(); }
     JButton searchButton() { return search; }
     JButton wideButton() { return wide; }
+    JButton keepButton() { return keep; }
+    File keptFolder() { return keptFolder; }
+
+    /** Keeps the shown find without asking, for tests. */
+    void keepShown() {
+        Review current = review;
+        keepNow(current, current.measured().stream()
+                .map(a -> new RecoveryReport.SubStack(a.frame(), a.x(), a.y(), a.centroid(), a.snr(), a.starWidth())).toList());
+    }
 }

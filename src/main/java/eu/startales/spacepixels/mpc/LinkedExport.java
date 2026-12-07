@@ -41,6 +41,16 @@ public final class LinkedExport {
             return record != null && record.submittedUtc != null;
         }
 
+        /** Why this night cannot be exported (a recovery that does not meet the export rule, {@link RecoveryReport}), or null. */
+        public String exportBlock() {
+            return RecoveryReport.exportBlock(night.report().folder());
+        }
+
+        /** Whether this night goes into a file with others: not marked submitted, and exportable. */
+        boolean sendable() {
+            return !submitted() && exportBlock() == null;
+        }
+
         /** The night's UTC date, as the start of its first exposure gives it. */
         public String name() {
             return NIGHT.format(Instant.ofEpochMilli(start()));
@@ -113,7 +123,7 @@ public final class LinkedExport {
         long first = own.start();
         if (!thisNightOnly) {
             for (var other : others) {
-                if (other.submitted()) continue;
+                if (!other.sendable()) continue;
                 if (other.start() > 0 && other.start() < first) {
                     first = other.start();
                     trkSub = other.night().trkSub(other.object());
@@ -126,7 +136,7 @@ public final class LinkedExport {
     /** How many of the other nights go into the file with {@code own} night. */
     public static int includedNights(Night own, List<Night> others, boolean thisNightOnly) {
         if (others.isEmpty() || thisNightOnly || !unidentified(own, others)) return 0;
-        return (int) others.stream().filter(o -> !o.submitted()).count();
+        return (int) others.stream().filter(Night::sendable).count();
     }
 
     /**
@@ -138,6 +148,11 @@ public final class LinkedExport {
     public static Tracklet tracklet(String label, Night own, List<MpcObservation> chosen, List<Night> others, boolean thisNightOnly) {
         var notes = new ArrayList<String>();
         var problems = new ArrayList<String>();
+        String ownBlock = own.exportBlock();
+        if (ownBlock != null) {
+            problems.add(label + ": " + ownBlock + ".");
+            return new Tracklet(null, notes, problems);
+        }
         if (own.submitted()) {
             notes.add(label + " of this night was marked submitted on " + own.record().submittedUtc + ": sending it again duplicates it.");
         }
@@ -158,7 +173,11 @@ public final class LinkedExport {
                     + (others.isEmpty() ? "." : " (" + omittedNightsPhrase(others.size()) + ")."));
         }
         var tracklet = own.own(named, chosen);
-        var unsent = others.stream().filter(o -> !o.submitted()).toList();
+        var unsent = others.stream().filter(Night::sendable).toList();
+        for (var other : others) {
+            String block = other.submitted() ? null : other.exportBlock();
+            if (block != null) notes.add(label + ": " + other.name() + " is left out: " + block + ".");
+        }
         boolean unidentified = tracklet.permID() == null && tracklet.provID() == null;
         if (!unidentified && named == own.object() && !others.isEmpty()) {
             String name = tracklet.permID() != null ? tracklet.permID() : tracklet.provID();
@@ -211,7 +230,8 @@ public final class LinkedExport {
         var order = new ArrayList<Integer>();
         for (int i = 0; i < nights.size(); i++) order.add(i);
         order.sort(Comparator.comparingLong(i -> nights.get(i).start()));
-        int ownIndex = order.stream().filter(i -> !nights.get(i).submitted()).findFirst().orElse(order.getFirst());
+        int ownIndex = order.stream().filter(i -> nights.get(i).sendable()).findFirst()
+                .orElse(order.stream().filter(i -> !nights.get(i).submitted()).findFirst().orElse(order.getFirst()));
         Night own = nights.get(ownIndex);
         var others = new ArrayList<Night>();
         for (int i : order) if (i != ownIndex) others.add(nights.get(i));
@@ -236,6 +256,12 @@ public final class LinkedExport {
             var problems = new ArrayList<String>();
             if (night.submitted()) {
                 notes.add(labels.get(i) + " was marked submitted on " + night.record().submittedUtc + ": sending it again duplicates it.");
+            }
+            String block = night.exportBlock();
+            if (block != null) {
+                notes.add(labels.get(i) + " is left out: " + block + ".");
+                result.add(new Tracklet(null, notes, problems));
+                continue;
             }
             if (i == ownIndex && site != null) problems.add(site);
             AdesPsv.Tracklet tracklet;
