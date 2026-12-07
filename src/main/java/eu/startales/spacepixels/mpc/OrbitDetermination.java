@@ -76,8 +76,8 @@ public final class OrbitDetermination {
     /** One heliocentric 3D state vector (position in AU, velocity in AU/day) at epoch. */
     private record State(double[] r, double[] v) { }
 
-    /** One evaluated candidate orbit with weighted chi-squared, prior weight, and Keplerian elements. */
-    private record Candidate(State state, double chi2, double prior, double[] elem, double rho1, double rho2) { }
+    /** One evaluated candidate orbit with weighted chi-squared, prior/posterior weight, grid cell area (d(rho1)*d(rhoDot)), and Keplerian elements. */
+    private record Candidate(State state, double chi2, double prior, double cellArea, double[] elem, double rho1, double rho2) { }
 
     private OrbitDetermination() { }
 
@@ -147,10 +147,11 @@ public final class OrbitDetermination {
         if (nights.size() == 1) {
             Obs rawFirst = obs.getFirst();
             Obs rawLast = obs.getLast();
-            // On a single-night arc, anchor the Lambert endpoints to the robust linear sky fit across all observations
-            // so random noise on frame 1 or frame N does not bias the velocity of every ranged candidate.
+            // On a single-night arc, anchor the Lambert endpoints to a robust sky fit across all observations so
+            // random noise on frame 1 or frame N does not bias every ranged candidate; keep quadratic terms when
+            // real diurnal-parallax curvature is statistically significant (e.g., close fast NEOs).
             if (obs.size() >= 4) {
-                double[] attr = fitRobustLinearSkyTrack(obs, epochJd);
+                double[] attr = fitSingleNightSkyTrack(obs, epochJd);
                 first = withSmoothedLos(rawFirst, attr, epochJd);
                 last = withSmoothedLos(rawLast, attr, epochJd);
             } else {
@@ -206,6 +207,8 @@ public final class OrbitDetermination {
             if (vPerp2 >= vEsc2 * 0.998) continue;
             double halfSpan = Math.sqrt(Math.max(0.0, vEsc2 - vPerp2));
             double rhoDotCenter = -vDotU;
+            // Change-of-variables Jacobian d(rho1) * d(rhoDot) on the uniform (log rho1, frac) grid, up to constant grid steps.
+            double cellArea = rho1 * halfSpan;
 
             for (int j = 0; j < rdSteps; j++) {
                 double frac = -0.92 + 1.84 * j / (rdSteps - 1);
@@ -225,7 +228,7 @@ public final class OrbitDetermination {
                 if (!Double.isFinite(chi2)) continue;
                 if (chi2 < bestChi2) bestChi2 = chi2;
                 double prior = orbitalPrior(elem);
-                candidates.add(new Candidate(st, chi2, prior, elem, rho1, rho2));
+                candidates.add(new Candidate(st, chi2, prior, cellArea, elem, rho1, rho2));
             }
         }
 
@@ -235,7 +238,9 @@ public final class OrbitDetermination {
 
         // Convert chi2 + Solar System population prior into Bayesian posterior weights, accounting for correlated
         // same-night frames (Farnocchia et al. 2015 debiasing) so dense single-night burst sampling does not
-        // over-weight airmass or guiding drift.
+        // over-weight airmass or guiding drift. The MAP nominal maximizes posterior density; ensemble integrals
+        // multiply by the grid cell area d(rho1) * d(rhoDot) so the log-spaced range grid does not over-count
+        // ultra-close Earth-grazing cells.
         double chi2Scale = Math.max(1.0, bestChi2 / dof) * corrFactor;
         Candidate best = null;
         double bestPost = -1.0;
@@ -244,8 +249,9 @@ public final class OrbitDetermination {
             double dChi2 = (c.chi2() - bestChi2) / chi2Scale;
             if (dChi2 > 16.0) continue;
             double post = c.prior() * Math.exp(-0.5 * dChi2);
-            if (post <= 0) continue;
-            weighted.add(new Candidate(c.state(), c.chi2(), post, c.elem(), c.rho1(), c.rho2()));
+            double mass = post * c.cellArea();
+            if (!(mass > 0)) continue;
+            weighted.add(new Candidate(c.state(), c.chi2(), mass, c.cellArea(), c.elem(), c.rho1(), c.rho2()));
             if (post > bestPost) {
                 bestPost = post;
                 best = c;
@@ -1281,36 +1287,54 @@ public final class OrbitDetermination {
     }
 
     private static List<FindOrb.Orbit> selectSampleOrbits(List<Candidate> weighted, double epochJd, int maxCount) {
-        if (weighted.isEmpty()) return List.of();
-        double peak = weighted.stream().mapToDouble(Candidate::prior).max().orElse(0.0);
-        List<Candidate> plausible = new ArrayList<>(weighted.stream().filter(c -> c.prior() >= peak * 0.12).toList());
-        if (plausible.isEmpty()) return List.of();
-        plausible.sort(Comparator.comparingDouble(c -> c.elem()[0]));
-        List<FindOrb.Orbit> out = new ArrayList<>();
-        int count = Math.min(maxCount, plausible.size());
-        for (int k = 0; k < count; k++) {
-            int idx = count == 1 ? 0 : (int) Math.round(k * (plausible.size() - 1.0) / (count - 1.0));
-            out.add(lightweightOrbit(epochJd, plausible.get(idx).elem()));
-        }
-        return List.copyOf(out);
+        return selectCredibleOrbits(weighted, epochJd, maxCount, 0.90,
+                Comparator.comparingDouble(c -> c.elem()[0]));
     }
 
     /**
-     * Selects a denser (~3-sigma posterior tail, {@code post >= 0.005 * peak}) ensemble sorted along topocentric
-     * range {@code rho1} so short-arc recovery uncertainty captures the full Line of Variation, including plausible
-     * NEO and outer-belt tails.
+     * Selects a posterior-weighted recovery ensemble from the 99.5% highest-posterior-mass credible region,
+     * stratified by cumulative posterior mass along topocentric range {@code rho1}. Every sample represents an
+     * equal share of the posterior mass, so ultra-low-probability close-approach grid cells no longer dominate
+     * short-arc recovery ellipses while genuine NEO and outer-belt tails stay represented when supported.
      */
     private static List<FindOrb.Orbit> selectRecoveryOrbits(List<Candidate> weighted, double epochJd, int maxCount) {
-        if (weighted.isEmpty()) return List.of();
-        double peak = weighted.stream().mapToDouble(Candidate::prior).max().orElse(0.0);
-        List<Candidate> plausible = new ArrayList<>(weighted.stream().filter(c -> c.prior() >= peak * 0.005).toList());
-        if (plausible.isEmpty()) return selectSampleOrbits(weighted, epochJd, maxCount);
-        plausible.sort(Comparator.comparingDouble(Candidate::rho1));
-        List<FindOrb.Orbit> out = new ArrayList<>();
-        int count = Math.min(maxCount, plausible.size());
+        return selectCredibleOrbits(weighted, epochJd, maxCount, 0.995,
+                Comparator.comparingDouble(Candidate::rho1).thenComparingDouble(Candidate::rho2));
+    }
+
+    /**
+     * Keeps the highest-posterior-mass credible set covering {@code credibleFraction} of total posterior mass,
+     * orders it by {@code order}, and draws up to {@code maxCount} orbits by systematic stratified CDF sampling.
+     */
+    private static List<FindOrb.Orbit> selectCredibleOrbits(List<Candidate> weighted, double epochJd, int maxCount,
+                                                            double credibleFraction, Comparator<Candidate> order) {
+        if (weighted.isEmpty() || maxCount <= 0) return List.of();
+        double sumW = 0.0;
+        for (Candidate c : weighted) sumW += c.prior();
+        if (!(sumW > 0)) return List.of();
+
+        List<Candidate> byMass = new ArrayList<>(weighted);
+        byMass.sort(Comparator.comparingDouble(Candidate::prior).reversed());
+        List<Candidate> credible = new ArrayList<>();
+        double keptMass = 0.0;
+        double threshold = credibleFraction * sumW;
+        for (Candidate c : byMass) {
+            credible.add(c);
+            keptMass += c.prior();
+            if (keptMass >= threshold) break;
+        }
+        credible.sort(order);
+        int count = Math.min(maxCount, credible.size());
+        List<FindOrb.Orbit> out = new ArrayList<>(count);
+        double cum = 0.0;
+        int idx = 0;
         for (int k = 0; k < count; k++) {
-            int idx = count == 1 ? 0 : (int) Math.round(k * (plausible.size() - 1.0) / (count - 1.0));
-            out.add(lightweightOrbit(epochJd, plausible.get(idx).elem()));
+            double target = ((k + 0.5) / count) * keptMass;
+            while (idx < credible.size() - 1 && cum + credible.get(idx).prior() < target) {
+                cum += credible.get(idx).prior();
+                idx++;
+            }
+            out.add(lightweightOrbit(epochJd, credible.get(idx).elem()));
         }
         return List.copyOf(out);
     }
@@ -1355,10 +1379,119 @@ public final class OrbitDetermination {
 
     private static Obs withSmoothedLos(Obs o, double[] attr, double epochJd) {
         double dt = o.jdTt() - epochJd;
-        double raDeg = SkyMath.normalizeDegrees(attr[0] + attr[2] * dt);
-        double decDeg = Math.max(-89.999, Math.min(89.999, attr[1] + attr[3] * dt));
+        double halfDt2 = 0.5 * dt * dt;
+        double raDeg = SkyMath.normalizeDegrees(attr[0] + attr[2] * dt + (attr.length >= 6 ? attr[4] * halfDt2 : 0.0));
+        double decDeg = Math.max(-89.999, Math.min(89.999, attr[1] + attr[3] * dt + (attr.length >= 6 ? attr[5] * halfDt2 : 0.0)));
         return new Obs(o.isoTime(), o.jdUtc(), o.jdTt(), raDeg, decDeg, o.sigmaRaArcsec(), o.sigmaDecArcsec(),
                 o.obsPos(), EarthEphemeris.lineOfSightEcliptic(raDeg, decDeg));
+    }
+
+    /**
+     * Fits a single-night sky track for Lambert endpoint anchoring: defaults to the robust linear track, upgrading to
+     * a robust quadratic track {@code {ra0, dec0, vRa, vDec, aRa, aDec}} only when real sky curvature (such as a close
+     * NEO's diurnal parallax) is detected at > 3.5σ above the quadratic residual scatter.
+     */
+    private static double[] fitSingleNightSkyTrack(List<Obs> obs, double epochJd) {
+        double[] linear = fitRobustLinearSkyTrack(obs, epochJd);
+        if (obs.size() < 6) return linear;
+        double[] quad = fitRobustQuadraticSkyTrack(obs, epochJd);
+        if (quad == null) return linear;
+
+        double cosDec = Math.max(0.05, Math.cos(Math.toRadians(quad[1])));
+        double[] qErrs = new double[obs.size()];
+        for (int i = 0; i < obs.size(); i++) {
+            Obs o = obs.get(i);
+            double dt = o.jdTt() - epochJd;
+            double halfDt2 = 0.5 * dt * dt;
+            double dRa = SkyMath.normalizeSignedDegrees(o.raDeg() - (quad[0] + quad[2] * dt + quad[4] * halfDt2)) * cosDec * 3600.0;
+            double dDec = (o.decDeg() - (quad[1] + quad[3] * dt + quad[5] * halfDt2)) * 3600.0;
+            qErrs[i] = Math.hypot(dRa, dDec);
+        }
+        double[] sorted = qErrs.clone();
+        Arrays.sort(sorted);
+        double huberK = 1.5 * Math.max(0.35, sorted[sorted.length / 2] * 1.4826);
+
+        double chi2Lin = 0.0, chi2Quad = 0.0;
+        for (int i = 0; i < obs.size(); i++) {
+            Obs o = obs.get(i);
+            double dt = o.jdTt() - epochJd;
+            double halfDt2 = 0.5 * dt * dt;
+            double h = qErrs[i] <= huberK ? 1.0 : huberK / qErrs[i];
+            double lr = SkyMath.normalizeSignedDegrees(o.raDeg() - (linear[0] + linear[2] * dt)) * cosDec * 3600.0 / o.sigmaRaArcsec();
+            double ld = (o.decDeg() - (linear[1] + linear[3] * dt)) * 3600.0 / o.sigmaDecArcsec();
+            double qr = SkyMath.normalizeSignedDegrees(o.raDeg() - (quad[0] + quad[2] * dt + quad[4] * halfDt2)) * cosDec * 3600.0 / o.sigmaRaArcsec();
+            double qd = (o.decDeg() - (quad[1] + quad[3] * dt + quad[5] * halfDt2)) * 3600.0 / o.sigmaDecArcsec();
+            chi2Lin += h * (lr * lr + ld * ld);
+            chi2Quad += h * (qr * qr + qd * qd);
+        }
+        double dofQuad = Math.max(1.0, 2.0 * obs.size() - 6.0);
+        double scale = Math.max(1.0, chi2Quad / dofQuad);
+        return (chi2Lin - chi2Quad) > 12.0 * scale ? quad : linear;
+    }
+
+    /** Huber-reweighted quadratic sky fit {ra0Deg, dec0Deg, dRa, dDec, ddRa, ddDec} at epochJd. */
+    private static double[] fitRobustQuadraticSkyTrack(List<Obs> obs, double epochJd) {
+        double[] weights = new double[obs.size()];
+        for (int i = 0; i < obs.size(); i++) {
+            Obs o = obs.get(i);
+            weights[i] = 1.0 / (o.sigmaRaArcsec() * o.sigmaRaArcsec() + o.sigmaDecArcsec() * o.sigmaDecArcsec());
+        }
+        double[] fit = fitQuadraticSkyTrack(obs, epochJd, weights);
+        if (fit == null) return null;
+        double cosDec = Math.max(0.05, Math.cos(Math.toRadians(fit[1])));
+        for (int pass = 0; pass < 2; pass++) {
+            double[] errs = new double[obs.size()];
+            for (int i = 0; i < obs.size(); i++) {
+                Obs o = obs.get(i);
+                double dt = o.jdTt() - epochJd;
+                double halfDt2 = 0.5 * dt * dt;
+                double dRa = SkyMath.normalizeSignedDegrees(o.raDeg() - (fit[0] + fit[2] * dt + fit[4] * halfDt2)) * cosDec * 3600.0;
+                double dDec = (o.decDeg() - (fit[1] + fit[3] * dt + fit[5] * halfDt2)) * 3600.0;
+                errs[i] = Math.hypot(dRa, dDec);
+            }
+            double[] sorted = errs.clone();
+            Arrays.sort(sorted);
+            double huberK = 1.5 * Math.max(0.35, sorted[sorted.length / 2] * 1.4826);
+            double[] wNext = new double[obs.size()];
+            for (int i = 0; i < obs.size(); i++) {
+                Obs o = obs.get(i);
+                double base = 1.0 / (o.sigmaRaArcsec() * o.sigmaRaArcsec() + o.sigmaDecArcsec() * o.sigmaDecArcsec());
+                wNext[i] = base * (errs[i] <= huberK ? 1.0 : huberK / errs[i]);
+            }
+            double[] next = fitQuadraticSkyTrack(obs, epochJd, wNext);
+            if (next == null) break;
+            fit = next;
+        }
+        return fit;
+    }
+
+    /** Weighted quadratic sky fit {ra0Deg, dec0Deg, dRa, dDec, ddRa, ddDec} at epochJd (normalized time for stability). */
+    private static double[] fitQuadraticSkyTrack(List<Obs> obs, double epochJd, double[] weights) {
+        double dtScale = Math.max(1e-6, 0.5 * (obs.getLast().jdTt() - obs.getFirst().jdTt()));
+        double raRef = obs.get(obs.size() / 2).raDeg();
+        double[][] a = new double[3][3];
+        double[] bRa = new double[3];
+        double[] bDec = new double[3];
+        for (int i = 0; i < obs.size(); i++) {
+            Obs o = obs.get(i);
+            double u = (o.jdTt() - epochJd) / dtScale;
+            double[] b = {1.0, u, 0.5 * u * u};
+            double dRa = SkyMath.normalizeSignedDegrees(o.raDeg() - raRef);
+            double w = weights[i];
+            for (int r = 0; r < 3; r++) {
+                bRa[r] += w * b[r] * dRa;
+                bDec[r] += w * b[r] * o.decDeg();
+                for (int c = 0; c < 3; c++) a[r][c] += w * b[r] * b[c];
+            }
+        }
+        double[] cRa = solveLinear(a, bRa);
+        double[] cDec = solveLinear(a, bDec);
+        if (cRa == null || cDec == null) return null;
+        return new double[]{
+                SkyMath.normalizeDegrees(raRef + cRa[0]), cDec[0],
+                cRa[1] / dtScale, cDec[1] / dtScale,
+                cRa[2] / (dtScale * dtScale), cDec[2] / (dtScale * dtScale)
+        };
     }
 
     /** Huber-reweighted linear sky fit {ra0Deg, dec0Deg, dRaDegPerDay, dDecDegPerDay} at epochJd. */

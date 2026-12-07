@@ -317,6 +317,89 @@ public class OrbitDeterminationTest {
         assertTrue("3D uncertainty cloud populated for weak 2-night arc", solution.sampleOrbits().size() >= 6);
     }
 
+    /**
+     * A short (~0.9 h) single-night main-belt arc produces a realistic recovery ellipse (well below 2° on the
+     * following nights, not blown up to ~180° by unweighted close-NEO grid cells) that still contains the true orbit,
+     * while short-arc Apollo and fast close NEOs keep high P(NEO) and proper recovery coverage.
+     */
+    @Test
+    public void shortArcRecoveryEllipseIsRealisticForMainBeltAndStillCoversNeos() {
+        var mba = new FindOrb.Orbit("2022-08-24T07:00:00Z", 2459815.8, 3.06, null, 0.06, null,
+                8.1, null, 150.0, null, 180.0, null, 20.0, null, 3.06 * 0.94, null,
+                null, null, 0, null, null, null, List.of(), null, 2459715.8);
+        double[] shortOffsets = new double[10];
+        for (int k = 0; k < shortOffsets.length; k++) shortOffsets[k] = (0.9 / 24.0) * k / (shortOffsets.length - 1);
+        var mbaObs = synthesizePerturbed(mba, SITE, shortOffsets, 0.10);
+        var mbaSol = OrbitDetermination.fit(mbaObs, SITE);
+        var mbaLatest = java.time.Instant.ofEpochMilli(mbaObs.getLast().midpointMillis());
+        for (int day : new int[]{1, 2, 3}) {
+            var t = mbaLatest.plus(java.time.Duration.ofDays(day));
+            var pred = RecoveryEphemeris.predict(mbaSol.orbit(), mbaSol.recoverySamples(), t, SITE);
+            var truth = RecoveryEphemeris.direction(mba, t, SITE);
+            assertNotNull(pred);
+            assertNotNull(pred.ellipse());
+            assertTrue("Short-arc MBA day " + day + " ellipse stays well under 2 deg, got " + pred.ellipse().semiMajorArcmin() + "'",
+                    pred.ellipse().semiMajorArcmin() < 60.0);
+            assertTrue("Short-arc MBA day " + day + " ellipse contains true position",
+                    pred.ellipse().contains(pred.direction(), truth));
+        }
+
+        double jd = 2461109.5;
+        var apollo = new FindOrb.Orbit("2026-03-10T00:00:00Z", jd, 1.35, null, 0.45, null,
+                14.0, null, 298.65, null, 44.77, null, 80.0, null, 1.35 * 0.55, null,
+                null, null, 0, null, null, null, List.of(), null, jd - 80.0);
+        var apolloObs = synthesizePerturbed(apollo, SITE, shortOffsets, 0.15);
+        var apolloSol = OrbitDetermination.fit(apolloObs, SITE);
+        assertTrue("Short-arc Apollo NEO keeps high P(NEO), got " + apolloSol.orbit().neoProbability(),
+                apolloSol.orbit().neoProbability() > 65.0);
+        var apolloLatest = java.time.Instant.ofEpochMilli(apolloObs.getLast().midpointMillis());
+        for (int day : new int[]{1, 2, 3}) {
+            var t = apolloLatest.plus(java.time.Duration.ofDays(day));
+            var pred = RecoveryEphemeris.predict(apolloSol.orbit(), apolloSol.recoverySamples(), t, SITE);
+            var truth = RecoveryEphemeris.direction(apollo, t, SITE);
+            assertNotNull(pred);
+            assertNotNull(pred.ellipse());
+            assertTrue("Short-arc Apollo NEO day " + day + " ellipse contains true position",
+                    pred.ellipse().contains(pred.direction(), truth));
+        }
+
+        double[] earth = EarthEphemeris.earthPositionJ2000(EarthEphemeris.utcToTt(jd));
+        double earthLon = Math.toDegrees(Math.atan2(earth[1], earth[0]));
+        double qClose = norm(earth) - 0.05;
+        var fastNeo = new FindOrb.Orbit("2026-03-10T00:00:00Z", jd, qClose / 0.65, null, 0.35, null,
+                18.0, null, earthLon, null, 0.0, null, 1.5, null, qClose, null,
+                null, null, 0, null, null, null, List.of(), null, jd - 1.5);
+        var neoObs = synthesizePerturbed(fastNeo, SITE, shortOffsets, 0.15);
+        var neoSol = OrbitDetermination.fit(neoObs, SITE);
+        assertTrue("Short-arc fast NEO keeps high P(NEO), got " + neoSol.orbit().neoProbability(),
+                neoSol.orbit().neoProbability() > 90.0);
+        var neoLatest = java.time.Instant.ofEpochMilli(neoObs.getLast().midpointMillis());
+        for (int day : new int[]{1, 2}) {
+            var t = neoLatest.plus(java.time.Duration.ofDays(day));
+            var pred = RecoveryEphemeris.predict(neoSol.orbit(), neoSol.recoverySamples(), t, SITE);
+            var truth = RecoveryEphemeris.direction(fastNeo, t, SITE);
+            assertNotNull(pred);
+            assertNotNull(pred.ellipse());
+            assertTrue("Short-arc fast NEO day " + day + " ellipse contains true position",
+                    pred.ellipse().contains(pred.direction(), truth));
+        }
+    }
+
+    private static List<MpcObservation> synthesizePerturbed(FindOrb.Orbit truth, ObservingSite site, double[] dayOffsets, double noiseArcsec) {
+        Random rng = new Random(7L);
+        var start = OrbitGeometry.jdToInstant(truth.epochJd());
+        List<MpcObservation> obs = new ArrayList<>(dayOffsets.length);
+        for (int k = 0; k < dayOffsets.length; k++) {
+            var t = start.plusMillis(Math.round(dayOffsets[k] * 86_400_000.0));
+            var d = RecoveryEphemeris.direction(truth, t, site);
+            double cos = Math.max(0.05, Math.cos(Math.toRadians(d.dec())));
+            double ra = eu.startales.spacepixels.util.SkyMath.normalizeDegrees(d.ra() + rng.nextGaussian() * noiseArcsec / (3600.0 * cos));
+            double dec = d.dec() + rng.nextGaussian() * noiseArcsec / 3600.0;
+            obs.add(new MpcObservation(k + 1, t.toEpochMilli(), 30_000, 0, 0, ra, dec, noiseArcsec, noiseArcsec, "Gaia3", ""));
+        }
+        return obs;
+    }
+
     /** Rejects fewer than three observations cleanly. */
     @Test
     public void rejectsTooFewObservations() {

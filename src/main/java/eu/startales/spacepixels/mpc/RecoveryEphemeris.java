@@ -366,17 +366,32 @@ public final class RecoveryEphemeris {
         return 5.0 * Math.log10(rAu * deltaAu) - 2.5 * Math.log10(phaseFactor);
     }
 
-    /** Projects recovery sample directions onto the nominal tangent plane and extracts the LOV ellipse. */
+    /**
+     * Projects recovery sample directions onto the nominal tangent plane and extracts the LOV ellipse. The principal
+     * axis orientation is fitted on the central 90% of samples (when at least 10 are present) so an extreme tail orbit
+     * cannot rotate the ellipse away from the Line of Variation, while the semi-axes still enclose all samples.
+     */
     private static UncertaintyEllipse computeEllipse(Direction nominal, List<Direction> sampleDirs) {
         double cosDec = Math.max(1e-6, Math.cos(Math.toRadians(nominal.dec)));
         int n = sampleDirs.size();
         double[] east = new double[n];
         double[] north = new double[n];
-        double sEE = 0, sNN = 0, sEN = 0;
+        double[] dist = new double[n];
         for (int i = 0; i < n; i++) {
             Direction s = sampleDirs.get(i);
             east[i] = SkyMath.normalizeSignedDegrees(s.ra - nominal.ra) * cosDec * 60.0;
             north[i] = (s.dec - nominal.dec) * 60.0;
+            dist[i] = Math.hypot(east[i], north[i]);
+        }
+        double coreCut = Double.POSITIVE_INFINITY;
+        if (n >= 10) {
+            double[] sorted = dist.clone();
+            java.util.Arrays.sort(sorted);
+            coreCut = sorted[Math.min(n - 1, (int) Math.floor(0.90 * n))];
+        }
+        double sEE = 0, sNN = 0, sEN = 0;
+        for (int i = 0; i < n; i++) {
+            if (dist[i] > coreCut) continue;
             sEE += east[i] * east[i];
             sNN += north[i] * north[i];
             sEN += east[i] * north[i];

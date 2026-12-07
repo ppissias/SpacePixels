@@ -82,10 +82,10 @@ public class TargetedSearchTest {
             night.add(new OrbitDetermination.SitedObservation(new MpcObservation(k + 1, t.toEpochMilli(), 60_000, 0, 0, ra, dec, 0.3, 0.3, "Gaia3", ""), SITE));
         }
         var solution = OrbitDetermination.fitSited(night);
-        Instant start = discovery.plus(Duration.ofDays(1));
-        var run = run(solution, start, 16, Duration.ofMinutes(20), 12, null, drifting(solution, start, Duration.ofMinutes(300)));
+        Instant start = discovery.plus(Duration.ofDays(2));
+        var run = run(solution, start, 16, Duration.ofMinutes(25), 12, null, drifting(solution, start, Duration.ofMinutes(375)));
         var r = run.result();
-        assertTrue("several motions over 5 hours: " + r.motions() + " " + r.verdict(), r.motions() > 1 && r.motions() <= TargetedSearch.MAX_MOTIONS);
+        assertTrue("several motions over 6 hours: " + r.motions() + " " + r.verdict(), r.motions() > 1 && r.motions() <= TargetedSearch.MAX_MOTIONS);
         assertTrue(r.verdict() + " " + r, TargetedSearch.FOUND.equals(r.verdict()));
         double[] found = r.at(run.path().frames().size() / 2);
         assertEquals(run.object()[0], found[0], 1.5);
