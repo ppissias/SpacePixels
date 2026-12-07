@@ -5,6 +5,7 @@ import eu.startales.spacepixels.board.BoardFrames;
 import eu.startales.spacepixels.board.BoardReview;
 import eu.startales.spacepixels.fits.ObservingSite;
 import eu.startales.spacepixels.mpc.OrbitDetermination;
+import eu.startales.spacepixels.mpc.TargetedSearch;
 import eu.startales.spacepixels.util.SkyMath;
 
 import javax.imageio.ImageIO;
@@ -76,7 +77,8 @@ final class BoardSteps {
      * real object stays in the middle while the stars move. With {@code recover}, a session where the objects were not
      * detected is searched along the path ({@link LinkSteps#search}) when the prediction is certain to
      * {@value LinkSteps#SEARCHED_UNCERTAINTY_ARCSEC}": where the object is found or possibly found, its cut-outs are
-     * centred on the place found and keep the prediction, so the window can show both. A session where the prediction
+     * centred on the place found and keep the prediction, so the window can show both; where it is not, they are centred
+     * on the prediction with its uncertainty ellipse, and say when the searched region is larger than the cut-out. A session where the prediction
      * is too uncertain for its circle to fit in the largest cut-out ({@link LinkSteps#reach}) gets no cut-out: it is only
      * listed. The panel records the joint orbit and what happened in each session, from which the window writes its
      * summary; the first object is the original detection. The note is the agent's own, if any.
@@ -90,11 +92,11 @@ final class BoardSteps {
         OrbitDetermination.Solution solution = OrbitDetermination.fitSited(joint);
         ObservingSite site = joint.getFirst().site();
         String original = keys.isEmpty() ? null : keys.getFirst().substring(0, keys.getFirst().indexOf('/'));
-        record Visit(WorkspaceSession session, LinkSteps.SessionPath path, LinkSteps.Reach reach, List<String> detections, Instant time) { }
+        record Visit(WorkspaceSession session, TargetedSearch.SessionPath path, LinkSteps.Reach reach, List<String> detections, Instant time) { }
         List<Visit> visits = new ArrayList<>();
         for (WorkspaceSession session : sessions) {
             if (session.duplicateOf() != null) continue;
-            LinkSteps.SessionPath path = LinkSteps.path(solution, workspace, site, session);
+            TargetedSearch.SessionPath path = LinkSteps.path(solution, workspace, site, session);
             if (path == null || path.frames().isEmpty()) continue;
             List<String> detections = keys.stream().filter(k -> k.startsWith(session.name() + "/")).toList();
             LinkSteps.Reach reach = LinkSteps.reach(path);
@@ -137,15 +139,15 @@ final class BoardSteps {
             }
             shown.add(name);
             double scale = v.reach().scaleArcsec();
-            LinkSteps.Recovery found = null;
+            TargetedSearch.Result found = null;
             String why = null;
             if (!detected) {
                 result.result = Board.NOT_SEARCHED;
                 if (recover && LinkSteps.LOOKABLE.equals(v.reach().verdict())) {
-                    why = String.format(Locale.ROOT, "not searched: the prediction is uncertain by more than the %.0f\" the search covers",
-                            LinkSteps.SEARCHED_UNCERTAINTY_ARCSEC);
+                    why = "not searched: the prediction is uncertain by more than the "
+                            + TargetedSearch.arc(LinkSteps.SEARCHED_UNCERTAINTY_ARCSEC) + " the search covers";
                 } else if (recover) {
-                    found = LinkSteps.search(workspace, v.session(), v.path(), null, log);
+                    found = LinkSteps.search(workspace, v.session(), v.path(), solution, null, log);
                     if (found.snr() == null) why = found.verdict();
                     Map<String, Object> m = new LinkedHashMap<>();
                     m.put("session", name);
@@ -165,36 +167,42 @@ final class BoardSteps {
                 }
             }
             boolean located = found != null && found.located();
-            double dx = located ? found.dx() : 0, dy = located ? found.dy() : 0;
-            List<LinkSteps.PathFrame> all = v.path().frames();
+            List<TargetedSearch.PathFrame> all = v.path().frames();
             int n = all.size(), take = Math.min(frames, n);
             for (int i = 0; i < take; i++) {
-                LinkSteps.PathFrame f = all.get(take == 1 ? n / 2 : (int) Math.round(i * (n - 1.0) / (take - 1)));
+                int index = take == 1 ? n / 2 : (int) Math.round(i * (n - 1.0) / (take - 1));
+                TargetedSearch.PathFrame f = all.get(index);
                 Board.Cutout c = cutout(name, f, keys);
-                locate(c, f, scale, detected, found, why);
+                locate(c, f, scale, detected, found, index, why);
                 if (size == null && !detected) {
                     // An uncertain prediction gets a larger cut-out of its own, so the object is in it; a place found
                     // gets one that holds both it and the prediction. The others stay small.
-                    int needed = located ? 2 * (int) Math.ceil((2 * Math.hypot(dx, dy) + 24) / 2)
+                    double[] at = located ? found.at(index) : null;
+                    int needed = located ? 2 * (int) Math.ceil((2 * Math.hypot(at[0] - f.x(), at[1] - f.y()) + 24) / 2)
                             : f.semiMajorArcmin() == null ? 0
                             : 2 * (int) Math.ceil((4 * f.semiMajorArcmin() * 60 / scale + 16) / 2);
                     needed = Math.min(Board.MAX_SIZE, needed);
                     if (needed > chosenSize) { c.size = needed; largest = Math.max(largest, needed); }
                 }
+                note(c, found, chosenSize);
                 panel.blink.cutouts.add(c);
             }
             if (stack && n >= 2) {
-                // The frames stacked along the orbit: a faint mover too faint for one frame shows here.
+                // The frames stacked along the orbit (along the motion followed, where the object was found): a faint
+                // mover too faint for one frame shows here.
                 int stacked = Math.min(STACK_FRAMES, n);
                 Board.Cutout c = cutout(name, all.get(n / 2), keys);
-                locate(c, all.get(n / 2), scale, detected, found, why);
+                locate(c, all.get(n / 2), scale, detected, found, n / 2, why);
                 c.size = panel.blink.cutouts.getLast().size;
                 c.stack = new ArrayList<>();
                 for (int i = 0; i < stacked; i++) {
-                    var f = all.get(stacked == 1 ? n / 2 : (int) Math.round(i * (n - 1.0) / (stacked - 1)));
-                    c.stack.add(new Board.StackFrame(f.file().getFileName(), WorkspaceSession.round(f.x() + dx), WorkspaceSession.round(f.y() + dy)));
+                    int index = stacked == 1 ? n / 2 : (int) Math.round(i * (n - 1.0) / (stacked - 1));
+                    var f = all.get(index);
+                    double[] at = located ? found.at(index) : new double[]{f.x(), f.y()};
+                    c.stack.add(new Board.StackFrame(f.file().getFileName(), WorkspaceSession.round(at[0]), WorkspaceSession.round(at[1])));
                 }
                 c.label = "Stack of " + stacked + " frames along the orbit · " + c.label;
+                note(c, found, chosenSize);
                 panel.blink.cutouts.add(c);
             }
         }
@@ -226,7 +234,7 @@ final class BoardSteps {
     }
 
     /** A cut-out of one frame on the path, labelled with the session, the time and whether the object was detected there. */
-    private static Board.Cutout cutout(String session, LinkSteps.PathFrame frame, List<String> keys) {
+    private static Board.Cutout cutout(String session, TargetedSearch.PathFrame frame, List<String> keys) {
         Board.Cutout c = new Board.Cutout();
         c.session = session;
         c.frame = frame.file().getFileName();
@@ -242,21 +250,31 @@ final class BoardSteps {
 
     /**
      * Says where a cut-out's centre comes from: detected, or for a session where the object was not detected the place
-     * the path search found (keeping the prediction) or the prediction with its uncertainty, and why it was not found
-     * or searched. The label says the same.
+     * the path search found (keeping the prediction) or the prediction with its uncertainty ellipse, and why it was not
+     * found or searched. The label says the same. {@code index} is the frame's place on the path.
      */
-    private static void locate(Board.Cutout c, LinkSteps.PathFrame frame, double scaleArcsec, boolean detected,
-                               LinkSteps.Recovery found, String why) {
+    private static void locate(Board.Cutout c, TargetedSearch.PathFrame frame, double scaleArcsec, boolean detected,
+                               TargetedSearch.Result found, int index, String why) {
         if (detected) { c.position = Board.DETECTED; return; }
         Double uncertaintyArcsec = frame.semiMajorArcmin() == null ? null : frame.semiMajorArcmin() * 60;
         if (uncertaintyArcsec != null) c.uncertaintyPixels = WorkspaceSession.round(uncertaintyArcsec / scaleArcsec);
+        if (found != null && found.area() != null) {
+            c.searched = true;
+            // The searched area's shape, in the frame's pixels: its short axis and the direction of its long one.
+            var a = found.area();
+            if (a.semiMinorArcsec() < a.semiMajorArcsec() && c.uncertaintyPixels != null) {
+                c.uncertaintyMinorPixels = WorkspaceSession.round(c.uncertaintyPixels * a.semiMinorArcsec() / a.semiMajorArcsec());
+                c.uncertaintyAngleDegrees = WorkspaceSession.round(found.areaAngleDegrees());
+            }
+        }
         String controls = found == null || found.controlSnr().isEmpty() ? ""
-                : String.format(Locale.ROOT, ", controls up to %.1f", found.controlSnr().stream().mapToDouble(Double::doubleValue).max().orElse(0));
+                : String.format(Locale.ROOT, ", controls up to %.1f", found.controlMax());
         if (found != null && found.located()) {
             c.position = LinkSteps.POSSIBLE.equals(found.verdict()) ? Board.POSSIBLE : Board.RECOVERED;
             c.predicted = new Board.Point(c.x, c.y);
-            c.x = WorkspaceSession.round(frame.x() + found.dx());
-            c.y = WorkspaceSession.round(frame.y() + found.dy());
+            double[] at = found.at(index);
+            c.x = WorkspaceSession.round(at[0]);
+            c.y = WorkspaceSession.round(at[1]);
             String session = c.label.substring(0, c.label.lastIndexOf(" · "));
             c.label = String.format(Locale.ROOT, "%s · %s %.1f\" from the prediction%s · SNR %.1f%s", session,
                     LinkSteps.POSSIBLE.equals(found.verdict()) ? "possibly found" : "found", found.offsetArcsec(),
@@ -266,6 +284,13 @@ final class BoardSteps {
         c.position = Board.PREDICTED;
         if (found != null && found.snr() != null) c.label += String.format(Locale.ROOT, " · not found (SNR %.1f%s)", found.snr(), controls);
         else if (why != null) c.label += " · " + why;
+    }
+
+    /** Adds to a searched cut-out's label that the searched region is larger than the cut-out, when it is. */
+    private static void note(Board.Cutout c, TargetedSearch.Result found, int chosenSize) {
+        if (found == null || found.area() == null || found.located() || c.uncertaintyPixels == null) return;
+        int shown = c.size != null ? c.size : chosenSize;
+        if (2 * c.uncertaintyPixels > shown) c.label += " · the searched region is larger than the cut-out";
     }
 
     /** Adds (or replaces) a picture panel showing an image file (PNG or JPEG). */

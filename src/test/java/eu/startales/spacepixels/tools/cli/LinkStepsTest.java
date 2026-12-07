@@ -5,6 +5,7 @@ import eu.startales.spacepixels.fits.ObservingSite;
 import eu.startales.spacepixels.mpc.FindOrb;
 import eu.startales.spacepixels.mpc.OrbitDetermination;
 import eu.startales.spacepixels.mpc.RecoveryEphemeris;
+import eu.startales.spacepixels.mpc.TargetedSearch;
 import eu.startales.spacepixels.testsupport.SyntheticDatasetFactory;
 import org.junit.Rule;
 import org.junit.Test;
@@ -43,28 +44,28 @@ public class LinkStepsTest {
         assertNotNull("ready 16-bit frames are the prepared frames", session.prepared());
         var solution = new OrbitDetermination.Solution(ORBIT, List.of(ORBIT), List.of(ORBIT));
 
-        LinkSteps.SessionPath all = LinkSteps.path(solution, workspace, site, session);
+        TargetedSearch.SessionPath all = LinkSteps.path(solution, workspace, site, session);
         assertNotNull(all);
         assertEquals(List.of(1, 2, 3, 4, 5, 6), numbers(all));
         assertEquals(0, all.excluded());
-        for (LinkSteps.PathFrame frame : all.frames()) {
+        for (TargetedSearch.PathFrame frame : all.frames()) {
             assertEquals("the object is predicted at the frame centre", 47.5, frame.x(), 2.0);
             assertEquals(47.5, frame.y(), 2.0);
         }
 
         FrameExclusions.save(session.prepared(), FrameExclusions.of(List.of("frame_02.fit", "frame_04.fit")));
-        LinkSteps.SessionPath path = LinkSteps.path(solution, workspace, site, session);
+        TargetedSearch.SessionPath path = LinkSteps.path(solution, workspace, site, session);
         assertEquals("excluded frames 2 and 4 are not on the path; the others keep their numbers",
                 List.of(1, 3, 5, 6), numbers(path));
         assertEquals(2, path.excluded());
         assertEquals("the session still has all its frames", 6, path.files().length);
-        for (LinkSteps.PathFrame frame : path.frames()) {
+        for (TargetedSearch.PathFrame frame : path.frames()) {
             assertEquals(String.format("frame_%02d.fit", frame.number()), frame.file().getFileName());
         }
     }
 
     /**
-     * A session's prediction is searched up to 57" of uncertainty, shown to look at while its circle fits in the largest
+     * A session's prediction is searched up to 3′ of uncertainty, shown to look at while its circle fits in the largest
      * cut-out, and too uncertain beyond: the board gives such a session no cut-out, since it could show any patch of sky.
      */
     @Test public void aPredictionIsSearchedShownOrTooUncertainByItsUncertainty() throws Exception {
@@ -74,14 +75,15 @@ public class LinkStepsTest {
         SyntheticDatasetFactory.createSolvedMono16FitsSequence(root.toPath(), "night", 6, centre.ra(), centre.dec());
         Workspace workspace = Workspace.create(root, "", "37.9", "23.7", "120", null, null);
         var solution = new OrbitDetermination.Solution(ORBIT, List.of(ORBIT), List.of(ORBIT));
-        LinkSteps.SessionPath path = LinkSteps.path(solution, workspace, site, workspace.sessions().getFirst());
+        TargetedSearch.SessionPath path = LinkSteps.path(solution, workspace, site, workspace.sessions().getFirst());
 
         LinkSteps.Reach exact = LinkSteps.reach(path);
         assertEquals("one orbit has no spread", LinkSteps.SEARCHABLE, exact.verdict());
         double scale = exact.scaleArcsec();
         double lookablePixels = eu.startales.spacepixels.board.Board.LOOKABLE_UNCERTAINTY_PIXELS;
-        org.junit.Assert.assertTrue("the synthetic frames' pixels are large enough for the three cases", lookablePixels * scale > 60);
-        assertEquals(LinkSteps.SEARCHABLE, LinkSteps.reach(uncertain(path, 50)).verdict());
+        org.junit.Assert.assertTrue("the synthetic frames' pixels are large enough for the three cases: " + lookablePixels * scale,
+                0.9 * lookablePixels * scale > 180);
+        assertEquals(LinkSteps.SEARCHABLE, LinkSteps.reach(uncertain(path, 175)).verdict());
         LinkSteps.Reach look = LinkSteps.reach(uncertain(path, 0.9 * lookablePixels * scale));
         assertEquals(LinkSteps.LOOKABLE, look.verdict());
         assertEquals(0.9 * lookablePixels, look.uncertaintyPixels(), 1e-6);
@@ -89,17 +91,17 @@ public class LinkStepsTest {
     }
 
     /** The path with every frame's uncertainty set to this many arcseconds, the largest on the middle frame. */
-    private static LinkSteps.SessionPath uncertain(LinkSteps.SessionPath path, double arcsec) {
-        List<LinkSteps.PathFrame> frames = new java.util.ArrayList<>();
+    private static TargetedSearch.SessionPath uncertain(TargetedSearch.SessionPath path, double arcsec) {
+        List<TargetedSearch.PathFrame> frames = new java.util.ArrayList<>();
         for (int i = 0; i < path.frames().size(); i++) {
-            LinkSteps.PathFrame f = path.frames().get(i);
+            TargetedSearch.PathFrame f = path.frames().get(i);
             double u = i == path.frames().size() / 2 ? arcsec : arcsec / 2;
-            frames.add(new LinkSteps.PathFrame(f.file(), f.number(), f.time(), f.x(), f.y(), u / 60));
+            frames.add(new TargetedSearch.PathFrame(f.file(), f.number(), f.time(), f.x(), f.y(), u / 60));
         }
-        return new LinkSteps.SessionPath(frames, path.excluded(), path.files(), path.wcs());
+        return new TargetedSearch.SessionPath(frames, path.excluded(), path.files(), path.wcs(), path.site(), path.prepared());
     }
 
-    private static List<Integer> numbers(LinkSteps.SessionPath path) {
-        return path.frames().stream().map(LinkSteps.PathFrame::number).toList();
+    private static List<Integer> numbers(TargetedSearch.SessionPath path) {
+        return path.frames().stream().map(TargetedSearch.PathFrame::number).toList();
     }
 }

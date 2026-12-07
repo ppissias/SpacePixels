@@ -952,7 +952,7 @@ final class BoardWindow extends JFrame {
     private String legend(Shot shot) {
         if (shot.cutout == null || !centreMarks.isSelected() || shot.cutout.position() == null) return "";
         return switch (shot.cutout.position()) {
-            case Board.PREDICTED -> " · dashed ticks: predicted" + (Double.isFinite(shot.cutout.uncertaintyPixels()) ? ", circle: its uncertainty" : "");
+            case Board.PREDICTED -> " · dashed ticks: predicted" + (Double.isFinite(shot.cutout.uncertaintyPixels()) ? (Double.isFinite(shot.cutout.uncertaintyMinorPixels()) ? ", ellipse: its uncertainty" : ", circle: its uncertainty") : "");
             case Board.RECOVERED -> " · solid ticks: found, dashed: predicted";
             case Board.POSSIBLE -> " · solid amber ticks: possibly found, dashed: predicted";
             default -> "";
@@ -1315,7 +1315,14 @@ final class BoardWindow extends JFrame {
                 g.draw(new Line2D.Double(px + gap, py, px + gap + len, py));
                 g.draw(new Line2D.Double(px, py + gap, px, py + gap + len));
                 double r = s.uncertaintyPixels() * scale;
-                if (r > gap + len) g.draw(new Ellipse2D.Double(px - r, py - r, 2 * r, 2 * r));
+                if (r > gap + len) {
+                    double minor = Double.isFinite(s.uncertaintyMinorPixels()) ? s.uncertaintyMinorPixels() * scale : r;
+                    // The image's rows run up the frame, so a frame angle towards +y turns the other way on screen.
+                    Graphics2D e = (Graphics2D) g.create();
+                    e.rotate(-Math.toRadians(s.uncertaintyAngleDegrees()), px, py);
+                    e.draw(new Ellipse2D.Double(px - r, py - minor, 2 * r, 2 * minor));
+                    e.dispose();
+                }
             }
             g.dispose();
         }

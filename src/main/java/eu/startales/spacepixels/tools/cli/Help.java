@@ -116,17 +116,19 @@ final class Help {
                     coverage [<session/report#id>...] [--object <name>] [--sessions <name,name,...>] [--workspace <folder>]
                       Fits one orbit to the named objects and says which frames of the sessions (all unless named)
                       it falls in, with the pixel positions at the first and last of them, and how far its
-                      prediction reaches there: searchable (to 57"), lookable (its circle fits in a cut-out) or
+                      prediction reaches there: searchable (to 3′), lookable (its circle fits in a cut-out) or
                       too uncertain.""";
             case "recover": return """
                     recover [<session/report#id>...] [--object <name>] --session <name> [--radius <arcsec>]
                             [--workspace <folder>]
                       Looks for the named objects along their joint orbit in a session where they were not detected:
                       the frames' star-free residuals are added along the predicted path at every offset within the
-                      radius (the prediction's uncertainty + 3", 5" to 60", unless given), and the same search runs at
-                      up to four control places 400 px away. Gives the signal-to-noise, the controls', the offset and
-                      the position found; found at 5 or more and 2 above every control, possible at 4 and 1 above.
-                      Where found, measures it in up to 3 sub-stacks along the path, reduced like detections.""";
+                      prediction's 3σ uncertainty ellipse + 3" (up to 3′; beyond, it is not searched), following
+                      several motions when the possible orbits drift apart over the session (at most 20); --radius
+                      searches a circle instead, at any uncertainty. The same search runs at up to four control places
+                      beside the searched region. Gives the signal-to-noise, the controls', the offset and the position
+                      found; found at 5 or more and 2 above every control, possible at 4 and 1 above (at most possible
+                      without a control). Where found, measures it in up to 3 sub-stacks along the motion followed.""";
             case "stamps": return """
                     stamps [<session>...] --ids <id,id,...> [--report <detections folder>] [--size <pixels>]
                            [--workspace <folder>]
@@ -166,8 +168,8 @@ final class Help {
                       orbit falls in the frames, centred on the prediction, sized to its uncertainty unless --size,
                       and per session the frames stacked along the orbit (up to 40), unless --no-stack. A session
                       where the objects were not detected is searched along the path, as recover does, when the
-                      prediction is certain to 57"; where found, its cut-outs are centred there and keep the
-                      prediction. --no-search leaves the predictions. A session where the prediction is too
+                      prediction is certain to 3′; where found, its cut-outs are centred there and keep the
+                      prediction, else they show the prediction with its uncertainty ellipse. --no-search leaves the predictions. A session where the prediction is too
                       uncertain for its circle to fit in a cut-out gets none and is only listed (tooUncertain).
                       With --picture, a picture panel. Without either, lists the panels with the user's marks (real,
                       artefact, unsure), comments and what cannot be shown; --remove and --title change the board.""";

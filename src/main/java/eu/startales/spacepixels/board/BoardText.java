@@ -143,10 +143,11 @@ public final class BoardText {
 
     /**
      * Whether a cut-out is worth showing: not a bare prediction whose uncertainty circle is larger than the largest
-     * cut-out (older boards made such cut-outs; they could show any patch of sky).
+     * cut-out (older boards made such cut-outs; they could show any patch of sky), unless the targeted search looked for
+     * the object there.
      */
     public static boolean shown(Board.Cutout cutout) {
-        if (!Board.PREDICTED.equals(cutout.position)) return true;
+        if (!Board.PREDICTED.equals(cutout.position) || Boolean.TRUE.equals(cutout.searched)) return true;
         if (cutout.uncertaintyPixels != null && cutout.uncertaintyPixels > Board.LOOKABLE_UNCERTAINTY_PIXELS) return false;
         // Older boards could hold a prediction that was not a number, written as the frame's corner with 0 px of
         // uncertainty; its label still gives the uncertainty in arcseconds. More than a degree fits in no cut-out at

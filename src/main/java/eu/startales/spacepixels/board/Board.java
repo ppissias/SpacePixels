@@ -177,6 +177,13 @@ public final class Board {
         public Point predicted;
         /** For a prediction: its uncertainty (the semi-major axis of the error ellipse) in the frame's pixels. */
         public Double uncertaintyPixels;
+        /**
+         * For a prediction searched over its uncertainty ellipse: the ellipse's semi-minor axis in the frame's pixels, and
+         * the direction of its long axis in the frame (degrees from the x axis towards the y axis). Absent for a circle.
+         */
+        public Double uncertaintyMinorPixels, uncertaintyAngleDegrees;
+        /** Whether the targeted search looked for the object in this session (so the cut-out shows, however uncertain). */
+        public Boolean searched;
         /** Optional: the frame's middle time (ISO 8601, UTC), for the window's captions. */
         public String time;
     }
@@ -269,6 +276,8 @@ public final class Board {
                         problems.add(where + ": predicted needs x and y.");
                     }
                     if (c.uncertaintyPixels != null && !(c.uncertaintyPixels >= 0)) problems.add(where + ": uncertaintyPixels must be 0 or more.");
+                    if (c.uncertaintyMinorPixels != null && !(c.uncertaintyMinorPixels >= 0)) problems.add(where + ": uncertaintyMinorPixels must be 0 or more.");
+                    if (c.uncertaintyAngleDegrees != null && !Double.isFinite(c.uncertaintyAngleDegrees)) problems.add(where + ": uncertaintyAngleDegrees must be a number.");
                     int size = size(p.blink, c);
                     if (size < MIN_SIZE || size > MAX_SIZE) problems.add(where + ": the size must be " + MIN_SIZE + " to " + MAX_SIZE + " pixels.");
                 }

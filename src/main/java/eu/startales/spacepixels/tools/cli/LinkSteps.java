@@ -13,6 +13,9 @@ import eu.startales.spacepixels.mpc.NightLinks;
 import eu.startales.spacepixels.mpc.OrbitDetermination;
 import eu.startales.spacepixels.mpc.ReportedObjects;
 import eu.startales.spacepixels.mpc.RecoveryEphemeris;
+import eu.startales.spacepixels.mpc.TargetedSearch;
+import eu.startales.spacepixels.mpc.TargetedSearch.PathFrame;
+import eu.startales.spacepixels.mpc.TargetedSearch.SessionPath;
 import eu.startales.spacepixels.platesolve.PlateSolutionCorrection;
 import io.github.ppissias.jtransient.core.PathSearch;
 
@@ -302,67 +305,24 @@ final class LinkSteps {
     /** The reach of a session path with at least one frame. */
     static Reach reach(SessionPath path) {
         var middle = path.frames().get(path.frames().size() / 2);
-        var a = path.wcs().pixelToSky(middle.x(), middle.y());
-        var b = path.wcs().pixelToSky(middle.x() + 1, middle.y());
-        double scale = eu.startales.spacepixels.util.SkyMath.separationArcsec(a.getRaDegrees(), a.getDecDegrees(), b.getRaDegrees(), b.getDecDegrees());
-        double arcsec = path.frames().stream().map(PathFrame::semiMajorArcmin).filter(java.util.Objects::nonNull)
-                .mapToDouble(u -> u * 60).max().orElse(0);
+        double scale = TargetedSearch.scaleArcsec(path.wcs(), middle.x(), middle.y());
+        double arcsec = TargetedSearch.uncertaintyArcsec(path);
         double pixels = arcsec / scale;
         String verdict = arcsec <= SEARCHED_UNCERTAINTY_ARCSEC ? SEARCHABLE
                 : pixels <= eu.startales.spacepixels.board.Board.LOOKABLE_UNCERTAINTY_PIXELS ? LOOKABLE : TOO_UNCERTAIN;
         return new Reach(verdict, arcsec, pixels, scale);
     }
 
-    /** One frame where an orbit falls: the frame, its middle time, the pixel position, and the uncertainty (or null). */
-    record PathFrame(FitsFileInformation file, int number, Instant time, double x, double y, Double semiMajorArcmin) { }
-
     /**
-     * Where an orbit falls in a session: the frames it lies inside that the user did not exclude, in order, how many it
-     * lies inside that the user excluded, the session's frames and its plate solution.
-     */
-    record SessionPath(List<PathFrame> frames, int excluded, FitsFileInformation[] files, WcsCoordinateTransformer wcs) { }
-
-    /**
-     * Where an orbit falls in a prepared session's frames (through the session's plate solution with its correction),
-     * for {@code coverage}, {@code recover} and the board's blinks; null for an unprepared or unsolved session. The
-     * positions are seen from the session's own site (its frames' headers, else the workspace's site, else
-     * {@code fallback}). Frames the user excluded ({@link FrameExclusions}) are left out of the path, so no search,
-     * stack or measurement uses them, and counted; the others keep their numbers. Whether a frame is on the path
-     * depends on the nominal position alone, so the uncertainty, which propagates every recovery sample orbit, is
-     * worked out only for the frames on the path: most sessions are far from it.
+     * Where an orbit falls in a prepared session's frames ({@link TargetedSearch#path}), seen from the session's own site
+     * (its frames' headers, else the workspace's site, else {@code fallback}); null for an unprepared or unsolved session.
+     * Frames the user excluded are left out of the path, and counted; the others keep their numbers.
      */
     static SessionPath path(OrbitDetermination.Solution solution, Workspace workspace, ObservingSite fallback,
                             WorkspaceSession session) throws Exception {
         if (session.prepared() == null) return null;
-        FitsFileInformation[] files;
-        try (FitsImportService importer = new FitsImportService(session.prepared(), null)) { files = importer.readHeaders(); }
-        var resolved = WcsSolutionResolver.resolve(null, files, PlateSolutionCorrection.load(session.prepared()));
-        if (resolved == null) return null;
-        var wcs = resolved.getTransformer();
         var s = workspace.settings();
-        ObservingSite resolvedSite = ObservingSite.resolve(files, s.latitude, s.longitude, s.altitude);
-        ObservingSite site = resolvedSite != null ? resolvedSite : fallback;
-        FrameExclusions exclusions = FrameExclusions.load(session.prepared());
-        List<PathFrame> inside = new ArrayList<>();
-        int excluded = 0;
-        for (int k = 0; k < files.length; k++) {
-            FitsFileInformation file = files[k];
-            Instant mid = Instant.ofEpochMilli(file.getObservationTimestamp() + file.getExposureDurationMillis() / 2);
-            // The nominal position predict would give, without its samples.
-            var nominal = RecoveryEphemeris.direction(solution.orbit(), mid, site);
-            if (nominal == null) continue;
-            double[] at = wcs.skyToPixel(nominal.ra(), nominal.dec());
-            // A position that is not a number (a degenerate prediction) is on no frame: every comparison with it is false.
-            if (at == null || !Double.isFinite(at[0]) || !Double.isFinite(at[1]) || at[0] < 0 || at[1] < 0 || at[0] >= file.getSizeWidth() || at[1] >= file.getSizeHeight()) continue;
-            RecoveryEphemeris.Point p = RecoveryEphemeris.predict(solution.orbit(), solution.recoverySamples(), mid, site);
-            if (p == null) continue;
-            double[] px = wcs.skyToPixel(p.direction().ra(), p.direction().dec());
-            if (px == null || !Double.isFinite(px[0]) || !Double.isFinite(px[1])) continue;
-            if (px[0] < 0 || px[1] < 0 || px[0] >= file.getSizeWidth() || px[1] >= file.getSizeHeight()) continue;
-            if (exclusions.isExcluded(file)) { excluded++; continue; }
-            inside.add(new PathFrame(file, k + 1, mid, px[0], px[1], p.ellipse() == null ? null : p.ellipse().semiMajorArcmin()));
-        }
-        return new SessionPath(inside, excluded, files, wcs);
+        return TargetedSearch.path(solution, session.prepared(), s.latitude, s.longitude, s.altitude, fallback);
     }
 
     private static Map<String, Object> frame(PathFrame p) {
@@ -387,18 +347,23 @@ final class LinkSteps {
         ObservingSite site = joint.getFirst().site();
         SessionPath onPath = path(solution, workspace, site, session);
         if (onPath == null) throw new CliException(CliException.NEEDS_OPTION, session.name() + " has no plate solution: run 'solve'.");
-        Recovery r = search(workspace, session, onPath, radiusArcsec, log);
+        TargetedSearch.Result r = search(workspace, session, onPath, solution, radiusArcsec, log);
         Map<String, Object> out = new LinkedHashMap<>();
         describe(out, target, solution);
         out.put("orbit", elements(solution.orbit()));
         out.put("session", session.name());
         out.put("framesOnPath", r.framesOnPath());
         if (onPath.excluded() > 0) out.put("framesExcluded", onPath.excluded());
-        if (r.radiusArcsec() == null) {
+        if (r.area() == null) {
             out.put("verdict", r.verdict());
             return out;
         }
-        out.put("searchRadiusArcsec", WorkspaceSession.round(r.radiusArcsec()));
+        Map<String, Object> area = new LinkedHashMap<>();
+        area.put("semiMajorArcsec", WorkspaceSession.round(r.area().semiMajorArcsec()));
+        area.put("semiMinorArcsec", WorkspaceSession.round(r.area().semiMinorArcsec()));
+        area.put("paDegrees", WorkspaceSession.round(r.area().paDegrees()));
+        out.put("searchArea", area);
+        out.put("motions", r.motions());
         out.put("uncertaintySemiMajorArcsec", WorkspaceSession.round(r.uncertaintyArcsec()));
         out.put("starWidthPixels", WorkspaceSession.round(r.starWidthPixels()));
         if (r.snr() == null) { out.put("verdict", r.verdict()); return out; }
@@ -406,24 +371,27 @@ final class LinkSteps {
         out.put("offsetArcsec", WorkspaceSession.round(r.offsetArcsec()));
         out.put("controlSnr", r.controlSnr().stream().map(WorkspaceSession::round).toList());
         out.put("verdict", r.verdict());
-        FitsFileInformation middle = onPath.files()[r.centre().frame()];
-        var found = onPath.wcs().pixelToSky(r.centre().x() + r.dx(), r.centre().y() + r.dy());
+        List<PathFrame> all = onPath.frames();
+        int centreIndex = all.size() / 2;
+        FitsFileInformation middle = r.centre().file();
+        double[] at = r.at(centreIndex);
+        var found = onPath.wcs().pixelToSky(at[0], at[1]);
         Map<String, Object> position = new LinkedHashMap<>();
         position.put("frame", middle.getFileName());
-        position.put("time", Instant.ofEpochMilli(middle.getObservationTimestamp() + middle.getExposureDurationMillis() / 2).toString());
-        position.put("x", WorkspaceSession.round(r.centre().x() + r.dx()));
-        position.put("y", WorkspaceSession.round(r.centre().y() + r.dy()));
+        position.put("time", r.centre().time().toString());
+        position.put("x", WorkspaceSession.round(at[0]));
+        position.put("y", WorkspaceSession.round(at[1]));
         position.put("raDegrees", Math.round(found.getRaDegrees() * 1e6) / 1e6);
         position.put("decDegrees", Math.round(found.getDecDegrees() * 1e6) / 1e6);
         out.put("position", position);
         if (r.located()) {
-            // The place found, measured in sub-stacks along the path (up to the board's stack of frames, spread over it).
-            List<LinkSteps.PathFrame> all = onPath.frames();
+            // The place found, measured in sub-stacks along the motion followed (up to the board's stack of frames, spread over it).
             int take = Math.min(BoardSteps.STACK_FRAMES, all.size());
             List<eu.startales.spacepixels.board.Board.StackFrame> path = new ArrayList<>();
             for (int i = 0; i < take; i++) {
-                var f = all.get(take == 1 ? all.size() / 2 : (int) Math.round(i * (all.size() - 1.0) / (take - 1)));
-                path.add(new eu.startales.spacepixels.board.Board.StackFrame(f.file().getFileName(), f.x() + r.dx(), f.y() + r.dy()));
+                int index = take == 1 ? all.size() / 2 : (int) Math.round(i * (all.size() - 1.0) / (take - 1));
+                double[] q = r.at(index);
+                path.add(new eu.startales.spacepixels.board.Board.StackFrame(all.get(index).file().getFileName(), q[0], q[1]));
             }
             List<String> skipped = new ArrayList<>();
             var measured = LinkedObjects.measure(workspace, workspace.root(), session.name(), path, skipped);
@@ -433,92 +401,26 @@ final class LinkSteps {
         return out;
     }
 
-    /** A verdict of {@link #search}. */
-    static final String FOUND = "found", POSSIBLE = "possible", NOT_FOUND = "not found";
+    /** A verdict of {@link TargetedSearch#search}. */
+    static final String FOUND = TargetedSearch.FOUND, POSSIBLE = TargetedSearch.POSSIBLE, NOT_FOUND = TargetedSearch.NOT_FOUND;
 
     /**
-     * What a path search in one session gave: the verdict ({@value #FOUND}, {@value #POSSIBLE}, {@value #NOT_FOUND}, or
-     * "not searched: …" with the reason), the frames on the path, the search radius and the prediction's uncertainty in
-     * arcsec and the star width (null radius when not searched), the signal-to-noise on the path and at the controls
-     * (null snr when no pixels could be used), and the offset of the best place from the prediction in pixels and
-     * arcsec, the same in every frame, measured from the path's middle position {@code centre}.
+     * Searches one session along an orbit's path ({@link TargetedSearch#search}) with the profile's cloud limit, and
+     * logs what is searched.
      */
-    record Recovery(String verdict, int framesOnPath, Double radiusArcsec, double uncertaintyArcsec, double starWidthPixels,
-                    Double snr, List<Double> controlSnr, double dx, double dy, double offsetArcsec, PathSearch.Position centre) {
-        /** Whether the object was found or possibly found, so the offset means something. */
-        boolean located() {
-            return FOUND.equals(verdict) || POSSIBLE.equals(verdict);
-        }
-    }
-
-    /**
-     * Searches one session along an orbit's path with JTransient's {@link PathSearch}: the signal-to-noise on the
-     * predicted path and at up to four control places 400 px away on the same frames, and the offset from the
-     * prediction. The verdict: {@code found} at 5 or more and at least 2 above every control, {@code possible} at 4 or
-     * more and at least 1 above every control, else {@code not found}: a wide search reaches higher noise peaks, which
-     * the controls measure. The radius is the prediction's uncertainty plus 3", between 5" and 60", unless given.
-     */
-    static Recovery search(Workspace workspace, WorkspaceSession session, SessionPath onPath, Double radiusArcsec,
-                           PrintStream log) throws Exception {
-        FitsFileInformation[] files = onPath.files();
-        var wcs = onPath.wcs();
-        List<PathSearch.Position> path = new ArrayList<>();
-        double semiMajor = 0;
-        for (PathFrame p : onPath.frames()) {
-            if (p.semiMajorArcmin() != null) semiMajor = Math.max(semiMajor, p.semiMajorArcmin());
-            path.add(new PathSearch.Position(p.number() - 1, p.x(), p.y()));
-        }
-        if (path.size() < 3) {
-            return new Recovery("not searched: the path lies in " + path.size() + " frames, three are needed", path.size(),
-                    null, semiMajor * 60, 0, null, List.of(), 0, 0, 0, null);
-        }
-        var centre = path.get(path.size() / 2);
-        var a = wcs.pixelToSky(centre.x(), centre.y());
-        var b = wcs.pixelToSky(centre.x() + 1, centre.y());
-        double scale = eu.startales.spacepixels.util.SkyMath.separationArcsec(a.getRaDegrees(), a.getDecDegrees(), b.getRaDegrees(), b.getDecDegrees());
-        double radius = radiusArcsec != null ? radiusArcsec : Math.max(5, Math.min(60, semiMajor * 60 + 3));
-        double fwhm = eu.startales.spacepixels.detection.DataQualityAreas.starWidth(files);
-        List<double[]> controls = new ArrayList<>();
-        int width = files[0].getSizeWidth(), height = files[0].getSizeHeight();
-        double reach = radius / scale + 3 * fwhm + 2;
-        for (double[] shift : new double[][]{{0, 400}, {0, -400}, {400, 0}, {-400, 0}}) {
-            boolean inside = path.stream().allMatch(q -> q.x() + shift[0] > reach && q.x() + shift[0] < width - reach
-                    && q.y() + shift[1] > reach && q.y() + shift[1] < height - reach);
-            if (inside) controls.add(shift);
-        }
-        log.println(session.name() + ": searching " + path.size() + " frames within " + Math.round(radius) + "\" of the prediction");
-        var areas = eu.startales.spacepixels.detection.ExcludedAreas.load(session.prepared());
-        List<int[]> excluded = areas == null ? List.of() : eu.startales.spacepixels.detection.ExcludedAreas.rectangles(areas.areas());
+    static TargetedSearch.Result search(Workspace workspace, WorkspaceSession session, SessionPath onPath, OrbitDetermination.Solution solution,
+                           Double radiusArcsec, PrintStream log) throws Exception {
         double cloudSpread = new io.github.ppissias.jtransient.config.DetectionConfig().faintMoverCloudSpread;
         try {
             cloudSpread = workspace.profile().getDetectionConfig().faintMoverCloudSpread;
         } catch (Exception noProfile) {
             // Without a profile, the default limit.
         }
-        var result = PathSearch.search(index -> readFrame(files[index]), path, radius / scale, fwhm, controls, excluded, cloudSpread);
-        var probe = result.path();
-        if (probe == null) {
-            return new Recovery("not searched: no usable pixels on the path", path.size(), radius, semiMajor * 60, fwhm,
-                    null, List.of(), 0, 0, 0, centre);
+        if (onPath.frames().size() >= 3) {
+            log.println(session.name() + ": searching " + onPath.frames().size() + " frames"
+                    + (radiusArcsec != null ? " within " + Math.round(radiusArcsec) + "\" of the prediction"
+                    : " over the prediction's uncertainty (±" + TargetedSearch.arc(TargetedSearch.uncertaintyArcsec(onPath)) + ")"));
         }
-        double controlMax = result.controlMax();
-        double margin = Double.isNaN(controlMax) ? Double.POSITIVE_INFINITY : probe.snr() - controlMax;
-        String verdict = probe.snr() >= 5 && margin >= 2 ? FOUND : probe.snr() >= 4 && margin >= 1 ? POSSIBLE : NOT_FOUND;
-        return new Recovery(verdict, path.size(), radius, semiMajor * 60, fwhm, probe.snr(),
-                result.controls().stream().map(c -> c.snr()).toList(), probe.dx(), probe.dy(),
-                Math.hypot(probe.dx(), probe.dy()) * scale, centre);
-    }
-
-    /** A prepared frame's 16-bit pixels, as JTransient stores them. */
-    private static short[][] readFrame(FitsFileInformation file) throws java.io.IOException {
-        try (nom.tam.fits.Fits fits = new nom.tam.fits.Fits(new File(file.getFilePath()))) {
-            Object kernel = eu.startales.spacepixels.fits.FitsInput.getImageHDU(fits).getKernel();
-            if (!(kernel instanceof short[][] pixels)) throw new java.io.IOException(file.getFileName() + " is not a 16-bit monochrome frame");
-            return pixels;
-        } catch (java.io.IOException failure) {
-            throw failure;
-        } catch (Exception failure) {
-            throw new java.io.IOException("Cannot read " + file.getFileName() + ": " + failure.getMessage(), failure);
-        }
+        return TargetedSearch.search(onPath, solution, radiusArcsec, cloudSpread);
     }
 }

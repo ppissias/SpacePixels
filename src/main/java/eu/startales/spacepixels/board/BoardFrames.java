@@ -83,12 +83,14 @@ public final class BoardFrames {
      * given centre falls in the image (x from the left, y from the top, in image pixels; the cut is on whole pixels,
      * so it can be up to half a pixel from the middle). Also where the centre comes from ({@link Board.Cutout#position},
      * null for an older board), where the orbit predicted the object when the centre is a place found (NaN otherwise),
-     * and the prediction's uncertainty in pixels (NaN when not given). The tile's first pixel is frame pixel
+     * and the prediction's uncertainty in pixels (NaN when not given; with its semi-minor axis and the frame direction
+     * of its long axis when it is an ellipse, else NaN and 0). The tile's first pixel is frame pixel
      * ({@code originX}, {@code originY}); {@code starWidth} is the frame's FWHM in pixels (its header's, else 4).
      */
     public record Shown(float[][] tile, Cutouts.Levels levels, File frame, double centreX, double centreY,
                         String position, double predictedX, double predictedY, double uncertaintyPixels,
-                        int originX, int originY, double starWidth, double alignX, double alignY) {
+                        int originX, int originY, double starWidth, double alignX, double alignY,
+                        double uncertaintyMinorPixels, double uncertaintyAngleDegrees) {
         /** The cut-out drawn with a stretch. */
         public BufferedImage image(Cutouts.Stretch stretch) {
             return Cutouts.render(tile, levels, stretch);
@@ -252,6 +254,8 @@ public final class BoardFrames {
                 cutout.predicted == null ? Double.NaN : imageX.applyAsDouble(cutout.predicted.x),
                 cutout.predicted == null ? Double.NaN : imageY.applyAsDouble(cutout.predicted.y),
                 cutout.uncertaintyPixels == null ? Double.NaN : cutout.uncertaintyPixels,
-                cx - half, cy - half, starWidth(frame), align[0], align[1]);
+                cx - half, cy - half, starWidth(frame), align[0], align[1],
+                cutout.uncertaintyMinorPixels == null ? Double.NaN : cutout.uncertaintyMinorPixels,
+                cutout.uncertaintyAngleDegrees == null ? 0 : cutout.uncertaintyAngleDegrees);
     }
 }

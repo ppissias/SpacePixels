@@ -95,7 +95,12 @@ final class FollowUpSkyViews {
         }
 
         double[] horizontal(double ra, double dec) {
-            return SkyMath.horizontal(ra, dec, site.latitudeDeg(), site.longitudeDeg(), time.toEpochMilli());
+            return horizontal(ra, dec, time);
+        }
+
+        /** Altitude and azimuth of a direction at another time of the night, as the sky has turned by then. */
+        double[] horizontal(double ra, double dec, java.time.Instant at) {
+            return SkyMath.horizontal(ra, dec, site.latitudeDeg(), site.longitudeDeg(), at.toEpochMilli());
         }
     }
 
@@ -283,7 +288,8 @@ final class FollowUpSkyViews {
             g.setColor(new Color(OBJECT.getRed(), OBJECT.getGreen(), OBJECT.getBlue(), 170));
             g.setStroke(new BasicStroke(1.5f));
             for (var point : scene.path()) {
-                double[] h = scene.horizontal(point.direction().ra(), point.direction().dec());
+                // Each point where it is in the sky at its own time: the path shows the object's way across the night.
+                double[] h = scene.horizontal(point.direction().ra(), point.direction().dec(), point.time());
                 if (h[0] < 0) {
                     drawing = false;
                     continue;

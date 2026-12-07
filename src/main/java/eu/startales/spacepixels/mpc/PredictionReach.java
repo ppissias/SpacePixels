@@ -15,7 +15,7 @@ package eu.startales.spacepixels.mpc;
  * the fitted orbit's ensemble. The levels answer different questions, so they have different limits:
  * <ul>
  *   <li>{@link Level#SEARCHABLE}: the path search can look for the object in frames already taken (to
- *       {@value #SEARCHABLE_ARCSEC}"; its radius is the uncertainty plus 3", at most 60");</li>
+ *       {@value #SEARCHABLE_ARCSEC}", 3′; it searches the uncertainty ellipse plus 3", {@link TargetedSearch});</li>
  *   <li>{@link Level#ONE_FIELD}: one pointing of the camera covers it, as {@link RecoveryEphemeris#mosaicPlan} decides;</li>
  *   <li>{@link Level#MOSAIC}: several pointings along the line of variation cover it, to {@value #PLANNING_LIMIT_DEGREES}°;</li>
  *   <li>{@link Level#TOO_UNCERTAIN}: beyond that, where the Follow-up planner stops.</li>
@@ -25,7 +25,7 @@ package eu.startales.spacepixels.mpc;
  */
 public final class PredictionReach {
     /** The largest uncertainty, in arcseconds, that the path search covers. */
-    public static final double SEARCHABLE_ARCSEC = 57;
+    public static final double SEARCHABLE_ARCSEC = 180;
     /** The largest uncertainty, in degrees, worth planning observations for. */
     public static final double PLANNING_LIMIT_DEGREES = 2;
     /** The most days after the latest observation that the planner predicts. */
