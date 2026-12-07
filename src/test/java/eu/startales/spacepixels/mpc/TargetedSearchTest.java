@@ -22,6 +22,7 @@ import java.util.Random;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -120,6 +121,26 @@ public class TargetedSearchTest {
         var r = run.result();
         assertTrue(r.verdict(), r.verdict().startsWith("not searched: the prediction is uncertain by"));
         assertTrue(r.verdict(), r.verdict().contains("run detection on the session and link the object found"));
+    }
+
+    /** Asked to, the search covers the whole ellipse beyond 3′, and finds an object far from the nominal place. */
+    @Test public void searchesTheWholeEllipseBeyondTheLimitWhenAsked() throws Exception {
+        var solution = solution(0.02);
+        var samples = solution.recoverySamples();
+        var run = run(solution, EPOCH.plus(Duration.ofDays(3)), 6, Duration.ofMinutes(5), 25, null, samples.get(samples.size() * 3 / 4));
+        assertTrue("refused without asking", run.result().verdict().startsWith("not searched"));
+        var plan = TargetedSearch.plan(run.path(), solution, null, true);
+        assertNull(plan.refusal());
+        assertTrue(plan.beyondLimit());
+        assertTrue("uncertain beyond 3′: " + plan.uncertaintyArcsec(), plan.uncertaintyArcsec() > PredictionReach.SEARCHABLE_ARCSEC);
+        var r = TargetedSearch.search(run.path(), plan, 0.22);
+        assertTrue(r.verdict() + " " + r.snr() + " " + r.controlSnr(), TargetedSearch.FOUND.equals(r.verdict()));
+        assertTrue(r.beyondLimit());
+        assertEquals(plan.offsets(), r.offsets());
+        double[] found = r.at(run.path().frames().size() / 2);
+        assertEquals(run.object()[0], found[0], 1.5);
+        assertEquals(run.object()[1], found[1], 1.5);
+        assertTrue("far from the nominal place: " + r.offsetArcsec(), r.offsetArcsec() > 30);
     }
 
     private record Run(TargetedSearch.SessionPath path, TargetedSearch.Result result, double[] object) { }

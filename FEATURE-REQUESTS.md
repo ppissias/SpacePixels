@@ -640,6 +640,8 @@ The real position was always inside the ellipse. Over a 5-hour session after one
 - A folder of a few frames without a report goes through the existing session preparation (conversion, alignment, plate solving, Gaia correction), without detection, plus a look-up of known objects at the predicted place.
 - The search is a **Search a session** tab in the Follow-up planner. Several motions are followed only when the ensemble's drift over the session passes half a star width, at most 20. The control places lie outside the whole searched region and are searched with the same offsets and motions.
 
+**Decision (made, 2026-12-07).** Frames already taken can be searched beyond 3′ on request ("Yes, please go ahead"): the **Search a session** tab says the prediction is beyond what the targeted search covers, in the same words as elsewhere, and offers **Search the whole ellipse anyway**, with a warning that the search is less sensitive (more places tried raise the noise peaks; the controls cover the same area and motions) and takes longer, and the number of offsets. The search covers the whole ellipse with the same motions, cut where it leaves the frames. The command line gets the same through an option; `--radius` stays a circle. The export rule is unchanged. The planner's advice for a night still to be taken does not change: beyond 3′, only if detected.
+
 Order within this step: JTransient (ellipse, motions, frames prepared once); the shared search class with `recover` on it; 3′ everywhere; the planner's stretches and **Recovery** line; the **Search a session** tab with its review; the recovery report and the export rule.
 
 **Implemented (2026-12-07): the first three parts.**

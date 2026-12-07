@@ -29,7 +29,7 @@ public final class SpacePixelsCli {
     /** Version of the JSON output's layout. */
     static final int SCHEMA_VERSION = 1;
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().serializeNulls().create();
-    private static final Set<String> FLAGS = Set.of("html", "data-only", "again", "help", "keep-intermediates", "measure-faint-movers", "refresh", "all-pairs", "all-observations", "one-object", "no-stack", "no-search", "include", "clear");
+    private static final Set<String> FLAGS = Set.of("html", "data-only", "again", "help", "keep-intermediates", "measure-faint-movers", "refresh", "all-pairs", "all-observations", "one-object", "no-stack", "no-search", "include", "clear", "whole-ellipse");
 
     /** Not instantiated. */
     private SpacePixelsCli() { }
@@ -238,7 +238,9 @@ public final class SpacePixelsCli {
                 if (a.option("session") == null) throw new CliException(CliException.INVALID_INPUT, "recover needs --session <name>.");
                 WorkspaceSession target = workspace.sessions(List.of(a.option("session"))).getFirst();
                 Double radius = a.number("radius", null);
-                document.putAll(LinkSteps.recover(workspace, LinkedObjects.target(workspace, a.positional, a.option("object")), target, radius, log));
+                if (radius != null && a.flag("whole-ellipse")) throw new CliException(CliException.INVALID_INPUT, "Give --radius or --whole-ellipse, not both.");
+                document.putAll(LinkSteps.recover(workspace, LinkedObjects.target(workspace, a.positional, a.option("object")), target, radius,
+                        a.flag("whole-ellipse"), log));
                 return CliException.OK;
             }
             case "stamps": {

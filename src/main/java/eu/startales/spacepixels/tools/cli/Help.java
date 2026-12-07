@@ -119,16 +119,17 @@ final class Help {
                       prediction reaches there: searchable (to 3′), lookable (its circle fits in a cut-out) or
                       too uncertain.""";
             case "recover": return """
-                    recover [<session/report#id>...] [--object <name>] --session <name> [--radius <arcsec>]
+                    recover [<session/report#id>...] [--object <name>] --session <name> [--radius <arcsec> | --whole-ellipse]
                             [--workspace <folder>]
                       Looks for the named objects along their joint orbit in a session where they were not detected:
                       the frames' star-free residuals are added along the predicted path at every offset within the
                       prediction's 3σ uncertainty ellipse + 3" (up to 3′; beyond, it is not searched), following
                       several motions when the possible orbits drift apart over the session (at most 20); --radius
-                      searches a circle instead, at any uncertainty. The same search runs at up to four control places
+                      searches a circle instead, at any uncertainty; --whole-ellipse searches the ellipse beyond 3′,
+                      where it lies on the frames (less sensitive: more places tried). The same search runs at up to four control places
                       beside the searched region. Gives the signal-to-noise, the controls', the offset and the position
-                      found; found at 5 or more and 2 above every control, possible at 4 and 1 above (at most possible
-                      without a control). Where found, measures it in up to 3 sub-stacks along the motion followed.""";
+                      found; found at 5 or more and 2 above every control, possible at 4 and 1 above (when no control
+                      fits beside the region, the best other peak in it stands in; at most possible without either). Where found, measures it in up to 3 sub-stacks along the motion followed.""";
             case "stamps": return """
                     stamps [<session>...] --ids <id,id,...> [--report <detections folder>] [--size <pixels>]
                            [--workspace <folder>]

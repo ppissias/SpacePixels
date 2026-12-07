@@ -13,6 +13,7 @@ import eu.startales.spacepixels.mpc.NightLinks;
 import eu.startales.spacepixels.mpc.OrbitDetermination;
 import eu.startales.spacepixels.mpc.ReportedObjects;
 import eu.startales.spacepixels.mpc.RecoveryEphemeris;
+import eu.startales.spacepixels.mpc.PredictionReach;
 import eu.startales.spacepixels.mpc.TargetedSearch;
 import eu.startales.spacepixels.mpc.TargetedSearch.PathFrame;
 import eu.startales.spacepixels.mpc.TargetedSearch.SessionPath;
@@ -340,14 +341,14 @@ final class LinkSteps {
      * {@code recover} prints it.
      */
     static Map<String, Object> recover(Workspace workspace, Target target, WorkspaceSession session, Double radiusArcsec,
-                                       PrintStream log) throws Exception {
+                                       boolean wholeEllipse, PrintStream log) throws Exception {
         if (session.prepared() == null) throw new CliException(CliException.NEEDS_OPTION, session.name() + " is not prepared.");
         var joint = observations(workspace, target, log);
         OrbitDetermination.Solution solution = OrbitDetermination.fitSited(joint);
         ObservingSite site = joint.getFirst().site();
         SessionPath onPath = path(solution, workspace, site, session);
         if (onPath == null) throw new CliException(CliException.NEEDS_OPTION, session.name() + " has no plate solution: run 'solve'.");
-        TargetedSearch.Result r = search(workspace, session, onPath, solution, radiusArcsec, log);
+        TargetedSearch.Result r = search(workspace, session, onPath, solution, radiusArcsec, wholeEllipse, log);
         Map<String, Object> out = new LinkedHashMap<>();
         describe(out, target, solution);
         out.put("orbit", elements(solution.orbit()));
@@ -364,12 +365,15 @@ final class LinkSteps {
         area.put("paDegrees", WorkspaceSession.round(r.area().paDegrees()));
         out.put("searchArea", area);
         out.put("motions", r.motions());
+        out.put("offsets", r.offsets());
+        if (r.beyondLimit()) out.put("beyondSearchLimit", true);
         out.put("uncertaintySemiMajorArcsec", WorkspaceSession.round(r.uncertaintyArcsec()));
         out.put("starWidthPixels", WorkspaceSession.round(r.starWidthPixels()));
         if (r.snr() == null) { out.put("verdict", r.verdict()); return out; }
         out.put("snr", WorkspaceSession.round(r.snr()));
         out.put("offsetArcsec", WorkspaceSession.round(r.offsetArcsec()));
         out.put("controlSnr", r.controlSnr().stream().map(WorkspaceSession::round).toList());
+        if (!TargetedSearch.CONTROLS_BESIDE.equals(r.controls())) out.put("controls", r.controls());
         out.put("verdict", r.verdict());
         List<PathFrame> all = onPath.frames();
         int centreIndex = all.size() / 2;
@@ -410,6 +414,12 @@ final class LinkSteps {
      */
     static TargetedSearch.Result search(Workspace workspace, WorkspaceSession session, SessionPath onPath, OrbitDetermination.Solution solution,
                            Double radiusArcsec, PrintStream log) throws Exception {
+        return search(workspace, session, onPath, solution, radiusArcsec, false, log);
+    }
+
+    /** As {@link #search(Workspace, WorkspaceSession, SessionPath, OrbitDetermination.Solution, Double, PrintStream)}, beyond the limit when asked. */
+    static TargetedSearch.Result search(Workspace workspace, WorkspaceSession session, SessionPath onPath, OrbitDetermination.Solution solution,
+                           Double radiusArcsec, boolean wholeEllipse, PrintStream log) throws Exception {
         double cloudSpread = new io.github.ppissias.jtransient.config.DetectionConfig().faintMoverCloudSpread;
         try {
             cloudSpread = workspace.profile().getDetectionConfig().faintMoverCloudSpread;
@@ -419,8 +429,10 @@ final class LinkSteps {
         if (onPath.frames().size() >= 3) {
             log.println(session.name() + ": searching " + onPath.frames().size() + " frames"
                     + (radiusArcsec != null ? " within " + Math.round(radiusArcsec) + "\" of the prediction"
-                    : " over the prediction's uncertainty (±" + TargetedSearch.arc(TargetedSearch.uncertaintyArcsec(onPath)) + ")"));
+                    : " over the prediction's uncertainty (±" + TargetedSearch.arc(TargetedSearch.uncertaintyArcsec(onPath)) + ")"
+                    + (wholeEllipse && TargetedSearch.uncertaintyArcsec(onPath) > PredictionReach.SEARCHABLE_ARCSEC
+                    ? ", beyond the targeted search's " + TargetedSearch.arc(PredictionReach.SEARCHABLE_ARCSEC) + " as asked: less sensitive" : "")));
         }
-        return TargetedSearch.search(onPath, solution, radiusArcsec, cloudSpread);
+        return TargetedSearch.search(onPath, solution, radiusArcsec, wholeEllipse, cloudSpread);
     }
 }
