@@ -192,6 +192,15 @@ final class SessionSearchPanel extends JPanel {
         return found;
     }
 
+    /** How many FITS or XISF images lie directly in a folder. */
+    static int images(File folder) {
+        File[] files = folder == null ? null : folder.listFiles((dir, name) -> {
+            String n = name.toLowerCase(java.util.Locale.ROOT);
+            return n.endsWith(".fit") || n.endsWith(".fits") || n.endsWith(".fts") || n.endsWith(".fz") || n.endsWith(".xisf");
+        });
+        return files == null ? 0 : files.length;
+    }
+
     /** Opens a session: finds where the orbit falls in its frames and what the search would cover, on the search thread. */
     void open(File chosen) {
         File frames = preparedFolder(chosen);
@@ -202,7 +211,14 @@ final class SessionSearchPanel extends JPanel {
         prepared = frames;
         folderLabel.setText(chosen.getName());
         if (frames == null) {
-            planLabel.setText("<html>No prepared frames in " + escape(chosen.getName()) + ": prepare the session first, as for detection.</html>");
+            int images = images(chosen);
+            planLabel.setText("<html><div style='width:" + UiStyle.space(640) + "px'>" + (images == 0
+                    ? "No prepared frames in " + escape(chosen.getName()) + ": prepare the session first, as for detection."
+                    : escape(chosen.getName()) + " holds " + images + (images == 1 ? " image" : " images") + " that are not prepared yet. "
+                    + "A few frames are enough. Import them in the main window (<b>Import Aligned Frames…</b>, or <b>Prepare Frames…</b> "
+                    + "for exposures that still need calibration or alignment) and plate-solve one frame there. No detection is needed. "
+                    + "Then choose this folder here again. On the command line: <code>prepare</code>, <code>solve</code>, then "
+                    + "<code>recover --session</code>.") + "</div></html>");
             showState();
             return;
         }

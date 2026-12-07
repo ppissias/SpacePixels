@@ -153,6 +153,13 @@ public class SessionSearchPanelTest {
             SwingUtilities.invokeAndWait(() -> tab.open(empty));
             assertTrue(tab.planText(), tab.planText().contains("No prepared frames"));
             assertFalse(tab.searchButton().isEnabled());
+            // Images that are not prepared yet: the tab says how to prepare a few frames.
+            File raw = temporary.newFolder("raw");
+            for (int i = 1; i <= 2; i++) assertTrue(new File(raw, "light_" + i + ".fits.fz").createNewFile());
+            SwingUtilities.invokeAndWait(() -> tab.open(raw));
+            assertTrue(tab.planText(), tab.planText().contains("2 images that are not prepared yet")
+                    && tab.planText().contains("No detection is needed"));
+            assertFalse(tab.searchButton().isEnabled());
         } finally {
             tab.close();
         }
