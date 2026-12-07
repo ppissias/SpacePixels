@@ -110,6 +110,7 @@ public class ApplicationWindow {
     private final JButton updateNoticeLabel = new JButton();
     /** The tips screen, made when it is first opened. */
     private TipsDialog tipsDialog;
+    private FollowUpListWindow followUpList;
 
     public static void main(String[] args) {
         DebugOutput.configureApplicationLogging();
@@ -850,6 +851,7 @@ public class ApplicationWindow {
         JPanel links = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
         links.setOpaque(false);
         links.add(updateNoticeLabel);
+        links.add(followUpListButton());
         links.add(agentMenuButton());
         links.add(help);
         JPanel trailing = new JPanel(new GridBagLayout());
@@ -859,6 +861,30 @@ public class ApplicationWindow {
         right.anchor = GridBagConstraints.EAST;
         trailing.add(links, right);
         tabbedPane.putClientProperty("JTabbedPane.trailingComponent", trailing);
+    }
+
+    /** The Follow-up list beside the Agent menu: the objects awaiting follow-up, planned without their reports. */
+    private JButton followUpListButton() {
+        JButton button = new JButton("Follow-up list");
+        button.setName("followUpList");
+        button.putClientProperty("JButton.buttonType", "borderless");
+        button.setForeground(UiStyle.linkColor());
+        button.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        button.setBorder(BorderFactory.createEmptyBorder(0, 10, 0, 10));
+        button.setToolTipText("The objects you put on the follow-up list in the Follow-up planner, with their next dark window");
+        button.addActionListener(event -> openFollowUpList());
+        return button;
+    }
+
+    private void openFollowUpList() {
+        if (followUpList != null && followUpList.isDisplayable()) {
+            followUpList.reload();
+            followUpList.toFront();
+            return;
+        }
+        followUpList = new FollowUpListWindow(frmIpodImage, FollowUpList.standard(), (field, magnitude) ->
+                new eu.startales.spacepixels.skycatalog.SkyCatalogueClient(applicationSettings.getConfig().copy()).fetchStars(field, magnitude));
+        followUpList.setVisible(true);
     }
 
     /**

@@ -56,12 +56,14 @@ final class FollowUpPlanner extends JDialog {
      * Gaia stars, both possibly null. {@code faintMover}: the object was found only by the faint-mover search, so it
      * may be too faint to be detected on its own on another night. {@code recovered} links a recovery kept from the
      * Search a session tab to the object, fits again and checks the known objects near it (null where none can be
-     * kept, such as a trial orbit).
+     * kept, such as a trial orbit). {@code listing} puts the object on the follow-up list (null where it cannot be
+     * listed, such as a trial orbit).
      */
     record Inputs(String id, FindOrb.Orbit orbit, List<FindOrb.Orbit> samples, int nights, Instant latest,
                   ObservingSite site, RecoveryPlanner.CameraContext camera, List<FollowUpSkyViews.Observed> observed,
                   MpcItfCatalog.FindingMatches itf, Instant itfSnapshot, Consumer<String> savePlan,
-                  Consumer<Instant> open3d, StarFetcher stars, boolean faintMover, SessionSearchPanel.Keeper recovered) { }
+                  Consumer<Instant> open3d, StarFetcher stars, boolean faintMover, SessionSearchPanel.Keeper recovered,
+                  FollowUpList.Listing listing) { }
 
     /** The largest chart, in degrees across, for which Gaia stars are fetched. */
     static final double MAX_GAIA_WIDTH_DEGREES = 1.5;
@@ -101,6 +103,7 @@ final class FollowUpPlanner extends JDialog {
     private final JTextField fieldHeight = new JTextField(5);
     private final JToggleButton play = new JToggleButton("Play");
     private final JButton gaiaButton = new JButton("Fetch Gaia stars");
+    private final JButton listButton = new JButton("Add to follow-up list");
     private final Timer player;
     private final Timer tableDelay;
     private RecoveryPlanner.PlanPanel planPanel;
@@ -121,6 +124,15 @@ final class FollowUpPlanner extends JDialog {
     FollowUpPlanner(Window owner, Inputs inputs) {
         super(owner, "Follow-up planner · " + inputs.id(), ModalityType.MODELESS);
         this.inputs = inputs;
+        var listing = inputs.listing();
+        if (listing != null && listing.fromReport()) {
+            // A listed object opened from its report takes the report's fit, which may include newer nights.
+            try {
+                listing.list().update(FollowUpList.entry(listing, inputs, Instant.now()));
+            } catch (java.io.IOException failed) {
+                java.util.logging.Logger.getLogger(FollowUpPlanner.class.getName()).warning("The follow-up list was not updated: " + failed.getMessage());
+            }
+        }
         this.forecast = new FollowUpForecast(inputs.orbit(), inputs.samples(), inputs.site(), inputs.latest(), inputs.nights());
         this.time = inputs.latest();
         this.searchPanel = new SessionSearchPanel(() -> new TargetedSearch.Fitted(inputs.orbit(), inputs.samples()), () -> forecast.site(),
@@ -173,7 +185,10 @@ final class FollowUpPlanner extends JDialog {
                 + "(charts up to " + MAX_GAIA_WIDTH_DEGREES + "° across)");
         gaiaButton.setEnabled(inputs.stars() != null);
         gaiaButton.addActionListener(e -> fetchGaia());
-        for (JButton button : List.of(copy, orbit3d, gaiaButton)) {
+        listButton.setVisible(inputs.listing() != null);
+        listButton.addActionListener(e -> toggleListed());
+        showListed();
+        for (JButton button : List.of(copy, orbit3d, gaiaButton, listButton)) {
             button.setAlignmentX(LEFT_ALIGNMENT);
             side.add(button);
             side.add(Box.createVerticalStrut(UiStyle.space(4)));
@@ -256,6 +271,35 @@ final class FollowUpPlanner extends JDialog {
         row.setMaximumSize(new Dimension(Integer.MAX_VALUE, row.getPreferredSize().height));
         return row;
     }
+
+    /** Whether the object is on the follow-up list. */
+    boolean listed() {
+        var listing = inputs.listing();
+        return listing != null && listing.list().contains(listing.key());
+    }
+
+    /** Adds the object to the follow-up list, or removes it. */
+    private void toggleListed() {
+        var listing = inputs.listing();
+        if (listing == null) return;
+        try {
+            if (listed()) listing.list().remove(listing.key());
+            else listing.list().put(FollowUpList.entry(listing, inputs, Instant.now()));
+        } catch (java.io.IOException failed) {
+            JOptionPane.showMessageDialog(this, "The follow-up list cannot be saved: " + failed.getMessage(), "Follow-up list",
+                    JOptionPane.WARNING_MESSAGE);
+        }
+        showListed();
+    }
+
+    private void showListed() {
+        boolean listed = listed();
+        listButton.setText(listed ? "Remove from follow-up list" : "Add to follow-up list");
+        listButton.setToolTipText(listed ? "Take the object off the follow-up list in the main window"
+                : "Keep the object on the follow-up list in the main window, to plan it again without opening its report");
+    }
+
+    JButton listButton() { return listButton; }
 
     @Override public void dispose() {
         player.stop();

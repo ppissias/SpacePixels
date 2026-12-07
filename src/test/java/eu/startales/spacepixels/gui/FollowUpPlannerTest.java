@@ -23,16 +23,16 @@ import static org.junit.Assume.assumeFalse;
 
 /** The Follow-up planner, built off-screen: its time line, details, pictures, site and camera, and the plan table. */
 public class FollowUpPlannerTest {
-    private static final Instant EPOCH = Instant.parse("2018-09-01T00:00:00Z");
-    private static final ObservingSite ATHENS = new ObservingSite(37.98, 23.72, 200.0, ObservingSite.FROM_CONFIGURATION);
+    static final Instant EPOCH = Instant.parse("2018-09-01T00:00:00Z");
+    static final ObservingSite ATHENS = new ObservingSite(37.98, 23.72, 200.0, ObservingSite.FROM_CONFIGURATION);
 
-    private static FindOrb.Orbit orbit(double a) {
+    static FindOrb.Orbit orbit(double a) {
         return new FindOrb.Orbit("", 2458362.5, a, null, .1, null, 11., null, 336., null,
                 286., null, 42.0, null, a * .9, null, 15.0, null, 0, null, null, null, List.of(), null);
     }
 
     /** An ensemble whose orbits differ in size: they come closest about 75 days after the epoch and spread afterwards. */
-    private static List<FindOrb.Orbit> ensemble() {
+    static List<FindOrb.Orbit> ensemble() {
         List<FindOrb.Orbit> samples = new ArrayList<>();
         for (int k = -10; k <= 10; k++) samples.add(orbit(3.0 + 0.5 * k / 10));
         return samples;
@@ -47,7 +47,7 @@ public class FollowUpPlannerTest {
         var inputs = new FollowUpPlanner.Inputs("T1", orbit(3), ensemble(), 1, latest, ATHENS,
                 new RecoveryPlanner.CameraContext(60, 40, 2.5),
                 List.of(new FollowUpSkyViews.Observed(latest, observedAt.ra(), observedAt.dec())),
-                null, null, saved::set, opened3d::set, (field, magnitude) -> List.of(), true, null);
+                null, null, saved::set, opened3d::set, (field, magnitude) -> List.of(), true, null, null);
         var planner = new AtomicReference<FollowUpPlanner>();
         SwingUtilities.invokeAndWait(() -> planner.set(new FollowUpPlanner(null, inputs)));
         var window = planner.get();
