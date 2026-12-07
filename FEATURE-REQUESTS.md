@@ -18,7 +18,7 @@ A request is a proposal until the maintainer decides on it. A settled choice is 
 | [F40](#f40-sessions-with-changing-transparency-and-seeing) | Sessions with changing transparency and seeing | Noted 2026-12-02 from two cloudy test nights; item 2 (report animations) implemented 2026-12-07, the rest proposals, not decided |
 | [F45](#f45-faster-and-more-resilient-solar-system-predictions) | Faster and more resilient solar-system predictions | Requested 2026-12-03; stage 1 (User-Agent, one JPL request at a time, retries, timings) implemented 2026-12-03; Horizons reuse within a session done 2026-12-05; stages 2–4 proposed |
 | [F51](#f51-support-gaia-dr4-alongside-dr3) | Support Gaia DR4 alongside DR3 | Requested 2026-12-07. Repair the Heidelberg DR3 route, add opt-in DR4, and try IDIA first for SIMBAD. |
-| [F52](#f52-follow-up-planner-recovery-search-in-the-window-and-a-follow-up-list) | Follow-up planner, recovery search in the window and a follow-up list | Decided 2026-12-07; step 1 (shared rule and Follow-up planner window) implemented 2026-12-07; recovery search and follow-up list remain |
+| [F52](#f52-follow-up-planner-recovery-search-in-the-window-and-a-follow-up-list) | Follow-up planner, recovery search in the window and a follow-up list | Decided 2026-12-07; all three steps implemented 2026-12-07; one open question (an import button in the Search a session tab) |
 
 Registration quality is owned by JTransient: [registration quality](../JTransient/FEATURE-REQUESTS.md#pt-5-registration-quality-and-shared-jitter-tolerances). ST-7 is closed: the maintainer confirmed that the [existing single faint-streak retention](../JTransient/ALGORITHM.md#135-faint-streak-search), using the shared elongation/size and shape checks, meets the request; no separate threshold is needed. The requested [plain-English scientific photometry overview](../JTransient/ALGORITHM.md#photometry-in-plain-english) is now in the algorithm reference. Application settings, reports and callers must follow any agreed engine changes in the same work.
 
@@ -682,9 +682,14 @@ Order within this step: JTransient (ellipse, motions, frames prepared once); the
   - For a folder of images that are not prepared yet, the tab now says how many there are and how to prepare them (main window or `prepare` / `solve` / `recover --session`).
   - **Open question for the maintainer:** should the tab offer a button that imports the folder in the main window? It would replace the session open there, the one the Asteroids & Comets window belongs to.
 
+**Implemented (2026-12-07): the follow-up list (step 3).**
+- **Adding:** **Add to follow-up list** / **Remove from follow-up list** in the planner (`FollowUpList`, `spacepixels_follow_up_list.json` in the settings folder). An entry holds the planner's inputs: the orbit, the ensemble without residuals, nights, latest observation, site, camera and observations. A trial orbit cannot be listed.
+- **Window:** **Follow-up list** in the main window's header (`FollowUpListWindow`) gives the latest observation, the next dark window, the prediction's limit and when the entry was added. It opens the planner without the report, and removes entries.
+- **Updates:** a listed object whose planner is opened from its report takes the newer fit; added time is kept.
+- **Not available from the list:** the 3D orbit, ITF lines and keeping a recovery (they need the report window).
+
 Next:
-- the answer on the import button above;
-- step 3, the follow-up list.
+- the answer on the import button above.
 
 ### Follow-up list
 
@@ -702,7 +707,7 @@ The maintainer agreed to these proposals:
 
 1. The shared rule and the planner window (implemented 2026-12-07: `PredictionReach`, `FollowUpForecast`, `FollowUpPlanner`; the command line's searchable limit, now 3′, comes from the shared rule).
 2. The recovery search in the window (decided 2026-12-07, in progress: the search itself, 3′ everywhere, searching beyond 3′ on request, the planner's stretches, the **Search a session** tab with its review, keeping a find as a recovery report, the export rule, the known-object look-up (window and command line) and guidance for unprepared few-frame folders are implemented; only an import button, awaiting a decision, remains).
-3. The follow-up list.
+3. The follow-up list (implemented 2026-12-07).
 
 ### Review notes (2026-12-07)
 

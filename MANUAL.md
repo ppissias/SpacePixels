@@ -1044,6 +1044,20 @@ When the prediction is uncertain by more than 3′, the tab refuses with the sam
 
 The bright stars are the 119,625 stars of the HYG database (Hipparcos, Yale Bright Star and Gliese catalogues), bundled with SpacePixels under CC BY-SA 4.0. They are complete to about magnitude 8.
 
+##### Follow-up list
+
+**Add to follow-up list** in the planner's side panel puts the object on your follow-up list; **Remove from follow-up list** takes it off. Nothing is added by itself. The list is kept in one file in your settings folder (`spacepixels_follow_up_list.json`), with the orbit, site, camera and observations the planner needs.
+
+**Follow-up list**, at the top right of the main window beside **Agent ▾**, opens the list without a report or session. For each object it gives:
+- the latest observation;
+- the next dark window in which the object is 15° or more up;
+- until when the prediction is usable (2° or 60 days, as in the planner);
+- when it was added.
+
+**Open planner** (or a double-click) opens the planner on the object without its report. Opened this way, the planner has no **Open 3D orbit**, no MPC ITF lines, and cannot keep a recovered night. Open the report for those. **Remove** takes the object off the list.
+
+An entry keeps the orbit as it was when added. Opening the object's planner from its report again updates the entry, for example with a newly linked night.
+
 #### Light curves of moving objects
 
 ![The Light curve tab: 2022 QJ95 over 75 frames, corrected with 27 comparison stars, scatter 0.04 mag](docs/images/manual/ui-asteroids-lightcurve.png)
