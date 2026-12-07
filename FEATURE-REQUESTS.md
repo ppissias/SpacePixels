@@ -18,7 +18,7 @@ A request is a proposal until the maintainer decides on it. A settled choice is 
 | [F40](#f40-sessions-with-changing-transparency-and-seeing) | Sessions with changing transparency and seeing | Noted 2026-12-02 from two cloudy test nights; item 2 (report animations) implemented 2026-12-07, the rest proposals, not decided |
 | [F45](#f45-faster-and-more-resilient-solar-system-predictions) | Faster and more resilient solar-system predictions | Requested 2026-12-03; stage 1 (User-Agent, one JPL request at a time, retries, timings) implemented 2026-12-03; Horizons reuse within a session done 2026-12-05; stages 2–4 proposed |
 | [F51](#f51-support-gaia-dr4-alongside-dr3) | Support Gaia DR4 alongside DR3 | Requested 2026-12-07. Repair the Heidelberg DR3 route, add opt-in DR4, and try IDIA first for SIMBAD. |
-| [F52](#f52-follow-up-planner-recovery-search-in-the-window-and-a-follow-up-list) | Follow-up planner, recovery search in the window and a follow-up list | Decided 2026-12-07; all three steps implemented 2026-12-07; one open question (an import button in the Search a session tab) |
+| [F52](#f52-follow-up-planner-recovery-search-in-the-window-and-a-follow-up-list) | Follow-up planner, recovery search in the window and a follow-up list | Implemented 2026-12-07 (all three steps, including background Prepare and search / Solve and search in the Search a session tab); separate short-arc ellipse request remains |
 
 Registration quality is owned by JTransient: [registration quality](../JTransient/FEATURE-REQUESTS.md#pt-5-registration-quality-and-shared-jitter-tolerances). ST-7 is closed: the maintainer confirmed that the [existing single faint-streak retention](../JTransient/ALGORITHM.md#135-faint-streak-search), using the shared elongation/size and shape checks, meets the request; no separate threshold is needed. The requested [plain-English scientific photometry overview](../JTransient/ALGORITHM.md#photometry-in-plain-english) is now in the algorithm reference. Application settings, reports and callers must follow any agreed engine changes in the same work.
 
@@ -677,10 +677,11 @@ Order within this step: JTransient (ellipse, motions, frames prepared once); the
   - **Real-data check:** a real session and the wide search for a known asteroid. JPL and SkyBoT answered in 114 s and named that asteroid at 0″, moving alike.
   - **Command line:** `identify --report recovery_<time>` asks the same question and records the answer. The object's own names come from the reports the recovery is linked to.
 
-- **Few-frame folders (2026-12-07):**
-  - Preparation has no lower limit on the number of frames, and the search needs no detection. A few frames can therefore already be imported and solved in the main window, or prepared and solved on the command line, then searched.
-  - For a folder of images that are not prepared yet, the tab now says how many there are and how to prepare them (main window or `prepare` / `solve` / `recover --session`).
-  - **Open question for the maintainer:** should the tab offer a button that imports the folder in the main window? It would replace the session open there, the one the Asteroids & Comets window belongs to.
+- **Few-frame folders and background preparation (decided and implemented 2026-12-07):**
+  - Preparation has no lower limit on the number of frames, and the search needs no detection.
+  - **Decision (made, 2026-12-07):** "Excellent please go ahead, please show the preparation live progress and allow the user to stop." Rather than importing into the main window (which would replace its open session), the **Search a session** tab prepares and solves the frames in the background on its own thread.
+  - **Prepare and search** (for unprepared images) and **Solve and search** (for prepared frames without a plate solution) run `SessionPreparation.prepare` (with question dialogs parented over the planner and Siril/conversion progress routed into the tab's inline progress bar), `SessionSolving.solveOne` (shared with the command line's `solve`), and `SessionSolving.checkAgainstGaia`, then open the session and run the search automatically.
+  - Live progress shows a monotonic progress bar with a ticking elapsed-seconds readout on long waits; **Stop** interrupts preparation, plate solving or Gaia fetching cleanly (leaving no working folders if stopped before preparation completes, and keeping already-prepared/solved frames if stopped later).
 
 **Implemented (2026-12-07): the follow-up list (step 3).**
 - **Adding:** **Add to follow-up list** / **Remove from follow-up list** in the planner (`FollowUpList`, `spacepixels_follow_up_list.json` in the settings folder). An entry holds the planner's inputs: the orbit, the ensemble without residuals, nights, latest observation, site, camera and observations. A trial orbit cannot be listed.
@@ -689,7 +690,7 @@ Order within this step: JTransient (ellipse, motions, frames prepared once); the
 - **Not available from the list:** the 3D orbit, ITF lines and keeping a recovery (they need the report window).
 
 Next:
-- the answer on the import button above.
+- open a separate request for weighting/trimming short-arc ensembles so their 3σ ellipses are not overstated.
 
 ### Follow-up list
 
@@ -706,7 +707,7 @@ The maintainer agreed to these proposals:
 ### Suggested order
 
 1. The shared rule and the planner window (implemented 2026-12-07: `PredictionReach`, `FollowUpForecast`, `FollowUpPlanner`; the command line's searchable limit, now 3′, comes from the shared rule).
-2. The recovery search in the window (decided 2026-12-07, in progress: the search itself, 3′ everywhere, searching beyond 3′ on request, the planner's stretches, the **Search a session** tab with its review, keeping a find as a recovery report, the export rule, the known-object look-up (window and command line) and guidance for unprepared few-frame folders are implemented; only an import button, awaiting a decision, remains).
+2. The recovery search in the window (implemented 2026-12-07: the search itself, 3′ everywhere, searching beyond 3′ on request, the planner's stretches, the **Search a session** tab with its review, keeping a find as a recovery report, the export rule, the known-object look-up in the window and command line, and background **Prepare and search** / **Solve and search** with live progress and **Stop**).
 3. The follow-up list (implemented 2026-12-07).
 
 ### Review notes (2026-12-07)

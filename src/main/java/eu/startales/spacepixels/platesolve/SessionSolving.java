@@ -1,0 +1,176 @@
+/*
+ * SpacePixels
+ *
+ * Copyright (c)2020-2026, Petros Pissias.
+ * See the LICENSE file included in this distribution.
+ *
+ * author: Petros Pissias <petrospis at gmail.com>
+ *
+ */
+package eu.startales.spacepixels.platesolve;
+
+import eu.startales.spacepixels.config.AppConfig;
+import eu.startales.spacepixels.fits.FitsFileInformation;
+import eu.startales.spacepixels.skycatalog.FetchStep;
+import eu.startales.spacepixels.skycatalog.PhotometryStars;
+import eu.startales.spacepixels.skycatalog.PlateCorrectionFitter;
+import eu.startales.spacepixels.skycatalog.SkyCatalogue;
+import eu.startales.spacepixels.skycatalog.SkyCatalogueClient;
+import eu.startales.spacepixels.skycatalog.SkyCatalogueStore;
+import eu.startales.spacepixels.skycatalog.SkyField;
+import io.github.ppissias.jplatesolve.PlateSolveOperation;
+import io.github.ppissias.jtransient.execution.CancellationScope;
+
+import java.io.File;
+import java.util.List;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+
+/**
+ * Plate solving a prepared session without the main window: one frame solved (the frames are aligned, so its solution
+ * serves them all), then the Gaia catalogue and the plate correction, as the command line's {@code solve} does. The
+ * Follow-up planner's Search a session tab uses it for a few frames taken to recover one object.
+ */
+public final class SessionSolving {
+    private SessionSolving() { }
+
+    /** A solved frame: the solver, the frame and how long it took. */
+    public record Solved(PlateSolveService.Solver solver, String frame, long seconds) { }
+
+    /**
+     * The Gaia catalogue and plate correction: the catalogue (null when it failed), what was done with each, worded as the
+     * command line reports it, the fetch's seconds by step (null when the catalogue was already there), and whether the
+     * catalogue could not be fetched.
+     */
+    public record GaiaCheck(SkyCatalogue catalogue, String catalogueStep, Object catalogueSeconds, String correctionStep, boolean failed) { }
+
+    /** The solver's name as the command line's {@code --solver} spells it. */
+    public static String name(PlateSolveService.Solver solver) {
+        return switch (solver) {
+            case ASTAP -> "astap";
+            case ASTROMETRY_NET -> "astrometry-net";
+            case LOCAL_SOLVER -> "local";
+        };
+    }
+
+    /** The solver as the window names it. */
+    public static String title(PlateSolveService.Solver solver) {
+        return switch (solver) {
+            case ASTAP -> "ASTAP";
+            case ASTROMETRY_NET -> "Astrometry.net (online)";
+            case LOCAL_SOLVER -> "Astrometry.net (local)";
+        };
+    }
+
+    /**
+     * Solves the middle frame with the solvers in order until one solves it, and writes the solution into its header.
+     * {@code log} hears "plate solving … with …", the solver's progress (indented two spaces) and "… failed: …";
+     * {@code attempts} gets one line per solver tried. Null when no solver solved it.
+     *
+     * @throws CancellationException when {@code cancelled} says so; the solve is stopped
+     */
+    public static Solved solveOne(FitsFileInformation[] files, AppConfig config, List<PlateSolveService.Solver> solvers,
+                                  Consumer<String> log, BooleanSupplier cancelled, List<String> attempts) throws InterruptedException {
+        if (files == null || files.length == 0) return null;
+        FitsFileInformation target = files[files.length / 2];
+        for (PlateSolveService.Solver solver : solvers) {
+            if (cancelled.getAsBoolean()) throw new CancellationException("The plate solve was stopped.");
+            log.accept("plate solving " + target.getFileName() + " with " + name(solver));
+            long start = System.currentTimeMillis();
+            try (PlateSolveService service = new PlateSolveService(config)) {
+                PlateSolveOperation operation = service.startSolve(target.getFilePath(), solver, p -> {
+                    if (p != null && p.message() != null) log.accept("  " + p.message());
+                });
+                var completion = operation.completion().toCompletableFuture();
+                PlateSolveOperation.Outcome outcome = null;
+                while (outcome == null) {
+                    if (cancelled.getAsBoolean()) {
+                        operation.cancel();
+                        throw new CancellationException("The plate solve was stopped.");
+                    }
+                    try {
+                        outcome = completion.get(200, TimeUnit.MILLISECONDS);
+                    } catch (TimeoutException waiting) {
+                        // Ask again.
+                    } catch (InterruptedException interrupted) {
+                        operation.cancel();
+                        throw interrupted;
+                    }
+                }
+                if (outcome.result() == null || !outcome.result().isSuccess()) {
+                    String reason = outcome.result() == null ? describe(outcome.cause())
+                            : outcome.result().getFailureReason() != null ? outcome.result().getFailureReason()
+                            : outcome.result().getWarning() != null ? "no solution found (" + outcome.result().getWarning() + ")"
+                            : "no solution found";
+                    attempts.add(name(solver) + ": failed: " + reason);
+                    log.accept(name(solver) + " failed: " + reason);
+                    continue;
+                }
+                try {
+                    service.updateFitsHeaderWithWCS(target.getFilePath(), outcome.result().getSolveInformation());
+                } finally {
+                    service.cleanupSolveArtifacts(target.getFilePath(), outcome.result());
+                }
+                attempts.add(name(solver) + ": solved");
+                return new Solved(solver, target.getFileName(), (System.currentTimeMillis() - start) / 1000);
+            } catch (CancellationException | InterruptedException stopped) {
+                throw stopped;
+            } catch (Exception failure) {
+                String reason = describe(failure.getCause() != null ? failure.getCause() : failure);
+                attempts.add(name(solver) + ": failed: " + reason);
+                log.accept(name(solver) + " failed: " + reason);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Fetches the Gaia catalogue (with the photometry check) unless the session has one, and fits the plate correction
+     * unless it has one. {@code log} hears what is fetched (progress indented two spaces).
+     */
+    public static GaiaCheck checkAgainstGaia(File prepared, FitsFileInformation[] files, AppConfig config, Consumer<String> log) throws Exception {
+        SkyCatalogueClient client = new SkyCatalogueClient(config);
+        SkyCatalogue catalogue = SkyCatalogueStore.load(prepared);
+        String catalogueStep;
+        Object seconds = null;
+        if (catalogue == null || catalogue.stars == null || catalogue.stars.isEmpty()) {
+            CancellationScope.check();
+            SkyField field = SkyField.ofFrames(files);
+            log.accept("Gaia catalogue " + field.sizeText() + " to G " + config.skyCatalogueStarMagnitude());
+            catalogue = client.fetch(field, config.skyCatalogueStarMagnitude(), (n, total, text) -> log.accept("  " + text));
+            if (catalogue != null) seconds = FetchStep.secondsByStep(catalogue.fetchSteps);
+            if (catalogue == null || catalogue.isEmpty() || (catalogue.stars.isEmpty() && !catalogue.problems.isEmpty())) {
+                return new GaiaCheck(null, "failed" + (catalogue == null ? "" : ": " + catalogue.problems), seconds, null, true);
+            }
+            CancellationScope.check();
+            catalogue.photometryCheck = PhotometryStars.checkSession(files, catalogue);
+            SkyCatalogueStore.save(prepared, catalogue);
+            catalogueStep = "fetched: " + catalogue.summary();
+        } else {
+            catalogueStep = "existing";
+        }
+        String correctionStep;
+        if (PlateSolutionCorrection.load(prepared) == null) {
+            CancellationScope.check();
+            log.accept("plate correction");
+            PlateSolutionCorrection correction = PlateCorrectionFitter.fit(files, catalogue, client, text -> log.accept("  " + text));
+            correction.initializeEnabled(null);
+            PlateSolutionCorrection.save(prepared, correction);
+            correctionStep = (correction.enabled ? "fitted and switched on: " : "fitted, not needed: ") + correction.improvementText();
+        } else {
+            correctionStep = "existing";
+        }
+        return new GaiaCheck(catalogue, catalogueStep, seconds, correctionStep, false);
+    }
+
+    /** A failure's message, with its type when the message alone would not say what happened. */
+    public static String describe(Object cause) {
+        if (!(cause instanceof Throwable t)) return cause == null ? "no solution found" : cause.toString();
+        for (Throwable c = t; c != null; c = c.getCause())
+            if (c instanceof java.net.ConnectException) return "could not connect to the solver" + (c.getMessage() == null ? "" : " (" + c.getMessage() + ")");
+        return t.getMessage() == null || t.getMessage().isBlank() ? t.getClass().getSimpleName() : t.getMessage();
+    }
+}

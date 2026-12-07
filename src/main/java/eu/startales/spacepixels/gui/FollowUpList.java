@@ -157,10 +157,11 @@ final class FollowUpList {
      * The planner's inputs for an entry, opened from the list: no report window behind it, so no 3D orbit, saved plan,
      * MPC tracklet matches or keeping a recovery; Gaia stars from {@code stars}.
      */
-    FollowUpPlanner.Inputs inputs(Entry e, FollowUpPlanner.StarFetcher stars) {
+    FollowUpPlanner.Inputs inputs(Entry e, FollowUpPlanner.StarFetcher stars,
+                                  java.util.function.Supplier<eu.startales.spacepixels.config.AppConfig> config) {
         List<FollowUpSkyViews.Observed> observed = e.observed().stream()
                 .map(p -> new FollowUpSkyViews.Observed(Instant.ofEpochMilli(p.timeMillis()), p.ra(), p.dec())).toList();
         return new FollowUpPlanner.Inputs(e.label(), e.orbit(), e.samples(), e.nights(), e.latest(), e.site(), e.camera(), observed, null, null, null, null,
-                stars, e.faintMover(), null, new Listing(this, new File(e.reportFolder()), e.objectId(), e.label(), false));
+                stars, e.faintMover(), null, new Listing(this, new File(e.reportFolder()), e.objectId(), e.label(), false), config);
     }
 }

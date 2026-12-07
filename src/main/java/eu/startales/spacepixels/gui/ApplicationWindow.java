@@ -883,7 +883,8 @@ public class ApplicationWindow {
             return;
         }
         followUpList = new FollowUpListWindow(frmIpodImage, FollowUpList.standard(), (field, magnitude) ->
-                new eu.startales.spacepixels.skycatalog.SkyCatalogueClient(applicationSettings.getConfig().copy()).fetchStars(field, magnitude));
+                new eu.startales.spacepixels.skycatalog.SkyCatalogueClient(applicationSettings.getConfig().copy()).fetchStars(field, magnitude),
+                applicationSettings::getConfig);
         followUpList.setVisible(true);
     }
 

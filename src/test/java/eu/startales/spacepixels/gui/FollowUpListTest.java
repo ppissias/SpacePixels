@@ -27,7 +27,7 @@ public class FollowUpListTest {
         var listing = new FollowUpList.Listing(list, report, "T1", "T1 · 20 Sep 2018", true);
         var inputs = new FollowUpPlanner.Inputs("T1", FollowUpPlannerTest.orbit(3), FollowUpPlannerTest.ensemble(), 1, latest,
                 FollowUpPlannerTest.ATHENS, new RecoveryPlanner.CameraContext(60, 40, 2.5),
-                List.of(new FollowUpSkyViews.Observed(latest, 10, 20)), null, null, null, null, null, false, null, listing);
+                List.of(new FollowUpSkyViews.Observed(latest, 10, 20)), null, null, null, null, null, false, null, listing, null);
 
         // Nothing is listed by opening the planner; the user adds it.
         var planner = new AtomicReference<FollowUpPlanner>();
@@ -54,7 +54,7 @@ public class FollowUpListTest {
 
         // The list window works out the next dark window and the limit, and opens the planner without the report.
         var window = new AtomicReference<FollowUpListWindow>();
-        SwingUtilities.invokeAndWait(() -> window.set(new FollowUpListWindow(null, list, null, () -> latest)));
+        SwingUtilities.invokeAndWait(() -> window.set(new FollowUpListWindow(null, list, null, null, () -> latest)));
         try {
             window.get().awaitWork();
             var model = window.get().model();
@@ -85,12 +85,12 @@ public class FollowUpListTest {
         Instant latest = FollowUpPlannerTest.EPOCH.plus(Duration.ofDays(80));
         var listing = new FollowUpList.Listing(list, report, "T2", "T2", true);
         var first = new FollowUpPlanner.Inputs("T2", FollowUpPlannerTest.orbit(3), List.of(), 1, latest, FollowUpPlannerTest.ATHENS,
-                null, List.of(), null, null, null, null, null, false, null, listing);
+                null, List.of(), null, null, null, null, null, false, null, listing, null);
         list.update(FollowUpList.entry(listing, first, Instant.now()));
         assertTrue("update does not add", list.entries().isEmpty());
         list.put(FollowUpList.entry(listing, first, Instant.parse("2026-01-01T00:00:00Z")));
         var later = new FollowUpPlanner.Inputs("T2", FollowUpPlannerTest.orbit(3.1), List.of(), 2, latest.plus(Duration.ofDays(2)),
-                FollowUpPlannerTest.ATHENS, null, List.of(), null, null, null, null, null, false, null, listing);
+                FollowUpPlannerTest.ATHENS, null, List.of(), null, null, null, null, null, false, null, listing, null);
         list.update(FollowUpList.entry(listing, later, Instant.now()));
         var entry = list.entries().getFirst();
         assertEquals(2, entry.nights());

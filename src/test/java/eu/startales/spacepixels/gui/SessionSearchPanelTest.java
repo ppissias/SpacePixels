@@ -1,9 +1,16 @@
 package eu.startales.spacepixels.gui;
 
+import eu.startales.spacepixels.config.AppConfig;
+import eu.startales.spacepixels.fits.FitsImportInteraction;
 import eu.startales.spacepixels.mpc.OrbitDetermination;
 import eu.startales.spacepixels.mpc.RecoveryReport;
 import eu.startales.spacepixels.mpc.TargetedSearch;
 import eu.startales.spacepixels.mpc.TargetedSearchTest;
+import eu.startales.spacepixels.platesolve.PlateSolveService;
+import eu.startales.spacepixels.platesolve.SessionSolving;
+import nom.tam.fits.BasicHDU;
+import nom.tam.fits.Fits;
+import nom.tam.fits.Header;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -13,7 +20,13 @@ import java.awt.image.BufferedImage;
 import java.io.File;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 import static org.junit.Assert.*;
 
@@ -26,9 +39,14 @@ public class SessionSearchPanelTest {
     }
 
     private static SessionSearchPanel panel(OrbitDetermination.Solution solution, SessionSearchPanel.Keeper kept) throws Exception {
+        return panel(solution, kept, null);
+    }
+
+    private static SessionSearchPanel panel(OrbitDetermination.Solution solution, SessionSearchPanel.Keeper kept,
+                                            Supplier<AppConfig> config) throws Exception {
         var panel = new AtomicReference<SessionSearchPanel>();
         SwingUtilities.invokeAndWait(() -> panel.set(new SessionSearchPanel(() -> TargetedSearch.Fitted.of(solution), () -> TargetedSearchTest.SITE,
-                "T7", kept)));
+                "T7", kept, config)));
         return panel.get();
     }
 
@@ -158,10 +176,239 @@ public class SessionSearchPanelTest {
             for (int i = 1; i <= 2; i++) assertTrue(new File(raw, "light_" + i + ".fits.fz").createNewFile());
             SwingUtilities.invokeAndWait(() -> tab.open(raw));
             assertTrue(tab.planText(), tab.planText().contains("2 images that are not prepared yet")
-                    && tab.planText().contains("No detection is needed"));
+                    && tab.planText().contains("no detection is needed"));
             assertFalse(tab.searchButton().isEnabled());
         } finally {
             tab.close();
+        }
+    }
+
+    /**
+     * Unprepared 32-bit float images without a plate solution: Prepare and search converts them into a prepared folder,
+     * shows live progress, solves one frame, runs the Gaia check and automatically searches for the object. A failed
+     * Gaia fetch warns in the review without blocking the search.
+     */
+    @Test public void preparesSolvesAndSearchesUnpreparedFrames() throws Exception {
+        var solution = TargetedSearchTest.solution(0.0066);
+        // Build a synthetic solved session first so we can capture its exact WCS headers, then save 32-bit float copies without WCS.
+        File solvedRef = temporary.newFolder("solved_ref");
+        double[] object = TargetedSearchTest.writeSession(solvedRef, solution, TargetedSearchTest.EPOCH.plus(Duration.ofDays(3)), 6,
+                Duration.ofMinutes(5), 18, solution.recoverySamples().getLast());
+        Header wcsTemplate = readHeader(new File(solvedRef, "frame_03.fit"));
+
+        File raw = temporary.newFolder("raw_visit");
+        for (int k = 1; k <= 6; k++) writeFloatCopyWithoutWcs(new File(solvedRef, String.format("frame_%02d.fit", k)),
+                new File(raw, String.format("light_%02d.fit", k)));
+
+        AppConfig cfg = new AppConfig();
+        cfg.astapExecutablePath = "C:\\fake\\astap.exe";
+        var tab = panel(solution, null, () -> cfg);
+        tab.interactions = (siril, progress) -> autoAcceptInteraction();
+        List<String> progressSeen = new ArrayList<>();
+        tab.solveStep = (files, settings, solvers, log, cancelled, attempts) -> {
+            assertEquals(List.of(PlateSolveService.Solver.ASTAP), solvers);
+            log.accept("solving " + files[files.length / 2].getFileName());
+            copyWcsHeaders(wcsTemplate, new File(files[files.length / 2].getFilePath()));
+            attempts.add("astap: solved");
+            return new SessionSolving.Solved(PlateSolveService.Solver.ASTAP, files[files.length / 2].getFileName(), 1);
+        };
+        tab.gaiaStep = (preparedFolder, files, settings, log) -> {
+            log.accept("asking Gaia");
+            SwingUtilities.invokeAndWait(() -> {
+                if (tab.progressShown()) progressSeen.add(tab.progressText());
+            });
+            return new SessionSolving.GaiaCheck(null, "failed: offline", null, null, true);
+        };
+        try {
+            SwingUtilities.invokeAndWait(() -> tab.open(raw));
+            assertTrue(tab.prepareButton().isVisible() && tab.prepareButton().isEnabled());
+            assertEquals("Prepare and search", tab.prepareButton().getText());
+            assertEquals(PlateSolveService.Solver.ASTAP, tab.solverChoiceBox().getSelectedItem());
+            assertTrue(tab.planText(), tab.planText().contains("Prepare and search"));
+
+            SwingUtilities.invokeAndWait(() -> tab.prepareButton().doClick());
+            // Wait for prepare -> open -> auto-search chain.
+            for (int round = 0; round < 3; round++) {
+                tab.awaitWork();
+                SwingUtilities.invokeAndWait(() -> { });
+            }
+            assertFalse("live progress was shown during preparation", progressSeen.isEmpty());
+            assertFalse("progress row hides when done", tab.progressShown());
+            assertFalse("prepare button hides once solved", tab.prepareButton().isVisible());
+            var review = tab.review();
+            assertNotNull(tab.verdictText(), review);
+            assertEquals(tab.verdictText(), TargetedSearch.FOUND, review.result().verdict());
+            double[] found = review.result().at(review.result().framesOnPath() / 2);
+            assertEquals(object[0], found[0], 1.5);
+            assertEquals(object[1], found[1], 1.5);
+            assertTrue("Gaia failure warning survives into the search review: " + tab.verdictText(),
+                    tab.verdictText().contains("Gaia stars could not be fetched"));
+        } finally {
+            tab.close();
+        }
+    }
+
+    /**
+     * When solving fails after preparation, the prepared frames are kept, the tab switches to Solve and search with the
+     * updated plan text, and trying another solver succeeds. Clicking Stop interrupts a blocked solve immediately.
+     */
+    @Test public void failedSolveTransitionsToSolveAndSearchAndStopInterrupts() throws Exception {
+        var solution = TargetedSearchTest.solution(0.0066);
+        File solvedRef = temporary.newFolder("solved_ref2");
+        TargetedSearchTest.writeSession(solvedRef, solution, TargetedSearchTest.EPOCH.plus(Duration.ofDays(3)), 4,
+                Duration.ofMinutes(5), 20, solution.recoverySamples().getLast());
+        Header wcsTemplate = readHeader(new File(solvedRef, "frame_02.fit"));
+
+        File raw = temporary.newFolder("raw_visit2");
+        for (int k = 1; k <= 4; k++) writeFloatCopyWithoutWcs(new File(solvedRef, String.format("frame_%02d.fit", k)),
+                new File(raw, String.format("img_%02d.fit", k)));
+
+        AppConfig cfg = new AppConfig();
+        cfg.astapExecutablePath = "C:\\fake\\astap.exe";
+        var tab = panel(solution, null, () -> cfg);
+        tab.interactions = (siril, progress) -> autoAcceptInteraction();
+
+        // First attempt: ASTAP fails.
+        tab.solveStep = (files, settings, solvers, log, cancelled, attempts) -> {
+            attempts.add("astap: failed: no solution found");
+            return null;
+        };
+        tab.gaiaStep = (preparedFolder, files, settings, log) -> new SessionSolving.GaiaCheck(null, "existing", null, "existing", false);
+        try {
+            SwingUtilities.invokeAndWait(() -> tab.open(raw));
+            SwingUtilities.invokeAndWait(() -> tab.prepareButton().doClick());
+            for (int round = 0; round < 3; round++) {
+                tab.awaitWork();
+                SwingUtilities.invokeAndWait(() -> { });
+            }
+            assertEquals("Solve and search", tab.prepareButton().getText());
+            assertTrue(tab.prepareButton().isVisible() && tab.prepareButton().isEnabled());
+            assertTrue("plan text updated from not-prepared to no-plate-solution: " + tab.planText(),
+                    tab.planText().contains("has no plate solution"));
+            assertTrue(tab.verdictText(), tab.verdictText().contains("did not solve them: no solution found"));
+
+            // Second attempt: Stop interrupts a waiting solve cleanly without losing the prepared frames.
+            CountDownLatch entered = new CountDownLatch(1);
+            AtomicBoolean interrupted = new AtomicBoolean();
+            tab.solveStep = (files, settings, solvers, log, cancelled, attempts) -> {
+                entered.countDown();
+                try {
+                    Thread.sleep(30_000);
+                } catch (InterruptedException stopped) {
+                    interrupted.set(true);
+                    throw stopped;
+                }
+                return null;
+            };
+            SwingUtilities.invokeAndWait(() -> {
+                tab.solverChoiceBox().setSelectedItem(PlateSolveService.Solver.ASTROMETRY_NET);
+                tab.prepareButton().doClick();
+            });
+            assertTrue("solve started", entered.await(5, TimeUnit.SECONDS));
+            SwingUtilities.invokeAndWait(() -> {
+                assertTrue(tab.stopButton().isEnabled());
+                assertTrue(tab.progressShown());
+                tab.stopButton().doClick();
+            });
+            for (int round = 0; round < 3; round++) {
+                tab.awaitWork();
+                SwingUtilities.invokeAndWait(() -> { });
+            }
+            assertTrue("Stop interrupted the blocked solve", interrupted.get());
+            assertTrue("verdict says stopped: " + tab.verdictText(), tab.verdictText().contains("Stopped"));
+            assertEquals("Solve and search", tab.prepareButton().getText());
+
+            // Third attempt: Astrometry.net succeeds and searches.
+            tab.solveStep = (files, settings, solvers, log, cancelled, attempts) -> {
+                assertEquals(List.of(PlateSolveService.Solver.ASTROMETRY_NET), solvers);
+                copyWcsHeaders(wcsTemplate, new File(files[files.length / 2].getFilePath()));
+                attempts.add("astrometry-net: solved");
+                return new SessionSolving.Solved(PlateSolveService.Solver.ASTROMETRY_NET, files[files.length / 2].getFileName(), 2);
+            };
+            SwingUtilities.invokeAndWait(() -> tab.prepareButton().doClick());
+            for (int round = 0; round < 4; round++) {
+                tab.awaitWork();
+                SwingUtilities.invokeAndWait(() -> { });
+            }
+            assertNotNull("search completed after second solver succeeded", tab.review());
+            assertEquals(tab.verdictText(), TargetedSearch.FOUND, tab.review().result().verdict());
+        } finally {
+            tab.close();
+        }
+    }
+
+    private static FitsImportInteraction autoAcceptInteraction() {
+        return new FitsImportInteraction() {
+            @Override public int confirm(String message, String title) { return YES; }
+            @Override public int choose(String message, String title, String[] options) { return 0; }
+            @Override public void error(String message, String title) { }
+            @Override public Progress progress(String title) { return new Progress() {
+                @Override public void onProgressUpdate(int percent, String message) { }
+                @Override public void close() { }
+            }; }
+        };
+    }
+
+    private static Header readHeader(File file) throws Exception {
+        try (Fits fits = new Fits(file)) {
+            return fits.getHDU(0).getHeader();
+        }
+    }
+
+    private static void writeFloatCopyWithoutWcs(File source, File target) throws Exception {
+        short[][] pixels;
+        String dateObs;
+        double exptime, fwhm;
+        try (Fits fits = new Fits(source)) {
+            BasicHDU<?> hdu = fits.getHDU(0);
+            pixels = (short[][]) hdu.getKernel();
+            Header h = hdu.getHeader();
+            dateObs = h.getStringValue("DATE-OBS");
+            exptime = h.getDoubleValue("EXPTIME", 60.0);
+            fwhm = h.getDoubleValue("FWHM", 3.0);
+        }
+        float[][] floats = new float[pixels.length][pixels[0].length];
+        for (int y = 0; y < pixels.length; y++) {
+            for (int x = 0; x < pixels[y].length; x++) floats[y][x] = (pixels[y][x] + 32768);
+        }
+        try (Fits fits = new Fits()) {
+            BasicHDU<?> hdu = Fits.makeHDU(floats);
+            Header h = hdu.getHeader();
+            h.addValue("DATE-OBS", dateObs, null);
+            h.addValue("EXPTIME", exptime, null);
+            h.addValue("FWHM", fwhm, null);
+            fits.addHDU(hdu);
+            fits.write(target);
+        }
+    }
+
+    private static void copyWcsHeaders(Header from, File target) {
+        try {
+            Object pixels;
+            Header existing;
+            try (Fits fits = new Fits(target)) {
+                BasicHDU<?> hdu = fits.getHDU(0);
+                pixels = hdu.getKernel();
+                existing = hdu.getHeader();
+            }
+            try (Fits fits = new Fits()) {
+                BasicHDU<?> hdu = Fits.makeHDU(pixels);
+                Header h = hdu.getHeader();
+                for (String key : List.of("BZERO", "BSCALE", "DATE-OBS", "EXPTIME", "FWHM", "SPOFFSET")) {
+                    if (existing.containsKey(key)) {
+                        var card = existing.findCard(key);
+                        if (card != null) h.addLine(card);
+                    }
+                }
+                for (String key : List.of("CTYPE1", "CTYPE2", "CRPIX1", "CRPIX2", "CRVAL1", "CRVAL2", "CD1_1", "CD1_2", "CD2_1", "CD2_2")) {
+                    var card = from.findCard(key);
+                    if (card != null) h.addLine(card);
+                }
+                fits.addHDU(hdu);
+                fits.write(target);
+            }
+        } catch (Exception failure) {
+            throw new RuntimeException(failure);
         }
     }
 

@@ -57,13 +57,14 @@ final class FollowUpPlanner extends JDialog {
      * may be too faint to be detected on its own on another night. {@code recovered} links a recovery kept from the
      * Search a session tab to the object, fits again and checks the known objects near it (null where none can be
      * kept, such as a trial orbit). {@code listing} puts the object on the follow-up list (null where it cannot be
-     * listed, such as a trial orbit).
+     * listed, such as a trial orbit). {@code config} gives the application settings, for preparing and solving a
+     * few frames in the Search a session tab (null where frames cannot be prepared there).
      */
     record Inputs(String id, FindOrb.Orbit orbit, List<FindOrb.Orbit> samples, int nights, Instant latest,
                   ObservingSite site, RecoveryPlanner.CameraContext camera, List<FollowUpSkyViews.Observed> observed,
                   MpcItfCatalog.FindingMatches itf, Instant itfSnapshot, Consumer<String> savePlan,
                   Consumer<Instant> open3d, StarFetcher stars, boolean faintMover, SessionSearchPanel.Keeper recovered,
-                  FollowUpList.Listing listing) { }
+                  FollowUpList.Listing listing, java.util.function.Supplier<eu.startales.spacepixels.config.AppConfig> config) { }
 
     /** The largest chart, in degrees across, for which Gaia stars are fetched. */
     static final double MAX_GAIA_WIDTH_DEGREES = 1.5;
@@ -136,7 +137,7 @@ final class FollowUpPlanner extends JDialog {
         this.forecast = new FollowUpForecast(inputs.orbit(), inputs.samples(), inputs.site(), inputs.latest(), inputs.nights());
         this.time = inputs.latest();
         this.searchPanel = new SessionSearchPanel(() -> new TargetedSearch.Fitted(inputs.orbit(), inputs.samples()), () -> forecast.site(),
-                inputs.id(), inputs.recovered());
+                inputs.id(), inputs.recovered(), inputs.config());
         var camera = inputs.camera();
         cameraWidth = camera != null && camera.hasFov() ? camera.fovWidthArcmin() : Double.NaN;
         cameraHeight = camera != null && camera.hasFov() ? camera.fovHeightArcmin() : Double.NaN;

@@ -6,12 +6,18 @@ import eu.startales.spacepixels.fits.FitsImportInteraction;
 import eu.startales.spacepixels.preparation.PreparationRequest;
 import javax.swing.JOptionPane;
 import javax.swing.SwingUtilities;
+import java.awt.Component;
 import java.util.concurrent.Callable;
 import java.util.concurrent.FutureTask;
+import java.util.function.BiConsumer;
 
 /** Synchronous decisions on the EDT, with conversion and progress production left on the import worker. */
 public final class GuiFitsImportInteraction implements FitsImportInteraction {
     private final String sirilPath;
+    /** The window that owns question dialogs, or null for the desktop. */
+    private final Component parent;
+    /** Inline progress sink for embedded callers (e.g. Follow-up planner), or null to show a modal progress dialog. */
+    private final BiConsumer<Integer, String> inlineProgress;
     /** Only this import adapter's worker accesses the attempt flag; prevents repeated alignment prompts after redirect. */
     private boolean alignmentAttempted;
     /** Set by the worker once the observer imports raw colour exposures anyway, so a redirect does not ask again. */
@@ -20,10 +26,21 @@ public final class GuiFitsImportInteraction implements FitsImportInteraction {
     private volatile java.nio.file.Path preparationFolder;
 
     /** Creates an adapter without an external alignment offer. */
-    public GuiFitsImportInteraction() { this(""); }
+    public GuiFitsImportInteraction() { this("", null, null); }
 
     /** Captures the configured CLI path before import starts; workers never read live settings. */
-    public GuiFitsImportInteraction(String sirilPath) { this.sirilPath = sirilPath; }
+    public GuiFitsImportInteraction(String sirilPath) { this(sirilPath, null, null); }
+
+    /**
+     * Captures the configured CLI path for an embedded preparation (such as the Follow-up planner): question dialogs
+     * open over {@code parent}, and progress updates go to {@code inlineProgress} instead of a modal progress dialog
+     * that would block the caller's Stop control.
+     */
+    public GuiFitsImportInteraction(String sirilPath, Component parent, BiConsumer<Integer, String> inlineProgress) {
+        this.sirilPath = sirilPath;
+        this.parent = parent;
+        this.inlineProgress = inlineProgress;
+    }
 
     /** Names the raw colour exposures and offers the preparation window, monochrome import or cancel. Worker thread. */
     @Override public RawColourChoice rawColour(BayerMosaic mosaic, java.io.File folder) {
@@ -92,12 +109,12 @@ public final class GuiFitsImportInteraction implements FitsImportInteraction {
     }
 
     @Override public int confirm(String message, String title) {
-        return onEdt(() -> JOptionPane.showConfirmDialog(null, message, title,
+        return onEdt(() -> JOptionPane.showConfirmDialog(parent, message, title,
                 JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE));
     }
 
     @Override public int choose(String message, String title, String[] options) {
-        return onEdt(() -> JOptionPane.showOptionDialog(null, choiceContent(message), title,
+        return onEdt(() -> JOptionPane.showOptionDialog(parent, choiceContent(message), title,
                 JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, options, options[0]));
     }
 
@@ -113,12 +130,21 @@ public final class GuiFitsImportInteraction implements FitsImportInteraction {
 
     @Override public void error(String message, String title) {
         onEdt(() -> {
-            JOptionPane.showMessageDialog(null, message, title, JOptionPane.ERROR_MESSAGE);
+            JOptionPane.showMessageDialog(parent, message, title, JOptionPane.ERROR_MESSAGE);
             return null;
         });
     }
 
     @Override public Progress progress(String title) {
+        if (inlineProgress != null) {
+            inlineProgress.accept(-1, title);
+            return new Progress() {
+                @Override public void onProgressUpdate(int percent, String message) {
+                    inlineProgress.accept(percent, message != null && !message.isBlank() ? message : title);
+                }
+                @Override public void close() { }
+            };
+        }
         ProcessingProgressDialog dialog = onEdt(() -> {
             ProcessingProgressDialog created = new ProcessingProgressDialog(null);
             created.setTitle(title);

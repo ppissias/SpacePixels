@@ -16,18 +16,13 @@ import eu.startales.spacepixels.platesolve.PlateSolutionCorrection;
 import eu.startales.spacepixels.platesolve.PlateSolveService;
 import eu.startales.spacepixels.preparation.SessionPreparation;
 import eu.startales.spacepixels.skycatalog.FetchStep;
-import eu.startales.spacepixels.skycatalog.PhotometryStars;
-import eu.startales.spacepixels.skycatalog.PlateCorrectionFitter;
 import eu.startales.spacepixels.skycatalog.SkyCatalogue;
-import eu.startales.spacepixels.skycatalog.SkyCatalogueClient;
-import eu.startales.spacepixels.skycatalog.SkyCatalogueStore;
 import eu.startales.spacepixels.skycatalog.SkyField;
 import eu.startales.spacepixels.solarsystem.SolarSystemClient;
 import eu.startales.spacepixels.solarsystem.SolarSystemDepth;
 import eu.startales.spacepixels.solarsystem.SolarSystemObjects;
 import eu.startales.spacepixels.solarsystem.SolarSystemQuery;
 import eu.startales.spacepixels.solarsystem.SolarSystemStore;
-import io.github.ppissias.jplatesolve.PlateSolveOperation;
 import io.github.ppissias.jtransient.config.DetectionConfig;
 import io.github.ppissias.jtransient.engine.AutoTuneProfile;
 
@@ -115,21 +110,9 @@ final class SessionSteps {
         }
     }
 
-    /** A failure's message, with its type when the message alone would not say what happened. */
-    private static String describe(Object cause) {
-        if (!(cause instanceof Throwable t)) return cause == null ? "no solution found" : cause.toString();
-        for (Throwable c = t; c != null; c = c.getCause())
-            if (c instanceof java.net.ConnectException) return "could not connect to the solver" + (c.getMessage() == null ? "" : " (" + c.getMessage() + ")");
-        return t.getMessage() == null || t.getMessage().isBlank() ? t.getClass().getSimpleName() : t.getMessage();
-    }
-
     /** The solver's name as {@code --solver} spells it. */
     static String solverName(PlateSolveService.Solver solver) {
-        return switch (solver) {
-            case ASTAP -> "astap";
-            case ASTROMETRY_NET -> "astrometry-net";
-            case LOCAL_SOLVER -> "local";
-        };
+        return eu.startales.spacepixels.platesolve.SessionSolving.name(solver);
     }
 
     /**
@@ -148,78 +131,28 @@ final class SessionSteps {
         try {
             FitsFileInformation[] files = read(prepared);
             if (WcsSolutionResolver.resolveUncorrected(null, files) == null) {
-                FitsFileInformation target = files[files.length / 2];
                 List<String> attempts = new ArrayList<>();
-                String solved = null;
-                for (PlateSolveService.Solver solver : solvers) {
-                    log.println(session.name() + ": plate solving " + target.getFileName() + " with " + solverName(solver));
-                    long start = System.currentTimeMillis();
-                    try (PlateSolveService service = new PlateSolveService(config)) {
-                        PlateSolveOperation operation = service.startSolve(target.getFilePath(), solver, p -> {
-                            if (p != null && p.message() != null) log.println("  " + p.message());
-                        });
-                        PlateSolveOperation.Outcome outcome = operation.completion().toCompletableFuture().get();
-                        if (outcome.result() == null || !outcome.result().isSuccess()) {
-                            String reason = outcome.result() == null ? describe(outcome.cause())
-                                    : outcome.result().getFailureReason() != null ? outcome.result().getFailureReason()
-                                    : outcome.result().getWarning() != null ? "no solution found (" + outcome.result().getWarning() + ")"
-                                    : "no solution found";
-                            attempts.add(solverName(solver) + ": failed: " + reason);
-                            log.println(session.name() + ": " + solverName(solver) + " failed: " + reason);
-                            continue;
-                        }
-                        try {
-                            service.updateFitsHeaderWithWCS(target.getFilePath(), outcome.result().getSolveInformation());
-                        } finally {
-                            service.cleanupSolveArtifacts(target.getFilePath(), outcome.result());
-                        }
-                        solved = "solved " + target.getFileName() + " with " + solverName(solver) + " in " + (System.currentTimeMillis() - start) / 1000 + " s";
-                        attempts.add(solverName(solver) + ": solved");
-                        break;
-                    } catch (Exception failure) {
-                        String reason = describe(failure.getCause() != null ? failure.getCause() : failure);
-                        attempts.add(solverName(solver) + ": failed: " + reason);
-                        log.println(session.name() + ": " + solverName(solver) + " failed: " + reason);
-                    }
-                }
+                // The shared solve speaks without the session's name; the log names it, as before.
+                var solved = eu.startales.spacepixels.platesolve.SessionSolving.solveOne(files, config, solvers,
+                        line -> log.println(line.startsWith("  ") ? line : session.name() + ": " + line), () -> false, attempts);
                 if (attempts.size() > 1) steps.put("solverAttempts", attempts);
                 if (solved == null) {
                     steps.put("plateSolution", "failed with " + String.join(", ", solvers.stream().map(SessionSteps::solverName).toList()));
                     return fail(entry, CliException.EXTERNAL, "Plate solving failed.");
                 }
-                steps.put("plateSolution", solved);
+                steps.put("plateSolution", "solved " + solved.frame() + " with " + solverName(solved.solver()) + " in " + solved.seconds() + " s");
                 files = read(prepared);
             } else {
                 steps.put("plateSolution", "existing");
             }
 
-            SkyCatalogueClient client = new SkyCatalogueClient(config);
-            SkyCatalogue catalogue = SkyCatalogueStore.load(prepared);
-            if (catalogue == null || catalogue.stars == null || catalogue.stars.isEmpty()) {
-                SkyField field = SkyField.ofFrames(files);
-                log.println(session.name() + ": Gaia catalogue " + field.sizeText() + " to G " + config.skyCatalogueStarMagnitude());
-                catalogue = client.fetch(field, config.skyCatalogueStarMagnitude(), (n, total, text) -> log.println("  " + text));
-                if (catalogue != null) steps.put("skyCatalogueSeconds", FetchStep.secondsByStep(catalogue.fetchSteps));
-                if (catalogue == null || catalogue.isEmpty() || (catalogue.stars.isEmpty() && !catalogue.problems.isEmpty())) {
-                    steps.put("skyCatalogue", "failed" + (catalogue == null ? "" : ": " + catalogue.problems));
-                    return fail(entry, CliException.EXTERNAL, "The sky catalogue could not be fetched.");
-                }
-                catalogue.photometryCheck = PhotometryStars.checkSession(files, catalogue);
-                SkyCatalogueStore.save(prepared, catalogue);
-                steps.put("skyCatalogue", "fetched: " + catalogue.summary());
-            } else {
-                steps.put("skyCatalogue", "existing");
-            }
-
-            if (PlateSolutionCorrection.load(prepared) == null) {
-                log.println(session.name() + ": plate correction");
-                PlateSolutionCorrection correction = PlateCorrectionFitter.fit(files, catalogue, client, text -> log.println("  " + text));
-                correction.initializeEnabled(null);
-                PlateSolutionCorrection.save(prepared, correction);
-                steps.put("plateCorrection", (correction.enabled ? "fitted and switched on: " : "fitted, not needed: ") + correction.improvementText());
-            } else {
-                steps.put("plateCorrection", "existing");
-            }
+            var gaia = eu.startales.spacepixels.platesolve.SessionSolving.checkAgainstGaia(prepared, files, config,
+                    line -> log.println(line.startsWith("  ") ? line : session.name() + ": " + line));
+            if (gaia.catalogueSeconds() != null) steps.put("skyCatalogueSeconds", gaia.catalogueSeconds());
+            steps.put("skyCatalogue", gaia.catalogueStep());
+            if (gaia.failed()) return fail(entry, CliException.EXTERNAL, "The sky catalogue could not be fetched.");
+            SkyCatalogue catalogue = gaia.catalogue();
+            steps.put("plateCorrection", gaia.correctionStep());
 
             SolarSystemQuery query = SolarSystemDepth.choose(SolarSystemQuery.of(files, config), files, catalogue).query();
             SolarSystemObjects saved = SolarSystemStore.load(prepared);

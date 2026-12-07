@@ -12,11 +12,19 @@ package eu.startales.spacepixels.gui;
 import eu.startales.spacepixels.board.Board;
 import eu.startales.spacepixels.board.BoardFrames;
 import eu.startales.spacepixels.board.Cutouts;
+import eu.startales.spacepixels.config.AppConfig;
+import eu.startales.spacepixels.detection.DataQualityAreas;
+import eu.startales.spacepixels.fits.FitsFileInformation;
+import eu.startales.spacepixels.fits.FitsImportService;
 import eu.startales.spacepixels.fits.ObservingSite;
+import eu.startales.spacepixels.fits.WcsSolutionResolver;
+import eu.startales.spacepixels.platesolve.PlateSolveService;
+import eu.startales.spacepixels.platesolve.SessionSolving;
 import eu.startales.spacepixels.mpc.PredictionReach;
 import eu.startales.spacepixels.mpc.RecoveryReport;
 import eu.startales.spacepixels.mpc.TargetedSearch;
 import eu.startales.spacepixels.preparation.PreparedFolders;
+import eu.startales.spacepixels.preparation.SessionPreparation;
 import io.github.ppissias.jtransient.config.DetectionConfig;
 import io.github.ppissias.jtransient.core.PathSearch;
 import io.github.ppissias.jtransient.execution.CancellationScope;
@@ -32,8 +40,14 @@ import java.util.Locale;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
@@ -83,7 +97,47 @@ final class SessionSearchPanel extends JPanel {
     private final JButton choose = new JButton("Choose session…");
     private final JButton search = new JButton("Search");
     private final JButton wide = new JButton("Search the whole ellipse anyway");
-    private final JButton cancel = new JButton("Cancel");
+    private final JButton cancel = new JButton("Stop");
+    private final Supplier<AppConfig> config;
+    private final JButton prepareButton = new JButton("Prepare and search");
+    private final JComboBox<PlateSolveService.Solver> solverChoice = new JComboBox<>();
+    private final JLabel solverLabel = new JLabel("Solver:");
+    private final JProgressBar progressBar = new JProgressBar(0, 100);
+    private final JLabel progressLabel = new JLabel(" ");
+    private final JPanel progressRow;
+    /** Current preparation step text and start time, so long waits (Siril, online plate solve, Gaia) show live seconds. */
+    private String progressBase = "";
+    private long progressStepStarted;
+    private final Timer progressClock = new Timer(1000, e -> refreshProgressText());
+    /** The folder that the prepare button works on, and whether its images still need preparing (else only solving). */
+    private File toPrepare;
+    private boolean needsPreparation;
+    /** Whether the work running is the preparation, whose progress is shown. */
+    private boolean preparing;
+    /** Whether the search starts once the session opened after preparation is planned. */
+    private boolean searchAfterOpen;
+    /** Note carried from preparation (e.g. a failed Gaia fetch) into the search review that follows it. */
+    private String prepNote;
+    /** Asks the preparation's questions (Siril path and inline progress sink); the window's dialogs, or another answerer in tests. */
+    BiFunction<String, BiConsumer<Integer, String>, eu.startales.spacepixels.fits.FitsImportInteraction> interactions =
+            (siril, progress) -> new GuiFitsImportInteraction(siril, this, progress);
+
+    /** Seam for plate solving one frame, defaulting to {@link SessionSolving#solveOne}. */
+    @FunctionalInterface
+    interface SolveStep {
+        SessionSolving.Solved solve(FitsFileInformation[] files, AppConfig config, List<PlateSolveService.Solver> solvers,
+                                    Consumer<String> log, BooleanSupplier cancelled, List<String> attempts) throws InterruptedException;
+    }
+
+    /** Seam for fetching Gaia and fitting the plate correction, defaulting to {@link SessionSolving#checkAgainstGaia}. */
+    @FunctionalInterface
+    interface GaiaStep {
+        SessionSolving.GaiaCheck check(File prepared, FitsFileInformation[] files, AppConfig config, Consumer<String> log) throws Exception;
+    }
+
+    SolveStep solveStep = SessionSolving::solveOne;
+    GaiaStep gaiaStep = SessionSolving::checkAgainstGaia;
+
     private final JLabel verdictLabel = new JLabel(" ");
     private final JPanel pictures = new JPanel(new FlowLayout(FlowLayout.LEFT, UiStyle.space(8), UiStyle.space(4)));
     private final JLabel measuredLabel = new JLabel(" ");
@@ -97,6 +151,7 @@ final class SessionSearchPanel extends JPanel {
     private String keptText;
     private RecoveryReport.Info knownInfo;
     private volatile AtomicBoolean running;
+    private volatile Future<?> currentTask;
 
     /**
      * @param fit    the orbit and ensemble searched for (asked for when a session is chosen)
@@ -104,9 +159,26 @@ final class SessionSearchPanel extends JPanel {
      * @param object the object as the user knows it, written into a kept recovery
      * @param kept   links a kept recovery to the object and checks the known objects near it; null when a find cannot
      *               be kept here (a trial orbit)
+     * @param config the application settings (Siril, the solvers, Gaia), for preparing and solving a few frames here;
+     *               null when the tab cannot prepare frames
      */
-    SessionSearchPanel(Supplier<TargetedSearch.Fitted> fit, Supplier<ObservingSite> site, String object, Keeper kept) {
+    SessionSearchPanel(Supplier<TargetedSearch.Fitted> fit, Supplier<ObservingSite> site, String object, Keeper kept,
+                       Supplier<AppConfig> config) {
         super(new BorderLayout());
+        this.config = config;
+        prepareButton.setToolTipText("Prepare the frames here as for detection, plate-solve one frame, check the solution against "
+                + "Gaia stars, then search; the main window's session is not changed");
+        prepareButton.addActionListener(e -> prepareAndSearch());
+        solverChoice.setToolTipText("The plate solver for one frame; set them up on the Astrometry Config tab");
+        solverChoice.setRenderer(new DefaultListCellRenderer() {
+            @Override public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean selected, boolean focus) {
+                return super.getListCellRendererComponent(list, value instanceof PlateSolveService.Solver s ? SessionSolving.title(s) : value,
+                        index, selected, focus);
+            }
+        });
+        progressBar.setStringPainted(true);
+        progressBar.setPreferredSize(new Dimension(UiStyle.space(260), progressBar.getPreferredSize().height));
+        progressRow = row(progressBar, progressLabel);
         this.fit = fit;
         this.site = site;
         this.object = object;
@@ -122,9 +194,10 @@ final class SessionSearchPanel extends JPanel {
         search.addActionListener(e -> runSearch(plan));
         wide.setToolTipText("Search the whole ellipse beyond 3′, where it lies on the frames: slower, and only a brighter object stands out");
         wide.addActionListener(e -> runSearch(widePlan));
+        cancel.setToolTipText("Stop the preparation or the search");
         cancel.addActionListener(e -> {
-            AtomicBoolean current = running;
-            if (current != null) current.set(true);
+            stopRunning();
+            if (preparing) progressLabel.setText("Stopping…");
         });
         planLabel.setVerticalAlignment(SwingConstants.TOP);
         verdictLabel.setVerticalAlignment(SwingConstants.TOP);
@@ -137,6 +210,8 @@ final class SessionSearchPanel extends JPanel {
                 + "must be prepared and plate-solved, as for detection.</div></html>")));
         top.add(left(row(choose, folderLabel)));
         top.add(left(planLabel));
+        top.add(left(row(prepareButton, solverLabel, solverChoice)));
+        top.add(left(progressRow));
         top.add(left(row(search, wide, cancel)));
         top.add(Box.createVerticalStrut(UiStyle.space(6)));
         top.add(left(verdictLabel));
@@ -168,10 +243,18 @@ final class SessionSearchPanel extends JPanel {
         return row;
     }
 
-    /** Stops the search thread; the planner calls this when it closes. */
-    void close() {
+    /** Stops the running task, cancelling any blocking solve, network or preparation work. */
+    private void stopRunning() {
         AtomicBoolean current = running;
         if (current != null) current.set(true);
+        Future<?> task = currentTask;
+        if (task != null) task.cancel(true);
+    }
+
+    /** Stops the search thread; the planner calls this when it closes. */
+    void close() {
+        progressClock.stop();
+        stopRunning();
         searcher.shutdownNow();
     }
 
@@ -203,22 +286,36 @@ final class SessionSearchPanel extends JPanel {
 
     /** Opens a session: finds where the orbit falls in its frames and what the search would cover, on the search thread. */
     void open(File chosen) {
+        open(chosen, null);
+    }
+
+    private void open(File chosen, String carriedNote) {
         File frames = preparedFolder(chosen);
         clearResult();
+        prepNote = carriedNote;
         path = null;
         plan = null;
         widePlan = null;
         prepared = frames;
+        toPrepare = null;
+        preparing = false;
         folderLabel.setText(chosen.getName());
         if (frames == null) {
             int images = images(chosen);
+            if (images > 0 && config != null) {
+                toPrepare = chosen;
+                needsPreparation = true;
+                fillSolvers();
+            }
             planLabel.setText("<html><div style='width:" + UiStyle.space(640) + "px'>" + (images == 0
                     ? "No prepared frames in " + escape(chosen.getName()) + ": prepare the session first, as for detection."
                     : escape(chosen.getName()) + " holds " + images + (images == 1 ? " image" : " images") + " that are not prepared yet. "
-                    + "A few frames are enough. Import them in the main window (<b>Import Aligned Frames…</b>, or <b>Prepare Frames…</b> "
-                    + "for exposures that still need calibration or alignment) and plate-solve one frame there. No detection is needed. "
-                    + "Then choose this folder here again. On the command line: <code>prepare</code>, <code>solve</code>, then "
-                    + "<code>recover --session</code>.") + "</div></html>");
+                    + "A few frames are enough, and no detection is needed. " + (config != null
+                    ? "<b>Prepare and search</b> prepares them here as for detection, plate-solves one frame with the solver "
+                    + "chosen, checks the solution against Gaia stars, then searches. The main window's session is not changed. "
+                    + "Exposures that still need calibration go through <b>Prepare Frames…</b> in the main window first."
+                    : "Import them in the main window and plate-solve one frame there, then choose this folder here again.")
+                    + " On the command line: <code>prepare</code>, <code>solve</code>, then <code>recover --session</code>.") + "</div></html>");
             showState();
             return;
         }
@@ -228,7 +325,17 @@ final class SessionSearchPanel extends JPanel {
         run(token -> {
             var onPath = TargetedSearch.path(fitted, frames, null, null, null, fallback);
             if (onPath == null) {
-                return (Runnable) () -> planLabel.setText("<html>" + escape(frames.getName()) + " has no plate solution: solve the session first.</html>");
+                return (Runnable) () -> {
+                    searchAfterOpen = false;
+                    if (config != null) {
+                        toPrepare = frames;
+                        needsPreparation = false;
+                        fillSolvers();
+                    }
+                    planLabel.setText("<html>" + escape(frames.getName()) + " has no plate solution: " + (config != null
+                            ? "<b>Solve and search</b> plate-solves one frame here, checks it against Gaia stars, then searches."
+                            : "solve the session first.") + "</html>");
+                };
             }
             var standard = TargetedSearch.plan(onPath, fitted, null, false);
             var beyond = standard.refusal() != null && standard.uncertaintyArcsec() > PredictionReach.SEARCHABLE_ARCSEC
@@ -238,6 +345,16 @@ final class SessionSearchPanel extends JPanel {
                 plan = standard;
                 widePlan = beyond != null && beyond.refusal() == null ? beyond : null;
                 planLabel.setText(describe(onPath, standard, beyond));
+                if (searchAfterOpen) {
+                    searchAfterOpen = false;
+                    if (standard.refusal() == null) {
+                        SwingUtilities.invokeLater(() -> runSearch(plan));
+                    } else if (prepNote != null) {
+                        verdictLabel.setText("<html>" + escape(prepNote) + "</html>");
+                    }
+                } else if (prepNote != null) {
+                    verdictLabel.setText("<html>" + escape(prepNote) + "</html>");
+                }
             };
         });
     }
@@ -393,7 +510,9 @@ final class SessionSearchPanel extends JPanel {
         keptFolder = null;
         knownInfo = null;
         var r = built.result();
-        verdictLabel.setText(verdictHtml(r));
+        String html = verdictHtml(r);
+        if (prepNote != null) html = html.replace("</html>", "<br>" + escape(prepNote) + "</html>");
+        verdictLabel.setText(html);
         pictures.removeAll();
         if (built.stack() != null) {
             pictures.add(picture(Cutouts.render(built.stack()), STACK_ZOOM, "Along the motion found"));
@@ -522,6 +641,160 @@ final class SessionSearchPanel extends JPanel {
         knownInfo = RecoveryReport.load(keptFolder);
     }
 
+    /** The solvers set up on the Astrometry Config tab, the window's default (ASTAP) first; the online service always. */
+    private void fillSolvers() {
+        AppConfig settings = config.get();
+        Object chosen = solverChoice.getSelectedItem();
+        solverChoice.removeAllItems();
+        if (settings.astapExecutablePath != null && !settings.astapExecutablePath.isBlank()) solverChoice.addItem(PlateSolveService.Solver.ASTAP);
+        if (settings.localSolverAddress != null && !settings.localSolverAddress.isBlank()) solverChoice.addItem(PlateSolveService.Solver.LOCAL_SOLVER);
+        solverChoice.addItem(PlateSolveService.Solver.ASTROMETRY_NET);
+        if (chosen != null) solverChoice.setSelectedItem(chosen);
+    }
+
+    /**
+     * Prepares the chosen images as for detection (without the main window's session), plate-solves one frame, checks
+     * the solution against Gaia stars, then opens the prepared frames and searches. Shows the progress; <b>Stop</b>
+     * stops it, and a stopped preparation leaves no working folders.
+     */
+    private void prepareAndSearch() {
+        File folder = toPrepare;
+        if (folder == null || config == null) return;
+        boolean prepare = needsPreparation;
+        AppConfig settings = config.get().copy();
+        PlateSolveService.Solver solver = (PlateSolveService.Solver) solverChoice.getSelectedItem();
+        if (solver == null) solver = PlateSolveService.Solver.ASTROMETRY_NET;
+        PlateSolveService.Solver chosenSolver = solver;
+        clearResult();
+        prepNote = null;
+        preparing = true;
+        progress(0, prepare ? "Preparing the frames…" : "Plate solving…");
+        run(token -> {
+            File publishedFrames = prepare ? null : folder;
+            boolean solvedFrames = false;
+            try {
+                File frames;
+                FitsFileInformation[] files;
+                if (prepare) {
+                    // The preparation reports its stages one after the other, each from its own start: the bar only moves on.
+                    var reached = new AtomicInteger();
+                    BiConsumer<Integer, String> prepProgress = (percent, message) -> {
+                        int mapped = percent >= 0 ? reached.accumulateAndGet(Math.min(70, percent * 70 / 100), Math::max) : -1;
+                        progress(mapped, "Preparing: " + message);
+                    };
+                    var interaction = interactions.apply(settings.sirilExecutablePath, prepProgress);
+                    var result = SessionPreparation.prepare(folder, interaction, new SessionPreparation.Options(false, false, true),
+                            prepProgress::accept);
+                    if (!result.prepared()) {
+                        String why = interaction instanceof GuiFitsImportInteraction gui && gui.preparationFolder() != null
+                                ? "Raw colour exposures are prepared with <b>Prepare Frames…</b> in the main window; choose the prepared folder here then."
+                                : escape(result.declined());
+                        return () -> stopped("Not prepared: " + why);
+                    }
+                    SessionPreparation.removeIntermediates(result.source(), result.intermediates(), result.existingFolders(), result.folder());
+                    try {
+                        DataQualityAreas.apply(result.folder(), result.files());
+                    } catch (java.io.IOException unreadable) {
+                        // As the import: masks that cannot be read do not stop the preparation.
+                    }
+                    frames = result.folder();
+                    publishedFrames = frames;
+                    files = result.files();
+                } else {
+                    frames = folder;
+                    files = read(frames);
+                }
+                CancellationScope.check();
+                if (WcsSolutionResolver.resolveUncorrected(null, files) == null) {
+                    progress(70, "Plate solving with " + SessionSolving.title(chosenSolver) + "…");
+                    List<String> attempts = new ArrayList<>();
+                    var solved = solveStep.solve(files, settings, List.of(chosenSolver), line -> progress(-1, "Plate solving with "
+                            + SessionSolving.title(chosenSolver) + ": " + line.trim()),
+                            token::get, attempts);
+                    if (solved == null) {
+                        String why = attempts.isEmpty() ? "" : attempts.getFirst().replaceFirst("^[a-z-]+: failed: ", "");
+                        File kept = frames;
+                        String message = prepare
+                                ? "The frames are prepared in " + escape(kept.getName()) + ", but " + SessionSolving.title(chosenSolver)
+                                + " did not solve them: " + escape(why) + ". Try another solver with <b>Solve and search</b>."
+                                : SessionSolving.title(chosenSolver) + " did not solve " + escape(kept.getName()) + ": " + escape(why)
+                                + ". Try another solver with <b>Solve and search</b>.";
+                        return () -> {
+                            preparing = false;
+                            open(kept);
+                            stopped(message);
+                        };
+                    }
+                    solvedFrames = true;
+                    files = read(frames);
+                } else {
+                    solvedFrames = true;
+                }
+                CancellationScope.check();
+                progress(85, "Checking the plate solution against Gaia stars…");
+                var gaia = gaiaStep.check(frames, files, settings, line -> progress(-1, "Gaia: " + line.trim()));
+                CancellationScope.check();
+                File ready = frames;
+                String gaiaProblem = gaia.failed() ? "Gaia stars could not be fetched (" + gaia.catalogueStep()
+                        + "): the search runs, but a kept recovery cannot be reduced until they are." : null;
+                return () -> {
+                    preparing = false;
+                    searchAfterOpen = true;
+                    open(ready, gaiaProblem);
+                };
+            } catch (CancellationException | InterruptedException stopped) {
+                File kept = publishedFrames;
+                boolean solvedNow = solvedFrames;
+                if (kept != null) {
+                    String message = solvedNow
+                            ? "Stopped during the Gaia check. The prepared and solved frames are kept in " + escape(kept.getName()) + "."
+                            : prepare
+                            ? "Stopped during plate solving. The prepared frames are kept in " + escape(kept.getName()) + "."
+                            : "Stopped.";
+                    return () -> {
+                        preparing = false;
+                        open(kept);
+                        stopped(message);
+                    };
+                }
+                throw stopped;
+            } catch (Exception failed) {
+                String message = failed.getMessage() == null ? failed.getClass().getSimpleName() : failed.getMessage();
+                return () -> stopped("The preparation failed: " + escape(message));
+            }
+        });
+    }
+
+    private static FitsFileInformation[] read(File folder) throws Exception {
+        try (FitsImportService importer = new FitsImportService(folder, null)) {
+            return importer.readHeaders();
+        }
+    }
+
+    /** Shows a preparation step: {@code percent} of the way (-1 keeps it), and what is being done. Any thread. */
+    private void progress(int percent, String text) {
+        SwingUtilities.invokeLater(() -> {
+            if (!preparing) return;
+            if (percent >= 0) progressBar.setValue(percent);
+            if (!text.equals(progressBase)) {
+                progressBase = text;
+                progressStepStarted = System.currentTimeMillis();
+            }
+            refreshProgressText();
+        });
+    }
+
+    private void refreshProgressText() {
+        if (!preparing || progressBase.isEmpty()) return;
+        long elapsed = (System.currentTimeMillis() - progressStepStarted) / 1000;
+        progressLabel.setText(elapsed >= 2 ? progressBase + " (" + elapsed + " s)" : progressBase);
+    }
+
+    private void stopped(String html) {
+        preparing = false;
+        verdictLabel.setText("<html><div style='width:" + UiStyle.space(640) + "px'>" + html + "</div></html>");
+    }
+
     private void clearResult() {
         review = null;
         verdictLabel.setText(" ");
@@ -531,38 +804,48 @@ final class SessionSearchPanel extends JPanel {
         pictures.repaint();
     }
 
-    /** Work on the search thread, cancelled by <b>Cancel</b>; it gives what to show on the event thread. */
+    /** Work on the search thread, stopped by <b>Stop</b>; it gives what to show on the event thread. */
     private interface Work {
         Runnable run(AtomicBoolean cancelled) throws Exception;
     }
 
     private void run(Work work) {
         AtomicBoolean cancelled = new AtomicBoolean();
-        AtomicBoolean previous = running;
-        if (previous != null) previous.set(true);
+        stopRunning();
         running = cancelled;
         showState();
         try {
-            searcher.execute(() -> {
+            currentTask = searcher.submit(() -> {
                 Runnable show;
                 try (CancellationScope ignored = CancellationScope.open(cancelled::get)) {
                     show = work.run(cancelled);
-                } catch (CancellationException stopped) {
-                    show = () -> verdictLabel.setText("Cancelled.");
+                } catch (CancellationException | InterruptedException stopped) {
+                    show = () -> {
+                        verdictLabel.setText(preparing ? "Stopped. A stopped preparation leaves no working folders." : "Stopped.");
+                        preparing = false;
+                    };
                 } catch (Exception | OutOfMemoryError failure) {
                     String message = failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage();
-                    show = () -> verdictLabel.setText("<html>The search failed: " + escape(message) + "</html>");
+                    show = () -> {
+                        preparing = false;
+                        verdictLabel.setText("<html>The search failed: " + escape(message) + "</html>");
+                    };
+                } finally {
+                    // Clear any leftover interrupt flag so the single search thread stays clean for the next run.
+                    Thread.interrupted();
                 }
                 Runnable shown = show;
                 SwingUtilities.invokeLater(() -> {
                     if (running != cancelled) return;
                     running = null;
+                    currentTask = null;
                     shown.run();
                     showState();
                 });
             });
         } catch (java.util.concurrent.RejectedExecutionException closed) {
             running = null;
+            currentTask = null;
         }
     }
 
@@ -577,6 +860,20 @@ final class SessionSearchPanel extends JPanel {
         wide.setVisible(widePlan != null);
         wide.setEnabled(!busy && widePlan != null);
         cancel.setEnabled(busy);
+        boolean canPrepare = toPrepare != null && config != null;
+        prepareButton.setText(needsPreparation ? "Prepare and search" : "Solve and search");
+        prepareButton.setVisible(canPrepare);
+        prepareButton.setEnabled(canPrepare && !busy);
+        solverLabel.setVisible(canPrepare);
+        solverChoice.setVisible(canPrepare);
+        solverChoice.setEnabled(canPrepare && !busy);
+        boolean showProgress = busy && preparing;
+        progressRow.setVisible(showProgress);
+        if (showProgress) {
+            if (!progressClock.isRunning()) progressClock.start();
+        } else {
+            progressClock.stop();
+        }
     }
 
     private static String escape(String text) {
@@ -595,6 +892,13 @@ final class SessionSearchPanel extends JPanel {
     TargetedSearch.Plan widePlan() { return widePlan; }
     Review review() { return review; }
     String planText() { return planLabel.getText(); }
+    JButton prepareButton() { return prepareButton; }
+    JComboBox<PlateSolveService.Solver> solverChoiceBox() { return solverChoice; }
+    JButton stopButton() { return cancel; }
+    boolean isBusy() { return running != null; }
+    boolean progressShown() { return progressRow.isVisible(); }
+    /** The progress bar's value and the step shown. */
+    String progressText() { return progressBar.getValue() + "% " + progressLabel.getText(); }
     String verdictText() { return verdictLabel.getText(); }
     JButton searchButton() { return search; }
     JButton wideButton() { return wide; }

@@ -35,6 +35,7 @@ final class FollowUpListWindow extends JDialog {
 
     private final FollowUpList list;
     private final FollowUpPlanner.StarFetcher stars;
+    private final java.util.function.Supplier<eu.startales.spacepixels.config.AppConfig> config;
     private final DefaultTableModel model = new DefaultTableModel(COLUMNS, 0) {
         @Override public boolean isCellEditable(int row, int column) { return false; }
     };
@@ -53,14 +54,17 @@ final class FollowUpListWindow extends JDialog {
     /** The time the windows are counted from; the current time unless a test sets it. */
     private final java.util.function.Supplier<Instant> now;
 
-    FollowUpListWindow(Window owner, FollowUpList list, FollowUpPlanner.StarFetcher stars) {
-        this(owner, list, stars, Instant::now);
+    FollowUpListWindow(Window owner, FollowUpList list, FollowUpPlanner.StarFetcher stars,
+                       java.util.function.Supplier<eu.startales.spacepixels.config.AppConfig> config) {
+        this(owner, list, stars, config, Instant::now);
     }
 
-    FollowUpListWindow(Window owner, FollowUpList list, FollowUpPlanner.StarFetcher stars, java.util.function.Supplier<Instant> now) {
+    FollowUpListWindow(Window owner, FollowUpList list, FollowUpPlanner.StarFetcher stars,
+                       java.util.function.Supplier<eu.startales.spacepixels.config.AppConfig> config, java.util.function.Supplier<Instant> now) {
         super(owner, "Follow-up list", ModalityType.MODELESS);
         this.list = list;
         this.stars = stars;
+        this.config = config;
         this.now = now;
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
         JPanel content = new JPanel(new BorderLayout(0, UiStyle.space(6)));
@@ -168,7 +172,7 @@ final class FollowUpListWindow extends JDialog {
         var entry = chosen();
         if (entry == null) return;
         if (planner != null) planner.dispose();
-        planner = new FollowUpPlanner(this, list.inputs(entry, stars));
+        planner = new FollowUpPlanner(this, list.inputs(entry, stars, config));
         planner.addWindowListener(new java.awt.event.WindowAdapter() {
             @Override public void windowClosed(java.awt.event.WindowEvent e) {
                 if (e.getWindow() == planner) planner = null;

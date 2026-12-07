@@ -2607,7 +2607,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                 observed, itf, itfSnapshotTime, text -> saveRecoveryPlan(saveId, text),
                 open3dAtJd == null ? null : time -> open3dAtJd.accept(OrbitGeometry.instantToJd(time)),
                 (field, magnitude) -> new eu.startales.spacepixels.skycatalog.SkyCatalogueClient(appConfigSnapshot).fetchStars(field, magnitude),
-                faintMover, recovered, listing);
+                faintMover, recovered, listing, settings == null ? null : settings::getConfig);
         followUpPlanner = new FollowUpPlanner(this, inputs);
         followUpPlanner.addWindowListener(new java.awt.event.WindowAdapter() {
             @Override public void windowClosed(java.awt.event.WindowEvent e) {
