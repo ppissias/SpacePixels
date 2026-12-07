@@ -395,8 +395,8 @@ final class ResidualReviewSectionWriter {
             int cx = (int) Math.round(mean(source, true));
             int cy = (int) Math.round(mean(source, false));
             sourceLevels.add(TrackVisualizationRenderer.sharedDisplayLevels(() -> frames.stream().map(frameIndex ->
-                    TrackVisualizationRenderer.robustEdgeAwareCrop(
-                            context.rawFrames.get(frameIndex), cx, cy, COMMON_MOTION_PANEL, COMMON_MOTION_PANEL)).iterator(),
+                    TrackVisualizationRenderer.animationCrop(context, frameIndex, cx, cy, COMMON_MOTION_PANEL,
+                            COMMON_MOTION_PANEL)).iterator(),
                     context.settings));
         }
         List<BufferedImage> gifFrames = new ArrayList<>();
@@ -411,7 +411,9 @@ final class ResidualReviewSectionWriter {
                 }
                 int cx = (int) Math.round(mean(source, true));
                 int cy = (int) Math.round(mean(source, false));
-                BufferedImage panel = croppedDisplay(context.rawFrames.get(frameIndex), cx, cy, sourceLevels.get(s));
+                BufferedImage panel = toRgbPanel(TrackVisualizationRenderer.createDisplayImageAtLevels(
+                        TrackVisualizationRenderer.animationCrop(context, frameIndex, cx, cy, COMMON_MOTION_PANEL,
+                                COMMON_MOTION_PANEL), sourceLevels.get(s)));
                 Graphics2D g2d = panel.createGraphics();
                 g2d.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
                 DetectedObject hit = pointOnFrame(source, frameIndex);
@@ -430,7 +432,7 @@ final class ResidualReviewSectionWriter {
                 if (first) {
                     g2d.setFont(new Font("Segoe UI", Font.BOLD, 12));
                     g2d.setColor(new Color(255, 255, 255, 230));
-                    g2d.drawString(TrackVisualizationRenderer.frameLabel(context, frameIndex), 8, COMMON_MOTION_PANEL - 8);
+                    g2d.drawString(TrackVisualizationRenderer.animationFrameLabel(context, frameIndex), 8, COMMON_MOTION_PANEL - 8);
                     first = false;
                 }
                 g2d.dispose();
@@ -513,10 +515,6 @@ final class ResidualReviewSectionWriter {
         return toRgbPanel(TrackVisualizationRenderer.createDisplayImage(crop, settings));
     }
 
-    private static BufferedImage croppedDisplay(short[][] image, int cx, int cy, double[] levels) {
-        short[][] crop = TrackVisualizationRenderer.robustEdgeAwareCrop(image, cx, cy, COMMON_MOTION_PANEL, COMMON_MOTION_PANEL);
-        return toRgbPanel(TrackVisualizationRenderer.createDisplayImageAtLevels(crop, levels));
-    }
 
     private static BufferedImage toRgbPanel(BufferedImage gray) {
         BufferedImage panel = new BufferedImage(gray.getWidth(), gray.getHeight(), BufferedImage.TYPE_INT_RGB);
@@ -643,22 +641,19 @@ final class ResidualReviewSectionWriter {
             Map<Integer, DetectedObject> pointByFrame = buildPointByFrameMap(track);
             List<Integer> sampledIndices = context.sampleFrames(mandatoryFrames, 12);
             double[] rescueLevels = TrackVisualizationRenderer.sharedDisplayLevels(() -> sampledIndices.stream().map(frameIndex ->
-                    TrackVisualizationRenderer.robustEdgeAwareCrop(
-                            context.rawFrames.get(frameIndex),
-                            cropBounds.fixedCenterX, cropBounds.fixedCenterY,
-                            cropBounds.trackBoxWidth, cropBounds.trackBoxHeight)).iterator(), context.settings);
+                    TrackVisualizationRenderer.animationCrop(context, frameIndex, cropBounds)).iterator(), context.settings);
             List<BufferedImage> contextFrames = new ArrayList<>();
             for (int frameIndex : sampledIndices) {
                 DetectedObject detectedPoint = pointByFrame.get(frameIndex);
                 String pointLabel = detectedPoint != null ? "P" + (track.points.indexOf(detectedPoint) + 1) : null;
-                BufferedImage frameImage = TrackVisualizationRenderer.createStarCentricHighlightedFrame(
-                        context.rawFrames.get(frameIndex),
+                BufferedImage frameImage = TrackVisualizationRenderer.createHighlightedCrop(
+                        TrackVisualizationRenderer.animationCrop(context, frameIndex, cropBounds),
                         cropBounds,
                         detectedPoint,
                         context.settings,
                         LOCAL_RESCUE_COLOR,
                         pointLabel,
-                        TrackVisualizationRenderer.frameLabel(context, frameIndex),
+                        TrackVisualizationRenderer.animationFrameLabel(context, frameIndex),
                         true,
                         rescueLevels);
                 contextFrames.add(frameImage);
@@ -770,22 +765,19 @@ final class ResidualReviewSectionWriter {
             Map<Integer, DetectedObject> pointByFrame = buildPointByFrameMap(track);
             List<Integer> sampledIndices = context.sampleFrames(mandatoryFrames, 12);
             double[] clusterLevels = TrackVisualizationRenderer.sharedDisplayLevels(() -> sampledIndices.stream().map(frameIndex ->
-                    TrackVisualizationRenderer.robustEdgeAwareCrop(
-                            context.rawFrames.get(frameIndex),
-                            cropBounds.fixedCenterX, cropBounds.fixedCenterY,
-                            cropBounds.trackBoxWidth, cropBounds.trackBoxHeight)).iterator(), context.settings);
+                    TrackVisualizationRenderer.animationCrop(context, frameIndex, cropBounds)).iterator(), context.settings);
             List<BufferedImage> contextFrames = new ArrayList<>();
             for (int frameIndex : sampledIndices) {
                 DetectedObject detectedPoint = pointByFrame.get(frameIndex);
                 String pointLabel = detectedPoint != null ? "P" + (track.points.indexOf(detectedPoint) + 1) : null;
-                BufferedImage frameImage = TrackVisualizationRenderer.createStarCentricHighlightedFrame(
-                        context.rawFrames.get(frameIndex),
+                BufferedImage frameImage = TrackVisualizationRenderer.createHighlightedCrop(
+                        TrackVisualizationRenderer.animationCrop(context, frameIndex, cropBounds),
                         cropBounds,
                         detectedPoint,
                         context.settings,
                         LOCAL_ACTIVITY_COLOR,
                         pointLabel,
-                        TrackVisualizationRenderer.frameLabel(context, frameIndex),
+                        TrackVisualizationRenderer.animationFrameLabel(context, frameIndex),
                         true,
                         clusterLevels);
                 contextFrames.add(frameImage);

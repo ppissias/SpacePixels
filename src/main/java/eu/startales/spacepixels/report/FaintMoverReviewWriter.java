@@ -114,7 +114,8 @@ final class FaintMoverReviewWriter {
             CancellationScope.check();
             var p = entry.fittedPositions().get(k);
             var origin = r.origin(k);
-            for (short[] row : crop(c.rawFrames.get(p.frameNumber() - 1), origin.x(), origin.y(), r.width(), r.height()))
+            for (short[] row : c.evenFrames.apply(crop(c.rawFrames.get(p.frameNumber() - 1), origin.x(), origin.y(),
+                    r.width(), r.height()), p.frameNumber() - 1))
                 for (short value : row) source.putShort((short) (value + 32768));
             Map<String, Object> frame = new LinkedHashMap<>();
             frame.put("number", p.frameNumber()); frame.put("midpoint", java.time.Instant.ofEpochMilli(p.midpointMillis()).toString());
@@ -150,12 +151,17 @@ final class FaintMoverReviewWriter {
                 + new Gson().toJson(data) + ");", StandardCharsets.UTF_8);
     }
 
-    /** Streams the review cutout of every searched frame, one at a time, so they are never all held together. */
+    /**
+     * Streams the review cutout of every searched frame, evened out as the animations show it, one at a time, so they
+     * are never all held together.
+     */
     static Iterable<short[][]> crops(DetectionReportContext c, FaintMoverPresentation.Entry entry) {
         var r = entry.review();
-        return () -> java.util.stream.IntStream.range(0, entry.fittedPositions().size()).mapToObj(k -> crop(
-                c.rawFrames.get(entry.fittedPositions().get(k).frameNumber() - 1), r.origin(k).x(), r.origin(k).y(),
-                r.width(), r.height())).iterator();
+        return () -> java.util.stream.IntStream.range(0, entry.fittedPositions().size()).mapToObj(k -> {
+            int frame = entry.fittedPositions().get(k).frameNumber() - 1;
+            return c.evenFrames.apply(crop(c.rawFrames.get(frame), r.origin(k).x(), r.origin(k).y(), r.width(), r.height()),
+                    frame);
+        }).iterator();
     }
 
     /**

@@ -23,6 +23,7 @@ public class SpacePixelsVisualizationPreferences {
     public int gifBlinkSpeedMs = DEFAULTS.getGifBlinkSpeedMs();
     public int trackCropPadding = DEFAULTS.getTrackCropPadding();
     public boolean enhancedStack = DEFAULTS.isEnhancedStack();
+    public boolean evenAnimationFrames = DEFAULTS.isEvenAnimationFrames();
     public String reportStyleFile = DEFAULTS.getReportStyleFile();
 
     /** The saved form of {@code settings}. */
@@ -37,6 +38,7 @@ public class SpacePixelsVisualizationPreferences {
         preferences.gifBlinkSpeedMs = settings.getGifBlinkSpeedMs();
         preferences.trackCropPadding = settings.getTrackCropPadding();
         preferences.enhancedStack = settings.isEnhancedStack();
+        preferences.evenAnimationFrames = settings.isEvenAnimationFrames();
         preferences.reportStyleFile = settings.getReportStyleFile();
         return preferences;
     }
@@ -52,6 +54,7 @@ public class SpacePixelsVisualizationPreferences {
                 .withGifBlinkSpeedMs(gifBlinkSpeedMs)
                 .withTrackCropPadding(trackCropPadding)
                 .withEnhancedStack(enhancedStack)
+                .withEvenAnimationFrames(evenAnimationFrames)
                 .withReportStyleFile(reportStyleFile);
     }
 }

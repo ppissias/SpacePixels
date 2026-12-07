@@ -58,6 +58,43 @@ public final class DisplayImageRenderer {
         return sharedDisplayStatistics(frames).levels(blackSigma, whiteSigma);
     }
 
+    /**
+     * The crop's sky as the display levels measure it: the median of its valid pixels in unsigned ADU, leaving out
+     * registration fill. NaN when the crop has no valid pixel.
+     */
+    public static double skyLevel(short[][] crop) {
+        if (crop == null || crop.length == 0 || crop[0].length == 0) {
+            return Double.NaN;
+        }
+        FrameStats stats = frameStats(crop);
+        return stats.valid ? stats.sky : Double.NaN;
+    }
+
+    /**
+     * A new crop for display: each valid pixel's height above {@code sky}, times {@code gain}, on top of
+     * {@code pedestal} (unsigned ADU), kept within the valid 16-bit range. Registration fill stays fill. Crops of one
+     * animation evened out with one pedestal show the same sky, whatever each frame's own sky level was.
+     */
+    public static short[][] evenedOut(short[][] crop, double sky, double gain, double pedestal) {
+        short[][] out = new short[crop.length][];
+        for (int y = 0; y < crop.length; y++) {
+            short[] row = crop[y];
+            short[] shown = new short[row.length];
+            for (int x = 0; x < row.length; x++) {
+                short raw = row[x];
+                if (raw <= DataArea.FILL_THRESHOLD) {
+                    shown[x] = raw;
+                    continue;
+                }
+                double value = (raw + 32768 - sky) * gain + pedestal;
+                long rounded = Math.round(Math.max(DataArea.FILL_LEVEL + 1, Math.min(65535, value)));
+                shown[x] = (short) (rounded - 32768);
+            }
+            out[y] = shown;
+        }
+        return out;
+    }
+
     /** Shared robust source-intensity statistics for interactive, temporally consistent cutout displays. */
     public record DisplayStatistics(double sky, double noise, int maximum) {
         /** Converts the captured statistics to unsigned 16-bit display levels without modifying pixels. */

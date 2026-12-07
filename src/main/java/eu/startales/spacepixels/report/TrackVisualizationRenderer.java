@@ -148,6 +148,30 @@ final class TrackVisualizationRenderer {
             DetectedObject highlightedPoint, VisualizationSettings settings, Color highlightColor,
             String pointLabel, String frameLabel, boolean antiAlias, double[] levels) {
         short[][] crop = robustEdgeAwareCrop(rawImage, cropBounds.fixedCenterX, cropBounds.fixedCenterY, cropBounds.trackBoxWidth, cropBounds.trackBoxHeight);
+        return createHighlightedCrop(crop, cropBounds, highlightedPoint, settings, highlightColor, pointLabel, frameLabel,
+                antiAlias, levels);
+    }
+
+    /**
+     * The crop of frame {@code frameIndex} that an animation shows: centred on ({@code centreX}, {@code centreY}) and
+     * evened out as the report's settings ask ({@link EvenFrames}).
+     */
+    static short[][] animationCrop(DetectionReportContext context, int frameIndex, int centreX, int centreY,
+                                   int width, int height) {
+        return context.evenFrames.apply(robustEdgeAwareCrop(context.rawFrames.get(frameIndex), centreX, centreY,
+                width, height), frameIndex);
+    }
+
+    /** The fixed crop of {@code cropBounds} in frame {@code frameIndex}, as an animation shows it. */
+    static short[][] animationCrop(DetectionReportContext context, int frameIndex, TrackCropGeometry.CropBounds cropBounds) {
+        return animationCrop(context, frameIndex, cropBounds.fixedCenterX, cropBounds.fixedCenterY,
+                cropBounds.trackBoxWidth, cropBounds.trackBoxHeight);
+    }
+
+    /** {@link #createStarCentricHighlightedFrame} on a crop already made, for example one evened out for an animation. */
+    static BufferedImage createHighlightedCrop(short[][] crop, TrackCropGeometry.CropBounds cropBounds,
+            DetectedObject highlightedPoint, VisualizationSettings settings, Color highlightColor,
+            String pointLabel, String frameLabel, boolean antiAlias, double[] levels) {
         BufferedImage frameImage = levels == null ? createDisplayImage(crop, settings)
                 : DisplayImageRenderer.createDisplayImageAtLevels(crop, levels[0], levels[1]);
         Graphics2D g2d = frameImage.createGraphics();
@@ -174,6 +198,11 @@ final class TrackVisualizationRenderer {
 
         g2d.dispose();
         return frameImage;
+    }
+
+    /** The frame's label in an animation: {@link #frameLabel} with a note when the frame was brightened for cloud. */
+    static String animationFrameLabel(DetectionReportContext context, int index) {
+        return context.evenFrames.label(frameLabel(context, index), index);
     }
 
     static String frameLabel(DetectionReportContext context, int index) {

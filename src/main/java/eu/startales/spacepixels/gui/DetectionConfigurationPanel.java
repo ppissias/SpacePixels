@@ -1264,6 +1264,10 @@ public class DetectionConfigurationPanel extends JPanel {
                 "enhancedStack", "Enhanced Stack",
                 "Builds a less noisy stack of the kept frames for the report: a mean that leaves out hot pixels, trails and other outliers and gives noisier frames less weight. It is saved as a linear 32-bit FITS file in the report's enhanced_stack folder and shown in the pictures of the whole field instead of the median stack, with an automatic asinh stretch that brings out faint detail. Detection still uses the median stack, and the diagnostics and comparison cutouts keep showing it. Needs about 4 bytes of disk per pixel and some extra report time.",
                 false, () -> visualization.isEnhancedStack(), value -> visualization = visualization.withEnhancedStack(value));
+        addApplicationCheckbox(panel, visualizationBindings,
+                "evenAnimationFrames", "Even Out Animation Frames",
+                "Shows every frame of a report animation against its own sky, so a frame with brighter sky (moonlight, twilight, haze, a changing gradient) does not jump to grey and one with darker sky does not drop to black. Frames that lost starlight to cloud, as measured by the Transparency Check, are also brightened by that loss, at most 4 times (1.5 mag), and labelled, so stars and moving objects keep their brightness through the animation. All frames still share one stretch. Display only: no measurement changes. Turn it off to see the frames as recorded.",
+                false, () -> visualization.isEvenAnimationFrames(), value -> visualization = visualization.withEvenAnimationFrames(value));
 
 
         panel.add(Box.createVerticalStrut(10));

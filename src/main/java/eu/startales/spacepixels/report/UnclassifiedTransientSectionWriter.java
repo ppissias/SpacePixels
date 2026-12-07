@@ -361,9 +361,13 @@ final class UnclassifiedTransientSectionWriter {
                     usable = false;
                     break;
                 }
+                short[][] piece = new short[cropHeight][];
                 for (int row = 0; row < cropHeight; row++) {
-                    strip[position * cropHeight + row] = Arrays.copyOfRange(raw[top + row], left, left + cropWidth);
+                    piece[row] = Arrays.copyOfRange(raw[top + row], left, left + cropWidth);
                 }
+                // Each frame against its own sky, so the strip's frames look alike (EvenFrames).
+                piece = context.evenFrames.apply(piece, frames.get(position));
+                System.arraycopy(piece, 0, strip, position * cropHeight, cropHeight);
             }
             if (!usable) {
                 continue;

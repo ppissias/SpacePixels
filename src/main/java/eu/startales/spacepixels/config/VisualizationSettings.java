@@ -36,6 +36,7 @@ public final class VisualizationSettings {
     private final int maxAnimatedMarkers;
     private final int maxCategoryItems;
     private final boolean enhancedStack;
+    private final boolean evenAnimationFrames;
     private final VariableStarReportOptions variableStarReportOptions;
     /** A path on this computer; kept out of the JSON written into report folders. */
     private final transient String reportStyleFile;
@@ -55,6 +56,7 @@ public final class VisualizationSettings {
         maxAnimatedMarkers = values.maxAnimatedMarkers;
         maxCategoryItems = values.maxCategoryItems;
         enhancedStack = values.enhancedStack;
+        evenAnimationFrames = values.evenAnimationFrames;
         variableStarReportOptions = Objects.requireNonNull(values.variableStarReportOptions, "variableStarReportOptions");
         reportStyleFile = Objects.requireNonNull(values.reportStyleFile, "reportStyleFile");
     }
@@ -144,6 +146,15 @@ public final class VisualizationSettings {
         return enhancedStack;
     }
 
+    /**
+     * Whether report animations even out their frames for display: each frame's crop is shown against its own sky, and
+     * frames that lost starlight to cloud are brightened by that loss (at most 1.5 mag), so the frames of one animation
+     * look alike and keep one stretch. It changes no measurement.
+     */
+    public boolean isEvenAnimationFrames() {
+        return evenAnimationFrames;
+    }
+
     /** How the report presents variable-star candidates. */
     public VariableStarReportOptions getVariableStarReportOptions() {
         return variableStarReportOptions;
@@ -227,6 +238,11 @@ public final class VisualizationSettings {
         return with(values -> values.enhancedStack = enabled);
     }
 
+    /** A copy whose report animations even out their frames, or not ({@link #isEvenAnimationFrames()}). */
+    public VisualizationSettings withEvenAnimationFrames(boolean enabled) {
+        return with(values -> values.evenAnimationFrames = enabled);
+    }
+
     /**
      * A copy with this variable-star presentation.
      *
@@ -271,6 +287,7 @@ public final class VisualizationSettings {
                 && maxAnimatedMarkers == that.maxAnimatedMarkers
                 && maxCategoryItems == that.maxCategoryItems
                 && enhancedStack == that.enhancedStack
+                && evenAnimationFrames == that.evenAnimationFrames
                 && variableStarReportOptions.equals(that.variableStarReportOptions)
                 && reportStyleFile.equals(that.reportStyleFile);
     }
@@ -280,7 +297,7 @@ public final class VisualizationSettings {
         return Objects.hash(autoStretchBlackSigma, autoStretchWhiteSigma, gifBlinkSpeedMs, trackCropPadding,
                 trackObjectCentricCropSize, targetCircleRadius, targetCircleStrokeWidth, streakLineScaleFactor,
                 streakCentroidBoxRadius, pointSourceMinBoxRadius, dynamicBoxPadding, maxAnimatedMarkers, maxCategoryItems,
-                enhancedStack, variableStarReportOptions, reportStyleFile);
+                enhancedStack, evenAnimationFrames, variableStarReportOptions, reportStyleFile);
     }
 
     @Override
@@ -299,6 +316,7 @@ public final class VisualizationSettings {
                 + ", maxAnimatedMarkers=" + maxAnimatedMarkers
                 + ", maxCategoryItems=" + maxCategoryItems
                 + ", enhancedStack=" + enhancedStack
+                + ", evenAnimationFrames=" + evenAnimationFrames
                 + ", variableStarReportOptions=" + variableStarReportOptions
                 + ", reportStyleFile=" + reportStyleFile + "]";
     }
@@ -319,6 +337,7 @@ public final class VisualizationSettings {
         int maxAnimatedMarkers = 500;
         int maxCategoryItems = 0;
         boolean enhancedStack = true;
+        boolean evenAnimationFrames = true;
         VariableStarReportOptions variableStarReportOptions = VariableStarReportOptions.DEFAULT;
         String reportStyleFile = "";
 
@@ -342,6 +361,7 @@ public final class VisualizationSettings {
             maxAnimatedMarkers = settings.maxAnimatedMarkers;
             maxCategoryItems = settings.maxCategoryItems;
             enhancedStack = settings.enhancedStack;
+            evenAnimationFrames = settings.evenAnimationFrames;
             variableStarReportOptions = settings.variableStarReportOptions;
             reportStyleFile = settings.reportStyleFile;
         }

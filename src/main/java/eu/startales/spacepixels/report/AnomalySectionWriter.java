@@ -153,8 +153,7 @@ final class AnomalySectionWriter {
         report.println("<p class='anomaly-reason'><strong>Why it was retained:</strong> <span title='"
                 + reasonExplanation(anomaly.type) + "'>" + reasonLabel(anomaly.type) + "</span></p>");
 
-        short[][] eventCrop = TrackVisualizationRenderer.robustEdgeAwareCrop(context.rawFrames.get(point.sourceFrameIndex),
-                bounds.fixedCenterX, bounds.fixedCenterY, bounds.trackBoxWidth, bounds.trackBoxHeight);
+        short[][] eventCrop = TrackVisualizationRenderer.animationCrop(context, point.sourceFrameIndex, bounds);
         double[] levels = DisplayImageRenderer.displayLevels(eventCrop,
                 context.settings.getAutoStretchBlackSigma(), context.settings.getAutoStretchWhiteSigma());
         List<Integer> neighbours = context.data.neighbours(point.sourceFrameIndex);
@@ -276,9 +275,11 @@ final class AnomalySectionWriter {
         if (index == null) {
             report.println("<div class='anomaly-missing'>No kept frame " + role.toLowerCase(Locale.ROOT) + " this event.</div>");
         } else {
-            BufferedImage crop = TrackVisualizationRenderer.createStarCentricHighlightedFrame(context.rawFrames.get(index),
+            BufferedImage crop = TrackVisualizationRenderer.createHighlightedCrop(
+                    TrackVisualizationRenderer.animationCrop(context, index, bounds),
                     bounds, point, context.settings, event ? EVENT_COLOR : Color.WHITE, null, null, true, levels);
-            BufferedImage labelled = labelFrame(crop, role + " · Frame " + (index + 1), frameTimestamp(context, point, index), event);
+            BufferedImage labelled = labelFrame(crop, context.evenFrames.label(role + " · Frame " + (index + 1), index),
+                    frameTimestamp(context, point, index), event);
             TrackVisualizationRenderer.saveLosslessPng(labelled, context.file(filename));
             animation.add(labelled);
             report.println("<a href='" + filename + "' target='_blank'><img loading='lazy' decoding='async' src='" + filename

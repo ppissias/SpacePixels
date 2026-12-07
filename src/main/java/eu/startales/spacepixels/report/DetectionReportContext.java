@@ -27,6 +27,8 @@ final class DetectionReportContext {
     final VisualizationSettings settings;
     final File exportDir;
     final List<short[][]> rawFrames;
+    /** How the animations even out their frames' sky and transparency for display. */
+    final EvenFrames evenFrames;
     final FitsFileInformation[] fitsFiles;
     final DetectionConfig config;
     final DetectionReportAstrometry.Context astrometryContext;
@@ -112,6 +114,7 @@ final class DetectionReportContext {
                 : new ArrayList<>();
         this.anomalyCards = inclusion.anomalyCardCount(anomalies.size(), settings.getMaxCategoryItems());
         this.pipelineTelemetry = result.telemetry;
+        this.evenFrames = EvenFrames.of(settings, pipelineTelemetry, rawFrames.size());
         this.faintMoverCandidates = FindingCategory.FAINT_MOVER.included(inclusion) ? result.faintMoverCandidates : List.of();
         this.faintMoverFrames = searchedFrames(pipelineTelemetry == null ? null : pipelineTelemetry.faintMoverSearchTelemetry,
                 rawFrames.size());

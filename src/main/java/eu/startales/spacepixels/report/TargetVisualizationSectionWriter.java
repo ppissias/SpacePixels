@@ -200,14 +200,13 @@ final class TargetVisualizationSectionWriter {
             TrackVisualizationRenderer.saveLosslessPng(shapeImage, context.file(shapeFileName));
 
             String starFileName = ReportFiles.link(FindingCategory.STREAK_TRACK, "streak_track_" + counter + "_star_centric.gif");
-            Iterable<short[][]> streakCrops = () -> framePoints.stream().map(point -> TrackVisualizationRenderer.robustEdgeAwareCrop(
-                    context.rawFrames.get(point.sourceFrameIndex),
-                    cropBounds.fixedCenterX, cropBounds.fixedCenterY,
-                    cropBounds.trackBoxWidth, cropBounds.trackBoxHeight)).iterator();
+            Iterable<short[][]> streakCrops = () -> framePoints.stream().map(point -> TrackVisualizationRenderer.animationCrop(
+                    context, point.sourceFrameIndex, cropBounds)).iterator();
             double[] streakLevels = TrackVisualizationRenderer.sharedDisplayLevels(streakCrops, context.settings);
-            GifSequenceWriter.saveAnimatedGif(framePoints.stream().map(point -> TrackVisualizationRenderer.createStarCentricHighlightedFrame(
-                    context.rawFrames.get(point.sourceFrameIndex), cropBounds, point, context.settings, Color.WHITE,
-                    null, TrackVisualizationRenderer.frameLabel(context, point.sourceFrameIndex), false, streakLevels)).iterator(),
+            GifSequenceWriter.saveAnimatedGif(framePoints.stream().map(point -> TrackVisualizationRenderer.createHighlightedCrop(
+                    TrackVisualizationRenderer.animationCrop(context, point.sourceFrameIndex, cropBounds), cropBounds, point,
+                    context.settings, Color.WHITE, null,
+                    TrackVisualizationRenderer.animationFrameLabel(context, point.sourceFrameIndex), false, streakLevels)).iterator(),
                     context.file(starFileName), context.settings.getGifBlinkSpeedMs(), context.animations);
             SkyOrientationOverlay streakTrackOverlay = buildSkyOrientationOverlay(
                     context.astrometryContext,
@@ -288,14 +287,13 @@ final class TargetVisualizationSectionWriter {
             // Each crop is made when it is needed, once to measure the animation's levels and again to draw it, so a
             // long track never holds all its crops at once.
             int objectCropSize = context.settings.getTrackObjectCentricCropSize();
-            Function<DetectedObject, short[][]> objectCrop = point -> TrackVisualizationRenderer.robustEdgeAwareCrop(
-                    context.rawFrames.get(point.sourceFrameIndex), (int) Math.round(point.x), (int) Math.round(point.y),
+            Function<DetectedObject, short[][]> objectCrop = point -> TrackVisualizationRenderer.animationCrop(context,
+                    point.sourceFrameIndex, (int) Math.round(point.x), (int) Math.round(point.y),
                     objectCropSize, objectCropSize);
-            Function<DetectedObject, short[][]> starCrop = point -> TrackVisualizationRenderer.robustEdgeAwareCrop(
-                    context.rawFrames.get(point.sourceFrameIndex), cropBounds.fixedCenterX, cropBounds.fixedCenterY,
-                    cropBounds.trackBoxWidth, cropBounds.trackBoxHeight);
-            Function<DetectedObject, short[][]> wideCrop = point -> cropWideDownloadSource(
-                    context.rawFrames.get(point.sourceFrameIndex), cropBounds, wideDimensions);
+            Function<DetectedObject, short[][]> starCrop = point -> TrackVisualizationRenderer.animationCrop(context,
+                    point.sourceFrameIndex, cropBounds);
+            Function<DetectedObject, short[][]> wideCrop = point -> context.evenFrames.apply(cropWideDownloadSource(
+                    context.rawFrames.get(point.sourceFrameIndex), cropBounds, wideDimensions), point.sourceFrameIndex);
             double[] objectLevels = TrackVisualizationRenderer.sharedDisplayLevels(
                     () -> framePoints.stream().map(objectCrop).iterator(), context.settings);
             double[] starLevels = TrackVisualizationRenderer.sharedDisplayLevels(
@@ -306,9 +304,9 @@ final class TargetVisualizationSectionWriter {
             GifSequenceWriter.saveAnimatedGif(framePoints.stream().map(point ->
                     TrackVisualizationRenderer.createDisplayImageAtLevels(objectCrop.apply(point), objectLevels)).iterator(),
                     context.file(objectFileName), context.settings.getGifBlinkSpeedMs(), context.animations);
-            GifSequenceWriter.saveAnimatedGif(framePoints.stream().map(point -> TrackVisualizationRenderer.createStarCentricHighlightedFrame(
-                    context.rawFrames.get(point.sourceFrameIndex), cropBounds, point, context.settings, Color.WHITE, null,
-                    TrackVisualizationRenderer.frameLabel(context, point.sourceFrameIndex), false, starLevels)).iterator(),
+            GifSequenceWriter.saveAnimatedGif(framePoints.stream().map(point -> TrackVisualizationRenderer.createHighlightedCrop(
+                    starCrop.apply(point), cropBounds, point, context.settings, Color.WHITE, null,
+                    TrackVisualizationRenderer.animationFrameLabel(context, point.sourceFrameIndex), false, starLevels)).iterator(),
                     context.file(starFileName), context.settings.getGifBlinkSpeedMs(), context.animations);
             GifSequenceWriter.saveAnimatedGif(framePoints.stream().map(point ->
                     TrackVisualizationRenderer.createDisplayImageAtLevels(starCrop.apply(point), starLevels)).iterator(),

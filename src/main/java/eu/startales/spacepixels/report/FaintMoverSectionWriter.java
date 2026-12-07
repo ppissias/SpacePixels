@@ -279,7 +279,8 @@ final class FaintMoverSectionWriter {
                 g.setClip(null);
                 g.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 11));
                 // A path-following cutout is too narrow for the identity; its card names it.
-                g.drawString((review.followsPath() ? "" : entry.id() + " · ") + "frame " + p.frameNumber(), 3, 15);
+                g.drawString(c.evenFrames.label((review.followsPath() ? "" : entry.id() + " · ") + "frame " + p.frameNumber(),
+                        p.frameNumber() - 1), 3, 15);
             } finally { g.dispose(); }
             return rgb;
         }).iterator();

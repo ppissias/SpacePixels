@@ -134,9 +134,10 @@ public class AnomalySectionWriterTest {
         int commonColor = -1;
         for (String name : List.of("before", "detection", "after")) {
             var image = ImageIO.read(new File(context.exportDir, "anomalies/anomaly_1_" + name + ".png"));
-            int color = image.getRGB((image.getWidth() - bounds.trackBoxWidth) / 2 + 10, 48 + 10);
+            // The frames' skies differ by 500 ADU; evened out, each frame's sky looks the same.
+            int color = image.getRGB((image.getWidth() - bounds.trackBoxWidth) / 2 + 20, 48 + 20);
             if (commonColor == -1) commonColor = color;
-            else assertEquals("Identical raw values must look identical in the comparison", commonColor, color);
+            else assertEquals("Each frame's own sky must look the same in the comparison", commonColor, color);
         }
         assertTrue(html.contains("Strong combined signal across the detected pixels"));
         int details = html.indexOf("<details class='foldable-streak-details anomaly-details'>");

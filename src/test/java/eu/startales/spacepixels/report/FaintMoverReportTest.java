@@ -114,10 +114,21 @@ public class FaintMoverReportTest {
         var source = java.nio.ByteBuffer.wrap(java.util.Base64.getDecoder().decode(payload.get("source").getAsString()))
                 .order(java.nio.ByteOrder.LITTLE_ENDIAN);
         assertEquals(768 + (49 * 49) % 100, Short.toUnsignedInt(source.getShort()));
+        assertEquals(768 + 50, payload.getAsJsonObject("stats").get("sky").getAsDouble(), 50);
         var residual = java.nio.ByteBuffer.wrap(java.util.Base64.getDecoder().decode(payload.get("residual").getAsString()))
                 .order(java.nio.ByteOrder.LITTLE_ENDIAN);
         assertEquals(-0.5f, residual.getFloat(4 * 4), 0);
         assertEquals(1.25f, residual.getFloat((9 + 4) * 4), 0);
+
+        // With the application's default, the review shows every frame against one sky, as its blink does.
+        evenFrames = true;
+        File evened = export(files, c, telemetry(), ReportInclusion.all());
+        var evenedReview = com.google.gson.JsonParser.parseString(Files.readString(evened.toPath().resolve("report-data.json")))
+                .getAsJsonObject().getAsJsonArray("faintMovers").get(0).getAsJsonObject().getAsJsonObject("review");
+        String evenedAsset = Files.readString(evened.toPath().resolve(evenedReview.get("data").getAsString()));
+        var evenedPayload = com.google.gson.JsonParser.parseString(
+                evenedAsset.substring(evenedAsset.indexOf(',') + 1, evenedAsset.length() - 2)).getAsJsonObject();
+        assertEquals(EvenFrames.PEDESTAL, evenedPayload.getAsJsonObject("stats").get("sky").getAsDouble(), 1);
         var samples = review.getAsJsonArray("pathSamples");
         assertFalse(samples.get(0).getAsJsonObject().get("unmasked").getAsBoolean());
         assertEquals(1.25, samples.get(1).getAsJsonObject().get("processedSignal").getAsDouble(), 0);
@@ -358,6 +369,12 @@ public class FaintMoverReportTest {
     }
 
     /** Produces a report using only small synthetic arrays and captured metadata. */
+    /**
+     * Whether the exports even out their frames (on by default in the application); the checks of native samples turn
+     * it off.
+     */
+    private boolean evenFrames = false;
+
     private File export(FitsFileInformation[] files, FaintMoverCandidate candidate, FaintMoverSearchTelemetry t,
                         ReportInclusion inclusion) throws Exception {
         List<short[][]> frames = new ArrayList<>();
@@ -381,7 +398,9 @@ public class FaintMoverReportTest {
         config.faintMoverMode = trailed ? DetectionConfig.FAINT_MOVERS_TRAIL : DetectionConfig.FAINT_MOVERS_POINT;
         File output = folder.newFolder();
         ReportExporter.export(new ReportRequest(result, frames, files, output, config,
-                ReportRunContext.capture(DetectionRunOptions.defaults(), files), inclusion, null));
+                ReportRunContext.capture(DetectionRunOptions.defaults().withVisualization(
+                        eu.startales.spacepixels.config.VisualizationSettings.defaults().withEvenAnimationFrames(evenFrames)),
+                        files), inclusion, null));
         return output;
     }
 

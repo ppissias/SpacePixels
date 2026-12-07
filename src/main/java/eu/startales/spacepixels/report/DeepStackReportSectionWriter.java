@@ -202,7 +202,7 @@ final class DeepStackReportSectionWriter {
             List<Integer> sampledIndices = context.sampleFrames(new HashSet<>(), 10);
             List<short[][]> frameCrops = new ArrayList<>(sampledIndices.size());
             for (int frameIndex : sampledIndices) {
-                frameCrops.add(TrackVisualizationRenderer.robustEdgeAwareCrop(context.rawFrames.get(frameIndex), cx, cy, cropSize, cropSize));
+                frameCrops.add(TrackVisualizationRenderer.animationCrop(context, frameIndex, cx, cy, cropSize, cropSize));
             }
             double[] levels = TrackVisualizationRenderer.sharedDisplayLevels(frameCrops, context.settings);
             List<BufferedImage> gifFrames = new ArrayList<>(sampledIndices.size());
@@ -210,7 +210,7 @@ final class DeepStackReportSectionWriter {
                 int frameIndex = sampledIndices.get(i);
                 BufferedImage image = TrackVisualizationRenderer.createDisplayImageAtLevels(frameCrops.get(i), levels);
                 var graphics = image.createGraphics(); graphics.setColor(Color.WHITE);
-                graphics.drawString(TrackVisualizationRenderer.frameLabel(context, frameIndex), 8, 16); graphics.dispose();
+                graphics.drawString(TrackVisualizationRenderer.animationFrameLabel(context, frameIndex), 8, 16); graphics.dispose();
                 gifFrames.add(image);
             }
             GifSequenceWriter.saveAnimatedGif(gifFrames, context.file(gifFileName), context.settings.getGifBlinkSpeedMs(), context.animations);

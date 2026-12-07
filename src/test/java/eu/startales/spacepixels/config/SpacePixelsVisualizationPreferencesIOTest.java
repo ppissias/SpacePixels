@@ -77,7 +77,7 @@ public class SpacePixelsVisualizationPreferencesIOTest {
 
         assertEquals(List.of("streakLineScaleFactor", "streakCentroidBoxRadius", "pointSourceMinBoxRadius", "dynamicBoxPadding",
                         "autoStretchBlackSigma", "autoStretchWhiteSigma", "gifBlinkSpeedMs", "trackCropPadding", "enhancedStack",
-                        "reportStyleFile"),
+                        "evenAnimationFrames", "reportStyleFile"),
                 List.copyOf(JsonParser.parseString(writer.toString()).getAsJsonObject().keySet()));
     }
 
