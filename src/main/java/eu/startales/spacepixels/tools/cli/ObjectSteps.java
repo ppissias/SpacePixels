@@ -202,9 +202,42 @@ final class ObjectSteps {
      * motion agrees. The changes are saved beside each report as later identifications, which {@code objects},
      * {@code link} and {@code export} read; the objects found are added to the session's predictions.
      */
+    /**
+     * The known-object check of a recovery kept in the Follow-up planner, as its Search a session tab asks it: the known
+     * objects within 1′ of the find, recorded in the recovery report, which the export reads.
+     */
+    private static Map<String, Object> identifyRecovery(WorkspaceSession session, Workspace workspace, String report,
+                                                        Map<String, Object> entry, PrintStream log) {
+        File prepared = session.prepared();
+        File folder = prepared == null ? null : new File(prepared, report);
+        if (folder == null || eu.startales.spacepixels.mpc.RecoveryReport.load(folder) == null) {
+            throw new CliException(CliException.INVALID_INPUT, "No recovery report " + report + " in " + session.name() + ".");
+        }
+        entry.put("report", report);
+        log.println(session.name() + ": known objects near the recovery in " + report + " (JPL and SkyBoT, no magnitude limit)");
+        try {
+            var info = eu.startales.spacepixels.mpc.RecoveryReport.checkKnown(folder, workspace.config(),
+                    eu.startales.spacepixels.mpc.RecoveryReport.linkedNames(folder), text -> log.println("  " + text));
+            entry.put("knownObjectsChecked", info.knownObjectsChecked());
+            entry.put("known", eu.startales.spacepixels.mpc.RecoveryReport.knownWords(info));
+            String block = info.exportBlock();
+            entry.put("exportable", block == null);
+            if (block != null) entry.put("notExportedBecause", block);
+            return entry;
+        } catch (java.io.IOException failed) {
+            return SessionSteps.fail(entry, CliException.EXTERNAL, failed.getMessage());
+        } catch (InterruptedException stopped) {
+            Thread.currentThread().interrupt();
+            return SessionSteps.fail(entry, CliException.EXTERNAL, "The known-object check was interrupted.");
+        }
+    }
+
     static Map<String, Object> identify(WorkspaceSession session, Workspace workspace, String report, PrintStream log) {
         Map<String, Object> entry = new LinkedHashMap<>();
         entry.put("name", session.name());
+        if (report != null && report.startsWith(eu.startales.spacepixels.mpc.RecoveryReport.PREFIX)) {
+            return identifyRecovery(session, workspace, report, entry, log);
+        }
         Selection selection = select(session, report);
         if (selection.isEmpty()) return SessionSteps.fail(entry, CliException.NEEDS_OPTION, "No detection report: run 'detect' first.");
         selection.describe(entry);

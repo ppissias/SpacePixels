@@ -73,13 +73,15 @@ final class Help {
                       (this reads the frames, so name the ones you need with --ids) and the measurement is saved
                       beside the report, as the Asteroids & Comets window saves it, unless sub-stacks are saved.""";
             case "identify": return """
-                    identify [<session>...] [--report <detections folder>] [--workspace <folder>]
+                    identify [<session>...] [--report <detections or recovery folder>] [--workspace <folder>]
                       Identify all, as in the Asteroids & Comets window: asks JPL and SkyBoT, without a magnitude limit,
                       for every known object near the objects that are not Known, compares every object with the
                       predictions with those added, and marks Possible an object with a known one within 1' whose motion
                       agrees. Saves the changes beside the report (objects, link and export read them) and adds the
                       objects found to the session's predictions. Run it again later: newly designated objects are found.
-                      Each run is recorded beside the report, so export can tell an object that was never checked.""";
+                      Each run is recorded beside the report, so export can tell an object that was never checked.
+                      With --report recovery_<time> (a night kept in the Follow-up planner), checks the known objects
+                      within 1' of the find instead, as its Search a session tab does, for the export.""";
             case "itf": return """
                     itf [<session>...] [--report <detections folder>] [--refresh] [--workspace <folder>]
                       Looks up every object of the sessions' reports in the MPC Isolated Tracklet File, in one scan:

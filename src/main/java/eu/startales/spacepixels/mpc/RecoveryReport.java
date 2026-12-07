@@ -297,6 +297,26 @@ public final class RecoveryReport {
         return recordKnown(reportFolder, check, fetched, objectNames, Instant.now());
     }
 
+    /**
+     * The names of the objects a recovery report is linked to (their identifications, later ones included), for
+     * {@link #checkKnown}; empty when it is not linked or those reports cannot be read.
+     */
+    public static List<String> linkedNames(File recoveryFolder) {
+        var names = new ArrayList<String>();
+        for (var link : NightLinks.load(recoveryFolder)) {
+            File other = NightLinks.resolve(recoveryFolder, link.report);
+            try {
+                var report = ReportedObjects.load(other);
+                var later = LaterIdentifications.load(other);
+                var objects = later.isEmpty() ? report.objects() : LaterIdentifications.apply(report.objects(), later);
+                for (var o : objects) if (o.id().equals(link.otherObject) && o.names() != null) names.addAll(o.names());
+            } catch (IOException | RuntimeException unreadable) {
+                // A linked report that cannot be read names nothing.
+            }
+        }
+        return names;
+    }
+
     /** Whether two names of an object agree: the same once brackets, spaces and case are set aside, or one within the other. */
     static boolean sameName(String a, String b) {
         if (a == null || b == null) return false;

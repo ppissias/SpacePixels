@@ -95,6 +95,7 @@ public class RecoveryReportTest {
         assertEquals(2, info.clearSubStacks());
         assertTrue(info.exportBlock(), info.exportBlock().contains("known objects"));
         assertNull("a detection report has no recovery", RecoveryReport.load(temporary.newFolder("detections_x")));
+        assertEquals("not linked yet: no names", List.of(), RecoveryReport.linkedNames(folder));
     }
 
     /** With fewer than two clear sub-stacks the whole stack's place is kept: it refines the orbit but is not exported. */

@@ -203,7 +203,7 @@ public final class SpacePixelsCli {
             }
             case "identify": {
                 boolean named = !a.positional.isEmpty();
-                return each(workspace, a, document, s -> !named && s.reports().isEmpty()
+                return each(workspace, a, document, s -> !named && s.reports().isEmpty() && a.option("report") == null
                         ? skipped(s, "no detection report")
                         : ObjectSteps.identify(s, workspace, a.option("report"), log));
             }
