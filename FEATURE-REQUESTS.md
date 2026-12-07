@@ -657,7 +657,19 @@ Order within this step: JTransient (ellipse, motions, frames prepared once); the
 - **Beyond 3′:** `recover --whole-ellipse` searches the whole ellipse with the same motions. The area is cut by JTransient's `Area.within` to the offsets that keep the middle frame's position on the frames. `TargetedSearch.plan` gives the area, motions and places tried before any pixels are read, for the tab's warning. When no control place fits beside a region that fills the frames, the best other peak of the same search (`SignalMap.peakAway`, at least three star widths from the find) stands in, provided the region holds at least six times the places near the find. On the golden DECam data, the known asteroid uncertain by 5.5′ is found in 3 s over 168,000 places, at SNR 20.4 against a control beside the region at 4.5.
 - **Planner:** the time line has a strip, green while the 3σ uncertainty is within 3′ and amber beyond (`FollowUpForecast.searchableUntil`), with the end of the green stretch written under it. The side panel has a **Recovery** line for the chosen time; for an object found only as a faint mover, it advises planning in the green stretch. The one-night note says that the ellipse is usually too large, though the object may lie outside it.
 
-Next: the **Search a session** tab with its review (including **Search the whole ellipse anyway**), then the recovery report and the export rule.
+**Implemented (2026-12-07): the Search a session tab** (`SessionSearchPanel`), on its own thread with **Cancel**:
+- **Choosing:** a session folder or a report folder in it. The tab gives the frames on the path, the uncertainty, and the area, motions and places from `TargetedSearch.plan`. Beyond 3′ it gives the refusal and **Search the whole ellipse anyway** with its places.
+- **Review:** the verdict with the signal-to-noise, the comparison and the offset; the stack along the motion found (48 px, up to 40 frames spread over the path) beside the same stack at each control place; the signal map with the find circled; the sub-stack measurements, saying whether two or more reach SNR 5.
+- **Shared search:** `TargetedSearch.Fitted` lets it search from the planner's orbit and ensemble, and `Result.controlPaths` gives the control stacks. The cloud limit is the default profile's.
+- **Checked off-screen on the golden DECam data:**
+  - the two-visit session: found at SNR 10.8 in 1.6 s, 14 motions, controls at most 3.2, sub-stacks at SNR 19, 25 and 7;
+  - the known asteroid beyond 3′, searched anyway: found at SNR 20.4 in 1.1 s.
+
+Next:
+- confirming a find, kept as a small recovery report beside the session, then linked and refitted like any other night;
+- the export rule;
+- a few-frame folder without preparation;
+- the known-object look-up at the found place.
 
 ### Follow-up list
 
@@ -674,7 +686,7 @@ The maintainer agreed to these proposals:
 ### Suggested order
 
 1. The shared rule and the planner window (implemented 2026-12-07: `PredictionReach`, `FollowUpForecast`, `FollowUpPlanner`; the command line's searchable limit, now 3′, comes from the shared rule).
-2. The recovery search in the window (decided 2026-12-07, in progress: the search itself, 3′ everywhere, searching beyond 3′ on request and the planner's stretches are implemented; the **Search a session** tab, the recovery report and the export rule remain).
+2. The recovery search in the window (decided 2026-12-07, in progress: the search itself, 3′ everywhere, searching beyond 3′ on request, the planner's stretches and the **Search a session** tab with its review are implemented; confirming a find into a recovery report, the export rule, few-frame folders and the known-object look-up remain).
 3. The follow-up list.
 
 ### Review notes (2026-12-07)

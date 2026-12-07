@@ -988,6 +988,7 @@ The **Follow-up planner** window opens on the first dark hours after the latest 
   - the night's path with hour marks, and your earlier observations when they are on the chart.
 
   The mouse wheel zooms. **Fetch Gaia stars** adds Gaia stars down to about a magnitude fainter than the object, for charts up to 1.5° across. They are shown while the prediction stays within the fetched area; fetch again for a later night elsewhere.
+- **Search a session** searches a later session's frames for the object along its prediction, also where it was not detected: a short visit of a few frames, or an object too faint to be detected on its own. See [Searching a later session](#searching-a-later-session).
 - **Plan table** is the plan as text, starting at the chosen time; it follows the time line once the time rests, and keeps the step and rows you chose. It gives the rows of pointings, the exposure guide, the fields along the uncertainty and the ITF notes, with **Copy plan** and **Save plan…**.
 
 The time line under the views runs from the latest observation to where the prediction stops being useful: where its 3σ uncertainty passes 2° or, at most, 60 days later. The end and its reason are written under the time line. Blue bands mark the dark hours (Sun at least 18° down) with the object at least 15° up. A strip under the time line shows how a night taken then could recover the object: **green** while the 3σ uncertainty is within 3′, so the targeted search can find it in the frames, even a few frames or a faint object; **amber** beyond, where only detection finds it (then **Link another night…**). The end of the green stretch is written under the time line. Drag or click on the time line, use the arrow keys (10 minutes) and Page Up/Page Down (a day), type a UTC time, or use **◀ Previous dark**, **Next dark ▶** and **Play**.
@@ -1012,6 +1013,28 @@ Under **Observing site** and **Camera field (arcmin)** you can plan for another 
 Without a site, the predictions are geocentric, without altitude or dark hours.
 
 With one night only, the possible positions come from that night's short arc. Their ellipse is usually larger than the real uncertainty, though the object may also lie outside it. The window says so, and draws them lighter.
+
+##### Searching a later session
+
+**Choose session…** takes the session's folder, or a report folder (`detections_…`) in it. The frames must be prepared and plate-solved, as for detection. The tab says how many frames the predicted path lies in, how uncertain the prediction is there, and what the search covers:
+- the prediction's 3σ uncertainty ellipse at the middle frame, widened by 3″;
+- the motions it follows: several when the possible orbits move apart during the session, up to 20;
+- the number of places tried.
+
+**Search** adds the frames along the path at every place in the ellipse, as `spacepixels-cli recover` does, and runs the same search at up to four control places beside the region. The result is:
+- **found** at a signal-to-noise of 5 or more and 2 above every control;
+- **possibly found** at 4 and 1 above;
+- else **not found**.
+
+The review shows:
+- the frames stacked along the motion found;
+- the same stack at each control place, with its signal-to-noise;
+- the signal over all the searched places, with the best place circled;
+- the object measured in up to three sub-stacks along the motion.
+
+A possible find is not kept: more frames are needed.
+
+When the prediction is uncertain by more than 3′, the tab refuses with the same words as the command line: run detection on that session and link the object found. **Search the whole ellipse anyway** then searches the whole ellipse, cut to the frames, and says how many places that is. With more places tried the noise peaks are higher, so only a brighter object stands out. When no control place fits beside a region that fills the frames, the best other peak of the same search, away from the find, stands in for the controls.
 
 The bright stars are the 119,625 stars of the HYG database (Hipparcos, Yale Bright Star and Gliese catalogues), bundled with SpacePixels under CC BY-SA 4.0. They are complete to about magnitude 8.
 
