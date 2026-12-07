@@ -675,7 +675,7 @@ Order within this step: JTransient (ellipse, motions, frames prepared once); the
   - After keeping, the tab asks JPL and SkyBoT (`fetchNear`, no magnitude limit, 1′) and records `knownNearby` and `knownObjectsChecked`. **Check known objects** asks again when the services did not answer.
   - A known object within 1′ moving as the find does blocks the export: the find may be that object. One that matches the object's own identification confirms it instead.
   - **Real-data check:** a real session and the wide search for a known asteroid. JPL and SkyBoT answered in 114 s and named that asteroid at 0″, moving alike.
-  - **Not available yet:** the command line cannot ask; it exports a recovered night only once the tab has checked it.
+  - **Command line:** `identify --report recovery_<time>` asks the same question and records the answer. The object's own names come from the reports the recovery is linked to.
 
 - **Few-frame folders (2026-12-07):**
   - Preparation has no lower limit on the number of frames, and the search needs no detection. A few frames can therefore already be imported and solved in the main window, or prepared and solved on the command line, then searched.
@@ -683,7 +683,6 @@ Order within this step: JTransient (ellipse, motions, frames prepared once); the
   - **Open question for the maintainer:** should the tab offer a button that imports the folder in the main window? It would replace the session open there, the one the Asteroids & Comets window belongs to.
 
 Next:
-- the command line's known-object check for a recovery report (perhaps through `identify`);
 - the answer on the import button above;
 - step 3, the follow-up list.
 
@@ -702,7 +701,7 @@ The maintainer agreed to these proposals:
 ### Suggested order
 
 1. The shared rule and the planner window (implemented 2026-12-07: `PredictionReach`, `FollowUpForecast`, `FollowUpPlanner`; the command line's searchable limit, now 3′, comes from the shared rule).
-2. The recovery search in the window (decided 2026-12-07, in progress: the search itself, 3′ everywhere, searching beyond 3′ on request, the planner's stretches, the **Search a session** tab with its review, keeping a find as a recovery report, the export rule, the known-object look-up and guidance for unprepared few-frame folders are implemented; the command line's known-object check for recoveries and an import button (awaiting a decision) remain).
+2. The recovery search in the window (decided 2026-12-07, in progress: the search itself, 3′ everywhere, searching beyond 3′ on request, the planner's stretches, the **Search a session** tab with its review, keeping a find as a recovery report, the export rule, the known-object look-up (window and command line) and guidance for unprepared few-frame folders are implemented; only an import button, awaiting a decision, remains).
 3. The follow-up list.
 
 ### Review notes (2026-12-07)

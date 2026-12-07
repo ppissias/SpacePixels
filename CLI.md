@@ -248,12 +248,14 @@ Tracks are measured frame by frame. A faint mover's path is fitted, not measured
 ### `identify`
 
 ```
-spacepixels-cli identify [<session>...] [--report <detections folder>] [--workspace <folder>]
+spacepixels-cli identify [<session>...] [--report <detections or recovery folder>] [--workspace <folder>]
 ```
 
 **Identify all**, as in the Asteroids & Comets window, for the latest report of each search (or the one named). The predictions `solve` fetches stop at a magnitude limit, because every object in the field gets its own JPL Horizons request; an object fainter than that limit, or designated after the predictions were fetched, would look new. `identify` asks JPL and SkyBoT, **without a magnitude limit**, for every known object near the objects that are not Known yet (within 1′ at the middle of the session), so it asks few objects in any field. It then compares every object with the session's predictions with those added, by the report's rules, and marks **Possible** an object that no prediction confirms but that has a known object within 1′ whose motion agrees.
 
 The changes are saved beside the report as later identifications (`later_identifications.json`), which `objects`, `link` and `export` read; the report's own files are not changed. The objects found are added to the session's predictions; that does not make the reports out of date for `detect`. Run `identify` again later: objects designated since are found then. Each run is recorded beside the report (`identification_checks.json`: when, and which objects it asked about), so `export` can tell an object that was never checked. Without session names, sessions without a report are skipped.
+
+With `--report recovery_<time>`, a night kept in the Follow-up planner's **Search a session** tab, `identify` asks instead about the known objects within 1′ of the find, as that tab does after keeping it. The answer is recorded in the recovery report, which the export reads: `known` words it, `exportable` says whether the night can now be exported, and `notExportedBecause` says why not. A known object that moves as the find does blocks the export, unless it is the object the recovery is linked to, as identified.
 
 JPL and SkyBoT are asked once per session, about the objects of all its reports together. Their field searches are always asked, since objects designated since are found that way; an object whose JPL Horizons positions the session's predictions already hold (for the same site and span) keeps them instead of being asked again. For the session: `fetchSeconds` (the seconds each question took, as in `solve`) and `problems`. For each report: `objectsAskedAbout` (objects not Known), `knownObjectsNearby` (the known objects, at any brightness, within 1′ of them), `addedToPredictions`, `changed` (each object's `id`, `from` and `to` status, `names` and `note`), `withoutKnownNearby` (objects with no known object within 1′ whose motion agrees), and `nearby` (for each object with known objects within 1′: name, V magnitude, offset and whether the motion agrees). When JPL's field search does not answer, nothing is changed and the session fails with exit code 4.
 
