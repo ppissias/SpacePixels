@@ -77,6 +77,20 @@ public final class TargetedSearch {
 
     private TargetedSearch() { }
 
+    /**
+     * A fitted orbit and its recovery ensemble: what the search predicts from. The command line has an
+     * {@link OrbitDetermination.Solution}; the Follow-up planner, the orbit and ensemble it was opened with.
+     */
+    public record Fitted(FindOrb.Orbit orbit, List<FindOrb.Orbit> recoverySamples) {
+        public Fitted {
+            recoverySamples = recoverySamples == null ? List.of() : List.copyOf(recoverySamples);
+        }
+
+        public static Fitted of(OrbitDetermination.Solution solution) {
+            return new Fitted(solution.orbit(), solution.recoverySamples());
+        }
+    }
+
     /** One frame where an orbit falls: the frame, its number in the session, its middle time, the nominal pixel position, and the uncertainty (or null). */
     public record PathFrame(FitsFileInformation file, int number, Instant time, double x, double y, Double semiMajorArcmin) { }
 
@@ -105,11 +119,13 @@ public final class TargetedSearch {
      * {@code offsets} is the number of places tried (offsets over all motions), {@code beyondLimit} whether the whole
      * ellipse was searched beyond {@link PredictionReach#SEARCHABLE_ARCSEC}" on request, and {@code controls} where the
      * noise comparison came from: {@value #CONTROLS_BESIDE}, {@value #CONTROLS_IN_REGION} or {@value #CONTROLS_NONE}.
+     * {@code controlPaths} gives, for each control place measured beside the region, its best path in every frame, for
+     * the stacks a review shows beside the object's.
      */
     public record Result(String verdict, int framesOnPath, Area area, double areaAngleDegrees, double uncertaintyArcsec, double starWidthPixels,
                          double scaleArcsec, int motions, Double snr, List<Double> controlSnr, double dx, double dy,
                          double offsetArcsec, List<double[]> foundPath, PathFrame centre, PathSearch.Result search,
-                         long offsets, boolean beyondLimit, String controls) {
+                         long offsets, boolean beyondLimit, String controls, List<List<double[]>> controlPaths) {
         /** Whether the object was found or possibly found, so the place means something. */
         public boolean located() {
             return FOUND.equals(verdict) || POSSIBLE.equals(verdict);
@@ -127,7 +143,7 @@ public final class TargetedSearch {
 
         static Result notSearched(String why, int frames, double uncertaintyArcsec, PathFrame centre) {
             return new Result(why, frames, null, 0, uncertaintyArcsec, 0, 0, 0, null, List.of(), 0, 0, 0, null, centre, null,
-                    0, false, CONTROLS_NONE);
+                    0, false, CONTROLS_NONE, List.of());
         }
     }
 
@@ -140,6 +156,12 @@ public final class TargetedSearch {
      * orbit, is worked out only for the frames on the path.
      */
     public static SessionPath path(OrbitDetermination.Solution solution, File prepared, String latitude, String longitude,
+                                   String altitude, ObservingSite fallback) throws Exception {
+        return path(Fitted.of(solution), prepared, latitude, longitude, altitude, fallback);
+    }
+
+    /** As {@link #path(OrbitDetermination.Solution, File, String, String, String, ObservingSite)}, from an orbit and its ensemble. */
+    public static SessionPath path(Fitted solution, File prepared, String latitude, String longitude,
                                    String altitude, ObservingSite fallback) throws Exception {
         FitsFileInformation[] files;
         try (FitsImportService importer = new FitsImportService(prepared, null)) { files = importer.readHeaders(); }
@@ -208,6 +230,11 @@ public final class TargetedSearch {
      * ellipse where it lies on the frames.
      */
     public static Plan plan(SessionPath onPath, OrbitDetermination.Solution solution, Double radiusArcsec, boolean wholeEllipse) {
+        return plan(onPath, Fitted.of(solution), radiusArcsec, wholeEllipse);
+    }
+
+    /** As {@link #plan(SessionPath, OrbitDetermination.Solution, Double, boolean)}, from an orbit and its ensemble. */
+    public static Plan plan(SessionPath onPath, Fitted solution, Double radiusArcsec, boolean wholeEllipse) {
         List<PathFrame> frames = onPath.frames();
         double uncertainty = uncertaintyArcsec(onPath);
         if (frames.size() < 3) {
@@ -380,7 +407,7 @@ public final class TargetedSearch {
         var probe = result.path();
         if (probe == null) {
             return new Result("not searched: no usable pixels on the path", frames.size(), area, angle, uncertainty, fwhm, scale,
-                    motions.size(), null, List.of(), 0, 0, 0, null, centre, result, plan.offsets(), plan.beyondLimit(), CONTROLS_NONE);
+                    motions.size(), null, List.of(), 0, 0, 0, null, centre, result, plan.offsets(), plan.beyondLimit(), CONTROLS_NONE, List.of());
         }
         List<Double> controlSnr = result.controls().stream().map(PathSearch.Probe::snr).toList();
         String kind = CONTROLS_BESIDE;
@@ -405,8 +432,20 @@ public final class TargetedSearch {
         List<double[]> found = new ArrayList<>();
         for (double[] q : followed) found.add(new double[]{Math.round(q[0]) + probe.dx(), Math.round(q[1]) + probe.dy()});
         double dx = found.get(mid)[0] - centre.x(), dy = found.get(mid)[1] - centre.y();
+        List<List<double[]>> controlPaths = new ArrayList<>();
+        if (CONTROLS_BESIDE.equals(kind)) {
+            for (PathSearch.Probe c : result.controls()) {
+                double[] shift = controls.get(c.control());
+                List<double[]> path = new ArrayList<>();
+                for (double[] q : motionPaths.get(c.motion())) {
+                    path.add(new double[]{Math.round(q[0] + shift[0]) + c.dx(), Math.round(q[1] + shift[1]) + c.dy()});
+                }
+                controlPaths.add(path);
+            }
+        }
         return new Result(verdict, frames.size(), area, angle, uncertainty, fwhm, scale, motions.size(), probe.snr(),
-                controlSnr, dx, dy, Math.hypot(dx, dy) * scale, found, centre, result, plan.offsets(), plan.beyondLimit(), kind);
+                controlSnr, dx, dy, Math.hypot(dx, dy) * scale, found, centre, result, plan.offsets(), plan.beyondLimit(), kind,
+                controlPaths);
     }
 
     /** JTransient's positions of a path, with the frames' indexes in the session. */
@@ -434,7 +473,7 @@ public final class TargetedSearch {
      * gap between neighbouring samples so that the groups together cover the ellipse, and to the area's end for the
      * outermost samples; {@code semiMajor}) followed by its motion's path in every frame.
      */
-    static List<double[][]> groups(SessionPath onPath, OrbitDetermination.Solution solution, double[][] nominal, double[] axis,
+    static List<double[][]> groups(SessionPath onPath, Fitted solution, double[][] nominal, double[] axis,
                                    double fwhm, double semiMajor) {
         List<PathFrame> frames = onPath.frames();
         int n = frames.size(), mid = n / 2;

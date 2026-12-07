@@ -35,8 +35,8 @@ public class TargetedSearchTest {
 
     private static final int SIZE = 1100;
     private static final double SCALE_DEGREES = 2.0 / 3600;
-    private static final Instant EPOCH = Instant.parse("2026-04-08T00:00:00Z");
-    private static final ObservingSite SITE = new ObservingSite(37.9, 23.7, 120, ObservingSite.FROM_CONFIGURATION);
+    public static final Instant EPOCH = Instant.parse("2026-04-08T00:00:00Z");
+    public static final ObservingSite SITE = new ObservingSite(37.9, 23.7, 120, ObservingSite.FROM_CONFIGURATION);
     private static final DateTimeFormatter DATE_OBS = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss").withZone(ZoneOffset.UTC);
 
     private static FindOrb.Orbit orbit(double a) {
@@ -45,7 +45,7 @@ public class TargetedSearchTest {
     }
 
     /** The nominal orbit and an ensemble that differs in size, so that it spreads along the line of variation after the epoch. */
-    private static OrbitDetermination.Solution solution(double spread) {
+    public static OrbitDetermination.Solution solution(double spread) {
         List<FindOrb.Orbit> samples = new ArrayList<>();
         for (int k = -10; k <= 10; k++) samples.add(orbit(3.168 + spread * k / 10));
         return new OrbitDetermination.Solution(orbit(3.168), samples, samples);
@@ -153,6 +153,20 @@ public class TargetedSearchTest {
     private Run run(OrbitDetermination.Solution solution, Instant start, int frames, Duration step, double peak, Double radius,
                     FindOrb.Orbit chosen) throws Exception {
         File folder = temporary.newFolder();
+        double[] objectMiddle = writeSession(folder, solution, start, frames, step, peak, chosen);
+        var path = TargetedSearch.path(solution, folder, "37.9", "23.7", "120", SITE);
+        assertNotNull(path);
+        assertEquals("the object's path lies in every frame", frames, path.frames().size());
+        var result = TargetedSearch.search(path, solution, radius, 0.22);
+        return new Run(path, result, objectMiddle);
+    }
+
+    /**
+     * Writes a plate-solved session into {@code folder} (see {@link #run}) and gives the object's place in the middle
+     * frame; shared with the Follow-up planner's test of its Search a session tab.
+     */
+    public static double[] writeSession(File folder, OrbitDetermination.Solution solution, Instant start, int frames, Duration step,
+                                        double peak, FindOrb.Orbit chosen) throws Exception {
         Instant middle = start.plus(step.multipliedBy(frames / 2)).plusSeconds(30);
         var centre = RecoveryEphemeris.direction(solution.orbit(), middle, SITE);
         Random random = new Random(11);
@@ -184,11 +198,7 @@ public class TargetedSearchTest {
             for (short[][] frame : pixels) star(frame, x, y, flux);
         }
         for (int k = 0; k < frames; k++) write(folder, k, start.plus(step.multipliedBy(k)), centre, pixels.get(k));
-        var path = TargetedSearch.path(solution, folder, "37.9", "23.7", "120", SITE);
-        assertNotNull(path);
-        assertEquals("the object's path lies in every frame", frames, path.frames().size());
-        var result = TargetedSearch.search(path, solution, radius, 0.22);
-        return new Run(path, result, objectMiddle);
+        return objectMiddle;
     }
 
     private static short[][] sky(Random random) {

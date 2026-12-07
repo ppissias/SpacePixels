@@ -87,6 +87,7 @@ final class FollowUpPlanner extends JDialog {
     private final FollowUpSkyViews.Timeline timeline = new FollowUpSkyViews.Timeline(this::showTime);
     private final JTabbedPane tabs = new JTabbedPane();
     private final JPanel tablePanel = new JPanel(new BorderLayout());
+    private final SessionSearchPanel searchPanel;
     private final JLabel header = new JLabel();
     private final JLabel details = new JLabel();
     private final JLabel status = new JLabel(" ");
@@ -120,6 +121,7 @@ final class FollowUpPlanner extends JDialog {
         this.inputs = inputs;
         this.forecast = new FollowUpForecast(inputs.orbit(), inputs.samples(), inputs.site(), inputs.latest(), inputs.nights());
         this.time = inputs.latest();
+        this.searchPanel = new SessionSearchPanel(() -> new TargetedSearch.Fitted(inputs.orbit(), inputs.samples()), () -> forecast.site());
         var camera = inputs.camera();
         cameraWidth = camera != null && camera.hasFov() ? camera.fovWidthArcmin() : Double.NaN;
         cameraHeight = camera != null && camera.hasFov() ? camera.fovHeightArcmin() : Double.NaN;
@@ -140,9 +142,11 @@ final class FollowUpPlanner extends JDialog {
         tabs.addTab("Sky from your site", dome);
         tabs.addTab("Field chart", chart);
         tabs.addTab("Plan table", tablePanel);
+        tabs.addTab("Search a session", searchPanel);
         tabs.setToolTipTextAt(0, "The whole sky from the observing site at the chosen time: zenith in the middle, north up, east left");
         tabs.setToolTipTextAt(1, "Around the prediction: the possible positions, the 3σ ellipse, the camera's field and the night's path; the mouse wheel zooms");
         tabs.setToolTipTextAt(2, "The pointings as text, to copy or save, from the chosen time");
+        tabs.setToolTipTextAt(3, "Search a later session's frames for the object along its prediction, also where it was not detected");
         tabs.addChangeListener(e -> {
             if (tabs.getSelectedComponent() == tablePanel) fillTable();
         });
@@ -255,6 +259,7 @@ final class FollowUpPlanner extends JDialog {
         tableDelay.stop();
         worker.shutdownNow();
         fetcher.shutdownNow();
+        searchPanel.close();
         super.dispose();
     }
 
@@ -672,6 +677,7 @@ final class FollowUpPlanner extends JDialog {
     FollowUpSkyViews.Timeline timeline() { return timeline; }
     JTabbedPane tabs() { return tabs; }
     JPanel tablePanel() { return tablePanel; }
+    SessionSearchPanel searchPanel() { return searchPanel; }
     JTextField latitudeField() { return latitudeField; }
     JTextField longitudeField() { return longitudeField; }
     JTextField fieldWidthField() { return fieldWidth; }
