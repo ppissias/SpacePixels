@@ -47,7 +47,7 @@ public class FollowUpPlannerTest {
         var inputs = new FollowUpPlanner.Inputs("T1", orbit(3), ensemble(), 1, latest, ATHENS,
                 new RecoveryPlanner.CameraContext(60, 40, 2.5),
                 List.of(new FollowUpSkyViews.Observed(latest, observedAt.ra(), observedAt.dec())),
-                null, null, saved::set, opened3d::set, (field, magnitude) -> List.of());
+                null, null, saved::set, opened3d::set, (field, magnitude) -> List.of(), true);
         var planner = new AtomicReference<FollowUpPlanner>();
         SwingUtilities.invokeAndWait(() -> planner.set(new FollowUpPlanner(null, inputs)));
         var window = planner.get();
@@ -66,14 +66,20 @@ public class FollowUpPlannerTest {
             String details = window.detailsText();
             assertTrue(details, details.contains("observable"));
             assertTrue(details, details.contains("Uncertainty (3σ)"));
-            assertTrue(details, details.contains("One night: the object may lie outside"));
+            assertTrue(details, details.contains("One night: the ellipse is usually too large, and the object may lie outside"));
             assertTrue(window.headerText(), window.headerText().contains("One night only"));
             assertTrue(window.pointingText(), window.pointingText().startsWith("T1 ") && window.pointingText().contains("3σ"));
+            // This ensemble is beyond the targeted search's 3′ from the start: no stretch, only detection recovers it.
+            assertEquals(latest, window.searchableUntil());
+            assertTrue(details, details.contains("<b>Recovery</b>") && details.contains("Only if detected"));
 
             BufferedImage dome = image(window.dome());
             if (System.getenv("SPACEPIXELS_PLANNER_PICTURES") != null) {
                 javax.imageio.ImageIO.write(dome, "png", new java.io.File(System.getenv("SPACEPIXELS_PLANNER_PICTURES"), "dome.png"));
                 javax.imageio.ImageIO.write(image(window.chart()), "png", new java.io.File(System.getenv("SPACEPIXELS_PLANNER_PICTURES"), "chart.png"));
+                var line = new AtomicReference<BufferedImage>();
+                SwingUtilities.invokeAndWait(() -> line.set(FollowUpSkyViews.image(window.timeline(), 900, 60)));
+                javax.imageio.ImageIO.write(line.get(), "png", new java.io.File(System.getenv("SPACEPIXELS_PLANNER_PICTURES"), "timeline.png"));
             }
             assertTrue("the object is drawn on the sky", count(dome, FollowUpSkyViews.OBJECT) > 20);
             BufferedImage chart = image(window.chart());
@@ -86,6 +92,8 @@ public class FollowUpPlannerTest {
             double semiMajor = window.scene().ellipse().semiMajorArcmin();
             assertTrue(semiMajor + "′", semiMajor <= 120 && semiMajor > 25);
             assertTrue(window.detailsText(), window.detailsText().contains("camera fields along the long axis"));
+            assertTrue("beyond 3′ only detection recovers it: " + window.detailsText(), window.detailsText().contains("Only if detected"));
+            assertTrue("a faint mover is advised to plan within the stretch", window.detailsText().contains("green stretch"));
 
             SwingUtilities.invokeAndWait(() -> {
                 window.fieldWidthField().setText("200");
@@ -108,6 +116,14 @@ public class FollowUpPlannerTest {
 
             SwingUtilities.invokeAndWait(() -> window.tabs().setSelectedIndex(2));
             window.awaitWork();
+            // The table keeps the rows chosen when the time moves.
+            SwingUtilities.invokeAndWait(() -> rows(window.tablePanel()).setSelectedItem(6));
+            Instant earlier = window.time().minus(Duration.ofDays(1));
+            SwingUtilities.invokeAndWait(() -> window.showTime(earlier));
+            window.awaitWork();
+            Thread.sleep(600);
+            SwingUtilities.invokeAndWait(() -> { });
+            assertEquals("rows kept", 6, rows(window.tablePanel()).getSelectedItem());
             SwingUtilities.invokeAndWait(() -> find(window.tablePanel(), "Save plan…").doClick());
             assertNotNull(saved.get());
             assertTrue(saved.get().startsWith("T1"));
@@ -140,6 +156,21 @@ public class FollowUpPlannerTest {
             }
         }
         return count;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static JComboBox<Integer> rows(Container parent) {
+        List<JComboBox<Integer>> boxes = new ArrayList<>();
+        collect(parent, boxes);
+        return boxes.get(1);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void collect(Container parent, List<JComboBox<Integer>> boxes) {
+        for (Component child : parent.getComponents()) {
+            if (child instanceof JComboBox<?> box) boxes.add((JComboBox<Integer>) box);
+            else if (child instanceof Container nested) collect(nested, boxes);
+        }
     }
 
     private static JButton find(Container parent, String text) {

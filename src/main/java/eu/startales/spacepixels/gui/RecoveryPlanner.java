@@ -58,7 +58,7 @@ final class RecoveryPlanner {
      * CameraContext, java.util.function.Consumer)} starting at {@code startUtc}, or one day after the latest
      * observation when it is null.
      */
-    static JPanel panel(String id, FindOrb.Orbit orbit, List<FindOrb.Orbit> samples, int nights, long lastTime,
+    static PlanPanel panel(String id, FindOrb.Orbit orbit, List<FindOrb.Orbit> samples, int nights, long lastTime,
                         ObservingSite site, MpcItfCatalog.FindingMatches itf, Instant snapshot,
                         CameraContext camera, Instant startUtc, java.util.function.Consumer<String> savePlan) {
         Instant referenceUtc = Instant.ofEpochMilli(lastTime);
@@ -153,11 +153,31 @@ final class RecoveryPlanner {
         });
         start.addActionListener(e -> refresh.run());
 
-        JPanel panel = new JPanel(new BorderLayout());
+        PlanPanel panel = new PlanPanel(start, refresh);
         panel.add(controls, BorderLayout.NORTH);
         panel.add(new JScrollPane(output), BorderLayout.CENTER);
         refresh.run();
         return panel;
+    }
+
+    /** The plan's panel; its start can be moved without rebuilding it, so the chosen step and rows stay. */
+    static final class PlanPanel extends JPanel {
+        private final JTextField start;
+        private final Runnable refresh;
+
+        private PlanPanel(JTextField start, Runnable refresh) {
+            super(new BorderLayout());
+            this.start = start;
+            this.refresh = refresh;
+        }
+
+        /** Starts the plan at another time and recomputes it. */
+        void startAt(Instant time) {
+            String text = time.truncatedTo(ChronoUnit.SECONDS).toString();
+            if (text.equals(start.getText().trim())) return;
+            start.setText(text);
+            refresh.run();
+        }
     }
 
     /** Formats the complete monospaced recovery pointing plan, FOV mosaic, exposure guide, and ITF notes. */

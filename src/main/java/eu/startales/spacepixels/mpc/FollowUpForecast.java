@@ -106,6 +106,34 @@ public final class FollowUpForecast {
         return new Limit(last, PredictionReach.PLANNING_LIMIT_DAYS + " days after the latest observation");
     }
 
+    /**
+     * Until when the targeted search can recover the object in frames taken then: the last time, to the hour, before
+     * the 3σ semi-major axis passes {@link PredictionReach#SEARCHABLE_ARCSEC}" (3′), at most {@code until} (the
+     * planning limit); beyond it, only detection recovers the object. Null without an ensemble or when cancelled; the
+     * latest observation itself when the prediction is beyond 3′ from the start (no stretch).
+     */
+    public Instant searchableUntil(Instant until, BooleanSupplier cancelled) {
+        if (samples.isEmpty()) return null;
+        double limitArcmin = PredictionReach.SEARCHABLE_ARCSEC / 60;
+        Instant usable = latest;
+        Double now = semiMajorArcmin(latest);
+        if (now == null || now > limitArcmin) return latest;
+        for (Instant time = latest.plus(Duration.ofHours(6)); ; time = time.plus(Duration.ofHours(6))) {
+            if (cancelled.getAsBoolean()) return null;
+            boolean last = !time.isBefore(until);
+            Instant at = last ? until : time;
+            Double size = semiMajorArcmin(at);
+            if (size == null || size > limitArcmin) return refine(usable, at, limitArcmin, cancelled);
+            if (last) return until;
+            usable = at;
+        }
+    }
+
+    /** Whether frames taken at a time are within the targeted search's reach: the 3σ semi-major axis at most 3′. */
+    public static boolean searchable(RecoveryEphemeris.Point point) {
+        return point != null && point.ellipse() != null && point.ellipse().semiMajorArcmin() * 60 <= PredictionReach.SEARCHABLE_ARCSEC;
+    }
+
     /** Halves the day between a usable time and one past the limit until it is an hour. */
     private Instant refine(Instant usable, Instant past, double limitArcmin, BooleanSupplier cancelled) {
         while (Duration.between(usable, past).compareTo(Duration.ofHours(1)) > 0) {

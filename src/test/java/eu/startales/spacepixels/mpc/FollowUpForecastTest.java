@@ -57,6 +57,24 @@ public class FollowUpForecastTest {
         assertNull("a cancelled search gives nothing", forecast.limit(() -> true));
     }
 
+    /**
+     * The targeted search's stretch ends, to the hour, where the 3σ semi-major axis passes 3′; an ensemble beyond 3′
+     * from the start has none.
+     */
+    @Test public void theSearchableStretchEndsAtThreeArcminutes() {
+        Instant latest = LATEST.plus(Duration.ofDays(80));
+        var tight = new FollowUpForecast(orbit(3, 42), ensemble(0.015), SITE, latest, 1);
+        var limit = tight.limit(() -> false);
+        Instant until = tight.searchableUntil(limit.end(), () -> false);
+        System.out.printf("searchable until %s, limit %s%n", until, limit.end());
+        assertTrue(until + "", until.isAfter(latest) && until.isBefore(limit.end()));
+        assertTrue(FollowUpForecast.searchable(tight.predict(until).point()));
+        assertFalse(FollowUpForecast.searchable(tight.predict(until.plus(Duration.ofHours(1))).point()));
+        var wide = new FollowUpForecast(orbit(3, 42), ensemble(0.5), SITE, latest, 1);
+        assertEquals(latest, wide.searchableUntil(wide.limit(() -> false).end(), () -> false));
+        assertNull(new FollowUpForecast(orbit(3, 42), List.of(), SITE, latest, 1).searchableUntil(latest.plus(Duration.ofDays(5)), () -> false));
+    }
+
     /** Dark windows are dark with the object up; the night around a dark time contains it; the path spans the night. */
     @Test public void windowsNightsAndPaths() {
         var forecast = new FollowUpForecast(orbit(3, 42), List.of(), SITE, LATEST, 1);

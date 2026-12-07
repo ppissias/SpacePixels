@@ -16,6 +16,7 @@ import eu.startales.spacepixels.mpc.FollowUpForecast;
 import eu.startales.spacepixels.mpc.MpcItfCatalog;
 import eu.startales.spacepixels.mpc.PredictionReach;
 import eu.startales.spacepixels.mpc.RecoveryEphemeris;
+import eu.startales.spacepixels.mpc.TargetedSearch;
 import eu.startales.spacepixels.skycatalog.SkyCatalogue;
 import eu.startales.spacepixels.skycatalog.SkyField;
 import eu.startales.spacepixels.util.SkyMath;
@@ -52,20 +53,29 @@ final class FollowUpPlanner extends JDialog {
     /**
      * What the planner needs from the Asteroids &amp; Comets window. {@code camera} and {@code site} may be null;
      * {@code observed} are the fit's observations; {@code open3d} opens the 3D orbit at a time, and {@code stars} fetches
-     * Gaia stars, both possibly null.
+     * Gaia stars, both possibly null. {@code faintMover}: the object was found only by the faint-mover search, so it
+     * may be too faint to be detected on its own on another night.
      */
     record Inputs(String id, FindOrb.Orbit orbit, List<FindOrb.Orbit> samples, int nights, Instant latest,
                   ObservingSite site, RecoveryPlanner.CameraContext camera, List<FollowUpSkyViews.Observed> observed,
                   MpcItfCatalog.FindingMatches itf, Instant itfSnapshot, Consumer<String> savePlan,
-                  Consumer<Instant> open3d, StarFetcher stars) { }
+                  Consumer<Instant> open3d, StarFetcher stars, boolean faintMover) { }
 
     /** The largest chart, in degrees across, for which Gaia stars are fetched. */
     static final double MAX_GAIA_WIDTH_DEGREES = 1.5;
     private static final Duration PLAY_STEP = Duration.ofMinutes(10);
+    /** How long the time must rest before the plan table follows it. */
+    private static final int TABLE_DELAY_MILLIS = 300;
 
     private final Inputs inputs;
     private final ExecutorService worker = Executors.newSingleThreadExecutor(task -> {
         Thread thread = new Thread(task, "SpacePixels follow-up planner");
+        thread.setDaemon(true);
+        return thread;
+    });
+    /** Gaia's network fetches, kept off the predictions' worker so the time line stays quick. */
+    private final ExecutorService fetcher = Executors.newSingleThreadExecutor(task -> {
+        Thread thread = new Thread(task, "SpacePixels follow-up planner stars");
         thread.setDaemon(true);
         return thread;
     });
@@ -89,15 +99,20 @@ final class FollowUpPlanner extends JDialog {
     private final JToggleButton play = new JToggleButton("Play");
     private final JButton gaiaButton = new JButton("Fetch Gaia stars");
     private final Timer player;
+    private final Timer tableDelay;
+    private RecoveryPlanner.PlanPanel planPanel;
 
     private FollowUpForecast forecast;
     private FollowUpForecast.Limit limit;
+    private Instant searchableUntil;
     private List<FollowUpForecast.Window> windows = List.of();
     private Instant time;
     private double cameraWidth;
     private double cameraHeight;
     private List<SkyCatalogue.Star> gaia = List.of();
     private double gaiaLimit = Double.NaN;
+    private RecoveryEphemeris.Direction gaiaCentre;
+    private double gaiaWidthDegrees;
     private FollowUpSkyViews.Scene scene;
 
     FollowUpPlanner(Window owner, Inputs inputs) {
@@ -109,6 +124,8 @@ final class FollowUpPlanner extends JDialog {
         cameraWidth = camera != null && camera.hasFov() ? camera.fovWidthArcmin() : Double.NaN;
         cameraHeight = camera != null && camera.hasFov() ? camera.fovHeightArcmin() : Double.NaN;
         player = new Timer(150, e -> step());
+        tableDelay = new Timer(TABLE_DELAY_MILLIS, e -> fillTable());
+        tableDelay.setRepeats(false);
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
         build();
         fillSite(inputs.site());
@@ -235,7 +252,9 @@ final class FollowUpPlanner extends JDialog {
 
     @Override public void dispose() {
         player.stop();
+        tableDelay.stop();
         worker.shutdownNow();
+        fetcher.shutdownNow();
         super.dispose();
     }
 
@@ -250,12 +269,16 @@ final class FollowUpPlanner extends JDialog {
         submit(() -> {
             var found = current.limit(() -> forecastGeneration.get() != generation);
             if (found == null) return;
+            var searchable = current.searchableUntil(found.end(), () -> forecastGeneration.get() != generation);
+            if (forecastGeneration.get() != generation) return;
             var dark = current.windows(current.latest(), found.end());
             SwingUtilities.invokeLater(() -> {
                 if (forecastGeneration.get() != generation) return;
                 limit = found;
+                searchableUntil = searchable;
                 windows = dark;
-                timeline.span(current.latest(), found.end(), dark, "until " + FollowUpSkyViews.TIME.format(found.end()) + ": " + found.reason());
+                timeline.span(current.latest(), found.end(), dark, "until " + FollowUpSkyViews.TIME.format(found.end()) + ": " + found.reason(),
+                        searchable);
                 status.setText(" ");
                 updateHeader();
                 showTime(keep != null ? keep : firstDark(current.latest().plus(Duration.ofHours(1))));
@@ -301,16 +324,25 @@ final class FollowUpPlanner extends JDialog {
     void showTime(Instant requested) {
         time = timeline.clamp(requested).truncatedTo(ChronoUnit.MINUTES);
         timeline.time(time);
+        // The plan table follows once the time rests, keeping its step and rows.
+        if (tabs.getSelectedComponent() == tablePanel) tableDelay.restart();
         timeField.setText(time.truncatedTo(ChronoUnit.SECONDS).toString());
         long generation = sceneGeneration.incrementAndGet();
         FollowUpForecast current = forecast;
         Instant at = time;
         double width = cameraWidth, height = cameraHeight;
-        List<SkyCatalogue.Star> stars = gaia;
+        List<SkyCatalogue.Star> fetched = gaia;
         double starLimit = gaiaLimit;
+        RecoveryEphemeris.Direction fetchedAt = gaiaCentre;
+        double fetchedWidth = gaiaWidthDegrees;
         submit(() -> {
             if (sceneGeneration.get() != generation) return;
             var prediction = current.predict(at);
+            // Gaia stars only while the prediction lies within the square they were fetched for: elsewhere the chart
+            // would show, and its caption name, stars that are not there.
+            var shownAt = prediction == null || prediction.point() == null ? null : prediction.point().direction();
+            List<SkyCatalogue.Star> stars = fetchedAt != null && shownAt != null && SkyMath.separationDegrees(
+                    shownAt.ra(), shownAt.dec(), fetchedAt.ra(), fetchedAt.dec()) <= fetchedWidth / 2 ? fetched : List.of();
             var night = current.night(at);
             var path = current.path(night.start(), night.end());
             var next = new FollowUpSkyViews.Scene(inputs.id(), at, prediction, current.site(), night, path,
@@ -322,9 +354,26 @@ final class FollowUpPlanner extends JDialog {
                 dome.show(next);
                 chart.show(next);
                 details.setText(detailsHtml(next));
-                if (tabs.getSelectedComponent() == tablePanel) fillTable();
             });
         });
+    }
+
+    /** Runs a network fetch on its own thread. */
+    private void fetch(Runnable task) {
+        try {
+            fetcher.execute(() -> {
+                try {
+                    task.run();
+                } catch (RuntimeException failure) {
+                    SwingUtilities.invokeLater(() -> {
+                        gaiaButton.setEnabled(true);
+                        status.setText("Gaia stars could not be fetched: " + failure.getMessage());
+                    });
+                }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException closed) {
+            // The window was closed.
+        }
     }
 
     private void submit(Runnable task) {
@@ -348,7 +397,8 @@ final class FollowUpPlanner extends JDialog {
         if (limit != null) text.append(" · followed until ").append(FollowUpSkyViews.TIME.format(limit.end()))
                 .append(" (").append(escape(limit.reason())).append(")");
         if (!forecast.hasUncertainty()) text.append("<br>This fit has no uncertainty estimate: the positions are shown without one.");
-        else if (forecast.oneNight()) text.append("<br>One night only: the possible positions come from that night's short arc, and the object may lie outside them.");
+        else if (forecast.oneNight()) text.append("<br>One night only: the possible positions come from that night's short arc. "
+                + "Their ellipse is usually larger than the real uncertainty, though the object may also lie outside it.");
         header.setText(text.append("</html>").toString());
     }
 
@@ -386,9 +436,35 @@ final class FollowUpPlanner extends JDialog {
                 if (mosaic != null) s.append(mosaic.totalPanels() == 1 ? "One camera field covers it<br>"
                         : mosaic.totalPanels() + " camera fields along the long axis<br>");
             }
-            if (shown.oneNight()) s.append("<i>One night: the object may lie outside</i><br>");
+            if (shown.oneNight()) s.append("<i>One night: the ellipse is usually too large, and the object may lie outside</i><br>");
         }
+        s.append("<br>").append(recoveryHtml(point));
         return s.append("</html>").toString();
+    }
+
+    /**
+     * How frames taken at the shown time would recover the object: the targeted search while the 3σ uncertainty is
+     * within its 3′, else only detection and linking; for an object found only as a faint mover, which nights to choose.
+     */
+    String recoveryHtml(RecoveryEphemeris.Point point) {
+        StringBuilder s = new StringBuilder("<b>Recovery</b><br>");
+        boolean searchable = point.ellipse() == null || FollowUpForecast.searchable(point);
+        String limitText = TargetedSearch.arc(PredictionReach.SEARCHABLE_ARCSEC);
+        if (searchable) {
+            s.append("Targeted search possible: the uncertainty is within ").append(limitText)
+                    .append(", so frames taken now can be searched along the prediction, even a few frames.<br>")
+                    .append("Or by detection, then <i>Link another night…</i>.<br>");
+        } else {
+            s.append("Only if detected: the uncertainty is beyond the targeted search's ").append(limitText)
+                    .append(". Run detection on that night and link the object found with <i>Link another night…</i>.<br>");
+        }
+        if (inputs.faintMover()) {
+            s.append(searchable
+                    ? "<i>Found as a faint mover: it may be too faint to be detected on its own, so the targeted search is the likely way to recover it.</i><br>"
+                    : "<i>Found as a faint mover: it may be too faint to be detected on its own. Plan a night in the green stretch of the time line"
+                    + (searchableUntil != null ? ", until " + FollowUpSkyViews.TIME.format(searchableUntil) : "") + ".</i><br>");
+        }
+        return s.toString();
     }
 
     /** An angle in arcminutes as arcseconds below one arcminute, else arcminutes or degrees. */
@@ -430,14 +506,24 @@ final class FollowUpPlanner extends JDialog {
         }
     }
 
+    /**
+     * Shows the plan from the chosen time. The table is built once per site and camera; a new time only moves its start,
+     * so the step and rows the user chose stay.
+     */
     private void fillTable() {
+        tableDelay.stop();
+        if (planPanel != null) {
+            planPanel.startAt(time);
+            return;
+        }
         tablePanel.removeAll();
         var camera = Double.isFinite(cameraWidth)
                 ? new RecoveryPlanner.CameraContext(cameraWidth, cameraHeight,
                 inputs.camera() == null ? Double.NaN : inputs.camera().fwhmArcsec()) : null;
-        tablePanel.add(RecoveryPlanner.panel(inputs.id(), inputs.orbit(), inputs.samples(), inputs.nights(),
+        planPanel = RecoveryPlanner.panel(inputs.id(), inputs.orbit(), inputs.samples(), inputs.nights(),
                 inputs.latest().toEpochMilli(), forecast.site(), inputs.itf(), inputs.itfSnapshot(), camera, time,
-                inputs.savePlan()), BorderLayout.CENTER);
+                inputs.savePlan());
+        tablePanel.add(planPanel, BorderLayout.CENTER);
         tablePanel.revalidate();
         tablePanel.repaint();
     }
@@ -469,8 +555,10 @@ final class FollowUpPlanner extends JDialog {
             return;
         }
         forecast = forecast.at(site);
+        planPanel = null;
         status.setText(" ");
         startForecast(time);
+        if (tabs.getSelectedComponent() == tablePanel) fillTable();
     }
 
     private static boolean sameSite(ObservingSite site, double latitude, double longitude) {
@@ -486,8 +574,10 @@ final class FollowUpPlanner extends JDialog {
             if (!(width > 0) || !(height > 0)) throw new NumberFormatException();
             cameraWidth = width;
             cameraHeight = height;
+            planPanel = null;
             status.setText(" ");
             showTime(time);
+            if (tabs.getSelectedComponent() == tablePanel) fillTable();
         } catch (NumberFormatException invalid) {
             status.setText("Enter the camera's field in arcminutes, such as 60 × 40.");
         }
@@ -508,7 +598,7 @@ final class FollowUpPlanner extends JDialog {
         SkyField field = squareField(centre, width);
         gaiaButton.setEnabled(false);
         status.setText(String.format(Locale.ROOT, "Fetching Gaia stars to G %.1f…", magnitude));
-        submit(() -> {
+        fetch(() -> {
             List<SkyCatalogue.Star> fetched;
             String problem = null;
             try {
@@ -530,6 +620,8 @@ final class FollowUpPlanner extends JDialog {
                 }
                 gaia = List.copyOf(result);
                 gaiaLimit = magnitude;
+                gaiaCentre = centre;
+                gaiaWidthDegrees = width;
                 status.setText(result.size() + " Gaia stars fetched.");
                 showTime(time);
             });
@@ -560,6 +652,7 @@ final class FollowUpPlanner extends JDialog {
     /** Waits until the worker has finished what was asked of it and the window has shown the result. */
     void awaitWork() throws Exception {
         for (int round = 0; round < 3; round++) {
+            fetcher.submit(() -> { }).get(60, TimeUnit.SECONDS);
             worker.submit(() -> { }).get(60, TimeUnit.SECONDS);
             if (SwingUtilities.isEventDispatchThread()) return;
             SwingUtilities.invokeAndWait(() -> { });
@@ -570,10 +663,13 @@ final class FollowUpPlanner extends JDialog {
     FollowUpForecast.Limit limit() { return limit; }
     List<FollowUpForecast.Window> windows() { return windows; }
     Instant time() { return time; }
+    Instant searchableUntil() { return searchableUntil; }
+    RecoveryEphemeris.Direction gaiaCentre() { return gaiaCentre; }
     String detailsText() { return details.getText(); }
     String headerText() { return header.getText(); }
     FollowUpSkyViews.Dome dome() { return dome; }
     FollowUpSkyViews.Chart chart() { return chart; }
+    FollowUpSkyViews.Timeline timeline() { return timeline; }
     JTabbedPane tabs() { return tabs; }
     JPanel tablePanel() { return tablePanel; }
     JTextField latitudeField() { return latitudeField; }

@@ -1587,7 +1587,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         if (choice == 0) {
             openFollowUpPlanner(object.id() + " (ITF trial " + tr.label() + ")", orbit, trial.solution().recoverySamples(), 2,
                     latest, observedPositions(chosenObservations(object), List.of()), itfMatches.get(object.id()), camera,
-                    object.id() + "_itf_trial", null);
+                    object.id() + "_itf_trial", object.faintMover(), null);
         } else if (choice == 1) {
             var dialog = new OrbitViewerDialog(this, report.folder(),
                     (action, done) -> writeOnWorker(action::write, done),
@@ -2588,7 +2588,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         if (orbitNights.getOrDefault(id, 1) > 1) for (var other : nightsOf(id)) others.add(other.chosen());
         openFollowUpPlanner(id, orbit, recoveryEnsemble, orbitNights.getOrDefault(id, 1), latest,
                 observedPositions(chosenObservations(shown), others), itfMatches.get(id), recoveryCameraContext(shown), id,
-                jd -> {
+                shown.faintMover(), jd -> {
                     showOrbitWindow();
                     if (orbitWindow != null) orbitWindow.showTime(jd);
                 });
@@ -2597,13 +2597,15 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
     /** Opens the Follow-up planner for an orbit, replacing one already open. */
     private void openFollowUpPlanner(String id, FindOrb.Orbit orbit, List<FindOrb.Orbit> ensemble, int nights, long latest,
                                      List<FollowUpSkyViews.Observed> observed, MpcItfCatalog.FindingMatches itf,
-                                     RecoveryPlanner.CameraContext camera, String saveId, java.util.function.DoubleConsumer open3dAtJd) {
+                                     RecoveryPlanner.CameraContext camera, String saveId, boolean faintMover,
+                                     java.util.function.DoubleConsumer open3dAtJd) {
         if (followUpPlanner != null) followUpPlanner.dispose();
         var appConfigSnapshot = settings == null ? null : settings.getConfig().copy();
         var inputs = new FollowUpPlanner.Inputs(id, orbit, ensemble, nights, Instant.ofEpochMilli(latest), resolvedSite(), camera,
                 observed, itf, itfSnapshotTime, text -> saveRecoveryPlan(saveId, text),
                 open3dAtJd == null ? null : time -> open3dAtJd.accept(OrbitGeometry.instantToJd(time)),
-                (field, magnitude) -> new eu.startales.spacepixels.skycatalog.SkyCatalogueClient(appConfigSnapshot).fetchStars(field, magnitude));
+                (field, magnitude) -> new eu.startales.spacepixels.skycatalog.SkyCatalogueClient(appConfigSnapshot).fetchStars(field, magnitude),
+                faintMover);
         followUpPlanner = new FollowUpPlanner(this, inputs);
         followUpPlanner.addWindowListener(new java.awt.event.WindowAdapter() {
             @Override public void windowClosed(java.awt.event.WindowEvent e) {

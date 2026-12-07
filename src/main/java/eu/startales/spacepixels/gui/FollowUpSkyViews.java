@@ -53,6 +53,8 @@ final class FollowUpSkyViews {
     static final Color OBJECT = new Color(255, 150, 40);
     private static final Color CAMERA = new Color(90, 200, 255);
     private static final Color OBSERVED = new Color(120, 255, 140);
+    /** The time line's strip where the targeted search can recover the object, and where only detection can. */
+    static final Color SEARCHABLE = new Color(60, 170, 100), DETECTION_ONLY = new Color(220, 150, 50);
     /** The least distance, in pixels, between two hour labels on a path. */
     private static final double LABEL_SPACING = 36;
     private static final DateTimeFormatter HOUR = DateTimeFormatter.ofPattern("HH'h'", Locale.ROOT).withZone(ZoneOffset.UTC);
@@ -516,14 +518,17 @@ final class FollowUpSkyViews {
                 g.setColor(i == 0 ? CAMERA : new Color(CAMERA.getRed(), CAMERA.getGreen(), CAMERA.getBlue(), 120));
                 Path2D frame = new Path2D.Double();
                 double[][] corners = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
+                int drawn = 0;
                 for (int c = 0; c < 4; c++) {
                     double east = corners[c][0] * scene.fieldWidthArcmin() / 2, north = corners[c][1] * scene.fieldHeightArcmin() / 2;
                     var corner = offset(pointing, east, north);
                     Point2D p = projection.apply(corner.ra(), corner.dec());
                     if (p == null) continue;
-                    if (c == 0) frame.moveTo(p.getX(), p.getY());
+                    // The first corner in front of the chart starts the outline, whichever it is.
+                    if (drawn++ == 0) frame.moveTo(p.getX(), p.getY());
                     else frame.lineTo(p.getX(), p.getY());
                 }
+                if (drawn < 2) continue;
                 frame.closePath();
                 g.draw(frame);
             }
@@ -599,6 +604,7 @@ final class FollowUpSkyViews {
 
         private static Path2D ellipsePath(Projection projection, RecoveryEphemeris.Direction centre, double major, double minor, double pa) {
             Path2D path = new Path2D.Double();
+            boolean drawing = false;
             double angle = Math.toRadians(pa);
             for (int i = 0; i <= 72; i++) {
                 double t = 2 * Math.PI * i / 72;
@@ -607,9 +613,14 @@ final class FollowUpSkyViews {
                 double east = along * Math.sin(angle) + across * Math.cos(angle);
                 var direction = offset(centre, east, north);
                 Point2D p = projection.apply(direction.ra(), direction.dec());
-                if (p == null) continue;
-                if (i == 0) path.moveTo(p.getX(), p.getY());
-                else path.lineTo(p.getX(), p.getY());
+                if (p == null) {
+                    // Behind the chart's hemisphere: the outline starts again where it comes back.
+                    drawing = false;
+                    continue;
+                }
+                if (drawing) path.lineTo(p.getX(), p.getY());
+                else path.moveTo(p.getX(), p.getY());
+                drawing = true;
             }
             return path;
         }
@@ -650,6 +661,7 @@ final class FollowUpSkyViews {
         private Instant time;
         private List<FollowUpForecast.Window> windows = List.of();
         private String note = "";
+        private Instant searchable;
         private final Consumer<Instant> chosen;
 
         Timeline(Consumer<Instant> chosen) {
@@ -657,7 +669,8 @@ final class FollowUpSkyViews {
             setPreferredSize(new Dimension(600, 46));
             setFocusable(true);
             setToolTipText("The time to show: drag, click, or use the arrow keys (10 minutes) and Page Up/Down (a day). "
-                    + "Bands mark the dark hours with the object at least 15° up.");
+                    + "Bands mark the dark hours with the object at least 15° up. The strip below: green while frames "
+                    + "taken then can be searched for the object (its uncertainty within 3′), amber where only detection finds it.");
             MouseAdapter mouse = new MouseAdapter() {
                 @Override public void mousePressed(MouseEvent e) {
                     requestFocusInWindow();
@@ -686,6 +699,15 @@ final class FollowUpSkyViews {
         }
 
         void span(Instant from, Instant to, List<FollowUpForecast.Window> darkWindows, String endNote) {
+            span(from, to, darkWindows, endNote, null);
+        }
+
+        /**
+         * As {@link #span(Instant, Instant, List, String)}, with the end of the stretch in which the targeted search
+         * can recover the object (null for none drawn).
+         */
+        void span(Instant from, Instant to, List<FollowUpForecast.Window> darkWindows, String endNote, Instant searchableUntil) {
+            searchable = searchableUntil;
             start = from;
             end = to;
             windows = darkWindows == null ? List.of() : darkWindows;
@@ -736,8 +758,22 @@ final class FollowUpSkyViews {
                     double a = x(window.start()), b = x(window.end());
                     g.fill(new java.awt.geom.Rectangle2D.Double(a, top, Math.max(1, b - a), bar));
                 }
-                g.setColor(getForeground());
                 FontMetrics metrics = g.getFontMetrics();
+                if (searchable != null) {
+                    // The two ways of recovery: the targeted search up to 3′, detection beyond.
+                    double s = Math.min(x(end), x(searchable));
+                    g.setColor(SEARCHABLE);
+                    g.fill(new java.awt.geom.Rectangle2D.Double(inset(), top + bar + 1, Math.max(0, s - inset()), 3));
+                    g.setColor(DETECTION_ONLY);
+                    g.fill(new java.awt.geom.Rectangle2D.Double(s, top + bar + 1, Math.max(0, x(end) - s), 3));
+                    String stretch = !searchable.isAfter(start) ? "only if detected: beyond the targeted search's 3′ throughout"
+                            : searchable.isBefore(end)
+                            ? "targeted search possible until " + TIME.format(searchable) + " · only if detected after"
+                            : "targeted search possible throughout";
+                    g.setColor(getForeground());
+                    g.drawString(stretch, inset(), top + bar + 2 * metrics.getHeight());
+                }
+                g.setColor(getForeground());
                 long days = Duration.between(start, end).toDays();
                 int every = days > 30 ? 7 : days > 12 ? 2 : 1;
                 Instant day = start.truncatedTo(java.time.temporal.ChronoUnit.DAYS).plus(Duration.ofDays(1));
