@@ -242,6 +242,8 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
     private final JCheckBox showFaintEvidenceBox = new JCheckBox("Residual & stack", true);
     private final JLabel pictureLabel = new JLabel(" ");
     private final JCheckBox stretchEnabledBox = new JCheckBox("Stretch", true);
+    /** Shows every frame against its own sky, cloudy frames brightened, with one stretch for all (off by default). */
+    private final JCheckBox evenFramesBox = new JCheckBox("Even out frames", false);
     private final JComboBox<StretchAlgorithm> stretchAlgorithmCombo = new JComboBox<>(StretchAlgorithm.values());
     private final JLabel stretchPrimaryLabel = new JLabel();
     private final JSlider stretchPrimarySlider = new JSlider();
@@ -260,6 +262,12 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
     private final java.util.concurrent.atomic.AtomicReferenceArray<int[]> sessionFrameHistograms;
     /** Cached per-frame display LUTs for the current local stretch; cleared whenever stretch controls change. */
     private final Map<Integer, byte[]> frameLutCache = new HashMap<>();
+    /** The one display LUT of the evened cut-outs, by view (0 object-centred, 1 star-centred); cleared with the stretch. */
+    private final Map<Integer, byte[]> evenLutCache = new HashMap<>();
+    /** The shown object's cut-outs evened out, made when first drawn with Even out frames; null until then. */
+    private List<short[][][]> evenedPictures;
+    /** Each frame's brightening for cloud, by file index, from the report's Transparency Check; read when first needed. */
+    private double[] transparencyGains;
     /** Bounded LRU cache of loaded objects' cutouts and faint-mover review assets while this window stays open. */
     private final Map<String, ObjectPictures> pictureCache = new java.util.LinkedHashMap<>(16, 0.75f, true) {
         @Override
@@ -543,7 +551,17 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         stretchEnabledBox.setToolTipText("Apply the per-frame display stretch in this window only (does not change Preview Frame, Blink or Image Stretch). Untick for a linear view.");
         stretchEnabledBox.addActionListener(e -> {
             frameLutCache.clear();
+            evenLutCache.clear();
             updateStretchControlStates();
+            picture.repaint();
+        });
+        evenFramesBox.setToolTipText("<html>Show every frame against its own sky, so a frame with brighter or darker sky does not jump"
+                + " to grey or black, and brighten frames that lost starlight to cloud by the loss the report's Transparency Check"
+                + " measured (at most 4 times). All frames then share one stretch, so the object's real brightness changes"
+                + " stay visible.<br>Display only: measurements and exports do not change.</html>");
+        evenFramesBox.addActionListener(e -> {
+            evenLutCache.clear();
+            updatePictureLabel();
             picture.repaint();
         });
         stretchAlgorithmCombo.setSelectedItem(StretchAlgorithm.ASINH);
@@ -560,6 +578,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
             if (adjustingStretch) return;
             applyStretchAlgorithm(false);
             frameLutCache.clear();
+            evenLutCache.clear();
             picture.repaint();
         });
         for (JSlider slider : new JSlider[]{stretchPrimarySlider, stretchSecondarySlider}) {
@@ -570,6 +589,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                 localStretchValues.put(algorithm, new int[]{stretchPrimarySlider.getValue(), stretchSecondarySlider.getValue()});
                 updateStretchValueLabels();
                 frameLutCache.clear();
+            evenLutCache.clear();
                 picture.repaint();
             });
         }
@@ -577,6 +597,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         stretchResetButton.addActionListener(e -> {
             applyStretchAlgorithm(true);
             frameLutCache.clear();
+            evenLutCache.clear();
             picture.repaint();
         });
         residualRangeSlider.setPreferredSize(new Dimension(UiStyle.space(90), residualRangeSlider.getPreferredSize().height));
@@ -594,6 +615,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
 
         JPanel stretch = new WrappingControlsPanel(UiStyle.space(6), UiStyle.space(2));
         stretch.add(stretchEnabledBox);
+        stretch.add(evenFramesBox);
         stretch.add(stretchAlgorithmCombo);
         stretch.add(stretchPrimaryLabel);
         stretch.add(stretchPrimarySlider);
@@ -1704,6 +1726,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         int request = generation.incrementAndGet();
         if (worker != null) worker.cancel(true);
         pictures = List.of();
+        evenedPictures = null;
         shownReviewAssets = null;
 
         ObjectPictures cached = pictureCache.get(object.id());
@@ -1810,6 +1833,8 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
     /** Displays loaded (or cached) cutouts and optional faint-mover review assets for the current object. */
     private void applyObjectPictures(ObjectPictures loaded) {
         pictures = loaded.crops();
+        evenedPictures = null;
+        evenLutCache.clear();
         shownReviewAssets = loaded.reviewAssets();
         picture.fixedOrigin = loaded.fixedOrigin();
         starCentred.setEnabled(loaded.fixedAvailable());
@@ -1883,6 +1908,72 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         residualRangeValueLabel.setVisible(visible);
     }
 
+    /** The cut-out drawn for picture {@code index}: evened out when Even out frames is ticked, otherwise as loaded. */
+    private short[][] shownCrop(int index, boolean fixed) {
+        if (!evenFramesBox.isSelected()) return pictures.get(index)[fixed ? 1 : 0];
+        if (evenedPictures == null || evenedPictures.size() != pictures.size()) evenedPictures = evenedOut(pictures);
+        return evenedPictures.get(index)[fixed ? 1 : 0];
+    }
+
+    /**
+     * Each picture's cut-outs against their own sky, brightened by their frame's cloud loss, on one common sky per view:
+     * the median of the frames' own skies, so the linear view still looks like the data.
+     */
+    private List<short[][][]> evenedOut(List<short[][][]> raw) {
+        double[][] skies = new double[2][raw.size()];
+        double[] pedestal = new double[2];
+        for (int view = 0; view < 2; view++) {
+            var known = new ArrayList<Double>();
+            for (int i = 0; i < raw.size(); i++) {
+                short[][] crop = raw.get(i)[view];
+                skies[view][i] = crop == null ? Double.NaN : eu.startales.spacepixels.fits.DisplayImageRenderer.skyLevel(crop);
+                if (Double.isFinite(skies[view][i])) known.add(skies[view][i]);
+            }
+            java.util.Collections.sort(known);
+            pedestal[view] = known.isEmpty() ? Double.NaN : known.get(known.size() / 2);
+        }
+        var out = new ArrayList<short[][][]>(raw.size());
+        for (int i = 0; i < raw.size(); i++) {
+            short[][][] pair = new short[2][][];
+            double gain = frameGain(i);
+            for (int view = 0; view < 2; view++) {
+                short[][] crop = raw.get(i)[view];
+                pair[view] = crop == null || !Double.isFinite(skies[view][i]) || !Double.isFinite(pedestal[view]) ? crop
+                        : eu.startales.spacepixels.fits.DisplayImageRenderer.evenedOut(crop, skies[view][i], gain, pedestal[view]);
+            }
+            out.add(pair);
+        }
+        return out;
+    }
+
+    /** The cloud brightening of the frame shown as picture {@code index}; 1 when the report did not measure it. */
+    private double frameGain(int index) {
+        if (shown == null || shown.positions().isEmpty()) return 1.0;
+        if (transparencyGains == null) {
+            transparencyGains = eu.startales.spacepixels.report.EvenFrames.gainsOfReport(report.folder(), files.length);
+        }
+        int frame = shown.positions().get(Math.min(index, shown.positions().size() - 1)).frameNumber() - 1;
+        return frame >= 0 && frame < transparencyGains.length ? transparencyGains[frame] : 1.0;
+    }
+
+    /** One lookup table for all evened cut-outs of a view, from their combined histogram, so the frames compare. */
+    private byte[] evenStretchLut(boolean fixed) {
+        if (!stretchEnabledBox.isSelected()) {
+            return DisplayStretch.linearLookupTable();
+        }
+        return evenLutCache.computeIfAbsent(fixed ? 1 : 0, view -> {
+            int[] combined = new int[DisplayStretch.VALUES];
+            for (int i = 0; i < pictures.size(); i++) {
+                short[][] crop = shownCrop(i, fixed);
+                if (crop == null) continue;
+                int[] histogram = DisplayStretch.validHistogram(crop);
+                for (int v = 0; v < combined.length; v++) combined[v] += histogram[v];
+            }
+            return DisplayStretch.lookupTable(combined, selectedStretchAlgorithm(),
+                    stretchPrimarySlider.getValue(), stretchSecondarySlider.getValue());
+        });
+    }
+
     /** Computes (or returns cached) per-frame lookup table for the current independent stretch controls. */
     private byte[] currentStretchLut(int fileIndex, short[][] fallbackCrop) {
         if (!stretchEnabledBox.isSelected()) {
@@ -1921,9 +2012,12 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         String positionKind = shown.measured() ? "measured centroid" : shown.trailed() ? "trailed fitted position" : "fitted position";
         double[] trail = trailVectorPixels(shown, p.frameNumber());
         String trailNote = trail != null ? String.format(Locale.US, " · ~%.1f px trail", Math.hypot(trail[0], trail[1])) : "";
-        pictureLabel.setText(String.format(Locale.US, "%s · frame %d of the session · %s UTC · %d of %d · %s%s%s", shown.id(),
+        double gain = evenFramesBox.isSelected() ? frameGain(i) : 1.0;
+        String cloudNote = gain >= eu.startales.spacepixels.report.EvenFrames.NOTED_GAIN
+                ? String.format(Locale.US, " · cloud, brightened ×%.1f", gain) : "";
+        pictureLabel.setText(String.format(Locale.US, "%s · frame %d of the session · %s UTC · %d of %d · %s%s%s%s", shown.id(),
                 p.frameNumber(), time > 0 ? UTC.format(Instant.ofEpochMilli(time)) : "time unknown", i + 1, pictures.size(),
-                positionKind, trailNote, maskNote));
+                positionKind, trailNote, maskNote, cloudNote));
     }
 
     /** Applies a new selection rule to the shown object's observations. */
@@ -3912,9 +4006,11 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
             }
             identifyWorker = itfWorker = curveWorker = subStackWorker = nightsWorker = findOrbWorker = itfTrialWorker = stationWorker = null;
             pictures = List.of();
+            evenedPictures = null;
             shownReviewAssets = null;
             pictureCache.clear();
             frameLutCache.clear();
+            evenLutCache.clear();
             for (int i = 0; i < sessionFrameHistograms.length(); i++) {
                 sessionFrameHistograms.set(i, null);
             }
@@ -4169,10 +4265,10 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                 int i = Math.min(frameSlider.getValue(), pictures.size() - 1);
                 var p = shown.positions().get(Math.min(i, shown.positions().size() - 1));
                 boolean fixed = starCentred.isSelected() && pictures.get(i)[1] != null;
-                short[][] crop = pictures.get(i)[fixed ? 1 : 0];
+                short[][] crop = shownCrop(i, fixed);
                 if (crop == null) return;
 
-                byte[] lut = currentStretchLut(p.frameNumber() - 1, crop);
+                byte[] lut = evenFramesBox.isSelected() ? evenStretchLut(fixed) : currentStretchLut(p.frameNumber() - 1, crop);
                 BufferedImage sourceImage = DisplayStretch.createDisplayImage(crop, lut);
                 double px = fixed ? p.x() - fixedOrigin[0] : p.x() - (Math.round(p.x()) - CROP / 2);
                 double py = fixed ? p.y() - fixedOrigin[1] : p.y() - (Math.round(p.y()) - CROP / 2);

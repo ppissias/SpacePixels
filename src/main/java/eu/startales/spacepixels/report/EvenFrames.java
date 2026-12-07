@@ -13,6 +13,13 @@ import eu.startales.spacepixels.config.VisualizationSettings;
 import eu.startales.spacepixels.fits.DisplayImageRenderer;
 import io.github.ppissias.jtransient.telemetry.PipelineTelemetry;
 
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.Locale;
 
@@ -23,14 +30,14 @@ import java.util.Locale;
  * at most {@link #MAX_GAIN} times, so stars and moving objects keep their brightness. The crops of one animation are
  * then stretched together as before, so real brightness changes stay visible. No measurement uses these crops.
  */
-final class EvenFrames {
+public final class EvenFrames {
     /** The most a cloudy frame is brightened: 1.5 mag. */
-    static final double MAX_GAIN = 4.0;
+    public static final double MAX_GAIN = 4.0;
     /**
      * Frames brightened at least this much (0.44 mag) say so in animations that label their frames; most frames of a
      * hazy night lose a few tenths of a magnitude, and a label on each would hide the ones that matter.
      */
-    static final double NOTED_GAIN = 1.5;
+    public static final double NOTED_GAIN = 1.5;
     /** The common sky of evened crops, in unsigned ADU: mid-range, so neither the sky's noise nor bright stars clip. */
     static final double PEDESTAL = 32768;
 
@@ -69,8 +76,39 @@ final class EvenFrames {
         return new EvenFrames(true, gains);
     }
 
+    /**
+     * Each frame's brightening, by frame index, as recorded in a written report's {@code report-data.json}
+     * (its Transparency Check); 1 for frames it did not measure, and for every frame when the file has no check.
+     */
+    public static double[] gainsOfReport(File reportFolder, int frameCount) {
+        double[] gains = new double[Math.max(0, frameCount)];
+        Arrays.fill(gains, 1.0);
+        File data = new File(reportFolder, "report-data.json");
+        if (!data.isFile()) {
+            return gains;
+        }
+        try {
+            JsonObject root = JsonParser.parseString(Files.readString(data.toPath(), StandardCharsets.UTF_8)).getAsJsonObject();
+            JsonElement check = root.get("transparencyCheck");
+            if (check == null || !check.isJsonObject() || !check.getAsJsonObject().has("frames")) {
+                return gains;
+            }
+            for (JsonElement element : check.getAsJsonObject().getAsJsonArray("frames")) {
+                JsonObject frame = element.getAsJsonObject();
+                JsonElement loss = frame.get("lossMagnitudes");
+                int index = frame.has("frame") ? frame.get("frame").getAsInt() - 1 : -1;
+                if (index >= 0 && index < gains.length && loss != null && !loss.isJsonNull()) {
+                    gains[index] = gain(loss.getAsDouble());
+                }
+            }
+        } catch (Exception unreadable) {
+            Arrays.fill(gains, 1.0);
+        }
+        return gains;
+    }
+
     /** The brightening that makes up for {@code lossMagnitudes} of lost starlight, from 1 to {@link #MAX_GAIN}. */
-    static double gain(double lossMagnitudes) {
+    public static double gain(double lossMagnitudes) {
         if (!Double.isFinite(lossMagnitudes) || lossMagnitudes <= 0) {
             return 1.0;
         }

@@ -483,16 +483,25 @@ public class AsteroidsCometsWindowTest {
      * T1's path at (30 + 4k, 40).
      */
     private static Path session(Path folder) throws Exception {
+        return session(folder, -1);
+    }
+
+    /**
+     * The synthetic session; frame {@code cloudy} (0-based, or -1 for none) is taken through cloud that keeps 40 % of
+     * the starlight (1 mag lost) and has three times the sky.
+     */
+    private static Path session(Path folder, int cloudy) throws Exception {
         java.util.Random random = new java.util.Random(3);
         double sigma = 3 / 2.3548;
         for (int k = 0; k < 5; k++) {
             short[][] pixels = new short[96][96];
             double ox = 30 + 4 * k, oy = 40;
             double fx = 60, fy = 30 + 3 * k;
+            double sky = k == cloudy ? 3000 : 1000, light = k == cloudy ? Math.pow(10, -0.4) : 1;
             for (int y = 0; y < 96; y++) for (int x = 0; x < 96; x++) {
-                double value = 1000 + 10 * random.nextGaussian()
-                        + 2000 * Math.exp(-((x - ox) * (x - ox) + (y - oy) * (y - oy)) / (2 * sigma * sigma))
-                        + 400 * Math.exp(-((x - fx) * (x - fx) + (y - fy) * (y - fy)) / (2 * sigma * sigma));
+                double value = sky + 10 * random.nextGaussian()
+                        + light * 2000 * Math.exp(-((x - ox) * (x - ox) + (y - oy) * (y - oy)) / (2 * sigma * sigma))
+                        + light * 400 * Math.exp(-((x - fx) * (x - fx) + (y - fy) * (y - fy)) / (2 * sigma * sigma));
                 pixels[y][x] = io.github.ppissias.jtransient.core.PixelEncoding.fromShiftedPositiveInt((int) Math.round(value));
             }
             try (Fits fits = new Fits()) {
@@ -598,6 +607,83 @@ public class AsteroidsCometsWindowTest {
         } finally {
             onEdt(() -> { window.dispose(); return null; });
         }
+    }
+
+    /**
+     * Even out frames is off by default. Ticked, a frame through cloud with brighter sky shows the same sky and the same
+     * object brightness as a clear frame, and its label says it was brightened; in the linear view the grey levels are
+     * the data's.
+     */
+    @Test(timeout = 120_000)
+    public void evenOutFramesMatchesACloudyFrameToTheClearOnes() throws Exception {
+        assumeFalse("needs a display", GraphicsEnvironment.isHeadless());
+        Path session = session(folder.newFolder("cloudy_session").toPath(), 2);
+        FitsFileInformation[] files = files(session);
+        WcsCoordinateTransformer wcs = WcsCoordinateTransformer.fromHeader(files[0].getFitsHeader());
+        File reportFolder = report(folder.newFolder("cloudy_report"), files);
+        Path data = new File(reportFolder, "report-data.json").toPath();
+        Files.writeString(data, "{\"transparencyCheck\":{\"available\":true,\"frames\":[{\"frame\":1,\"lossMagnitudes\":0.0},"
+                + "{\"frame\":3,\"lossMagnitudes\":1.0}]}," + Files.readString(data).substring(1), StandardCharsets.UTF_8);
+        var report = ReportedObjects.load(reportFolder);
+        var window = onEdt(() -> {
+            var w = new AsteroidsCometsWindow(null, files, report, wcs, correction(wcs), ApplicationSettings.inMemory(new AppConfig()),
+                    new ApplicationStorage(), VisualizationSettings.defaults(),
+                    new ObservingSite(-30, -70, 2000, ObservingSite.FROM_CONFIGURATION), null,
+                    () -> predictions(wcs, files[0].getObservationTimestamp()));
+            w.setFocusableWindowState(false);
+            w.setSize(1500, 950);
+            w.setLocation(-4000, -4000);
+            w.setVisible(true);
+            return w;
+        });
+        try {
+            waitFor("T1 frames loaded", () -> onEdt(() -> labels(window).stream().anyMatch(l -> l.getText().contains("T1 · frame 1"))));
+            AbstractButton even = onEdt(() -> button(window, "Even out frames"));
+            assertFalse("off by default", onEdt(even::isSelected));
+            onEdt(() -> { button(window, "Stretch").doClick(); return null; });
+
+            int[] clear = greys(window, 0), cloudy = greys(window, 2);
+            assertTrue("as recorded, the cloudy frame's sky is brighter: " + clear[0] + " / " + cloudy[0], cloudy[0] > clear[0] + 4);
+            assertTrue("as recorded, its object is fainter above the sky", cloudy[1] - cloudy[0] < clear[1] - clear[0] - 2);
+            assertFalse(onEdt(() -> labels(window).stream().anyMatch(l -> l.getText().contains("brightened"))));
+
+            onEdt(() -> { even.doClick(); return null; });
+            clear = greys(window, 0);
+            cloudy = greys(window, 2);
+            assertEquals("evened out, the skies match", clear[0], cloudy[0], 1);
+            assertEquals("and the object's brightness above the sky", clear[1] - clear[0], cloudy[1] - cloudy[0], 1);
+            assertTrue(onEdt(() -> labels(window).stream().anyMatch(l -> l.getText().contains("T1 · frame 3")
+                    && l.getText().contains("cloud, brightened ×2.5"))));
+        } finally {
+            onEdt(() -> { window.dispose(); return null; });
+        }
+    }
+
+    /** The grey of the sky (crop pixel 8, 8) and of the object (crop pixel 32, 32) in picture {@code index} as drawn. */
+    private static int[] greys(JFrame window, int index) throws Exception {
+        return onEdt(() -> {
+            try {
+                var sliderField = AsteroidsCometsWindow.class.getDeclaredField("frameSlider");
+                sliderField.setAccessible(true);
+                ((JSlider) sliderField.get(window)).setValue(index);
+            } catch (ReflectiveOperationException e) {
+                throw new AssertionError(e);
+            }
+            JComponent picture = all(window.getContentPane(), JComponent.class, new ArrayList<>()).stream()
+                    .filter(c -> c.getClass().getName().endsWith("$Picture")).findFirst().orElseThrow();
+            var image = new java.awt.image.BufferedImage(picture.getWidth(), picture.getHeight(),
+                    java.awt.image.BufferedImage.TYPE_INT_RGB);
+            var g = image.createGraphics();
+            picture.paint(g);
+            g.dispose();
+            int crop = AsteroidsCometsWindow.CROP;
+            double scale = Math.min(picture.getWidth() / (double) crop, picture.getHeight() / (double) crop);
+            int w = (int) Math.round(crop * scale), h = (int) Math.round(crop * scale);
+            int left = (picture.getWidth() - w) / 2, top = (picture.getHeight() - h) / 2;
+            java.util.function.BiFunction<Double, Double, Integer> grey = (x, y) ->
+                    (image.getRGB(left + (int) ((x + 0.5) * scale), top + (int) ((y + 0.5) * scale)) >> 8) & 0xff;
+            return new int[]{grey.apply(8.0, 8.0), grey.apply(32.0, 32.0)};
+        });
     }
 
     /** A report with a known track (T1) and a faint mover marked Check (FM1), on these frames. */

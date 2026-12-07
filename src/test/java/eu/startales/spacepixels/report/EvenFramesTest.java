@@ -91,6 +91,25 @@ public class EvenFramesTest {
         assertEquals("Frame 1", even.label("Frame 1", 0));
     }
 
+    /** A written report's Transparency Check gives each frame's brightening; without one every frame keeps 1. */
+    @Test
+    public void gainsAreReadFromAWrittenReport() throws Exception {
+        java.io.File folder = java.nio.file.Files.createTempDirectory("even-frames").toFile();
+        try {
+            assertEquals(1.0, EvenFrames.gainsOfReport(folder, 3)[1], 0);
+            java.nio.file.Files.writeString(new java.io.File(folder, "report-data.json").toPath(),
+                    "{\"transparencyCheck\":{\"available\":true,\"frames\":[{\"frame\":2,\"lossMagnitudes\":1.0},"
+                            + "{\"frame\":3,\"lossMagnitudes\":null,\"tooFewStars\":true},{\"frame\":9,\"lossMagnitudes\":2.0}]}}");
+            double[] gains = EvenFrames.gainsOfReport(folder, 3);
+            assertEquals(1.0, gains[0], 0);
+            assertEquals(Math.pow(10, 0.4), gains[1], 1e-9);
+            assertEquals("not measured", 1.0, gains[2], 0);
+        } finally {
+            for (java.io.File file : folder.listFiles()) file.delete();
+            folder.delete();
+        }
+    }
+
     /** Registration fill stays fill, and no evened pixel becomes fill. */
     @Test
     public void fillStaysFill() {
