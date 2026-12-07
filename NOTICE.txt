@@ -3,7 +3,8 @@ Third-party notices
 SpacePixels is licensed under the BSD 2-Clause License in LICENSE
 (Copyright (c) 2020-2026, Petros Pissias). This file is shipped beside LICENSE
 in the application archives and the Windows installer. It gives the notices for
-the libraries bundled in lib/.
+the libraries bundled in lib/ and for the star data bundled in the
+application.
 
 --------------------------------------------------------------------------------
 Gson (com.google.code.gson:gson) and FlatLaf (com.formdev:flatlaf)
@@ -327,3 +328,20 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+--------------------------------------------------------------------------------
+HYG star database (bright-star data in the SpacePixels desktop jar)
+
+The files eu/startales/spacepixels/gui/sky/bright-stars.bin.gz and
+bright-star-names.txt are derived from the HYG database, version 4.1, by
+David Nash (astronexus), https://github.com/astronexus/HYG-Database, which
+combines the Hipparcos, Yale Bright Star and Gliese catalogues. The HYG
+database is licensed under the Creative Commons Attribution-ShareAlike 4.0
+International License, https://creativecommons.org/licenses/by-sa/4.0/.
+
+Changes: only each star's right ascension, declination, visual magnitude,
+B-V colour index and proper name are kept; the Sun is left out; the stars are
+sorted by magnitude and written in a compact binary form. These derived files
+are licensed under the same Creative Commons Attribution-ShareAlike 4.0
+International License. Their format and the program that writes them are
+described in eu/startales/spacepixels/gui/sky/bright-stars-README.txt.

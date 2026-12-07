@@ -138,7 +138,8 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
     /** The full result of the last Compare again, Identify all or MPC ITF check, which the ⓘ link shows; null before one. */
     private String comparisonDetails;
     private final JButton detailsLink = AccessibleControls.link("ⓘ", "Details of the last comparison", this::showComparisonDetails);
-    private final JButton recoveryButton = new JButton("Plan recovery…");
+    private final JButton recoveryButton = new JButton("Follow-up planner…");
+    private FollowUpPlanner followUpPlanner;
     private final JButton showOrbitButton = new JButton("Show orbit");
     /** The open 3D orbit viewer window, or null. */
     private OrbitViewerDialog orbitWindow;
@@ -1050,9 +1051,10 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         orbitButtons.add(showOrbitButton);
         orbitButtons.setAlignmentX(LEFT_ALIGNMENT);
         panel.add(orbitButtons);
-        recoveryButton.setToolTipText("Compute an orbit to predict where to search on a follow-up night");
+        recoveryButton.setToolTipText("Where the object will be on the following nights and how uncertain that is: "
+                + "the sky from your site, a chart with your camera's field, and the plan as a table");
         recoveryButton.setAlignmentX(LEFT_ALIGNMENT);
-        recoveryButton.addActionListener(e -> openRecoveryPlanner());
+        recoveryButton.addActionListener(e -> openFollowUpPlanner());
         panel.add(recoveryButton);
         panel.add(findOrbPathLabel);
         panel.add(orbitLabel);
@@ -1578,15 +1580,14 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         long latest = Math.max(
                 chosenObservations(object).stream().mapToLong(MpcObservation::midpointMillis).max().orElse(report.sessionStartMillis()),
                 tr.endMillis());
-        Object[] options = {"Plan recovery from trial orbit…", "View 3D orbit", "Close"};
+        Object[] options = {"Follow-up planner for the trial orbit…", "View 3D orbit", "Close"};
         int choice = JOptionPane.showOptionDialog(this, new JScrollPane(area),
                 "Read-only ITF trial orbit · " + object.id() + " + " + tr.label(),
                 JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, options, options[0]);
         if (choice == 0) {
-            RecoveryPlanner.open(this, object.id() + " (ITF trial " + tr.label() + ")",
-                    orbit, trial.solution().recoverySamples(), 2, latest, resolvedSite(),
-                    itfMatches.get(object.id()), itfSnapshotTime, camera,
-                    text -> saveRecoveryPlan(object.id() + "_itf_trial", text));
+            openFollowUpPlanner(object.id() + " (ITF trial " + tr.label() + ")", orbit, trial.solution().recoverySamples(), 2,
+                    latest, observedPositions(chosenObservations(object), List.of()), itfMatches.get(object.id()), camera,
+                    object.id() + "_itf_trial", null);
         } else if (choice == 1) {
             var dialog = new OrbitViewerDialog(this, report.folder(),
                     (action, done) -> writeOnWorker(action::write, done),
@@ -2570,7 +2571,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
     }
 
     /** Opens the follow-up plan using this fit, its linked nights and the current ITF search evidence. */
-    private void openRecoveryPlanner() {
+    private void openFollowUpPlanner() {
         if (shown == null || !orbits.containsKey(shown.id())) return;
         var id = shown.id();
         var orbit = orbits.get(id);
@@ -2583,9 +2584,44 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
             }
         }
         var recoveryEnsemble = orbitRecoverySamples.getOrDefault(id, orbitSamples.getOrDefault(id, List.of()));
-        RecoveryPlanner.open(this, id, orbit, recoveryEnsemble,
-                orbitNights.getOrDefault(id, 1), latest, resolvedSite(), itfMatches.get(id), itfSnapshotTime,
-                recoveryCameraContext(shown), text -> saveRecoveryPlan(id, text));
+        List<List<MpcObservation>> others = new ArrayList<>();
+        if (orbitNights.getOrDefault(id, 1) > 1) for (var other : nightsOf(id)) others.add(other.chosen());
+        openFollowUpPlanner(id, orbit, recoveryEnsemble, orbitNights.getOrDefault(id, 1), latest,
+                observedPositions(chosenObservations(shown), others), itfMatches.get(id), recoveryCameraContext(shown), id,
+                jd -> {
+                    showOrbitWindow();
+                    if (orbitWindow != null) orbitWindow.showTime(jd);
+                });
+    }
+
+    /** Opens the Follow-up planner for an orbit, replacing one already open. */
+    private void openFollowUpPlanner(String id, FindOrb.Orbit orbit, List<FindOrb.Orbit> ensemble, int nights, long latest,
+                                     List<FollowUpSkyViews.Observed> observed, MpcItfCatalog.FindingMatches itf,
+                                     RecoveryPlanner.CameraContext camera, String saveId, java.util.function.DoubleConsumer open3dAtJd) {
+        if (followUpPlanner != null) followUpPlanner.dispose();
+        var appConfigSnapshot = settings == null ? null : settings.getConfig().copy();
+        var inputs = new FollowUpPlanner.Inputs(id, orbit, ensemble, nights, Instant.ofEpochMilli(latest), resolvedSite(), camera,
+                observed, itf, itfSnapshotTime, text -> saveRecoveryPlan(saveId, text),
+                open3dAtJd == null ? null : time -> open3dAtJd.accept(OrbitGeometry.instantToJd(time)),
+                (field, magnitude) -> new eu.startales.spacepixels.skycatalog.SkyCatalogueClient(appConfigSnapshot).fetchStars(field, magnitude));
+        followUpPlanner = new FollowUpPlanner(this, inputs);
+        followUpPlanner.addWindowListener(new java.awt.event.WindowAdapter() {
+            @Override public void windowClosed(java.awt.event.WindowEvent e) {
+                if (e.getWindow() == followUpPlanner) followUpPlanner = null;
+            }
+        });
+        followUpPlanner.setVisible(true);
+    }
+
+    /** The sky positions of the fit's observations, this night's and the linked nights', for the planner's chart. */
+    private static List<FollowUpSkyViews.Observed> observedPositions(List<MpcObservation> tonight, List<List<MpcObservation>> others) {
+        List<FollowUpSkyViews.Observed> observed = new ArrayList<>();
+        List<List<MpcObservation>> all = new ArrayList<>(others);
+        all.add(0, tonight);
+        for (var night : all) {
+            for (var o : night) observed.add(new FollowUpSkyViews.Observed(Instant.ofEpochMilli(o.midpointMillis()), o.raDegrees(), o.decDegrees()));
+        }
+        return observed;
     }
 
     /** Derives the session's camera FOV (arcminutes) and typical seeing FWHM (arcseconds) for recovery planning. */
@@ -3840,7 +3876,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                 return "Next step: already reported on this night in the MPC ITF — recover on another night and link both nights so the MPC can designate it.";
             }
         }
-        return "Next step (likely main-belt): compute an orbit, use Plan recovery… for 1–4 nights later, link both nights, and submit them together under one tracklet ID.";
+        return "Next step (likely main-belt): compute an orbit, use the Follow-up planner… for 1–4 nights later, link both nights, and submit them together under one tracklet ID.";
     }
 
     /** Refreshes the workflow guidance label from the shown object's current orbit, linked nights and ITF status. */
@@ -3998,6 +4034,10 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
             if (orbitWindow != null) {
                 orbitWindow.dispose();
                 orbitWindow = null;
+            }
+            if (followUpPlanner != null) {
+                followUpPlanner.dispose();
+                followUpPlanner = null;
             }
             if (worker != null) worker.cancel(true);
             worker = null;

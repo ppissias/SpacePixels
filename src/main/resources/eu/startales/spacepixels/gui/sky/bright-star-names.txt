@@ -1,0 +1,464 @@
+0	Sirius
+1	Canopus
+2	Arcturus
+3	Rigil Kentaurus
+4	Vega
+5	Capella
+6	Rigel
+7	Procyon
+8	Achernar
+9	Betelgeuse
+10	Hadar
+11	Altair
+12	Acrux
+13	Aldebaran
+15	Spica
+16	Antares
+17	Pollux
+18	Fomalhaut
+19	Mimosa
+20	Deneb
+21	Toliman
+22	Regulus
+23	Adhara
+24	Castor
+25	Gacrux
+26	Shaula
+27	Bellatrix
+28	Elnath
+29	Miaplacidus
+30	Alnilam
+31	Alnair
+32	Alnitak
+34	Alioth
+35	Mirfak
+36	Kaus Australis
+37	Dubhe
+38	Wezen
+39	Alkaid
+40	Avior
+41	Sargas
+42	Menkalinan
+43	Atria
+44	Alhena
+45	Alsephina
+46	Peacock
+47	Polaris
+48	Mirzam
+49	Alphard
+50	Hamal
+51	Algieba
+52	Diphda
+53	Nunki
+54	Menkent
+55	Alpheratz
+56	Mirach
+57	Saiph
+58	Kochab
+59	Tiaki
+60	Rasalhague
+61	Algol
+62	Almach
+63	Denebola
+64	Cih
+66	Naos
+67	Aspidiske
+68	Alphecca
+69	Suhail
+70	Mizar
+71	Sadr
+72	Schedar
+73	Eltanin
+74	Mintaka
+75	Caph
+77	Dschubba
+78	Larawag
+81	Merak
+82	Izar
+83	Enif
+85	Ankaa
+86	Phecda
+87	Sabik
+88	Scheat
+89	Aludra
+90	Alderamin
+91	Markeb
+92	Aljanah
+93	Markab
+94	Menkar
+97	Zosma
+98	Acrab
+99	Arneb
+101	Gienah
+102	Ascella
+103	Zubeneschamali
+104	Unukalhai
+105	Sheratan
+106	Phact
+107	Mahasim
+108	Kraz
+109	Ruchbah
+110	Muphrid
+112	Hassaleh
+115	Lesath
+117	Kaus Media
+118	Tarazed
+119	Yed Prior
+120	Athebyne
+122	Porrima
+123	Hatysa
+125	Zubenelgenubi
+126	Cebalrai
+127	Cursa
+128	Kornephoros
+129	Rasalgethi
+130	Imai
+131	Rastaban
+133	Nihal
+136	Paikauhale
+137	Kaus Borealis
+138	Algenib
+139	Tureis
+144	Alcyone
+145	Castor B
+146	Vindemiatrix
+147	Deneb Algedi
+149	Fawaris
+150	Tejat
+153	Acamar
+154	Albaldah
+155	Gomeisa
+156	Cor Caroli
+157	Fang
+159	Alniyat
+160	Sadalsuud
+163	Matar
+165	Algorab
+166	Sadalmelik
+167	Zaurak
+168	Tianguan
+169	Ras Elased Australis
+170	Alnasl
+173	Okab
+176	Pherkad
+177	Xamidimura
+178	Aldhanab
+180	Furud
+183	Almaaz
+185	Seginus
+186	Albireo
+187	Dabih
+188	Mebsuta
+189	Tania Australis
+190	Altais
+196	Wazn
+197	Talitha
+199	Sarin
+206	Aldhibah
+208	Haedus
+210	Tabit
+213	Fuyue
+215	Errai
+217	Yed Posterior
+219	Alfirk
+224	Brachium
+225	Sulafat
+229	Skat
+232	Edasich
+235	Propus
+239	Megrez
+244	Chertan
+245	Azmidi
+246	Segin
+248	Alzirr
+249	Muscida
+252	Ashlesha
+253	Heze
+254	Meissa
+256	Minelauva
+258	Chamukuy
+265	Homam
+266	Mothallah
+271	Adhafera
+273	Tania Borealis
+274	Achird
+278	Kaffaljidhma
+283	Nganurganity
+284	Alula Borealis
+285	Nekkar
+289	Wasat
+292	Sadalbari
+293	Rana
+294	Subra
+297	Sheliak
+299	Biham
+300	Ain
+301	Tarf
+313	Pipirima
+315	Alkaphrah
+319	Algedi
+320	Nembus
+323	Zavijava
+324	Ginan
+331	Bharani
+336	Alpherg
+337	Atlas
+342	Rotanev
+343	Prima Hyadum
+348	Nusakan
+350	Thuban
+356	Fulu
+358	Saclateni
+360	Taiyangshou
+361	Nashira
+370	Alshain
+371	Ran
+372	Electra
+377	Grumium
+380	Baten Kaitos
+391	Miram
+393	Secunda Hyadum
+398	Sualocin
+406	Albali
+407	Misam
+408	Praecipua
+409	Dalim
+414	Theemin
+418	Alrescha
+420	Giausar
+421	Marfik
+427	Atik
+434	Polis
+446	Sceptrum
+451	Sadachbia
+452	Maia
+456	Iklil
+459	Mesarthim
+460	Rasalas
+463	Azha
+466	Zaniah
+468	Ukdah
+475	Zubenelhakrabi
+479	Kitalpha
+488	Wurren
+491	Asellus Australis
+500	Arkab Prior
+501	Rukbat
+504	Beemim
+513	Menkib
+518	Alcor
+522	Jabbah
+525	Mekbuda
+533	Alchiba
+541	Aldulfin
+543	Beid
+562	Syrma
+572	Alkes
+577	Gudja
+578	Titawin
+584	Muliphein
+586	Zhang
+590	Meridiana
+606	Merope
+621	Ancha
+622	Kang
+623	Xuange
+666	Chara
+675	Alsciaukat
+680	Torcular
+681	82 G. Eri
+685	Acubens
+688	Kurhah
+696	Arkab Posterior
+718	Taygeta
+731	Alkalurops
+739	Alterf
+741	Diadem
+746	Alula Australis
+749	Guniibuu
+767	Botein
+775	Yildun
+811	Sham
+822	Maasym
+838	Alkarab
+840	Keid
+842	Aladfar
+856	Anser
+861	Minchir
+898	Fumalsamakah
+936	Lilii Borea
+939	Khambalia
+988	Cujam
+990	Dziban
+1001	Salm
+1030	Castula
+1043	Alya
+1086	Asellus Borealis
+1101	Tegmine
+1106	Alsafi
+1120	Bunda
+1129	Azelfafage
+1137	Terebellum
+1152	Libertas
+1205	Angetenar
+1234	Alshat
+1272	Zibal
+1281	Alula Australis B
+1302	Elgafar
+1320	Fafnir
+1354	Graffias
+1385	Ainalrami
+1389	Adhil
+1421	Jishui
+1442	Acrab B
+1514	Felis
+1584	Alya B
+1617	Elkurud
+1627	Marsic
+1677	Chalawan
+1713	Situla
+1715	Pleione
+1765	Guniibuu B
+1871	Cervantes
+1875	Albireo B
+1965	Nahn
+2073	Revati
+2112	Veritate
+2126	Taiyi
+2555	Intercrus
+2612	La Superba
+2632	Tianyi
+2681	Celaeno
+2706	Polaris Australis
+2710	Helvetios
+2899	Musica
+3263	Cor Caroli B
+3333	Alrakis
+3746	96 G. Psc
+3837	Alruba
+3851	p Eridani
+3857	Asterope
+3881	Merga
+3984	Tonatiuh
+4010	268 G. Cet
+4064	p Eridani
+4125	Dziban B
+4619	Piautos
+4836	Copernicus
+5261	Xihe
+6651	Marsic B
+6663	Gumala
+6933	Citalá
+6936	Meleph
+8103	Groombridge 1830
+8160	Mago
+8248	Revati B
+8321	Chechia
+8385	Formosa
+8527	Mira
+8990	Alkalurops B
+9620	Kamuy
+10777	Inquill
+10991	Bubup
+11067	Lacaille 8760
+12848	Baekdu
+13776	Timir
+15374	Tupã
+15689	Matza
+17463	Bélénos
+17475	Tupi
+18478	Dofida
+20565	Buna
+22238	Lacaille 9352
+22371	Aiolos
+23085	Rapeto
+24920	Uklun
+25047	Itonda
+25434	Lalande 21185
+27038	Belel
+28476	Lionrock
+28905	Illyrian
+31738	Nenque
+33573	Cocibolca
+34448	Arcalís
+34614	Ayeyarwady
+35145	Poerava
+35735	Sika
+36334	Aniara
+37031	Nikawiy
+37283	Lucilinburhuc
+37439	Rosalíadecastro
+37956	Mouhoun
+39610	Alasia
+42195	Kaveh
+42442	Stribor
+42886	Mönch
+43117	Nosaxa
+43202	Hunahpú
+43230	Liesma
+43416	Emiw
+43993	Flegetonte
+44531	Groombridge 34
+45013	Lusitânia
+45023	Nervia
+45051	Tapecue
+47099	Ogma
+47682	Nushagak
+48951	Násti
+49373	Dingolay
+50114	Gakyid
+50132	Kalausi
+50399	Axólotl
+53087	Macondo
+54955	Bosona
+55434	Citadelle
+56314	Hoggar
+56520	Mahsati
+58168	Sagarmatha
+63324	Natasha
+64390	Sāmaya
+65680	Ebla
+70835	Karaka
+71266	Hunor
+71595	Bibhā
+72491	Funi
+76188	Babcock's star
+76574	Cygnus X-1
+76758	Red Rectangle
+77175	Kapteyn's Star
+80931	Struve 2398 A
+82156	Uruk
+82358	Amadioha
+87163	Shama
+95699	Ceibo
+99876	Barnard's Star
+100983	Kruger 60
+101452	Felixvarela
+101599	Pincoya
+103260	Struve 2398 B
+104709	Solaris
+104896	Uúba
+105618	Luyten's Star
+106843	Intan
+108046	Campbell's Hydrogen Star
+109183	Wolf 1061
+110471	Añañuca
+110723	Koeia
+111852	Ross 154
+113918	Noquisi
+115597	Proxima Centauri
+115686	Danfeng
+115959	Ross 614
+115963	Ross 128
+116581	Sharjah
+116694	Gar
+118279	Ross 248
+118311	Kaewkosin
+118333	Van Maanen's Star
+118339	Ross 687
+118552	EZ Aqr
+118564	Ross 686
+118681	3C 273
+118973	Wolf 359
+119150	Maru
+119361	Onkaria

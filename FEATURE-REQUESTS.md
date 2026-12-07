@@ -18,7 +18,7 @@ A request is a proposal until the maintainer decides on it. A settled choice is 
 | [F40](#f40-sessions-with-changing-transparency-and-seeing) | Sessions with changing transparency and seeing | Noted 2026-12-02 from two cloudy test nights; item 2 (report animations) implemented 2026-12-07, the rest proposals, not decided |
 | [F45](#f45-faster-and-more-resilient-solar-system-predictions) | Faster and more resilient solar-system predictions | Requested 2026-12-03; stage 1 (User-Agent, one JPL request at a time, retries, timings) implemented 2026-12-03; Horizons reuse within a session done 2026-12-05; stages 2–4 proposed |
 | [F51](#f51-support-gaia-dr4-alongside-dr3) | Support Gaia DR4 alongside DR3 | Requested 2026-12-07. Repair the Heidelberg DR3 route, add opt-in DR4, and try IDIA first for SIMBAD. |
-| [F52](#f52-follow-up-planner-recovery-search-in-the-window-and-a-follow-up-list) | Follow-up planner, recovery search in the window and a follow-up list | Requested 2026-12-07; name, bright stars, 2° limit and manual list decided; open points listed |
+| [F52](#f52-follow-up-planner-recovery-search-in-the-window-and-a-follow-up-list) | Follow-up planner, recovery search in the window and a follow-up list | Decided 2026-12-07; step 1 (shared rule and Follow-up planner window) implemented 2026-12-07; recovery search and follow-up list remain |
 
 Registration quality is owned by JTransient: [registration quality](../JTransient/FEATURE-REQUESTS.md#pt-5-registration-quality-and-shared-jitter-tolerances). ST-7 is closed: the maintainer confirmed that the [existing single faint-streak retention](../JTransient/ALGORITHM.md#135-faint-streak-search), using the shared elongation/size and shape checks, meets the request; no separate threshold is needed. The requested [plain-English scientific photometry overview](../JTransient/ALGORITHM.md#photometry-in-plain-english) is now in the algorithm reference. Application settings, reports and callers must follow any agreed engine changes in the same work.
 
@@ -573,7 +573,7 @@ The 2026-12-07 audit used small anonymous queries to check the URL, table and re
 
 **Decision (made, 2026-12-07).** "Follow-up planner sounds good!" The window is called **Follow-up planner** and replaces the **Plan recovery…** button; the plan table, **Copy plan** and **Save plan…** stay in it.
 
-**Decision (made, 2026-12-07).** Bundle a bright-star catalogue for the sky view, with an acknowledgement: "Yes please bundle and add an acknowledgement".
+**Decision (made, 2026-12-07).** Bundle a bright-star catalogue for the sky view, with an acknowledgement: "Yes please bundle and add an acknowledgement". The Yale Bright Star Catalogue's terms turned out not to allow a reduced copy, so the HYG database v4.1 (CC BY-SA 4.0, built from Hipparcos, Yale and Gliese) was proposed instead, and the maintainer asked to go deeper than magnitude 6.5 within 5 MB: "can we go higher mag? … let's go a bit higher (5 mb limit)". All 119,625 HYG stars are bundled (1.25 MB), complete to about magnitude 8.
 
 **Decision (made, 2026-12-07).** The time slider stops at 2° of uncertainty, "we should align with the cli … we should find a common approach".
 
@@ -605,7 +605,7 @@ The command line's `lookable` (the circle fits in the largest cut-out) stays as 
 - **Field chart:** a close-up around the prediction with Gaia stars down to about the predicted magnitude (from the existing catalogue fetch, cached; offline, the bright stars and a grid only), the camera's field and the mosaic's pointings, the ensemble as dots with the 1σ and 3σ ellipses, the predicted path, and the detections of earlier nights.
 - **Time slider** from the latest observation to the 2° limit, with the usable dark hours marked; ◀ ▶ for the previous and next dark window; Play.
 - **Side panel:** the numbers at the chosen time, **Copy pointing**, the plan table, and **Open 3D orbit** at the same time.
-- The bright-star catalogue: the Yale Bright Star Catalogue, 5th revised edition (Hoffleit and Warren 1991, about 9,100 stars to magnitude 6.5), bundled as a resource and credited in the acknowledgements, once its terms of use are confirmed.
+- The bright stars: the HYG database v4.1, in the desktop jar only, credited in the acknowledgements and in NOTICE.txt with its CC BY-SA 4.0 licence; the program that writes the reduced copy is kept beside it.
 
 ### Recovery search in the window
 
@@ -615,15 +615,16 @@ From the planner or the Asteroids & Comets window, choose a later session and se
 
 Objects are added and removed by the user, from the Asteroids & Comets window or the planner; nothing is added automatically. Each entry shows the object, its latest observation, the next usable dark window and the date its prediction passes 2°. Opening an entry opens the planner without opening its report.
 
-### Open points
+### Settled points (2026-12-07)
 
-- Where the list is kept and whether the command line shares it.
-- The site and equipment for the follow-up: the report's own, or an editable one (a remote telescope, another camera).
-- An upper limit on the slider for well-determined orbits that stay under 2° for months.
-- One-night ensembles can miss plausible positions; how the planner says so.
+The maintainer agreed to these proposals:
+- **The list is for the window only, for now:** "GUI only for now". It is kept in one file in the SpacePixels settings folder; there is no command-line `followup` command.
+- **Site and equipment:** the report's site and camera by default, both editable in the planner (a remote telescope, another camera).
+- **Upper limit:** the slider also stops 60 days after the latest observation, since the prediction model is meant for short arcs.
+- **One-night orbits:** their 3σ ellipse is drawn lighter, with the note "one night: the object may lie outside".
 
 ### Suggested order
 
-1. The shared rule and the planner window.
+1. The shared rule and the planner window (implemented 2026-12-07: `PredictionReach`, `FollowUpForecast`, `FollowUpPlanner`; the command line's 57" comes from the shared rule).
 2. The recovery search in the window.
 3. The follow-up list.

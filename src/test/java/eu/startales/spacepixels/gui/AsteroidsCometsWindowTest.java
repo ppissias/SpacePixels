@@ -30,6 +30,7 @@ import java.util.function.Supplier;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeFalse;
 
@@ -153,6 +154,20 @@ public class AsteroidsCometsWindowTest {
             onEdt(() -> { observationsTable.getModel().setValueAt(Boolean.FALSE, 0, 0); return null; });
             assertEquals(5, (int) onEdt(observationsTable::getRowCount));
             assertEquals(0, (int) onEdt(objects::getSelectedRow));
+
+            // Compute orbit fits T1, and Follow-up planner… opens the planner for it, which finds how far it can be followed.
+            onEdt(() -> { button(window, "Compute orbit").doClick(); return null; });
+            waitFor("T1's orbit", () -> onEdt(() -> button(window, "Follow-up planner…").isEnabled()));
+            onEdt(() -> { button(window, "Follow-up planner…").doClick(); return null; });
+            FollowUpPlanner planner = onEdt(() -> java.util.Arrays.stream(Window.getWindows())
+                    .filter(w -> w instanceof FollowUpPlanner && w.isShowing()).map(w -> (FollowUpPlanner) w).findFirst().orElse(null));
+            assertNotNull("the planner opens", planner);
+            assertTrue(onEdt(planner::headerText), onEdt(planner::headerText).contains("T1"));
+            planner.awaitWork();
+            planner.awaitWork();
+            assertNotNull("the planner finds how far the prediction can be followed", onEdt(planner::limit));
+            assertNotNull(onEdt(planner::scene));
+            onEdt(() -> { planner.dispose(); return null; });
 
             // The export shows the known object by its number; both status and PSV boxes are read-only, self-scrolling and fixed-height.
             JTextArea psv = onEdt(() -> areas(window).stream().filter(a -> !a.isEditable() && a.getFont().getFamily().equals(Font.MONOSPACED))

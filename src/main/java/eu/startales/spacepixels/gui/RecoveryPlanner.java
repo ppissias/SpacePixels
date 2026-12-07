@@ -14,7 +14,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Modal, copyable observing plan for a snapshot of the selected object's fitted orbit, recovery ensemble, camera FOV,
+ * The Follow-up planner's Plan table tab: a copyable observing plan for a snapshot of the selected object's fitted orbit, recovery ensemble, camera FOV,
  * observing constraints and MPC ITF evidence.
  */
 final class RecoveryPlanner {
@@ -39,14 +39,6 @@ final class RecoveryPlanner {
 
     private RecoveryPlanner() { }
 
-    /** Opens on the EDT with the first pointing one day after the latest observation used for the plan. */
-    static void open(Component owner, String id, FindOrb.Orbit orbit, List<FindOrb.Orbit> samples,
-                     int nights, long lastTime, ObservingSite site, MpcItfCatalog.FindingMatches itf, Instant snapshot,
-                     CameraContext camera, java.util.function.Consumer<String> savePlan) {
-        JOptionPane.showMessageDialog(owner, panel(id, orbit, samples, nights, lastTime, site, itf, snapshot, camera, savePlan),
-                "Plan recovery · " + id, JOptionPane.PLAIN_MESSAGE);
-    }
-
     /** Builds the plan controls without camera FOV/seeing context (convenience for callers and tests). */
     static JPanel panel(String id, FindOrb.Orbit orbit, List<FindOrb.Orbit> samples, int nights, long lastTime,
                         ObservingSite site, MpcItfCatalog.FindingMatches itf, Instant snapshot,
@@ -58,8 +50,19 @@ final class RecoveryPlanner {
     static JPanel panel(String id, FindOrb.Orbit orbit, List<FindOrb.Orbit> samples, int nights, long lastTime,
                         ObservingSite site, MpcItfCatalog.FindingMatches itf, Instant snapshot,
                         CameraContext camera, java.util.function.Consumer<String> savePlan) {
+        return panel(id, orbit, samples, nights, lastTime, site, itf, snapshot, camera, null, savePlan);
+    }
+
+    /**
+     * {@link #panel(String, FindOrb.Orbit, List, int, long, ObservingSite, MpcItfCatalog.FindingMatches, Instant,
+     * CameraContext, java.util.function.Consumer)} starting at {@code startUtc}, or one day after the latest
+     * observation when it is null.
+     */
+    static JPanel panel(String id, FindOrb.Orbit orbit, List<FindOrb.Orbit> samples, int nights, long lastTime,
+                        ObservingSite site, MpcItfCatalog.FindingMatches itf, Instant snapshot,
+                        CameraContext camera, Instant startUtc, java.util.function.Consumer<String> savePlan) {
         Instant referenceUtc = Instant.ofEpochMilli(lastTime);
-        JTextField start = new JTextField(referenceUtc.plus(1, ChronoUnit.DAYS)
+        JTextField start = new JTextField((startUtc != null ? startUtc : referenceUtc.plus(1, ChronoUnit.DAYS))
                 .truncatedTo(ChronoUnit.SECONDS).toString(), 22);
         JComboBox<Integer> stepMinutes = new JComboBox<>(new Integer[]{15, 30, 60});
         stepMinutes.setSelectedItem(30);

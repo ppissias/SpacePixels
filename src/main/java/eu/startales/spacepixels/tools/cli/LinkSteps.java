@@ -288,8 +288,8 @@ final class LinkSteps {
     static final String LOOKABLE = "lookable";
     /** A prediction that could be anywhere in the frame or beyond: {@code board} gives it no cut-out. */
     static final String TOO_UNCERTAIN = "too uncertain";
-    /** The largest uncertainty, in arcseconds, that the path search covers. */
-    static final double SEARCHED_UNCERTAINTY_ARCSEC = 57;
+    /** The largest uncertainty, in arcseconds, that the path search covers: the rule shared with the Follow-up planner. */
+    static final double SEARCHED_UNCERTAINTY_ARCSEC = eu.startales.spacepixels.mpc.PredictionReach.SEARCHABLE_ARCSEC;
 
     /**
      * How far an orbit's prediction can be followed in a session: its largest uncertainty over the frames on the path

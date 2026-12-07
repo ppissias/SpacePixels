@@ -18,6 +18,8 @@ public final class RecoveryEphemeris {
     private static final double DEFAULT_SLOPE_G = 0.15;
     /** Maximum panels printed per side along the LOV so huge 1-night arcs stay readable. */
     private static final int MAX_PANELS_PER_SIDE = 4;
+    /** The share of the camera's narrower side that the 3σ ellipse's length may take for one pointing to cover it. */
+    static final double SINGLE_FIELD_SHARE = 0.85;
 
     private RecoveryEphemeris() { }
 
@@ -93,6 +95,16 @@ public final class RecoveryEphemeris {
      */
     public static Point predict(FindOrb.Orbit orbit, List<FindOrb.Orbit> samples, Instant utc, ObservingSite site,
                                 Instant referenceUtc) {
+        Prediction prediction = prediction(orbit, samples, utc, site, referenceUtc);
+        return prediction == null ? null : prediction.point();
+    }
+
+    /** A prediction and where each orbit of the ensemble puts the object, for drawing the uncertainty. */
+    public record Prediction(Point point, List<Direction> samples) { }
+
+    /** {@link #predict(FindOrb.Orbit, List, Instant, ObservingSite, Instant)} with the ensemble's positions; null when the orbit cannot be propagated. */
+    public static Prediction prediction(FindOrb.Orbit orbit, List<FindOrb.Orbit> samples, Instant utc, ObservingSite site,
+                                        Instant referenceUtc) {
         Geometry g = geometry(orbit, utc, site);
         Direction next = direction(orbit, utc.plusSeconds(60), site);
         if (g == null || next == null) return null;
@@ -140,11 +152,21 @@ public final class RecoveryEphemeris {
         Double predictedMag = (orbit.absoluteMagnitude() != null && Double.isFinite(orbit.absoluteMagnitude())
                 && Double.isFinite(geomMag)) ? orbit.absoluteMagnitude() + geomMag : null;
 
-        return new Point(p, SkyMath.separationArcsec(p.ra, p.dec, next.ra, next.dec),
+        return new Prediction(new Point(p, SkyMath.separationArcsec(p.ra, p.dec, next.ra, next.dec),
                 SkyMath.positionAngleDegrees(p.ra, p.dec, next.ra, next.dec),
                 altitude, azimuth, sunAltitude, moonSep, moonIllum,
                 sampleDirs.isEmpty() ? null : radius, ellipse, sampleDirs.size(),
-                deltaMag, predictedMag, g.heliocentricAu(), g.geocentricAu(), g.phaseAngleDeg());
+                deltaMag, predictedMag, g.heliocentricAu(), g.geocentricAu(), g.phaseAngleDeg()), List.copyOf(sampleDirs));
+    }
+
+    /** The Sun's geocentric J2000 direction at a time. */
+    public static Direction sun(Instant utc) {
+        return sunDirection(EarthEphemeris.utcToTt(OrbitGeometry.instantToJd(utc)));
+    }
+
+    /** The Moon's geocentric J2000 direction at a time (to about 0.1°). */
+    public static Direction moon(Instant utc) {
+        return moonDirection(EarthEphemeris.utcToTt(OrbitGeometry.instantToJd(utc)));
     }
 
     /**
@@ -154,10 +176,10 @@ public final class RecoveryEphemeris {
     public static MosaicPlan mosaicPlan(Direction nominal, UncertaintyEllipse ellipse, double fovShortArcmin) {
         if (nominal == null || !(fovShortArcmin > 0) || !Double.isFinite(fovShortArcmin)) return null;
         double step = 0.80 * fovShortArcmin;
-        if (ellipse == null || 2.0 * ellipse.semiMajorArcmin() <= 0.85 * fovShortArcmin) {
+        if (ellipse == null || 2.0 * ellipse.semiMajorArcmin() <= SINGLE_FIELD_SHARE * fovShortArcmin) {
             return new MosaicPlan(1, true, step, List.of(new MosaicPanel("Center", 0.0, nominal)));
         }
-        int halfPanels = (int) Math.ceil(Math.max(0.0, ellipse.semiMajorArcmin() - 0.425 * fovShortArcmin) / step);
+        int halfPanels = (int) Math.ceil(Math.max(0.0, ellipse.semiMajorArcmin() - SINGLE_FIELD_SHARE / 2 * fovShortArcmin) / step);
         int totalPanels = 1 + 2 * halfPanels;
         int listedPerSide = Math.min(halfPanels, MAX_PANELS_PER_SIDE);
         List<MosaicPanel> panels = new ArrayList<>(1 + 2 * listedPerSide);

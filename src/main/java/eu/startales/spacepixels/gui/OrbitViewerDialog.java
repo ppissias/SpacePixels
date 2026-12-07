@@ -463,6 +463,17 @@ final class OrbitViewerDialog extends JDialog {
         syncSliderToJd(nextJd);
     }
 
+    /** Shows the orbit at a Julian date, as the Follow-up planner asks; the time slider is moved to include it. */
+    void showTime(double jd) {
+        if (currentOrbit == null || !Double.isFinite(jd)) return;
+        if (jd < sliderMinJd || jd > sliderMaxJd) {
+            sliderMinJd = jd - sliderHalfSpanDays;
+            sliderMaxJd = jd + sliderHalfSpanDays;
+        }
+        canvas.setSimulationJd(jd);
+        syncSliderToJd(jd);
+    }
+
     private void jumpToEpoch() {
         if (currentOrbit == null) return;
         double epochJd = currentOrbit.epochJd();
