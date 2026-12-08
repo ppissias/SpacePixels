@@ -6,17 +6,16 @@ A request is a proposal until the maintainer decides on it. A settled choice is 
 
 | ID | Request | Status |
 |---|---|---|
-| [F04](#f04-command-line-for-asteroid-searches-by-ai-agents) | Command line for asteroid searches by AI agents | Stages 1 and 2, recover, identify, object files, exclude and board implemented (2026-11-30 to 2026-12-05); masks and batch remain; stage 3 (general use) proposed |
-| [F09](#f09-consolidated-super-report-for-iterative-runs) | Consolidated "super report" for iterative runs | Retained for future work; the matching policy is to be proposed. |
+| [F04](#f04-command-line-for-asteroid-searches-by-ai-agents) | Command line for asteroid searches by AI agents | Stages 1–2 (`init`, `inventory`, `prepare`, `solve`, `detect`, `objects`, `identify`, `itf`, `link`, `orbit`, `coverage`, `recover`, `stamps`, `object`, `export`, `exclude`, `board`) implemented; `masks`, `batch`, Stage 3 (general use) and contract leftovers remain |
+| [F09](#f09-consolidated-super-report-for-iterative-runs) | Consolidated "super report" for iterative runs | Retained for future work; matching and evidence-selection policy to be proposed |
 | [F23](#f23-fixed-camera-and-all-sky-sequence-analysis) | Fixed-camera and all-sky sequence analysis | Analysed 2026-11-02: streaming design proposed; needs camera details and sample data |
 | [F24](#f24-calibrated-magnitudes-for-variable-stars) | Calibrated magnitudes for variable stars | Reviewed 2026-11-03; estimated-G scope proposed, implementation deferred |
-| [F33](#f33-mpc-observation-export-and-find_orb) | MPC observation export and Find_Orb | Stages 1 to 5 done 2026-11-14/15; open: Weak in the report, digest2 (left out for now) and the period search ([F34](#f34-moving-object-light-curves-and-rotation-periods)) |
-| [F34](#f34-moving-object-light-curves-and-rotation-periods) | Moving-object light curves and rotation periods | Decided 2026-11-14: part of F33, with JTransient MP-1 (stage 5) |
+| [F34](#f34-moving-object-light-curves-and-rotation-periods) | Moving-object light curves and rotation periods | Light curves shipped (F33 stage 5 + JTransient MP-1); rotation-period search remains open (F33 retired) |
 | [F35](#f35-raw-colour-frames-in-the-viewers) | Raw colour frames in the viewers | Left for later (2026-11-24); the rest of the Bayer-metadata request is implemented |
-| [F37](#f37-data-quality-masks-and-a-session-exclusion-mask) | Data-quality masks and a session exclusion mask | First version implemented 2026-11-30 (DECam masks), with **Refresh from masks** 2026-12-04; download and other formats remain |
-| [F38](#f38-agent-board-the-agent-shows-results-and-the-user-reviews-them) | Agent board: the agent shows results and the user reviews them | Step 1 implemented 2026-12-01: board and review files, Board window (Agent ▾), `spacepixels-cli board` with orbit-following blinks; later steps proposed |
-| [F40](#f40-sessions-with-changing-transparency-and-seeing) | Sessions with changing transparency and seeing | Noted 2026-12-02 from two cloudy test nights; item 2 (report animations) implemented 2026-12-07, the rest proposals, not decided |
-| [F45](#f45-faster-and-more-resilient-solar-system-predictions) | Faster and more resilient solar-system predictions | Requested 2026-12-03; stage 1 (User-Agent, one JPL request at a time, retries, timings) implemented 2026-12-03; Horizons reuse within a session done 2026-12-05; stages 2–4 proposed |
+| [F37](#f37-data-quality-masks-and-a-session-exclusion-mask) | Data-quality masks and a session exclusion mask | DECam masks and **Refresh from masks** implemented; mask downloads and other formats remain |
+| [F38](#f38-agent-board-the-agent-shows-results-and-the-user-reviews-them) | Agent board: the agent shows results and the user reviews them | Steps 1 and 2 implemented (2026-12-01, 2026-12-07); later steps proposed |
+| [F40](#f40-sessions-with-changing-transparency-and-seeing) | Sessions with changing transparency and seeing | Report & Asteroids & Comets frame evening-out implemented (2026-12-07); main-window blink, cloudy tracks, seeing-adaptive mask and main-window chip remain |
+| [F45](#f45-faster-and-more-resilient-solar-system-predictions) | Faster and more resilient solar-system predictions | Stage 1 and within-session Horizons reuse implemented (2026-12-03, 2026-12-05); stages 2–4 remain |
 
 Registration quality is owned by JTransient: [registration quality](../JTransient/FEATURE-REQUESTS.md#pt-5-registration-quality-and-shared-jitter-tolerances). ST-7 is closed: the maintainer confirmed that the [existing single faint-streak retention](../JTransient/ALGORITHM.md#135-faint-streak-search), using the shared elongation/size and shape checks, meets the request; no separate threshold is needed. The requested [plain-English scientific photometry overview](../JTransient/ALGORITHM.md#photometry-in-plain-english) is now in the algorithm reference. Application settings, reports and callers must follow any agreed engine changes in the same work.
 
@@ -30,6 +29,7 @@ The engine's [XC-3 background proposal](../JTransient/FEATURE-REQUESTS.md#xc-3-l
 <a id="f15-report-themes-and-custom-css"></a>
 <a id="f29-preview-frame-and-blink-redesign"></a>
 <a id="f32-excluded-areas-for-runs-on-converted-copies"></a>
+<a id="f33-mpc-observation-export-and-find_orb"></a>
 <a id="f39-faint-mover-modes-off-point-trail-or-both-in-one-run"></a>
 <a id="f41-one-way-to-the-engine-for-the-gui-api-and-cli"></a>
 <a id="f42-the-same-capabilities-and-policies-in-the-api-and-the-cli"></a>
@@ -51,32 +51,14 @@ The engine's [XC-3 background proposal](../JTransient/FEATURE-REQUESTS.md#xc-3-l
 
 **Decision (made, 2026-11-30):** "I would actually like you to proceed with the cli implementation, to implement what you need to do all this work using the cli tool." "I would also start by pointing to a directory like the [sessions folder] (this is the first command I think), which kind of sets the root processing folder for this asteroid batch detection work. and then make some assumptions, that each folder has the images (and maybe a folder with the masks) and then this is the input to SpacePixels. (we would obviously not supoport calibration, we expect calibratewd frames - but we would align them if they are not aligned)"
 
-**Implemented (2026-11-30):** the launcher `spacepixels-cli` with the workspace (`init`), `inventory`, `prepare`, `solve` and `detect` (stage 1), and `objects`, `itf`, `link`, `orbit`, `coverage`, `stamps` and `export` (stage 2); see [CLI.md](CLI.md). Also done: `recover`, `identify` (Identify all without a magnitude limit, shared with the window), and `solve --solver` with several solvers tried in order. Not yet: `masks` (suggesting excluded areas without data-quality masks) and `batch`.
+**Implemented (2026-11-30 to 2026-12-07).** The `spacepixels-cli` launcher ships 17 commands (`init`, `inventory`, `prepare`, `solve`, `detect`, `objects`, `identify`, `itf`, `link`, `orbit`, `coverage`, `recover`, `stamps`, `object`, `export`, `exclude`, `board`), plus `help` and `@file` argument expansion; see [CLI.md](CLI.md) for current options and JSON schemas. Each command calls the shared services underneath the GUI.
 
-**Where the list comes from.** An agent searched 30 archive sessions from one survey telescope (2026-11-29/30) with the current command line. It had to write its own program for every step in the table except detection: headless preparation, solving, re-identification, ITF checks, orbits, linking, targeted recovery, pictures and artefact filters. Each command below replaces one of those programs.
+### Remaining asteroid-search commands (proposed)
 
-### Proposed commands (for agreement)
-
-One launcher, `spacepixels-cli <command>`, with subcommands. Each command calls the same service the window uses for that job (principle 5): the import and preparation, **Identify all**, **Check MPC ITF…**, multi-night linking, recovery planning and the MPC export. The former `BatchDetectionCli` became the `detect` command.
-
-| Command | What it does | Main inputs | Returns | First version? |
-|---|---|---|---|---|
-| `init` | Makes a folder a workspace: its subfolders are sessions of calibrated frames, with masks in `dq_masks`; saves the site, profile and frame minimum. | root folder, site, profile | the sessions | Done (stage 1) |
-| `inventory` | Lists the sessions under a folder without processing them: time span, frames, exposure, filter, detector, site, field centre and footprint. It also lists each session's preparation state and saved products with their provenance: plate solution, catalogue depth, plate correction, known-object predictions (depth, sources, date), excluded areas and detection reports. It shows which work is missing or stale, for example predictions shallower than the frames. | root folder | one entry per session | Done (stage 1) |
-| `prepare` | Converts and aligns a session as the import does, with every question answered by an option: convert to 16-bit, **Align with Siril** (yes, no, or when the measured shift needs it), mixed exposures, quality warnings. It says what it measured (star shift, hot pixels) and what it did. A question without an answering option stops the command with a message naming the option. | session folder, options | prepared session folder, measurements, frames left out | Done (stage 1) |
-| `solve` | Plate solves (Astrometry.net online or local, ASTAP), fetches the Gaia catalogue, fits the plate correction, and fetches known-object predictions to the frames' depth (JPL, SkyBoT) for the site. Each step can run alone and is skipped when its product exists, unless forced or stale. | session, solver, catalogue magnitude, prediction depth and sources, site | products written, with summaries | Done (stage 1) |
-| `detect` | Detection with a profile and optional Auto-Tune, as `BatchDetectionCli` does today. It can run the point and the short-trail faint-mover searches in one call. When Auto-Tune cannot tune (for example fewer than four frames), it says so and runs the profile as given, marked in the output. Report or data only. | session, profile, Auto-Tune level, searches | report folders | Done (stage 1) |
-| `objects` | Exports a report's objects: kind, known-object status and names, plate-corrected sky positions with times and uncertainties, magnitude, signal-to-noise, rate and direction. Faint movers get positions from sub-stacks along their path. Each object carries **artefact flags** computed by the application: on a satellite-trail line, at a saturated star's column, next to an excluded area, at the frame edge, nearly stationary, in a registration-flagged zone. | report folder | JSON (or CSV) | Done (stage 2) |
-| `identify` | Compares a report's objects with the session's current known-object predictions again, without detecting again (for example after deeper predictions were fetched). | report, optionally fetch predictions again | updated statuses | Done |
-| `itf` | Checks objects against the MPC Isolated Tracklet File (cached copy with its date), as **Check MPC ITF…** does. | report or objects | matching tracklets | Done (stage 2) |
-| `orbit` | Fits an orbit to observations from one or more nights (built-in solver, Find_Orb optional), and predicts the position with its uncertainty ellipse and motion for given times and a site. | observations or object IDs; times, site | orbit, predictions | Done (stage 2) |
-| `coverage` | Says which sessions and frames contain a predicted object, using each frame's own sky solution and the uncertainty ellipse. | orbit or predictions, root folder | sessions, frames, pixel positions | Done (stage 2) |
-| `link` | Links objects across reports and nights (the multi-night linking of the Asteroids & Comets window), with documented gates. Groups get known, ITF or new tags. An optional chance-link control (positions mirrored about the field centre) estimates how many links chance alone gives. | report folders, gates, control on/off | links, groups with joint orbits, control count | Done (stage 2) |
-| `recover` | Searches a session along a predicted path within its uncertainty ellipse with the engine's digital tracking. Reports the best detection's position, significance and offset, and the same search at a control place. Useful where too few frames or a shallow session gave no detection of its own. | session, orbit or predictions | detection or upper limit, control | Done |
-| `stamps` | Writes cut-outs and blink GIFs around given positions or objects, with a fixed, documented stretch. Agents can look at pictures, and these show whether a candidate is real. | session, positions or object IDs, size | image files | Done (stage 2) |
-| `masks` | Suggests excluded areas (sensor defects, saturated-star columns, places where false detections pile up, the [F37](#f37-data-quality-masks-and-a-session-exclusion-mask) data-quality masks), and copies a session's areas to other sessions from the same detector. Suggestions are written for review, never applied silently. | session(s) | proposed `excluded_areas.json` | Later |
-| `export` | Writes MPC observations (ADES PSV, as [F33](#f33-mpc-observation-export-and-find_orb) does) for chosen objects, with the observatory code. | objects or links | ADES file | Done (stage 2) |
-| `batch` | Runs a list of steps over many sessions one after the other, resumable, with one log per session and a summary at the end. | plan file | progress and summary | Later |
+| Command | What it does | Main inputs | Returns |
+|---|---|---|---|
+| `masks` | Suggests excluded areas (sensor defects, saturated-star columns, places where false detections pile up, the [F37](#f37-data-quality-masks-and-a-session-exclusion-mask) data-quality masks), and copies a session's areas to other sessions from the same detector. Suggestions are written for review, never applied silently. | session(s) | proposed `excluded_areas.json` |
+| `batch` | Runs a list of steps over many sessions one after the other, resumable, with one log per session and a summary at the end. | plan file | progress and summary |
 
 ### Stage 3: commands for general use (proposed, for agreement)
 
@@ -84,34 +66,21 @@ One launcher, `spacepixels-cli <command>`, with subcommands. Each command calls 
 
 **Decision (made, 2026-11-30):** add these as stage 3, to be built after the archive asteroid search is complete and finalised, like stages 1 and 2, before implementation.
 
-They let an agent use SpacePixels for more than asteroid searches: check whether data is usable, tune and adjust the detection settings, look at the results, and work with single frames, positions and brightness. Each follows the contract below and calls the service the window uses for the same job.
-
 | Command | What it does | Main inputs | Returns | Order |
 |---|---|---|---|---|
 | `quality` | The per-frame quality check on its own, without detecting: star size, background, star count, transparency, and which frames would be rejected and why. Answers "is this data usable?" before a long run. | session | per-frame measurements, rejected frames with reasons, a summary | 1 |
 | `tune` | Runs Auto-Tune on a session and returns the proposed settings, without detecting; optionally saves them as a profile for `detect`. | session, Auto-Tune level, optional profile file to write | proposed settings, what was measured, the profile file | 2 |
 | `profile` | Shows the detection settings, or changes named settings in a profile file, with each setting's meaning, unit, range and default; settings are named as on the settings panel. Saves agents from editing the JSON by hand. | profile file, `get` or `set <name> <value>` | the settings, or the changed settings | 3 |
-| `picture` | A PNG of a frame, a stack or a region, with optional markings: a report's objects, known objects, excluded areas, a predicted path. Agents that can see images can check results the way a person does in the viewer. `stamps` does part of this today. | session, frame or stack, region, markings, stretch | image file | 4 |
+| `picture` | A PNG of a frame, a stack or a region, with optional markings: a report's objects, known objects, excluded areas, a predicted path. `stamps` already writes PNG cut-out strips for review. | session, frame or stack, region, markings, stretch | image file | 4 |
 | `sources` | The sources in one frame (or the session's median stack): position, sky position through the corrected sky solution, brightness, size, and the Gaia star it matches. | session, frame | source list | 5 |
 | `sky` | Pixel ↔ RA/Dec for a frame through the corrected sky solution, and what lies at a position: catalogue stars, known asteroids and comets at the frame's time, excluded areas. | session, frame, positions | converted positions and what is there | 6 |
 | `photometry` | Brightness of a position or star across the frames, with comparison stars, as the variable-star photometry measures it: a light curve. | session, positions or star, comparison stars | per-frame magnitudes with uncertainties | 7 |
 
-`identify` and `masks` (in the table above) and a thin MCP server over the same commands (under "Still to decide") also belong to general use.
+### Remaining contract and parity gaps
 
-### Contract for every command
-
-- **No questions.** Every choice the window asks about is an option. A command never waits for input.
-- **Output.** One JSON document on standard output. It has a schema version, the command, its inputs, its results and any problems. Logs and progress go to standard error; `--progress json` makes the progress lines machine-readable too.
-- **Exit codes.** The same small set for every command: success, invalid input, needs an option, external service failed, cancelled or timed out, internal error.
-- **Repeatable.** Products are saved in the session folder, as today, with their provenance. A second run skips finished steps unless they are forced or stale, so an interrupted batch can simply be run again.
-- **Never hangs.** External tools and services have time limits, and the command reports which one stopped.
-- **Memory.** A heap limit can be passed in, and long-running commands say how much memory they expect.
-- **Settings.** Profile and site come from options, from a settings file or the application settings named by option, or from the defaults. Settings files in the user's home folder are never changed.
-- **One command at a time per session.** A lock file stops a second command from writing the same session folder.
-
-### Documentation
-
-`CLI.md` documents every command: purpose, options with units and defaults, output schema with a real example, exit codes, and how the command relates to the window. `spacepixels-cli help <command>` prints the same text, and `spacepixels-cli schema <command>` prints the output schema. A test checks that every command and option is documented and that the examples match the schemas.
+- **Not built yet from the CLI contract:** `--progress json`, `spacepixels-cli schema <command>`, and a per-session lock file to stop two commands writing the same session folder concurrently.
+- **Deferred (2026-12-05, from F49 4b):** saving links confirmed on the command line (`objects/<name>.object.json`) into the GUI's `linked_nights.json`, so the Asteroids & Comets window shows the same links.
+- **Optional command extensions (not yet built vs initial proposal):** extra artefact flags in `objects` (saturated-star column, excluded-area proximity, registration-flagged zone — currently emits `satellite-trail line`, `stationary`, `edge`) and CSV output; per-step options on `solve` (currently `--solver` and `--gaia dr3|dr4`); optional external `Find_Orb` in `orbit` (currently built-in solver only); animated blink GIFs in `stamps` (currently PNG strips).
 
 ### Still to decide
 
@@ -119,15 +88,9 @@ They let an agent use SpacePixels for more than asteroid searches: check whether
 - How much of `link`, `orbit` and `recover` belongs in the public [Java API](API.md) and how much stays internal to the command line.
 - Whether results may contain the site's coordinates, or only its IAU code. They are needed for astrometry, but they are private.
 
-**Deferred (2026-12-05).** Saving links confirmed on the command line into the window's `linked_nights.json`, so the Asteroids & Comets window shows the same links (F49 item 4b).
-
-**Not built yet from the contract above:** `--progress json`, `spacepixels-cli schema <command>`, and the lock file per session.
-
-**Acceptance.** Using only `CLI.md`, an agent repeats the archive search above without its own programs: inventory, prepare, solve, detect, objects, identify, itf, link, coverage and stamps. It finds the same known-object links and multi-night objects as the search's own programs.
-
 ## F09. Consolidated super report for iterative runs
 
-Basic iterative detection is implemented: independent runs over growing subsets of a directory, with an index of the per-pass reports. This request adds one combined report.
+Basic iterative detection is implemented: independent runs over growing subsets of a directory, with an index of the per-pass reports (`index.html`, `run-data.json`, `<n>_inputs.json`). This request adds one combined report.
 
 **Decision (made):** "Agreed. please also use a similar page layout for the super report (colors, background, ...) as the individual reports."
 
@@ -138,7 +101,7 @@ Basic iterative detection is implemented: independent runs over growing subsets 
 - **Associate findings across passes** using input identities, timestamps, sky and pixel positions, motion and category-specific evidence. Report-local IDs (T, ST, A, V) are not enough. Handle split and merged tracks, missing WCS, ambiguous matches and incompatible datasets explicitly, and show disagreements instead of forcing a merge.
 - **Combine evidence with provenance.** A finding may have its strongest detection in one pass, its longest track in another and its best astrometry, photometry or pictures in a third. Say how each measurement is chosen or combined, and link it to its pass and report anchor. Passes that reuse the same frames are correlated evidence, not independent confirmation.
 - **Present a useful combined view:** distinct findings, the passes that contributed and their frame counts, coverage and limitations, the best pictures, and links to every source report. Combined counts are shown separately from per-pass counts.
-- **Persist enough evidence.** `run-data.json` and the per-pass input manifests already record settings, outcomes, file names, dimensions, exposure and timestamps. `report-data.json` is a findings summary, not a per-frame record. Decide, and version, what per-frame positions, associations, quality flags, WCS and catalogue provenance or light-curve data must be added before promising consolidation of every category.
+- **Saved evidence (rechecked 2026-12-08).** `run-data.json` and the per-pass input manifests record settings, outcomes, file names, dimensions, exposure and timestamps. `report-data.json` already persists per-frame finding positions (`frameNumber`, `x`, `y`, `fwhm`, `snr`), input/rejected/excluded frames, sky/registration/transparency checks, rescue associations, known solar-system matches, and Gaia/plate-correction provenance. Variable-star per-frame light curves (only `variableMarkers` are stored) and full WCS header cards are not in `report-data.json`; decide whether consolidating variable stars needs them.
 - **Work from saved data,** with bounded memory, including after a cancelled or failed pass.
 
 **Next step.** Propose the matching and evidence-selection policy for agreement before implementing.
@@ -152,8 +115,6 @@ Basic iterative detection is implemented: independent runs over growing subsets 
 **Application and engine ownership.** SpacePixels owns chronological file inventory, bounded reading, batching, progress, restart/cancellation and presentation; JTransient owns detection and calibration of the science. Investigate a separate input/processing mode with an explicit contract. The existing aligned-frame pipeline must continue to receive aligned frames.
 
 **Questions to investigate.** Compare fixed batches of 50 or 100 frames with time-based windows and adaptive segmentation driven by sky brightness, clouds and stellar motion. Assess overlaps and state needed to avoid losing or double-counting events at boundaries. Explore robust temporal backgrounds in camera coordinates, moving-star suppression, sensor defects, lens distortion and horizon masks, intermittent clouds, per-window tuning and cross-window event association. Distinguish single-frame meteor evidence, multi-frame satellite evidence and point-like flashes; do not assume every isolated bright event is astronomical.
-
-**Cost and validation.** Estimate throughput, I/O and memory for realistic nights before selecting batch sizes or an Auto-Tune strategy. Require representative camera sequences and labelled events/negative controls, with recovery, false alarms per unit observing time, boundary behavior and changing-condition tests. Record unresolved acquisition metadata, colour/raw handling and astrometric-calibration needs. A full night should be processable with bounded memory and traceable settings/evidence per interval.
 
 ### F23 analysis (2026-11-02)
 
@@ -201,7 +162,7 @@ Next steps:
 1. A scratch spike: measure star motion and conditions, compare two or three reference methods on about 500 frames, and measure recovery of injected events, false alarms per hour, throughput and memory.
 2. Write the input and output contract here and in JTransient, for agreement.
 3. First version: detection in camera coordinates (satellites, meteors, flashes) in JTransient; chronological inventory, streaming reads, cancel and resume, and a night report with a timeline in SpacePixels.
-4. Second version: an alt/az calibration per camera, which gives every frame a sky solution from its time; sky coordinates and SatChecker identification with the F21 comparison; meteor shower association; several cameras.
+4. Second version: an alt/az calibration per camera, which gives every frame a sky solution from its time; sky coordinates and SatChecker identification; meteor shower association; several cameras.
 
 ## F24. Calibrated magnitudes for variable stars
 
@@ -209,11 +170,11 @@ Next steps:
 
 **Decision (made, 2026-11-03):** "Lets update the issue now and implement it a bit later". Record the review and revise the accuracy claims now; implementation is deferred. The first-version scope and unresolved policies below remain proposals.
 
-**Review (2026-11-03).** The approach is feasible, and fitting on photometry's own ensemble means is the right starting point. The current code and saved data support an initial calibration experiment, but do not yet establish its accuracy. Before implementation, settle calibration-star selection, uncertainty estimation and acceptance limits. In particular, the diagnostic Gaia matcher is not yet a precision-calibration selector, and the scatter of stars used in the fit is not the complete uncertainty of a new target.
+**Review (2026-11-03; rechecked post-Gaia DR4, 2026-12-08).** The approach is feasible, and fitting on photometry's own ensemble means is the right starting point. The current code and saved data support an initial calibration experiment, but do not yet establish its accuracy. Before implementation, settle calibration-star selection, uncertainty estimation and acceptance limits. In particular, the diagnostic Gaia matcher is not yet a precision-calibration selector, and the scatter of stars used in the fit is not the complete uncertainty of a new target.
 
-**What exists today.** Photometry reports each star's mean instrumental magnitude (main aperture, camera scale) and a differential light curve against that mean (`delta_mag`). A candidate card shows the matched star's catalogue values, Gaia DR3 G and BP−RP and the VSX magnitudes or amplitude, beside the measurements without converting them. Night & Equipment already matches the extracted stars with Gaia and fits a zero point per frame (Gaia G with one colour term in BP−RP for the session, plus a linearity slope), but only for the sky brightness and the linearity reading; the photometry does not use it.
+**What exists today.** Photometry reports each star's mean instrumental magnitude (main aperture, camera scale) and a differential light curve against that mean (`delta_mag`). A candidate card shows the matched star's catalogue values, Gaia (DR3 or DR4) `G` and `BP−RP` and the VSX magnitudes or amplitude, beside the measurements without converting them. Night & Equipment already matches the extracted stars with Gaia and fits a zero point per frame (Gaia `G` with one colour term in `BP−RP` for the session, plus a linearity slope), but only for the sky brightness and the linearity reading; the photometry does not use it.
 
-The saved Gaia star model contains source identity when available, position, proper motion, G and BP−RP, but no photometric uncertainties or quality/variability flags. Night & Equipment's matcher uses a nearest match within 2.5 px and a neighbour veto within 8 px for stars less than 2.5 magnitudes fainter. It does not enforce one-to-one assignments. Those fixed distances and the roughly 10%-flux neighbour criterion do not establish calibration accuracy at the few-hundredths level; catalogue magnitude limits can also hide contaminating neighbours.
+The saved Gaia star model (`SkyCatalogue.Star`) still contains source identity, position, proper motion, `G` and `BP−RP`, with no photometric uncertainties or quality/variability flags. Night & Equipment's matcher uses a nearest match within 2.5 px and a neighbour veto within 8 px for stars less than 2.5 magnitudes fainter, without enforcing one-to-one assignments. Those fixed distances and the roughly 10%-flux neighbour criterion do not establish calibration accuracy at the few-hundredths level; catalogue magnitude limits can also hide contaminating neighbours.
 
 **Proposed first version.** Estimated Gaia G only, beside the existing instrumental values; differential light curves remain the default, with an optional calibrated view. Defer V/R transformations until the G calibration and its uncertainties have been validated. Withhold calibrated estimates for missing target colours or targets outside the validated colour or magnitude range. Preserve the existing differential measurements when calibration is unavailable.
 
@@ -248,7 +209,7 @@ The saved Gaia star model contains source identity when available, position, pro
 
 **Verification before and during implementation.**
 
-- First run a scratch calibration experiment on the exports and saved catalogues of two existing test sessions, a wide field and a galaxy field,, without rerunning detection or generating new reports, to establish feasible selection and acceptance limits. The read-only review confirmed both sequences use `L`, and their saved catalogues stop at G = 15 and lack photometric quality/error fields. This inventory establishes data availability, not achievable calibration accuracy.
+- First run a scratch calibration experiment on the exports and saved catalogues of two existing test sessions, a wide field and a galaxy field, without rerunning detection or generating new reports, to establish feasible selection and acceptance limits. The read-only review confirmed both sequences use `L`, and their saved catalogues stop at G = 15 and lack photometric quality/error fields. This inventory establishes data availability, not achievable calibration accuracy.
 - Hold out reference stars independently of fit/clipping, inspect prediction errors and residual trends by magnitude, colour and field position, and use independent standard photometry where available to test accuracy beyond internal agreement with Gaia. Compare Night & Equipment's colour/linearity diagnostics as a consistency check, without copying its zero points or assuming the two measurement scales coincide.
 - Use synthetic known zero points, colour terms, noise and non-linear inputs to check coefficient recovery, uncertainty behavior and rejection. Cover false/duplicate matches, blends, catalogue truncation, known variables, saturation, inadequate valid coverage, missing/extreme colours, narrow or degenerate reference ranges and too few references.
 - Check separate filtered sequences (for example blue, green and red sequences of one field) as well as mixed/unknown filters, absent catalogue/WCS and missing quality fields. Withheld calibration must have an explicit reason while preserving the existing photometry.
@@ -257,80 +218,16 @@ The saved Gaia star model contains source identity when available, position, pro
 
 **Scientific references used in the review.** [Gaia DR3 photometric relationships](https://gea.esac.esa.int/archive/documentation/GDR3/Data_processing/chap_cu5pho/cu5pho_sec_photSystem/cu5pho_ssec_photRelations.html) describe the validity ranges and limitations of passband transformations. [AAVSO's guide to using its data](https://archive.aavso.org/index.php/quickstart-guide-using-aavso-data) distinguishes filtered and unfiltered observations and calibration limitations.
 
-## F33. MPC observation export and Find_Orb
-
-**Request (2026-11-14).** For a reviewed moving-object track (T) or faint mover (FM), generate astrometric observations for the Minor Planet Center (MPC), use Find_Orb to check them with an orbit, and present the observations and orbit in the application and the report. Support known objects and unmatched candidates; a catalogue match is not a confirmed identity. The maintainer's mockups of the window and the report section were reviewed on 2026-11-14.
-
-**Decision (made, 2026-11-14):** "I agree with a separate window." "I agree with all you propose on the workflow table." "Both raise the JPL limit and add SkyBoT." "Agree with all the names." Submission to the MPC is left out at first, and the 80-column format is dropped in favour of ADES PSV. MP-1 photometry and the [F34](#f34-moving-object-light-curves-and-rotation-periods) light curves are implemented in the same feature.
-
-### Agreed design
-
-**Window.** An **Asteroids & Comets** window, opened from Main after a run and from a saved report, built like Blink and Preview Frame: it reads the frames, releases them when closed and closes on a session change. Left, the objects (tracks and faint movers, with their status); centre, the object-centred or star-centred blink and the measurements; right, identification, checks and the light curve. The steps are **Identify → Measure → Check → Export**:
-
-| Step | Tracks (T) | Faint movers (FM) |
-|---|---|---|
-| Identify | Match against the known objects at the track's times, in position and motion | The same, at the fitted reference time |
-| Measure | Per-frame centroids reduced against Gaia DR3; select the positions to report (by default a few spread over the arc) | Centroids in independent sub-stacks along the motion, each frame used once, marked K (stacked) |
-| Check | O−C against the prediction for known objects; MPChecker; Find_Orb residuals and digest2 | The same, once the sub-stacks are measured; each sub-stack must show the object clearly |
-| Export | ADES PSV, validated with the MPC test endpoint | ADES PSV with note K |
-
-**Statuses and names.** **Known: \<name\>** when position and motion agree with a known object; **No known match** when no known object is near (the text names the catalogue limit, such as V ≤ 23 within 3′); **Check** for a track with unusual motion; **Weak** for a faint mover not clearly seen in its sub-stacks. Slow prograde motion near opposition is reported as unusual, not excluded: it is what a distant object looks like. The action is **MPC observations…**; the blink choices are **Object-centred** and **Star-centred**.
-
-**Report.** One **Asteroids & comets** section replaces the separate known-object section: the predicted objects of the field, and every track and faint mover with its status, identification and readiness. The report shows; it does not measure. It offers an ADES download only where measured astrometry was saved, and never contains the submitter's name or contact details.
-
-**Identification sources.** JPL SB-Ident and Horizons stay the source of the predicted positions and paths; the magnitude limit of the fetch is raised. A SkyBoT (IMCCE) cone search runs beside it, and objects it finds that JPL left out get their paths from Horizons too, so fainter objects are covered. MPChecker is the check before an unmatched object is reported; its programmatic access must be verified first.
-
-**Station and site.** The IAU observatory code setting gives the station for export. Its MPC coordinates must agree with the configured site, and the field must be above the horizon for that site at the frames' times; otherwise the window and the report say so before any lookup is trusted.
-
-**Astrometry.** Positions for the MPC are measured, not taken from the report's rounded values or a fitted path: per-frame plate constants fitted against Gaia DR3 stars in the frame, the catalogue actually used in `astCat`, and `rmsRA`/`rmsDec` from the centroid error and the plate-fit residuals. For known objects the O−C against the JPL prediction is shown first; it is the check that the astrometry, the clock and the site are right before anything unmatched is reported.
-
-**Tracklet IDs.** A `trkSub` must not be reused across submissions, so it is unique per session and object (for example built from the date); check the ADES length limit. A track and a faint mover of the same object share one ID.
-
-### Stages
-
-1. **Identification.** Done 2026-11-14: the SkyBoT search beside JPL and a depth to V 25; the horizon check in the fetch and the report; the report's **Asteroids and comets** section with Known, Check, No known match and Not compared, and the O−C of the known objects (see the [manual](MANUAL.md#known-asteroids-and-comets)). On a test session from a survey telescope the known asteroids' mean O−C was 0.05–0.20″. Done 2026-11-15: **Check** for unusual motion, for all objects with its limits stated ("Yes let's do this check for all objects and mention any uncertainties"): motion compared with a circular main-belt orbit between 2.1 and 3.3 AU at the same place and time; an unmatched object much faster, much slower or moving well off that direction is Check, a known one keeps its name with a note. On a test session one faint mover became Check and a known near-Earth asteroid was noted as possibly near Earth. **Weak** stays in the window only ("We do not do this on the report"). Also done 2026-11-15 ("Lets do all 3"): the predictions are fetched as deep as the frames reach (their Gaia limit plus one magnitude, never shallower than the setting), the report warns when its predictions are shallower than the frames, **Compare again** in the window re-identifies a report's objects with newer predictions offline, and **Identify all** lists the known objects within 1′ of each object from JPL and SkyBoT without a magnitude limit, as MPChecker does. On a test report, a V 23.2 asteroid missed by V 23 predictions was found both ways.
-2. **Track astrometry and export.** Done: the reduction against the Gaia-checked plate solution with per-observation uncertainties (`mpc.AstrometricReduction`; on a test session the three known asteroids came within 0.07–0.17″ RMS of their JPL predictions), ADES PSV writing and its checks, and the station lookup with the code-against-site check. Also done: the **Asteroids & Comets** window (objects with statuses, object- and star-centred blink, observations with selection and straight-line residuals, MPC details kept in the settings, station check, ADES PSV preview, copy and save). Done 2026-11-15 ("Both"): **Check schema** against the ADES submission schema, fetched from the IAU's ADES repository on first use (not shipped: the repository states no licence), and **Test with the MPC…** to the MPC's test service after the user confirms, with an e-mail address kept in the settings; one test export was received there without complaint.
-3. **Find_Orb and digest2.** Decided 2026-11-14: Find_Orb online, a local program optional; digest2 left out ("Leave digest2 out"). Findings: the online form posts to `https://www.projectpluto.com/cgi-bin/fo/fo_serve.cgi` (multipart; `TextArea` or `upfile`, `file_no=2` for JSON elements and residuals), but two scripted requests with six test positions both returned another user's stale result (object X89330, February 2026), so the service cannot be used automatically. Done: a local Find_Orb (`fo64.exe` with the console Find_Orb, GPL-2.0) run from its own folder on the selected observations, its `total.json` read only when the residual times match the observations sent, and the orbit drawn from above the ecliptic with the elements ± 1σ; without it, the observations are copied for the online page. Open: digest2 needs a local program (C or the PyPI package) and has no online service.
-4. **Faint-mover astrometry.** Done 2026-11-14: JTransient's `SubStackAstrometry` (three independent sub-stacks, median-subtracted, windowed centroids, clear at SNR 5 within 2 FWHM of the path), the window's **Measure in sub-stacks**, observations noted K, and **Weak** blocking export. On a test session one faint mover gave three clear sub-stacks (SNR 26–32). Still open: Weak in the report itself, which would need the measurement at report time.
-5. **Photometry and light curves.** Done 2026-11-14: JTransient's moving-object photometry (MP-1, see its [ALGORITHM](../JTransient/ALGORITHM.md#166-forced-aperture-photometry)): an aperture of 1.5 FWHM with a sky annulus from 3 to 5 FWHM on the frames' median-subtracted cut-outs, comparison-star offsets, a per-frame saturation level and the shape check; the window's **Light curve** tab with summary, plot and CSV (see the [manual](MANUAL.md#reporting-to-the-minor-planet-center)). On a test session the shape check flagged 5 of about 260 measurements, each 0.2 to 2 mag off its neighbours. Done 2026-11-15: the light curves of every track and faint mover in the report, from the saved catalogue only ("not download deeper Gaia stars in the report"); bins of 2 and 4 frames; comparison stars chosen by measurement, a check after the catalogue fetch that warns with fewer than 10 usable ones, and a fetch of Gaia stars to *G* 20 in the window when the saved ones fall short. The period search waits for multi-night support, which orbits need too ("Wait for multi night support"). Done 2026-11-15: objects linked across nights, kept beside both reports; orbits fitted to all linked nights beside this night alone; an unidentified object's nights exported in one tracklet under its first night's ID (see the [manual](MANUAL.md#objects-seen-on-more-than-one-night)). The period search is still open: it needs the nights' magnitudes on one scale, corrected for distance and phase.
-
-### Reference: formats and required observations
-
-MPC prefers the Astrometric Data Exchange Standard (ADES); PSV is the format exported. Validate against the [submission schema](https://github.com/IAU-ADES/ADES-Master/blob/master/xsd/submit.xsd) and the MPC test endpoint: general ADES validity alone does not mean a file is acceptable. [MPC ADES documentation](https://docs.minorplanetcenter.net/mpc-ops-docs/observations/ades-format/)
-
-| Information | Source and checks |
-|---|---|
-| Object identity | `permID`/`provID` for a reviewed known object, or a unique `trkSub` for an unmatched one. Never invent a designation or claim a discovery. |
-| Observation time | `obsTime` in UTC at the exposure midpoint, with the frame, exposure and clock provenance. A report's trial clock offset is diagnostic only. |
-| Sky position | Measured topocentric RA/Dec (ICRF) in decimal degrees from the Gaia reduction. Pointing hints and predicted ephemerides are not observations. |
-| Observing location | The acquisition station's code (`stn`). Archive data uses its acquisition site. Never substitute the geocentre (500) or an assumed height. |
-| Reduction metadata | `mode`, `astCat`, `rmsRA`, `rmsDec`, `exp` from the actual reduction. |
-| Submission context | Observatory, submitter, observers, measurer and telescope, entered in the export; contact details only where the MPC asks for them. |
-| Photometry | Optional: a calibrated magnitude with its band only; relative light-curve magnitudes and predicted magnitudes are not reported. |
-
-MPC asks for at least three observations per object per night, spread over about an hour, and observations on more nights for a designation; show counts, nights and arc, and detect duplicates. For stacked observations the MPC requires independent stacks ("an image cannot be used in more than one stack") and warns against submitting marginal detections. [MPC reporting guidance](https://docs.minorplanetcenter.net/mpc-ops-docs/astrometry/reporting-observations/)
-
-**Find_Orb.** [Online Find_Orb](https://www.projectpluto.com/fo.htm) accepts ADES and can return JSON with elements, residuals and ephemerides. Treat it as an integration to verify with fixtures, not a stable REST API. Short single-night arcs admit very different orbits: present a fit as preliminary, distinguish too few constraints from a service failure, and infer no impact risk or long-term ephemeris from a nominal fit. [Find_Orb](https://www.projectpluto.com/find_orb.htm)
-
-**Ownership and outputs.** Measurements belong in JTransient; WCS, the Gaia reduction, export and the online services in SpacePixels. Save a versioned observation set (frames or sub-stacks, measurements, timing, WCS and site provenance, review state) beside the report; network work runs on workers, and a failed or cancelled lookup leaves the run and the report intact. The station, submitter and contact details leave the machine only in an export or a lookup the user starts.
-
 ## F34. Moving-object light curves and rotation periods
 
-**Request (2026-11-14).** Draw a brightness-versus-time curve for moving-object tracks and faint movers in the report, with the same review available in the desktop application. Investigate measurements suitable for asteroid rotation-period analysis. A light curve can constrain rotation through changing projected shape/albedo; sky-plane motion is a different measurement, and a light curve does not establish the orbital period.
+**Implemented (2026-11-14/15; F33 retired).** All stages of F33 (MPC observation export, built-in and Find_Orb orbit fitting, faint-mover sub-stacks, multi-night linking, and MP-1 moving-object light curves in both the Asteroids & Comets window and the HTML report with 1/2/4-frame bins and CSV) are complete and documented in [MANUAL.md](MANUAL.md#reporting-to-the-minor-planet-center) and JTransient's [ALGORITHM.md](../JTransient/ALGORITHM.md#166-forced-aperture-photometry). F33's two excluded items (`digest2`, "Leave digest2 out", 2026-11-14; report-level **Weak**, "We do not do this on the report", 2026-11-15) were closed by maintainer decision.
 
-**Decision (made, 2026-11-14):** "Let's make MP-1 part of the feature implementation." The light curves are built in the [F33](#f33-mpc-observation-export-and-find_orb) Asteroids & Comets window and report section, as its stage 5, from JTransient's MP-1 aperture photometry. A light curve, its amplitude or a magnitude difference is never drawn from detection footprint flux: the footprint follows the seeing and the threshold, so its changes are not the object's.
+**Remaining scope: rotation-period search (and optional flux plot).** Multi-night linking is now in place, so the deferred rotation-period investigation remains open:
 
-**Measurement proposal (simplified 2026-11-14).** Use the standard aperture photometry of JTransient's MP-1 (implemented, see its [ALGORITHM](../JTransient/ALGORITHM.md#166-forced-aperture-photometry)): begin with an object-aperture radius of 1.5 x stellar FWHM and a sky annulus from 3 to 5 x FWHM, reusing existing photometry helpers. Follow the moving position on original linear pixels, subtract local sky and normalize by exposure duration. Reuse comparison-star correction when available, otherwise label the curve uncorrected. Retain faint/negative flux and flag contamination or significant trailing. Advanced PSF/trail modelling is outside the initial scope. Neither threshold-footprint `totalFlux` nor processed faint-search scores are suitable light-curve measurements. This feature must work independently of enabling variable-star candidate detection.
-
-**Report and desktop presentation.** Add a compact **Light curve** below each eligible T/FM animation, with exposure-midpoint time in UTC/elapsed minutes and relative flux, error bars, quality flags and hover links to source frames. Offer relative magnitude for valid positive signals, retaining the flux view for faint sources. Label corrected versus uncorrected curves and approximate errors. Provide a measurement table and CSV with time, exposure, position, measured/predicted-position provenance, flux/error, correction, flags and optional relative magnitude. This requires no WCS or external catalogue for relative photometry. Absolute magnitudes need their own validated calibration, not simply a Gaia label or an assumed asteroid colour.
-
-For faint targets offer optional non-overlapping time bins with membership and effective time shown, while keeping per-exposure measurements available. Binning improves precision at the expense of time resolution and can hide a fast rotation. Do not replace missing measurements with zero or select only positive/detected frames. Reuse the existing report chart infrastructure; save enough versioned data for headless, iterative and offline reports, independent of bounded animation/review samples.
-
-**Rotation-period investigation.** Offer an optional period search after usable curves exist: an error-weighted floating-mean search and low-order Fourier models, followed by phase-folded curves for the strongest competing periods. Asteroids often have double-peaked rotational light curves, so compare half/double-period alternatives and daily/cadence aliases instead of automatically labelling the strongest sinusoidal period as rotation. Display the periodogram, candidate periods, amplitude, phase coverage, observed span and exposure/bin widths; distinguish a tentative synodic rotation period from a uniquely measured value. The [MOA-II asteroid study](https://ntrs.nasa.gov/api/citations/20230003067/downloads/stac674.pdf) illustrates Fourier/period analysis and double-peak checking. A low periodogram false-alarm probability does not select the correct alias. [Astropy's periodogram guidance](https://docs.astropy.org/en/stable/timeseries/lombscargle.html)
-
-A short trend may remain useful even when no period is supported. Do not force a result from a fraction of a cycle or detrend away a slow rotation. For combined nights, preserve passbands and calibration offsets, establish the target identity, and account for changing distance/phase geometry and light travel time when ephemerides support them. Keep observed UTC times intact for F33 exports; any emission-time correction is a separate analysis coordinate. [PTF rotation and phase-function study](https://arxiv.org/abs/1504.04041)
-
-**Acceptance and staging.** Begin with MP-1's simple aperture/annulus checks and a useful relative light curve, then consider period estimation separately. Period tests need single/double peaks, irregular cadence, daily aliases, partial cycles, long exposures/bins and multi-night offsets. Establish period-quality limits from those checks rather than a universal frame count. Preserve detection results and document added time/memory cost.
+- **Rotation-period search.** Offer an optional period search over measured moving-object light curves: an error-weighted floating-mean search and low-order Fourier models, followed by phase-folded curves for the strongest competing periods. Asteroids often have double-peaked rotational light curves, so compare half/double-period alternatives and daily/cadence aliases instead of automatically labelling the strongest sinusoidal period as rotation. Display the periodogram, candidate periods, amplitude, phase coverage, observed span and exposure/bin widths; distinguish a tentative synodic rotation period from a uniquely measured value. [MOA-II asteroid study](https://ntrs.nasa.gov/api/citations/20230003067/downloads/stac674.pdf) · [Astropy's periodogram guidance](https://docs.astropy.org/en/stable/timeseries/lombscargle.html)
+- **Multi-night alignment and geometry.** A short trend may remain useful even when no period is supported; do not force a result from a fraction of a cycle or detrend away a slow rotation. For combined nights, place the nights' magnitudes on one scale, preserve passbands and calibration offsets, establish target identity, and correct for changing heliocentric/geocentric distance, phase geometry and light travel time when ephemerides support them. Keep observed UTC times intact for MPC ADES exports; any light-time-corrected epoch is a separate analysis coordinate. [PTF rotation and phase-function study](https://arxiv.org/abs/1504.04041)
+- **Optional relative-flux plot view.** Light-curve charts currently plot relative magnitude only (though CSV already exports `flux_per_s` including faint/negative measurements); an optional flux view would let faint sources with non-positive frames be plotted directly.
+- **Acceptance.** Test single/double peaks, irregular cadence, daily aliases, partial cycles, long exposures/bins and multi-night offsets; establish period-quality limits from those checks rather than a universal frame count; preserve detection results and document added time/memory cost.
 
 ## F35. Raw colour frames in the viewers
 
@@ -338,67 +235,29 @@ A short trend may remain useful even when no period is supported. Do not force a
 
 **Open points.**
 - Whether **Align with Siril** should be offered in the raw colour question itself.
-- Whether the command line needs a way to accept a monochrome sequence that wrongly carries `BAYERPAT`. None is planned. SpacePixels' own monochrome copies of colour images no longer carry the card.
-- The S30, S50 and S50 Pro row order has not been checked on raw frames. Check it with the green-pair test in [preparation integrations](docs/features/preparation-integrations.md) when frames are available.
+- Whether the command line needs a way to accept a monochrome sequence that wrongly carries `BAYERPAT`. None is planned; SpacePixels' own monochrome copies of colour images no longer carry the card.
+- The S30, S50 and S50 Pro row order has not been checked on raw frames (only S30 Pro is verified). Check them with the green-pair test in [preparation integrations](docs/features/preparation-integrations.md) when frames are available.
 
 ## F37. Data-quality masks and a session exclusion mask
 
-**Decision (made, 2026-11-30):** "I agree with the F37 comments. excellent. Lets go ahead." The first version is implemented: DECam Community Pipeline masks become derived excluded areas at import (chip-edge band plus 8 px, saturated stars and bleed trails widened by the FWHM, joined over all frames, interior bad pixels and changing values not used), placed by the registration Siril preparation records or by the sky solutions. See the [manual](MANUAL.md#excluded-areas).
+**Decision (made, 2026-11-30):** "I agree with the F37 comments. excellent. Lets go ahead." The first version is implemented: DECam Community Pipeline masks become derived excluded areas at import (chip-edge band plus 8 px, saturated stars and bleed trails widened by the FWHM, joined over all frames, interior bad pixels and changing values not used), placed by the registration Siril preparation records or by the sky solutions, with **Refresh from masks** in Excluded Areas. See the [manual](MANUAL.md#excluded-areas).
 
 **Remaining.**
-- Downloading the masks: at first the user downloads them; a download could come with the [F04](#f04-command-line-for-asteroid-searches-by-ai-agents) command line.
-- Other mask formats (other pipelines, plain FITS masks with documented values).
+- Downloading the masks: at first the user downloads them; a download could come with the [F04](#f04-command-line-for-asteroid-searches-by-ai-agents) `masks` command.
+- Other mask formats (other survey pipelines, plain FITS masks with documented bit/value conventions).
 
 ## F38. Agent board: the agent shows results and the user reviews them
 
 **Request (2026-11-30).** "I want to have SpacePixels integrated with you (or any Agent in a way) ... what would be interesting is perhaps a way for you to share information back to the user through SpacePixels." "I was even thinking of a new screen where you can show images you generate, or even blink parts of images of a session or different sessions."
 
-**Decision (made, 2026-11-30):** no MCP server for now: "Do we really need an Mcp server? With the cli and it's description you seem to be able to operate just fine." The command line ([F04](#f04-command-line-for-asteroid-searches-by-ai-agents), [CLI.md](CLI.md)) stays the interface for agents. Step 1 below was recommended and agreed ("Agreed").
+**Decision (made, 2026-11-30):** no MCP server for now: "Do we really need an Mcp server? With the cli and it's description you seem to be able to operate just fine." The command line ([F04](#f04-command-line-for-asteroid-searches-by-ai-agents), [CLI.md](CLI.md)) stays the interface for agents.
 
-**Why.** An agent searching many sessions produces candidates faster than a person can check them one picture at a time in a chat. The board lets the agent put its evidence in front of the user in SpacePixels, with real blinks, and the user's verdicts go back to the agent: the agent shows, the user judges, the agent reads the judgement and continues (settings, recovery, MPC export).
-
-### Step 1: a file-based board with blinks and review marks (implemented 2026-12-01)
-
-- **Board file.** The agent writes `boards/<name>.board.json` in the workspace: a title and a list of panels. Each panel has an id, a title and the agent's note, and one of:
-  - **picture**: a PNG or JPEG the agent made (a plot, a sheet of stamps, an annotated frame);
-  - **blink**: a list of cut-outs, each a session, frame, centre (x, y) and size, with an optional label. SpacePixels cuts them from the frames itself, with one fixed, documented stretch, and blinks them. Placed where an orbit predicts the object (positions from `coverage` and `orbit`), the cut-outs give a blink that follows the object across sessions and nights: a real object stays in the centre while the stars move.
-- **Board window.** Opened from the menu; shows a board's panels as a list, a picture or blink per panel with its note; reloads when the file changes, so panels appear while the agent works.
-- **Review marks.** On each panel the user chooses real, artefact or unsure, and can add a comment. Marks are saved in a separate file beside the board (`<name>.review.json`), so the agent never overwrites the user's marks and the user never changes the agent's panels. The agent reads them back.
-- **Documentation.** The board and review formats are documented in [CLI.md](CLI.md), so any agent can write and read them.
-- **Acceptance.** The agent builds a board of the candidates of its archive search of 2026-11-30, the user reviews them in the window, and the agent reads the marks.
-
-**Starting point (decided, 2026-11-30).** "Please add this clarification to F38." In step 1 the conversation with the agent stays in the agent's own terminal or app; SpacePixels is where the agent shows its results and where the user gives verdicts. No session needs to be imported or open:
-
-1. The user asks the agent (for example "check the 2024 candidates").
-2. The agent works through the command line on the workspace.
-3. The agent writes a board into the workspace's `boards/` folder and says it is ready.
-4. The user opens it in SpacePixels from a menu item (for example **Agent → Open board…**), with nothing else open; a list of recently opened boards saves browsing. The board names the session folder and frame of each cut-out, and SpacePixels reads those frames directly, also for sessions never opened in the window.
-5. The user marks the panels; the marks are saved beside the board.
-6. The user tells the agent, which reads the marks and continues.
-
-A board is a file, so it can also sit in any folder, for example beside a session opened in the window. SpacePixels does not wake the agent in step 1: the agent reads the marks when the user tells it to. Opening the board from the agent's side is the later **show** step, and asking the agent from inside SpacePixels the later assistant.
-
-### Step 2: a clearer board (decided 2026-12-06, implemented 2026-12-07)
-
-**Request (2026-12-06).** A blink that plays by itself is confusing; stretch controls should be dragged, not typed; the text under a cut-out did not wrap; and each panel should say at once which detection is the original, where the object was also detected, what the joint orbit rests on, what happened in the other sessions, and what each cut-out shows and asks of the user.
-
-**Decisions (made, 2026-12-06).**
-
-- **No animation.** The user steps through the cut-outs (◀ ▶, Left and Right); the board file's `frameMillis` is no longer used.
-- **Overview first.** A blink opens as an overview of all its cut-outs, grouped by session under a heading with the session's status. Clicking a cut-out, or Left or Right, shows it alone; **Show overview**, at the top below the panel's text, goes back. A click places the object only on a cut-out shown alone.
-- **Zoom.** A cut-out shown alone zooms with the mouse wheel (around the pointer), −, + and **Fit**, by whole factors so pixels stay square, and is moved by dragging.
-- **Sliders** for the black and white points and the asinh strength, each with its value beside it.
-- **A status and a question for each cut-out:** original detection, also detected, found by search, possibly found, not found, or prediction, with what to look at and what to do, in wrapping text.
-- **A structured summary for each panel** instead of the generated paragraph: the original detection, the detections linked to it, the joint orbit and what it is fitted to, and one line for each other session with its result. The board file gets the facts as optional fields (the orbit and each session's result) and the window writes the words.
-- **No cut-outs where the prediction cannot point anywhere.** Up to 57" of uncertainty a session is searched; up to what the largest cut-out holds it is shown as a prediction to look at; beyond that it gets no cut-out and is listed as too uncertain. `coverage` says the same for each session.
-- **Order:** the window first (it helps existing boards at once), then the fields, the command and the migration of existing boards.
-
-**Implemented (2026-12-07)**, as decided; [MANUAL](MANUAL.md#7-other-tools) and [CLI.md](CLI.md#agent-boards) describe it. On the way: the cut-outs aimed at a frame's corner were predictions that came out as no number, which passed every "inside the frame" check; such frames are now on no path. Older boards keep working: the window derives the statuses and the summary from the cut-outs, and hides predictions that could be anywhere.
+**Implemented (Steps 1 & 2, 2026-12-01 and 2026-12-07).** File-based `boards/<name>.board.json` + separate `<name>.review.json` verdicts, the **Agent ▾ → Open board…** window (`BoardWindow`) with overview-first session-grouped cut-outs, manual stepping (no auto-play), integer zoom/pan, stretch sliders, structured panel summaries, prediction-uncertainty gating (`3′` searchable limit via `PredictionReach`), and `spacepixels-cli board`. See [MANUAL.md](MANUAL.md#7-other-tools) and [CLI.md](CLI.md#agent-boards).
 
 ### Later steps (proposed, not decided)
 
 - **Show from the agent.** A command (`spacepixels-cli show ...`) that brings the running SpacePixels to a board panel, a session or an object, through a small local connection.
-- **Blinks defined by an orbit.** A panel naming objects (`session/report#id`), from which SpacePixels predicts the positions itself, instead of the agent listing them.
+- **Blinks defined by an orbit.** A panel naming objects (`session/report#id`), from which SpacePixels predicts the positions itself, instead of the agent listing explicit `cutouts`.
 - **Agent notes on objects.** The agent's verdicts and reasons shown in Asteroids & Comets and as markers in Preview and Blink, with a review queue ordered by the agent's confidence; saved beside the report with their source, as later identifications are.
 - **An assistant inside SpacePixels.** A panel to ask an agent about the open session, using the command line. Only after the steps above show what is useful.
 
@@ -408,121 +267,60 @@ A board is a file, so it can also sit in any folder, for example beside a sessio
 - Everything is plain files in the workspace: it works offline, can be reviewed, and nothing is hidden.
 - Privacy as elsewhere: no site coordinates or personal details leave the computer through the agent.
 
-**Implemented (2026-12-01).** The maintainer asked for step 1 once identify was finished, with "any additional functionality if you think it is useful / necessary now". Built as specified, with these choices for the questions that were open:
-
-- **Where the Board window lives.** Its own window, opened from **Agent ▾** beside **Help ▾** at the right of the main window's tab bar, with the recent boards (Java preference `gui/agent.recentBoards`). A board already open is brought to the front.
-- **Stretch, sizes, scales.** One fixed stretch per cut-out, from 2σ below to 8σ above its median, shared with `stamps` (`board.Cutouts`). Cut-outs are 16 to 512 px, 64 by default, and enlarged by whole factors on screen. Nothing is resampled: frames of different scales show different sky areas.
-- **Marks.** Real, artefact or unsure, plus a comment ("follow up" goes in the comment). A mark records the panel's title and fingerprint, so a panel the agent changed afterwards shows its mark as out of date. A mark stays when its panel is removed.
-
-Added because they make the review practical:
-
-- **`spacepixels-cli board`.** It adds a blink that follows objects along their joint orbit, through every session the orbit crosses, detected or not. It uses the same per-frame prediction as `coverage` and `recover`. An uncertain prediction gets a larger cut-out of its own. `board` also adds picture panels, and it reads the board back with the marks and with what cannot be shown.
-- **Keys for a long review.** 1, 2 and 3 mark, 0 clears, N goes to the next unmarked panel, Up and Down change panel, Left and Right step, and Space plays.
-- **Side by side.** Shows every cut-out of a blink at once. Centre ticks point at the prediction and leave the object itself clear.
-
-Formats: [CLI.md, Agent boards](CLI.md#agent-boards). Tests: `BoardTest`, `SpacePixelsCliTest.boardPanelsAndMarksAreReadBack`, `BoardMechanicsTest`.
-
 ## F40. Sessions with changing transparency and seeing
 
 **Request (2026-12-02).** On two cloudy test nights: "There is a big issue with the transparency change not only in slow movers, but also in moving object tracks, as due to the detection settings, it detects the moving object only in the brightest frames. Overall this is not a good dataset, but it is a good opportunity to see what we can improve on SpacePixels." "This affects also the animations on the report, some of the frames are completely black due to the transparency change." For the seeing: "Maybe the solution is to create the star mask from the frames with the largest FWHM?"
 
-**What is already done.** The faint-mover search allows for clouds when the frames' transparency varies enough (JTransient's [faint-mover search](../JTransient/ALGORITHM.md#21-experimental-faint-mover-search)), quality control reports frames that lost more than 1 mag of starlight in the report's [Transparency Check](MANUAL.md#transparency-check), and `recover` uses the same preparation. The rest of the pipeline treats every frame alike.
+**Implemented.** The faint-mover search allows for clouds when transparency varies enough ([JTransient ALGORITHM.md](../JTransient/ALGORITHM.md#21-experimental-faint-mover-search)), quality control reports >1 mag losses in the report's [Transparency Check](MANUAL.md#transparency-check), and `recover` uses the same preparation. On 2026-12-07, **Even Out Animation Frames** (`EvenFrames`, sky-referenced brightening up to ×4 / 1.5 mag, on by default) was added to all report animations and the faint-mover review viewer, plus an **Even out frames** checkbox (off by default) in the Asteroids & Comets window.
 
-**Measured on those nights.** The frames showed 7 % to 100 % of the clearest frames' starlight; quality control flagged 24 of 82 frames on the first night and 44 of 118 on the second. On the second night the star width also changed from 7–11 px over the first half of the night to 5.5 px at the end. After the cloud correction, 99 of the 151 faint-mover candidates left that night lie within 20 px of a bright star (4 % of random places do): the stars' wings change with the seeing and reach past the star mask, which is made from the median stack.
+**Measured on the two cloudy nights.** Frames ranged from 7% to 100% of the clearest frames' starlight (24/82 and 44/118 frames flagged). On the second night star width varied from 7–11 px to 5.5 px; after cloud correction, 99 of 151 faint-mover candidates lay within 20 px of a bright star (vs 4% of random places) where wider-seeing star wings leaked past the median-stack star mask.
 
-**Proposals (not decided):**
+**Remaining proposals (not decided):**
 
-1. **Tracks through cloud.** The single-frame detection uses one threshold for every frame, so a moving object is found only in the clear frames, and its track has gaps or splits. Options: scale each frame's detection threshold, or the linker's expectations, by the frame's transparency; or, once a track is found in the clear frames, measure it along its path in the cloudy ones (forced photometry, as the faint-mover sub-stacks do) and add those positions with a flag. The report should say which frames of a track were cloudy.
-2. **Report animations (implemented 2026-12-07).** The maintainer also noted (2026-12-07) that on nights with changing transparency and background the animations of moving objects, anomalies and streaks change brightness from frame to frame. Every animation used one stretch for all its frames, so a frame with brighter sky turned grey and one with darker sky or cloud turned black. Now **Even Out Animation Frames** (Report settings, on by default) shows each frame's crop against its own sky and brightens a frame that lost starlight by its Transparency Check loss, at most ×4 (1.5 mag); all frames then share one stretch, so real brightness changes stay visible, and frames brightened ×1.5 or more are labelled. It applies to every report animation and comparison, the faint-mover review viewer included, and changes no measurement. On one of the two cloudy test nights (85 frames, losses up to 1.9 mag) the track and anomaly animations no longer jump between black and grey; `report-data.json` was unchanged. Per-frame stretching was rejected: it makes noise in empty or cloudy frames look like signal, makes stars pulse and hides real changes such as an anomaly's flash. The Asteroids & Comets window has the same evening-out as an **Even out frames** checkbox beside its Stretch controls, off by default at the maintainer's request (2026-12-07), with one stretch made from all the object's evened frames. Still open: the main window's report-findings blink does not even out its frames.
-3. **Star mask for changing seeing.** The maintainer's idea: when the seeing changes a lot during the session, make the faint-mover star mask from the frames with the widest stars, or grow it by the difference between the widest and the median star width. Test on the second cloudy night (151 candidates) and on the reference sessions; it costs one mask per run but masks more area near bright stars, so apply it only when the seeing varies.
-4. **A warning before the run.** Show the Transparency Check in the main window after quality control, as the Registration chip does, so a cloudy session is noticed before detection.
+1. **Tracks through cloud.** Single-frame detection uses one threshold for every frame, leaving gaps or splits in cloudy frames. Options: scale each frame's detection threshold or linker expectations by transparency; or measure a detected track along its path in cloudy frames via forced photometry and add those positions with a cloudy flag.
+2. **Main-window report-findings blink.** Extend the `EvenFrames` option (implemented for report animations and Asteroids & Comets) to the main window's `BlinkFrame`.
+3. **Star mask for changing seeing.** When seeing varies widely across a session, build the faint-mover star mask from the widest-FWHM frames or grow it by the difference between widest and median FWHM. Test on the second cloudy night and reference sessions; apply only when seeing varies. (Related engine star-residual proposals: JTransient [SM-F8](../JTransient/FEATURE-REQUESTS.md#sm-f8-frame-check-for-runs-of-leaky-frames) and [SM-F13](../JTransient/FEATURE-REQUESTS.md#sm-f13-fit-a-reference-to-each-exposure-for-faint-movers).)
+4. **Warning before the run.** Show the Transparency Check chip in the main window after quality control, beside the Registration chip, so a cloudy session is noticed before detection.
 
 ## F45. Faster and more resilient solar-system predictions
 
-**Request (2026-12-03).** Improve the speed, reliability and offline capability of known asteroid and comet lookups and ephemerides. Unlike the ESA Gaia Archive (which offers registered Cosmos accounts), NASA JPL Solar System Dynamics (SSD) services have no user registration tier, API key system or priority queue. Every external client shares the same public pool, so gains have to come from how the client is built, from caching and from coping with service failures.
+**Request (2026-12-03).** Improve the speed, reliability and offline capability of known asteroid and comet lookups and ephemerides. Unlike ESA Gaia Archive, NASA JPL SSD services have no user tier or priority queue; gains must come from fair-use compliance, fallback resilience, caching and reuse.
 
-**JPL's Fair Use Policy** (on the [SSD API home page](https://ssd-api.jpl.nasa.gov/), checked 2026-12-03; the individual API pages do not repeat it):
+**JPL's Fair Use Policy** (checked 2026-12-03 on [ssd-api.jpl.nasa.gov](https://ssd-api.jpl.nasa.gov/)): submit *only* one API request at a time, send an application-specific User-Agent with name/version/contact, cache and reuse unchanged/predictable data, and back off on errors/503s rather than repeatedly retrying. (Rejected: concurrent JPL requests, `TLIST`/`horizons_file.api`, Orekit/JPARSEC, and sending user `EMAIL_ADDR`.)
 
-- "You agree to submit *only* one API request at a time (no simultaneous requests)."
-- "Applications making automated connections must provide a valid, application-specific User-Agent request header that includes correct product name, version, and contact information."
-- "Automated processes must not make unnecessarily frequent, repetitive, or redundant requests. Where practical, applications should cache and reuse results rather than repeatedly requesting unchanged or predictably changing data."
-- "You agree to configure automated processes to appropriately handle errors, rate limits, and service unavailability, including by backing off or reducing request rates rather than repeatedly retrying failed requests."
-- "JPL may rate-limit, throttle, or block access that places an unreasonable load on the service or is inconsistent with this Fair Use Policy."
+**Implemented (Stage 1, 2026-12-03, plus within-session reuse, 2026-12-05).**
+- `HttpIdentity` sends the shared Fair-Use User-Agent (`SpacePixels/<version> (+https://github.com/ppissias/SpacePixels)`) across every HTTP client.
+- `JplRequestGate` serialises all in-process JPL calls (`SolarSystemClient` and the HTML report lookup proxy; separate OS processes remain uncovered).
+- `SolarSystemClient.askHorizons` retries HTTP 429/5xx after 5 s and 20 s (or `Retry-After` up to 2 min) and stops after five consecutive service failures; the report proxy retries once after 5 s (or `Retry-After` up to 30 s).
+- `FetchStep.elapsedMillis` records per-step timings in `solar_system.json`, the sky catalogue, and CLI JSON (`solarSystemSeconds`, `fetchSeconds`).
+- `identify` queries JPL and SkyBoT once per session across all reports, and Identify all reuses saved Horizons positions for the same site and time span.
 
-The pages document no HTTP 429 or `Retry-After`. SB-Ident's response codes include 503, which they explain as temporary overload or maintenance, "which will likely be alleviated after some delay". IMCCE SkyBoT's `-from` parameter is "the name of the caller application" (a short string without spaces). SkyBoT's conesearch documentation describes `-observer` as an observatory or location code, default `500` (geocentre). It does not say that geographic coordinates are accepted.
+**Remaining bottlenecks (rechecked 2026-12-08):**
 
-**Current state.** SpacePixels already follows several of the usual client-side practices:
+1. **A failed JPL field search ends the whole fetch.** When `sb_ident.api` fails (HTTP 500/400 or timeout), [SolarSystemClient](src/main/java/eu/startales/spacepixels/solarsystem/SolarSystemClient.java#L340-L353) records the failure and returns without asking SkyBoT or Horizons, leaving the session with no predictions.
+2. **Full-field + 5° NEO `sb_ident` sweeps dominate runtime.** In multi-session runs, the main field search and the 5° near-Earth-object sweep without a magnitude limit ([KnownObjectIdentification](src/main/java/eu/startales/spacepixels/mpc/KnownObjectIdentification.java#L102-L120)) dominate wall time; repeating the multi-session `identify` benchmark with the new per-step timings is still pending.
+3. **Neighbouring sessions repeat searches.** Adjacent CCDs of the same night/exposure each send separate `sb_ident` sweeps and Horizons queries.
 
-- Field searches use box queries via JPL `sb_ident.api` (main field plus a 5° near-Earth-object sweep), merged with IMCCE SkyBoT (`ssp.imcce.fr/webservices/skybot/api/conesearch.php`).
-- JPL Horizons (`horizons.api`) is asked once per crossing object, not once per frame. It uses `START_TIME`/`STOP_TIME`/`STEP_SIZE` (10 min normal, 2 min fast) over the session span plus ±14 h for the clock review, with cubic Lagrange interpolation to each frame's exposure midpoint.
-- SpacePixels has its own BSD-licensed astrodynamics (`EarthEphemeris`, `OrbitGeometry`, `OrbitDetermination` with RK4 N-body integration, `RecoveryEphemeris` with light-time and IAU H–G magnitudes). It also has a conditional-refresh cache for bulk catalogues (`MpcItfCatalog`).
-- `SolarSystemClient` sends its requests one after another, so it alone never sends two at once.
+### Remaining stages (proposed)
 
-**Bottlenecks and gaps** (checked against the code, 2026-12-03):
+1. **Stage 2: SkyBoT as the fallback, with partial predictions marked.**
+   - When JPL's field search fails, still ask SkyBoT and refine its objects with Horizons (losing only the 5° NEO sweep). The reverse also holds when SkyBoT fails.
+   - Mark such predictions as **partial** in `fetchSteps`, `problems`, `source` and `solar_system.json`, naming what is missing. `identify`, `objects`, the report and the agent board must respect it so no object in a partial session is classed as new; the next `solve` or `identify` retries the failed service.
+   - Optionally run SkyBoT concurrently with `sb_ident` (different hosts, one request in flight per host).
+   - Check live whether SkyBoT accepts geographic coordinates for `-observer` (until then, sites without an IAU code keep the geocentre fallback) and evaluate SkyBoT's 1σ `Err (arcsec)` field without mixing 1σ and Horizons' 3σ.
+2. **Stage 3: share and reuse results across sessions.**
+   - **Group sessions of the same night:** in a workspace run (`solve`, `identify`), combine overlapping-time adjacent fields (e.g. CCDs of one mosaic exposure) into one `sb_ident` search over their combined footprint, distributing crossing objects to each session.
+   - **Cross-session Horizons cache:** store in the user cache directory keyed by designation, observer, time window and Horizons solution date, with expiry.
+   - **Tighter search areas for Identify all:** when checking only a few findings in a wide field, search boxes around them (with generous margin for poorly known orbits) instead of the whole frame without a magnitude limit; document the effect on `solar_system.json`.
+   - **Optional deferred Horizons mode:** refine only fast/bright objects and objects near findings first, leaving the rest for full field overlays.
+3. **Stage 4 (deferred): local orbital-elements engine.**
+   - Download and cache bulk orbital elements (`MPCORB.DAT.gz` + comet elements, or JPL `ELEMENTS.*`) using the `MpcItfCatalog` conditional-refresh pattern, with an optional compact binary index.
+   - Screen with two-body propagation over a generous sky box, then refine near-field candidates with `OrbitDetermination`'s N-body integration and `RecoveryEphemeris` (parallax, light-time, H–G magnitudes), with no new dependencies.
+   - Integrate with planetary perturbations back across archive epochs (using MPC uncertainty parameter `U` for coarse tolerance); mark local-only predictions as having no formal 3σ uncertainty (Clock check disabled; JPL and SkyBoT stay authoritative for O−C checks).
 
-1. **A failed JPL field search ends the whole fetch.** When `sb_ident.api` fails (HTTP 500/400, or the 5-minute timeout, up to 10 minutes with one retry), [SolarSystemClient](src/main/java/eu/startales/spacepixels/solarsystem/SolarSystemClient.java#L273-L286) records the failure and returns without asking SkyBoT or Horizons. This is deliberate ("Without the main search the result would be incomplete"). For a search for new objects, incomplete predictions turn known objects into "no known match", the route to a false discovery. On 2026-12-03 it left two test sessions with no predictions at all: one HTTP 500 and one 300 s timeout. SkyBoT fails too: on another test session the same day, it "answered without a list of objects" while JPL worked.
-2. **The JPL field searches dominate the time, not Horizons.** `identify` over 17 test sessions on 2026-12-03 took about 90 minutes, 5–17 minutes per session. Each session asked Horizons for only 0–10 objects: one took about 17 minutes with 3 Horizons requests. The time went into `sb_ident`: the field search and the 5° near-Earth-object sweep without a magnitude limit (**Identify all**, [KnownObjectIdentification](src/main/java/eu/startales/spacepixels/mpc/KnownObjectIdentification.java#L102-L120)), plus any silent timeout and retry. The log does not show which of the two searches is slow, because the fetch steps record no elapsed time.
-3. **Neighbouring sessions repeat the same searches.** Sessions from the same night and exposures, such as the 8 CCDs of one mosaic exposure in the test data, each send their own `sb_ident` searches for adjacent fields. Their Horizons requests are often for the same bodies. A run over all of a mosaic's CCDs, about 60 for a large survey camera, would repeat them 60 times. The Fair Use Policy asks clients to cache and reuse results.
-4. **Horizons requests have no retry.** [askHorizons](src/main/java/eu/startales/spacepixels/solarsystem/SolarSystemClient.java#L548-L560) keeps the field search's straight-line motion for an object whose request fails, with no wait and second try. The field search (`loadField`) retries after HTTP errors and once after a timeout.
-5. **The User-Agent does not meet the Fair Use Policy.** It needs the product name, version and contact information. SpacePixels sends `SpacePixels` (`SolarSystemClient`, `SkyCatalogueClient`, `MpcItfCatalog`, `AdesValidation`, `MpcTestSubmission`), `SpacePixels-ReportLookupProxy/1.0` (`ReportLookupUpstreamClient`) or `SpacePixels/<version>` (`ApplicationWindow`'s release check). None has a version and contact together.
-6. **Several JPL callers can overlap.** `SolarSystemClient` alone is sequential. Requests from the HTML report's lookup proxy (`ReportLookupProxyServer`, a cached thread pool), a station check during a fetch, or a second SpacePixels process (the GUI and a CLI batch) can still reach JPL at the same time.
-
-**Evaluated and rejected approaches:**
-
-- **Concurrent JPL requests (`Semaphore(2)` / `Semaphore(3)`):** against the Fair Use Policy ("only one API request at a time"), and they risk throttling or blocking.
-- **Switching Horizons to `TLIST` / `horizons_file.api`:** Horizons still accepts only one target `COMMAND` per request. SpacePixels already fetches one multi-epoch table per object, so `TLIST` saves no requests and complicates the ±14 h clock-offset interpolation.
-- **Orekit or JPARSEC:** JPARSEC is GPL, which is incompatible with SpacePixels' BSD 2-Clause licence. Orekit brings heavy dependencies and external data packs, conflicts with the lean runtime JAR set checked in `build.gradle`, and duplicates SpacePixels' own astrodynamics.
-- **Using the JPL Horizons `EMAIL_ADDR` parameter:** it is optional and would send the user's address with every request. The User-Agent's contact information is enough.
-
-### Proposals
-
-**Order:** Stage 1, measure again, then Stage 2, Stage 3 and Stage 4. Stage 4 is a larger feature and is deferred.
-
-**Stage 1 implemented (2026-12-03).** The maintainer agreed the stage ("Sounds good, please go ahead as you propose"), with the repository URL as the contact. Where it now lives:
-
-- `HttpIdentity` holds the User-Agent and the shared client.
-- `JplRequestGate` covers the known-object fetch, Identify all and the report's JPL lookups.
-- Horizons asks again after HTTP 429/5xx, waiting 5 s and then 20 s, or JPL's `Retry-After` up to 2 min. After five objects in a row fail for the service's sake, the rest are not asked, and a row and a problem say so.
-- The report's JPL lookup asks once more after 5 s, or after `Retry-After` up to 30 s.
-- `FetchStep.elapsedMillis` is shown in the fetch summary and written to `solar_system.json` and the sky catalogue. In the CLI JSON it is `solarSystemSeconds` and `skyCatalogueSeconds` (solve) and `fetchSeconds` (identify).
-- The rules are in [DEVELOPER.md](DEVELOPER.md#design-patterns-in-use) under "Online services".
-
-The `identify` measurement over the test sessions, with step times, is still to be repeated.
-
-**Also done (2026-12-05, with the CLI review).** `identify` asks JPL and SkyBoT once per session for all its reports, and Identify all, in the window and the CLI, keeps the Horizons positions the session's predictions already hold for the same site and span instead of asking again. The field searches are always asked again. The cross-session Horizons cache of stage 3 is still open.
-
-2. **Stage 2: SkyBoT as the fallback, with partial predictions marked.**
-   - **When JPL's field search fails, ask SkyBoT, and still refine its objects with Horizons.** This gives nearly the full result: only the 5° near-Earth-object sweep is lost. The reverse also holds: when SkyBoT fails, JPL's result is kept as now.
-   - **Mark such predictions as partial** in `fetchSteps`, `problems`, `source` and the session's predictions file, and name what is missing: the near-Earth-object sweep, or JPL's or SkyBoT's list. `identify`, `objects`, the report and the agent board must respect it. No object of such a session is classed as new on that basis. The next `solve` or `identify` asks the failed service again.
-   - SkyBoT can run at the same time as `sb_ident`, since they are different hosts and organisations, with one request in flight per host. The gain is small, because SkyBoT answers in seconds. The fallback is the important part.
-   - Check live whether SkyBoT accepts geographic coordinates for `-observer`; its documentation describes only location codes. Until then, sites without an IAU code keep the geocentre fallback for SkyBoT.
-   - Evaluate SkyBoT's `Err (arcsec)` field (a 1σ uncertainty from ASTORB, unlike Horizons' 3σ) for diagnostics, or as a conservative tolerance when Horizons is unavailable. Never mix 1σ and 3σ in the report.
-3. **Stage 3: share and reuse results.**
-   - **Group sessions of the same night (first).** In a workspace run (`solve`, `identify`), sessions with overlapping times whose fields lie close together, such as the CCDs of one mosaic exposure, share one `sb_ident` search over their combined footprint. Each session keeps the objects that cross its own field. For the 8-CCD test sessions that is 8 times fewer field searches; for an all-CCD night, about 60 times fewer.
-   - **Horizons cache across sessions,** keyed by designation, observer and time window, so neighbouring sessions and repeated runs reuse paths already fetched. It belongs in the user cache directory, with an expiry. A newly fitted orbit changes a path, so a cached path should carry the solution date Horizons reported.
-   - **Tighter search areas for Identify all:** when only a few findings are checked in a wide field, search a box around them, or around clusters of them, instead of the whole frame without a magnitude limit. The margin must still allow for poorly known objects, which can be arcminutes off their predictions. `identify` adds what it finds to the session's predictions, so a smaller area changes that file. Document that.
-   - **Optional deferred Horizons mode:** first refine only fast or bright objects and objects near findings, and leave the rest of the up to 300 bodies for full field overlays or deep inventories.
-4. **Stage 4 (deferred): a local orbital-elements engine.**
-   - Download and cache daily bulk orbital elements (`MPCORB.DAT.gz` plus comet elements, or JPL `ELEMENTS.NUMBR`/`UNNUM`/`COMET`), using the `MpcItfCatalog` pattern (`If-Modified-Since`, atomic staging). An optional compact binary index would load about 1.4 million records in tens to hundreds of milliseconds.
-   - Screen the catalogue with two-body propagation over a generous sky box, then refine the candidates near the field with `OrbitDetermination`'s N-body integration and `RecoveryEphemeris` (parallax, light-time, H–G magnitudes), with no new dependencies.
-   - **Not only near the catalogue's epoch.** Two-body motion alone drifts by arcminutes over years for main-belt asteroids and by degrees for near-Earth objects. Integrating with the planets back a few years is accurate to arcseconds for well-observed orbits, so archive sessions can be covered once this is measured. MPC's uncertainty parameter `U` can give a coarse tolerance. Local-only predictions have no formal 3σ uncertainty: they are marked as such, the Clock check is disabled, and JPL and SkyBoT stay authoritative for O−C checks.
-
-**Verification.**
-
-- Unit tests with local mock HTTP servers for:
-  - the shared User-Agent on every client;
-  - one JPL request at a time;
-  - Horizons retries and backoff;
-  - the SkyBoT fallback and its partial marking, including that a partial session never yields a new object;
-  - grouped field searches returning the same per-session objects as separate searches;
-  - Horizons cache hits and expiry;
-  - the tighter Identify all areas.
-- Live checks of SkyBoT's `-observer` coordinates and `Err` field before relying on them.
-- A multi-session test workspace as the speed benchmark: `identify` over all sessions before and after Stages 1 and 3, with elapsed time per step.
-- For Stage 4: scan time and peak memory on the full catalogue, and positions and magnitudes compared with Horizons on a current session and on a multi-year archive session.
+**Verification.** Local mock HTTP tests for SkyBoT fallback + partial marking (verifying a partial session never yields a new object), grouped field searches, Horizons cache hits/expiry, and tighter Identify all boxes; live checks of SkyBoT `-observer` and `Err`; multi-session `identify` timing benchmark before/after; for Stage 4, full-catalogue scan time/peak memory and accuracy vs Horizons on current and multi-year archive sessions.
 
 **Open questions:**
-
-- Whether the SkyBoT fallback is automatic (recorded in `problems` and `fetchSteps`), as proposed, or a policy, and whether a "SkyBoT first" fast mode is wanted.
-- How close in time and on the sky sessions must be to share a field search.
-- For Stage 4, MPC or JPL elements, and the epoch gap beyond which local predictions defer to SkyBoT and JPL.
+- Whether SkyBoT fallback is automatic (recorded in `problems` and `fetchSteps`) or opt-in policy, and whether a "SkyBoT first" fast mode is wanted.
+- Time and sky-separation thresholds for grouping sessions into one field search.
+- For Stage 4: MPC vs JPL elements, and the epoch gap beyond which local predictions defer to SkyBoT and JPL.
