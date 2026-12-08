@@ -1,6 +1,7 @@
 package eu.startales.spacepixels.report;
 
 import eu.startales.spacepixels.fits.FitsFileInformation;
+import eu.startales.spacepixels.fits.LazyFrameList;
 import io.github.ppissias.jtransient.config.DetectionConfig;
 import io.github.ppissias.jtransient.engine.PipelineResult;
 import io.github.ppissias.jtransient.engine.TransientEngineProgressListener;
@@ -24,7 +25,8 @@ public record ReportRequest(PipelineResult result, List<short[][]> rawFrames, Fi
     public ReportRequest {
         Objects.requireNonNull(result, "result");
         Objects.requireNonNull(runContext, "runContext");
-        rawFrames = rawFrames == null ? List.of() : Collections.unmodifiableList(new ArrayList<>(rawFrames));
+        rawFrames = rawFrames == null ? List.of()
+                : (rawFrames instanceof LazyFrameList ? rawFrames : Collections.unmodifiableList(new ArrayList<>(rawFrames)));
         fitsFiles = snapshot(fitsFiles);
         config = config == null ? null : config.clone();
         inclusion = inclusion == null ? ReportInclusion.all() : inclusion;

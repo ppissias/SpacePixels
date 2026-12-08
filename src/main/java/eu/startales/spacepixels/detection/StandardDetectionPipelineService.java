@@ -14,16 +14,12 @@ import io.github.ppissias.jtransient.engine.ImageFrame;
 import io.github.ppissias.jtransient.engine.JTransientEngine;
 import io.github.ppissias.jtransient.engine.PipelineResult;
 import io.github.ppissias.jtransient.engine.TransientEngineProgressListener;
-import nom.tam.fits.BasicHDU;
-import nom.tam.fits.Fits;
 
 import java.io.File;
-import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 import eu.startales.spacepixels.fits.FitsFileInformation;
-import eu.startales.spacepixels.fits.FitsInput;
 import eu.startales.spacepixels.skycatalog.SkySnapshot;
 import eu.startales.spacepixels.util.DebugOutput;
 
@@ -80,46 +76,64 @@ public final class StandardDetectionPipelineService {
         long startTime = System.currentTimeMillis();
         int numFrames = cachedFileInfo.length;
 
-        DebugOutput.println("\n--- Loading " + numFrames + " FITS files for JTransient Engine ---");
+        DebugOutput.println("\n--- Preparing " + numFrames + " FITS files for JTransient Engine ---");
+        DetectionConfig effectiveConfig = DetectionPipelineSupport.createEffectiveDetectionConfig(capturedConfig, numFrames);
 
-        List<ImageFrame> framesForLibrary = new ArrayList<>();
-        List<short[][]> rawFramesForExport = new ArrayList<>();
+        SessionFrameStore frameStore = new SessionFrameStore(
+                cachedFileInfo,
+                reportContext.excludedFrames(),
+                effectiveConfig.runsTrailedFaintMoverSearch(),
+                null);
+        List<short[][]> rawFramesForExport = frameStore.asFrameList();
 
-        for (int i = 0; i < numFrames; i++) {
-            if (progressListener != null) {
-                int percent = (int) (((float) i / numFrames) * 20);
-                progressListener.onProgressUpdate(percent, "Loading frame " + (i + 1) + " of " + numFrames + "...");
-            }
-
-            File currentFile = new File(cachedFileInfo[i].getFilePath());
-            try (Fits fitsFile = new Fits(currentFile)) {
-                BasicHDU<?> hdu = FitsInput.getImageHDU(fitsFile);
-                Object kernel = hdu.getKernel();
-
-                if (!(kernel instanceof short[][])) {
-                    throw new IOException("Cannot process: Expected short[][] but found " + kernel.getClass());
+        int engineProgressBase;
+        if (frameStore.isResidentMode()) {
+            DebugOutput.println("\n--- Loading " + numFrames + " FITS files into resident frame store ---");
+            for (int i = 0; i < numFrames; i++) {
+                if (progressListener != null) {
+                    int percent = (int) (((float) i / numFrames) * 20);
+                    progressListener.onProgressUpdate(percent, "Loading frame " + (i + 1) + " of " + numFrames + "...");
                 }
-
-                short[][] imageData = (short[][]) kernel;
+                ImageFrame loaded = frameStore.load(i);
+                short[][] imageData = loaded.pixelData;
                 long timestamp = cachedFileInfo[i].getObservationTimestamp();
-                long exposure = cachedFileInfo[i].getExposureDurationMillis();
-                framesForLibrary.add(new ImageFrame(i, currentFile.getName(), imageData, timestamp, exposure,
-                        reportContext.excludedFrames().isExcluded(currentFile.getName())));
-                rawFramesForExport.add(imageData);
                 int frameNumber = i + 1;
-                RunPreviewScope.offer(frameNumber == 1, () -> RunPreview.of(PreviewThumbnails.frame(imageData, options.visualization().getAutoStretchBlackSigma(), options.visualization().getAutoStretchWhiteSigma()),
+                RunPreviewScope.offer(frameNumber == 1, () -> RunPreview.of(
+                        PreviewThumbnails.frame(imageData, options.visualization().getAutoStretchBlackSigma(),
+                                options.visualization().getAutoStretchWhiteSigma()),
                         PreviewThumbnails.frameCaption(frameNumber, numFrames, timestamp)));
             }
+            engineProgressBase = 20;
+        } else {
+            if (progressListener != null) {
+                progressListener.onProgressUpdate(0, "Loading " + numFrames + " frames on demand...");
+            }
+            if (numFrames > 0) {
+                short[][] firstPixels = frameStore.load(0).pixelData;
+                long firstTimestamp = cachedFileInfo[0].getObservationTimestamp();
+                RunPreviewScope.offer(true, () -> RunPreview.of(
+                        PreviewThumbnails.frame(firstPixels, options.visualization().getAutoStretchBlackSigma(),
+                                options.visualization().getAutoStretchWhiteSigma()),
+                        PreviewThumbnails.frameCaption(1, numFrames, firstTimestamp)));
+            }
+            engineProgressBase = 5;
         }
 
-        DetectionPipelineSupport.logPipelineFrameTimingPayload("Standard pipeline", framesForLibrary, cachedFileInfo);
+        if (DebugOutput.isEnabled()) {
+            List<ImageFrame> metadataOnly = new ArrayList<>(numFrames);
+            for (int i = 0; i < numFrames; i++) {
+                File currentFile = new File(cachedFileInfo[i].getFilePath());
+                metadataOnly.add(new ImageFrame(i, currentFile.getName(), null,
+                        cachedFileInfo[i].getObservationTimestamp(), cachedFileInfo[i].getExposureDurationMillis(),
+                        reportContext.excludedFrames().isExcluded(currentFile.getName())));
+            }
+            DetectionPipelineSupport.logPipelineFrameTimingPayload("Standard pipeline", metadataOnly, cachedFileInfo);
+        }
 
-        DebugOutput.println("\n--- Passing data to JTransient Engine ---");
+        DebugOutput.println("\n--- Passing frame store to JTransient Engine ---");
         if (progressListener != null) {
-            progressListener.onProgressUpdate(20, "Initializing JTransient Engine...");
+            progressListener.onProgressUpdate(engineProgressBase, "Initializing JTransient Engine...");
         }
-
-        DetectionConfig effectiveConfig = DetectionPipelineSupport.createEffectiveDetectionConfig(capturedConfig, framesForLibrary.size());
 
         JTransientEngine engine = new JTransientEngine(ComputeOptionsMapper.from(options.applicationConfig()));
         // The picture from loading stays, marked as such, until the engine's first stage finishes.
@@ -127,16 +141,24 @@ public final class StandardDetectionPipelineService {
         LiveFindings liveFindings = LiveFindings.forCurrentRun(rawFramesForExport, options.visualization());
 
         PipelineResult result;
+        int engineProgressSpan = 100 - engineProgressBase;
         try (var diagnostics = DebugOutput.openEngineDiagnostics()) {
-            // Loading took 0-20%; the engine reports 0-100%, shown as 20-100%.
-            result = engine.runPipeline(framesForLibrary, effectiveConfig, progressListener == null ? null
-                    : (percent, message) -> progressListener.onProgressUpdate(20 + (int) (percent * 0.8), message),
+            result = engine.runPipeline(numFrames, frameStore, effectiveConfig, progressListener == null ? null
+                    : (percent, message) -> progressListener.onProgressUpdate(
+                            engineProgressBase + (int) (percent * (engineProgressSpan / 100.0)), message),
                     null, liveFindings, reportContext.excludedAreas());
         } finally {
             engine.shutdown();
             if (liveFindings != null) {
                 liveFindings.close();
             }
+        }
+
+        if (DebugOutput.isEnabled()) {
+            DebugOutput.println("Frame store I/O -> fullReads=" + frameStore.fullReadCount()
+                    + ", rowReads=" + frameStore.rowReadCount()
+                    + ", cacheHits=" + frameStore.cacheHitCount()
+                    + ", resident=" + (frameStore.residentFrameBytes() >> 20) + " MiB");
         }
 
         // The point-like search, then the short-trail search; a run in "both" mode has both.

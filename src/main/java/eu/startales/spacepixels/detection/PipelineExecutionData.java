@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import eu.startales.spacepixels.fits.FitsFileInformation;
+import eu.startales.spacepixels.fits.LazyFrameList;
 
 /**
  * What a finished detection hands to its report export: the engine result, the settings it ran with, the frames'
@@ -42,7 +43,9 @@ public final class PipelineExecutionData {
         this.pipelineResult = pipelineResult;
         this.effectiveConfig = effectiveConfig == null ? null : effectiveConfig.clone();
         this.filesInformation = filesInformation == null ? new FitsFileInformation[0] : filesInformation.clone();
-        this.rawFramesForExport = Collections.unmodifiableList(new ArrayList<>(rawFramesForExport));
+        this.rawFramesForExport = rawFramesForExport instanceof LazyFrameList
+                ? rawFramesForExport
+                : Collections.unmodifiableList(new ArrayList<>(rawFramesForExport));
     }
 
     /** Returns the captured report options, metadata, WCS and catalogue owned by this execution. */
