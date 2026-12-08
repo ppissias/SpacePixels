@@ -3,6 +3,7 @@ package eu.startales.spacepixels.mpc;
 import eu.startales.spacepixels.fits.FitsFileInformation;
 import eu.startales.spacepixels.fits.WcsCoordinateTransformer;
 import eu.startales.spacepixels.platesolve.PlateSolutionCorrection;
+import eu.startales.spacepixels.skycatalog.GaiaRelease;
 import eu.startales.spacepixels.util.SkyMath;
 import io.github.ppissias.jtransient.model.DetectedObject;
 
@@ -24,6 +25,8 @@ import java.util.List;
 public final class AstrometricReduction {
     /** ADES name of the Gaia DR3 catalogue. */
     public static final String GAIA_DR3 = "Gaia3";
+    /** Provenance token recorded on observations reduced against Gaia DR4 (not an MPC ADES astCat code yet). */
+    public static final String GAIA_DR4 = GaiaRelease.DR4.astCatProvenance();
     /** The median of a 2-D Gaussian distance in units of one axis's sigma: sqrt(2 ln 2). */
     static final double MEDIAN_DISTANCE_PER_SIGMA = Math.sqrt(2 * Math.log(2));
     /** FWHM over sigma for a Gaussian. */
@@ -35,6 +38,7 @@ public final class AstrometricReduction {
     private final PlateSolutionCorrection correction;
     private final FitsFileInformation[] files;
     private final double platePixels;
+    private final GaiaRelease release;
 
     private AstrometricReduction(WcsCoordinateTransformer header, PlateSolutionCorrection correction,
                                  FitsFileInformation[] files, double platePixels) {
@@ -42,6 +46,7 @@ public final class AstrometricReduction {
         this.correction = correction;
         this.files = files;
         this.platePixels = platePixels;
+        this.release = correction.gaiaRelease();
     }
 
     /** The reduction, or why there is none. */
@@ -69,6 +74,21 @@ public final class AstrometricReduction {
     /** The plate solution's random error along one axis, in pixels, from the Gaia stars. */
     public double plateSigmaPixels() {
         return platePixels;
+    }
+
+    /** The Gaia release of the plate correction used by this reduction. */
+    public GaiaRelease release() {
+        return release;
+    }
+
+    /** UTC timestamp when the plate correction used by this reduction was fitted, or null. */
+    public String fittedAtUtc() {
+        return correction.fittedAtUtc;
+    }
+
+    /** True when observations from this reduction carry an MPC-accepted ADES {@code astCat} value (Gaia DR3). */
+    public boolean isMpcAdesAccepted() {
+        return release.isMpcAdesAccepted();
     }
 
     /**
@@ -147,6 +167,6 @@ public final class AstrometricReduction {
         double centroid = fwhm != null && snr != null && fwhm > 0 && snr > 0 ? fwhm / (FWHM_PER_SIGMA * snr) : 0;
         double sigma = Math.max(MIN_RMS_ARCSEC, scale * Math.hypot(centroid, platePixels));
         return new MpcObservation(frameIndex + 1, midpoint, exposure, x, y,
-                SkyMath.normalizeDegrees(sky.getRaDegrees()), sky.getDecDegrees(), sigma, sigma, GAIA_DR3, "");
+                SkyMath.normalizeDegrees(sky.getRaDegrees()), sky.getDecDegrees(), sigma, sigma, release.astCatProvenance(), "");
     }
 }

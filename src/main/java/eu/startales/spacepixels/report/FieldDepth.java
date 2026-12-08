@@ -158,7 +158,9 @@ final class FieldDepth {
         int index = kept.isEmpty() ? context.rawFrames.size() / 2 : kept.get(kept.size() / 2);
         short[][] frame = context.rawFrames.get(index);
         if (frame == null) return Double.NaN;
-        var check = PhotometryStars.check(frame, "", transformer, catalogue);
+        long timestamp = context.fitsFiles != null && index >= 0 && index < context.fitsFiles.length && context.fitsFiles[index] != null
+                ? context.fitsFiles[index].getObservationTimestamp() : 0;
+        var check = PhotometryStars.check(frame, "", transformer, catalogue, timestamp);
         return check == null ? Double.NaN : check.limitingMagnitude;
     }
 
@@ -170,6 +172,7 @@ final class FieldDepth {
             return result;
         }
         long timestamp = context.fitsFiles.length > 0 ? context.fitsFiles[0].getObservationTimestamp() : 0;
+        long epochMillis = catalogue.gaiaEpochMillis();
         int width = context.rawFrames.get(0)[0].length;
         int height = context.rawFrames.get(0).length;
         List<Patch> patches = new ArrayList<>();
@@ -177,7 +180,7 @@ final class FieldDepth {
             Patch patch = new Patch();
             List<double[]> all = new ArrayList<>();
             for (SkyCatalogue.Star star : sample.stars) {
-                double[] p = SkyProjection.starPixel(transformer, star, timestamp);
+                double[] p = SkyProjection.starPixel(transformer, star, timestamp, epochMillis);
                 if (p != null && p[0] >= 15 && p[1] >= 15 && p[0] < width - 15 && p[1] < height - 15) {
                     all.add(new double[]{p[0], p[1], star.g});
                 }

@@ -162,12 +162,13 @@ public final class SpacePixelsCli {
             }
             case "solve": {
                 List<PlateSolveService.Solver> solvers = solvers(a.option("solver"));
+                eu.startales.spacepixels.skycatalog.GaiaRelease gaiaRelease = gaiaRelease(a.option("gaia"));
                 var config = workspace.config();
                 int minimum = workspace.settings().minimumFrames;
                 boolean named = !a.positional.isEmpty();
                 return each(workspace, a, document, s -> !named && tooSmall(s, minimum)
                         ? skipped(s, "fewer than " + minimum + " images and not prepared; name the session to solve it anyway")
-                        : SessionSteps.solve(s, config, solvers, log));
+                        : SessionSteps.solve(s, config, solvers, gaiaRelease, log));
             }
             case "detect": {
                 String search = searchMode(a.option("search"));
@@ -401,6 +402,17 @@ public final class SpacePixelsCli {
             if (!solvers.contains(solver)) solvers.add(solver);
         }
         return solvers;
+    }
+
+    /** The explicit Gaia data release ({@code dr3} or {@code dr4}), or null when not passed. */
+    static eu.startales.spacepixels.skycatalog.GaiaRelease gaiaRelease(String value) {
+        if (value == null) return null;
+        return switch (value.trim().toLowerCase(Locale.ROOT)) {
+            case "dr3" -> eu.startales.spacepixels.skycatalog.GaiaRelease.DR3;
+            case "dr4" -> eu.startales.spacepixels.skycatalog.GaiaRelease.DR4;
+            default -> throw new CliException(CliException.INVALID_INPUT,
+                    "--gaia is dr3 or dr4, not " + value.trim() + ".");
+        };
     }
 
     /** The explicit faint-mover search mode ({@code off}, {@code point}, {@code trailed}, {@code both}), or null to follow the profile. */

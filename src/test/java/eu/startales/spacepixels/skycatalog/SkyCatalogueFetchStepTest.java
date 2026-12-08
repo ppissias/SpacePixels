@@ -55,23 +55,23 @@ public class SkyCatalogueFetchStepTest {
         assertTrue(catalogue.stars.isEmpty());
         assertEquals(1, catalogue.problems.size());
         assertTrue(catalogue.problems.get(0), catalogue.problems.get(0).startsWith("Variable stars (AAVSO VSX): answered with HTTP 503."));
-        assertEquals("0 rows", step(catalogue, "SIMBAD", "Deep-sky catalogue names").outcome);
-        assertEquals(FetchStep.Status.SUCCEEDED, step(catalogue, "SIMBAD", "Large galaxies").status);
-        assertEquals(FetchStep.Status.SUCCEEDED, step(catalogue, "SIMBAD", "Common names").status);
-        assertEquals(FetchStep.Status.SUCCEEDED, step(catalogue, "SIMBAD", "Named bright stars").status);
+        assertEquals("0 rows", step(catalogue, "SIMBAD via IDIA", "Deep-sky catalogue names").outcome);
+        assertEquals(FetchStep.Status.SUCCEEDED, step(catalogue, "SIMBAD via IDIA", "Large galaxies").status);
+        assertEquals(FetchStep.Status.SUCCEEDED, step(catalogue, "SIMBAD via IDIA", "Common names").status);
+        assertEquals(FetchStep.Status.SUCCEEDED, step(catalogue, "SIMBAD via IDIA", "Named bright stars").status);
         FetchStep vsx = step(catalogue, "AAVSO VSX via VizieR", "Variable stars");
         assertEquals(FetchStep.Status.FAILED, vsx.status);
         assertEquals(SkyCatalogueClient.VIZIER_TAP, vsx.url);
         assertTrue(vsx.query, vsx.query.contains("B/vsx"));
         assertEquals(FetchStep.Status.FAILED, step(catalogue, "AAVSO VSX via Harvard", "Variable stars").status);
         assertEquals(FetchStep.Status.FAILED, step(catalogue, "AAVSO VSX via IDIA", "Variable stars").status);
-        assertEquals("0 stars", step(catalogue, "Gaia via VizieR", "Stars").outcome);
-        assertEquals(FetchStep.Status.NOT_ASKED, step(catalogue, "Gaia via VizieR", "Field depth").status);
-        assertTrue(step(catalogue, "Gaia via VizieR", "Field depth").detail.contains("no stars"));
+        assertEquals("0 stars", step(catalogue, "Gaia DR3 via VizieR", "Stars").outcome);
+        assertEquals(FetchStep.Status.NOT_ASKED, step(catalogue, "Gaia DR3 via VizieR", "Field depth").status);
+        assertTrue(step(catalogue, "Gaia DR3 via VizieR", "Field depth").detail.contains("no stars"));
         // Sent questions are timed, including failed ones; a question not sent is not.
         assertTrue(vsx.elapsedMillis != null && vsx.elapsedMillis >= 0);
-        assertTrue(step(catalogue, "SIMBAD", "Large galaxies").elapsedMillis != null);
-        assertNull(step(catalogue, "Gaia via VizieR", "Field depth").elapsedMillis);
+        assertTrue(step(catalogue, "SIMBAD via IDIA", "Large galaxies").elapsedMillis != null);
+        assertNull(step(catalogue, "Gaia DR3 via VizieR", "Field depth").elapsedMillis);
         assertTrue("the 503 is published before Gaia is asked", published.stream().anyMatch(list ->
                 list.stream().anyMatch(row -> "AAVSO VSX via VizieR".equals(row.service) && row.status == FetchStep.Status.FAILED)
                         && list.stream().noneMatch(row -> "Stars".equals(row.question))));
@@ -99,9 +99,9 @@ public class SkyCatalogueFetchStepTest {
         assertTrue(problems, problems.contains("Large galaxies (SIMBAD): answered with HTTP 404."));
         assertTrue(problems, problems.contains("Named bright stars (SIMBAD): did not answer earlier."));
         assertFalse(problems, problems.contains("Deep-sky objects (SIMBAD)"));
-        assertEquals("1 row", step(catalogue, "SIMBAD", "Deep-sky catalogue names").outcome);
-        assertEquals(FetchStep.Status.FAILED, step(catalogue, "SIMBAD", "Large galaxies").status);
-        assertEquals(FetchStep.Status.NOT_ASKED, step(catalogue, "SIMBAD", "Named bright stars").status);
+        assertEquals("1 row", step(catalogue, "SIMBAD via IDIA", "Deep-sky catalogue names").outcome);
+        assertEquals(FetchStep.Status.FAILED, step(catalogue, "SIMBAD via IDIA", "Large galaxies").status);
+        assertEquals(FetchStep.Status.NOT_ASKED, step(catalogue, "SIMBAD via IDIA", "Named bright stars").status);
     }
 
     /** VizieR stays a failed row when the ESA archive then returns the stars. */
@@ -122,24 +122,24 @@ public class SkyCatalogueFetchStepTest {
         assertEquals(1, catalogue.stars.size());
         assertEquals("Gaia DR3 via the ESA Gaia archive", catalogue.starSource);
         assertTrue(catalogue.problems.isEmpty());
-        FetchStep vizier = step(catalogue, "Gaia via VizieR", "Stars");
-        FetchStep esa = step(catalogue, "Gaia via the ESA archive", "Stars");
+        FetchStep vizier = step(catalogue, "Gaia DR3 via VizieR", "Stars");
+        FetchStep esa = step(catalogue, "Gaia DR3 via the ESA archive", "Stars");
         assertEquals(FetchStep.Status.FAILED, vizier.status);
         assertEquals(FetchStep.Status.SUCCEEDED, esa.status);
         assertEquals("1 star", esa.outcome);
         assertEquals(SkyCatalogueClient.ESA_GAIA_TAP, esa.url);
         assertTrue(esa.query, esa.query.contains("phot_g_mean_mag"));
         assertTrue(catalogue.fetchSteps.indexOf(vizier) < catalogue.fetchSteps.indexOf(esa));
-        assertTrue(catalogue.fetchSteps.stream().noneMatch(row -> "Gaia via ARI Heidelberg".equals(row.service)));
-        assertEquals(FetchStep.Status.SUCCEEDED, step(catalogue, "Gaia via VizieR", "Field depth").status);
-        assertEquals("4 of 4 patches", step(catalogue, "Gaia via VizieR", "Field depth").outcome);
+        assertTrue(catalogue.fetchSteps.stream().noneMatch(row -> "Gaia DR3 via ARI Heidelberg".equals(row.service)));
+        assertEquals(FetchStep.Status.SUCCEEDED, step(catalogue, "Gaia DR3 via VizieR", "Field depth").status);
+        assertEquals("4 of 4 patches", step(catalogue, "Gaia DR3 via VizieR", "Field depth").outcome);
     }
 
     /** Every Gaia service times out: each is a failed row, and the field depth is not asked. */
     @Test
     public void everyGaiaServiceFailingLeavesTheFieldDepthUnasked() throws Exception {
         SkyCatalogue catalogue = fetch((service, adql) -> {
-            if (SkyCatalogueClient.ESA_GAIA_TAP.equals(service) || SkyCatalogueClient.ARI_GAIA_TAP.equals(service)
+            if (SkyCatalogueClient.ESA_GAIA_TAP.equals(service) || SkyCatalogueClient.ARI_GAIA_DR3_TAP.equals(service)
                     || adql.contains("I/355/gaiadr3")) {
                 throw new IOException("did not answer within 150 s.");
             }
@@ -147,12 +147,12 @@ public class SkyCatalogueFetchStepTest {
         });
         assertTrue(catalogue.stars.isEmpty());
         String problems = String.join("\n", catalogue.problems);
-        assertTrue(problems, problems.contains("Stars (Gaia):"));
-        assertEquals(FetchStep.Status.FAILED, step(catalogue, "Gaia via VizieR", "Stars").status);
-        assertEquals(FetchStep.Status.FAILED, step(catalogue, "Gaia via the ESA archive", "Stars").status);
-        assertEquals(FetchStep.Status.FAILED, step(catalogue, "Gaia via ARI Heidelberg", "Stars").status);
-        assertEquals(FetchStep.Status.NOT_ASKED, step(catalogue, "Gaia via VizieR", "Field depth").status);
-        assertTrue(step(catalogue, "Gaia via VizieR", "Field depth").detail.contains("no stars"));
+        assertTrue(problems, problems.contains("Stars (Gaia DR3):"));
+        assertEquals(FetchStep.Status.FAILED, step(catalogue, "Gaia DR3 via VizieR", "Stars").status);
+        assertEquals(FetchStep.Status.FAILED, step(catalogue, "Gaia DR3 via the ESA archive", "Stars").status);
+        assertEquals(FetchStep.Status.FAILED, step(catalogue, "Gaia DR3 via ARI Heidelberg", "Stars").status);
+        assertEquals(FetchStep.Status.NOT_ASKED, step(catalogue, "Gaia DR3 via VizieR", "Field depth").status);
+        assertTrue(step(catalogue, "Gaia DR3 via VizieR", "Field depth").detail.contains("no stars"));
     }
 
     /** The third faint patch fails; the three that answered stay, under one row. */
@@ -176,13 +176,13 @@ public class SkyCatalogueFetchStepTest {
         });
         assertEquals(1, catalogue.stars.size());
         assertEquals(3, catalogue.depthSamples.size());
-        FetchStep patches = step(catalogue, "Gaia via VizieR", "Field depth");
+        FetchStep patches = step(catalogue, "Gaia DR3 via VizieR", "Field depth");
         assertEquals(FetchStep.Status.FAILED, patches.status);
         assertEquals("3 of 4 patches", patches.outcome);
         assertTrue(patches.detail, patches.detail.contains("HTTP 503"));
-        assertEquals(FetchStep.Status.FAILED, step(catalogue, "Gaia via the ESA archive", "Field depth").status);
-        assertEquals("0 of 1 patches", step(catalogue, "Gaia via ARI Heidelberg", "Field depth").outcome);
-        assertEquals(1, catalogue.problems.stream().filter(line -> line.startsWith("Faint stars for the field depth (Gaia):")).count());
+        assertEquals(FetchStep.Status.FAILED, step(catalogue, "Gaia DR3 via the ESA archive", "Field depth").status);
+        assertEquals("0 of 1 patches", step(catalogue, "Gaia DR3 via ARI Heidelberg", "Field depth").outcome);
+        assertEquals(1, catalogue.problems.stream().filter(line -> line.startsWith("Faint stars for the field depth (Gaia DR3):")).count());
         assertTrue(catalogue.problems.toString(), catalogue.problems.stream().anyMatch(line -> line.contains("3 of 4 patches answered")));
     }
 
@@ -197,12 +197,12 @@ public class SkyCatalogueFetchStepTest {
         }, 1);
         SkyCatalogue catalogue = client.fetch(field(), 15, (number, total, text) -> { });
         assertEquals(1, catalogue.stars.size());
-        FetchStep limit = step(catalogue, "Gaia", "Star depth limit");
+        FetchStep limit = step(catalogue, "Gaia DR3", "Star depth limit");
         assertEquals(FetchStep.Status.FAILED, limit.status);
         assertEquals("Only part of the stars were fetched", limit.outcome);
         assertTrue(limit.detail, limit.detail.contains("more than 1"));
         assertTrue(catalogue.problems.toString(), catalogue.problems.stream().anyMatch(line -> line.contains("more than 1")));
-        assertEquals(FetchStep.Status.SUCCEEDED, step(catalogue, "Gaia via VizieR", "Field depth").status);
+        assertEquals(FetchStep.Status.SUCCEEDED, step(catalogue, "Gaia DR3 via VizieR", "Field depth").status);
     }
 
     /** Cancelling during VSX keeps the SIMBAD rows and marks the rest not asked. */
@@ -230,39 +230,39 @@ public class SkyCatalogueFetchStepTest {
             });
             fail("the fetch was cancelled");
         } catch (InterruptedException expected) {
-            assertEquals(FetchStep.Status.SUCCEEDED, step(shown, "SIMBAD", "Deep-sky catalogue names").status);
-            assertEquals("1 row", step(shown, "SIMBAD", "Deep-sky catalogue names").outcome);
+            assertEquals(FetchStep.Status.SUCCEEDED, step(shown, "SIMBAD via IDIA", "Deep-sky catalogue names").status);
+            assertEquals("1 row", step(shown, "SIMBAD via IDIA", "Deep-sky catalogue names").outcome);
             assertEquals(FetchStep.Status.NOT_ASKED, step(shown, "AAVSO VSX via VizieR", "Variable stars").status);
             assertTrue(step(shown, "AAVSO VSX via VizieR", "Variable stars").detail.contains("cancelled"));
-            assertEquals("Not sent.", step(shown, "Gaia via VizieR", "Stars").detail);
-            assertEquals(FetchStep.Status.NOT_ASKED, step(shown, "Gaia via VizieR", "Field depth").status);
-            assertTrue(shown.stream().noneMatch(row -> "Gaia via the ESA archive".equals(row.service)));
-            assertTrue(shown.stream().noneMatch(row -> "Gaia via ARI Heidelberg".equals(row.service)));
+            assertEquals("Not sent.", step(shown, "Gaia DR3 via VizieR", "Stars").detail);
+            assertEquals(FetchStep.Status.NOT_ASKED, step(shown, "Gaia DR3 via VizieR", "Field depth").status);
+            assertTrue(shown.stream().noneMatch(row -> "Gaia DR3 via the ESA archive".equals(row.service)));
+            assertTrue(shown.stream().noneMatch(row -> "Gaia DR3 via ARI Heidelberg".equals(row.service)));
         }
     }
 
-    /** Strasbourg fails the galaxy query and Harvard returns the galaxy. IDIA is not asked. */
+    /** IDIA fails the galaxy query and Harvard returns the galaxy; Strasbourg is not asked. */
     @Test
-    public void harvardKeepsTheGalaxyWhenStrasbourgFails() throws Exception {
+    public void harvardKeepsTheGalaxyWhenIdiaFails() throws Exception {
         SkyCatalogue catalogue = fetch((service, adql) -> {
-            if (adql.contains("otype='G..'") && SkyCatalogueClient.SIMBAD_TAP.equals(service)) {
+            if (adql.contains("otype='G..'") && SkyCatalogueClient.SIMBAD_IDIA.equals(service)) {
                 throw new IOException("answered with HTTP 503.");
             }
             if (adql.contains("otype='G..'") && SkyCatalogueClient.SIMBAD_HARVARD.equals(service)) {
                 return CsvTable.parse("main_id,ra,dec,otype,galdim_majaxis,galdim_minaxis,galdim_angle\n"
                         + "\"NGC  2236\",98.856,7.321,\"OpC\",8.4,8.4,0\n");
             }
-            if (SkyCatalogueClient.SIMBAD_IDIA.equals(service)) {
-                throw new IOException("IDIA was asked");
+            if (SkyCatalogueClient.SIMBAD_TAP.equals(service)) {
+                throw new IOException("Strasbourg was asked");
             }
             return CsvTable.parse("");
         });
         assertEquals(1, catalogue.deepSky.size());
-        assertEquals(FetchStep.Status.FAILED, step(catalogue, "SIMBAD", "Large galaxies").status);
+        assertEquals(FetchStep.Status.FAILED, step(catalogue, "SIMBAD via IDIA", "Large galaxies").status);
         FetchStep harvard = step(catalogue, "SIMBAD via Harvard", "Large galaxies");
         assertEquals(FetchStep.Status.SUCCEEDED, harvard.status);
         assertEquals(SkyCatalogueClient.SIMBAD_HARVARD, harvard.url);
-        assertTrue(catalogue.fetchSteps.stream().noneMatch(row -> "SIMBAD via IDIA".equals(row.service)
+        assertTrue(catalogue.fetchSteps.stream().noneMatch(row -> "SIMBAD".equals(row.service)
                 && "Large galaxies".equals(row.question)));
     }
 
@@ -276,7 +276,7 @@ public class SkyCatalogueFetchStepTest {
             if (SkyCatalogueClient.ESA_GAIA_TAP.equals(service) && adql.contains("phot_g_mean_mag <= 20.50")) {
                 return CsvTable.parse("ra,dec,pmra,pmdec,phot_g_mean_mag,bp_rp\n98.8,7.3,1,1,19.5,0.4\n");
             }
-            if (SkyCatalogueClient.ARI_GAIA_TAP.equals(service) && adql.contains("phot_g_mean_mag <= 20.50")) {
+            if (SkyCatalogueClient.ARI_GAIA_DR3_TAP.equals(service) && adql.contains("phot_g_mean_mag <= 20.50")) {
                 throw new IOException("Heidelberg was asked for the field depth");
             }
             if (adql.contains("I/355/gaiadr3") && adql.contains("Gmag <= 15.00")) {
@@ -286,11 +286,11 @@ public class SkyCatalogueFetchStepTest {
         });
         assertEquals(4, catalogue.depthSamples.size());
         assertEquals(1, catalogue.depthSamples.get(0).stars.size());
-        assertEquals(FetchStep.Status.FAILED, step(catalogue, "Gaia via VizieR", "Field depth").status);
-        assertEquals("0 of 4 patches", step(catalogue, "Gaia via VizieR", "Field depth").outcome);
-        assertEquals(FetchStep.Status.SUCCEEDED, step(catalogue, "Gaia via the ESA archive", "Field depth").status);
-        assertEquals("4 of 4 patches", step(catalogue, "Gaia via the ESA archive", "Field depth").outcome);
-        assertTrue(catalogue.fetchSteps.stream().noneMatch(row -> "Gaia via ARI Heidelberg".equals(row.service)
+        assertEquals(FetchStep.Status.FAILED, step(catalogue, "Gaia DR3 via VizieR", "Field depth").status);
+        assertEquals("0 of 4 patches", step(catalogue, "Gaia DR3 via VizieR", "Field depth").outcome);
+        assertEquals(FetchStep.Status.SUCCEEDED, step(catalogue, "Gaia DR3 via the ESA archive", "Field depth").status);
+        assertEquals("4 of 4 patches", step(catalogue, "Gaia DR3 via the ESA archive", "Field depth").outcome);
+        assertTrue(catalogue.fetchSteps.stream().noneMatch(row -> "Gaia DR3 via ARI Heidelberg".equals(row.service)
                 && "Field depth".equals(row.question)));
     }
 
@@ -362,11 +362,11 @@ public class SkyCatalogueFetchStepTest {
         assertTrue(step(catalogue, "AAVSO VSX via IDIA", "Variable stars").url.startsWith(SkyCatalogueClient.VSX_IDIA));
     }
 
-    /** VizieR and the ESA archive fail, and ARI Heidelberg then returns the stars. Both failures stay. */
+    /** VizieR and the ESA archive fail, and ARI Heidelberg DR3 TAP then returns the stars. Both failures stay. */
     @Test
     public void heidelbergKeepsTheStarsWhenTheEarlierServicesFail() throws Exception {
         SkyCatalogue catalogue = fetch((service, adql) -> {
-            if (SkyCatalogueClient.ARI_GAIA_TAP.equals(service)) {
+            if (SkyCatalogueClient.ARI_GAIA_DR3_TAP.equals(service)) {
                 return CsvTable.parse(ESA_STAR);
             }
             if (adql.contains("Gmag <= 20.50")) {
@@ -381,12 +381,12 @@ public class SkyCatalogueFetchStepTest {
         assertEquals("Gaia DR3 via ARI Heidelberg", catalogue.starSource);
         String problems = String.join("\n", catalogue.problems);
         assertFalse(problems, problems.contains("Stars (Gaia"));
-        FetchStep heidelberg = step(catalogue, "Gaia via ARI Heidelberg", "Stars");
+        FetchStep heidelberg = step(catalogue, "Gaia DR3 via ARI Heidelberg", "Stars");
         assertEquals(FetchStep.Status.SUCCEEDED, heidelberg.status);
         assertEquals("1 star", heidelberg.outcome);
-        assertEquals(SkyCatalogueClient.ARI_GAIA_TAP, heidelberg.url);
+        assertEquals(SkyCatalogueClient.ARI_GAIA_DR3_TAP, heidelberg.url);
         assertTrue(heidelberg.query, heidelberg.query.contains("gaiadr3.gaia_source"));
-        assertTrue(catalogue.fetchSteps.indexOf(step(catalogue, "Gaia via the ESA archive", "Stars"))
+        assertTrue(catalogue.fetchSteps.indexOf(step(catalogue, "Gaia DR3 via the ESA archive", "Stars"))
                 < catalogue.fetchSteps.indexOf(heidelberg));
     }
 
@@ -447,37 +447,37 @@ public class SkyCatalogueFetchStepTest {
         assertTrue(catalogue.fetchSteps.stream().noneMatch(row -> "AAVSO VSX via IDIA".equals(row.service)));
     }
 
-    /** Strasbourg timing out on the first SIMBAD question is not asked again for the later ones. */
+    /** IDIA timing out on the first SIMBAD question is not asked again for the later ones. */
     @Test
     public void aCopyThatTimedOutIsNotAskedAgain() throws Exception {
-        int[] strasbourg = {0};
+        int[] idia = {0};
         SkyCatalogue catalogue = fetch((service, adql) -> {
-            if (SkyCatalogueClient.SIMBAD_TAP.equals(service)) {
-                strasbourg[0]++;
+            if (SkyCatalogueClient.SIMBAD_IDIA.equals(service)) {
+                idia[0]++;
                 throw new IOException("did not answer within 60 s.");
             }
             return CsvTable.parse("");
         });
-        assertEquals(1, strasbourg[0]);
-        assertEquals(FetchStep.Status.FAILED, step(catalogue, "SIMBAD", "Deep-sky catalogue names").status);
-        assertEquals(FetchStep.Status.NOT_ASKED, step(catalogue, "SIMBAD", "Large galaxies").status);
-        assertTrue(step(catalogue, "SIMBAD", "Large galaxies").detail.contains("did not answer earlier"));
-        assertEquals(FetchStep.Status.NOT_ASKED, step(catalogue, "SIMBAD", "Named bright stars").status);
+        assertEquals(1, idia[0]);
+        assertEquals(FetchStep.Status.FAILED, step(catalogue, "SIMBAD via IDIA", "Deep-sky catalogue names").status);
+        assertEquals(FetchStep.Status.NOT_ASKED, step(catalogue, "SIMBAD via IDIA", "Large galaxies").status);
+        assertTrue(step(catalogue, "SIMBAD via IDIA", "Large galaxies").detail.contains("did not answer earlier"));
+        assertEquals(FetchStep.Status.NOT_ASKED, step(catalogue, "SIMBAD via IDIA", "Named bright stars").status);
         assertEquals(FetchStep.Status.SUCCEEDED, step(catalogue, "SIMBAD via Harvard", "Large galaxies").status);
     }
 
     /** A full queue is not a reason to skip the copy. HTTP 503 is asked again. */
     @Test
     public void aFullQueueIsAskedAgain() throws Exception {
-        int[] strasbourg = {0};
+        int[] idia = {0};
         fetch((service, adql) -> {
-            if (SkyCatalogueClient.SIMBAD_TAP.equals(service)) {
-                strasbourg[0]++;
+            if (SkyCatalogueClient.SIMBAD_IDIA.equals(service)) {
+                idia[0]++;
                 throw new IOException("answered with HTTP 503.");
             }
             return CsvTable.parse("");
         });
-        assertEquals(4, strasbourg[0]);
+        assertEquals(4, idia[0]);
     }
 
     /** When all three Gaia TAP services fail, VizieR Harvard rescues both the stars (filtered to field) and depth patches. */
@@ -496,7 +496,7 @@ public class SkyCatalogueFetchStepTest {
                 + "<DATA><TABLEDATA></TABLEDATA></DATA></TABLE></RESOURCE></VOTABLE>";
         SkyCatalogueClient client = new SkyCatalogueClient(
                 (service, adql, maxRecords, timeout) -> {
-                    if (SkyCatalogueClient.ESA_GAIA_TAP.equals(service) || SkyCatalogueClient.ARI_GAIA_TAP.equals(service)
+                    if (SkyCatalogueClient.ESA_GAIA_TAP.equals(service) || SkyCatalogueClient.ARI_GAIA_DR3_TAP.equals(service)
                             || adql.contains("I/355/gaiadr3")) {
                         throw new IOException("did not answer within 150 s.");
                     }
@@ -515,9 +515,9 @@ public class SkyCatalogueFetchStepTest {
         assertEquals("Gaia DR3 via VizieR Harvard", catalogue.starSource);
         assertEquals(4, catalogue.depthSamples.size());
         assertTrue(catalogue.problems.toString(), catalogue.problems.isEmpty());
-        assertEquals(FetchStep.Status.SUCCEEDED, step(catalogue, "Gaia via VizieR Harvard", "Stars").status);
-        assertEquals(FetchStep.Status.SUCCEEDED, step(catalogue, "Gaia via VizieR Harvard", "Field depth").status);
-        assertTrue(catalogue.fetchSteps.stream().noneMatch(row -> "Gaia via VizieR IDIA".equals(row.service)));
+        assertEquals(FetchStep.Status.SUCCEEDED, step(catalogue, "Gaia DR3 via VizieR Harvard", "Stars").status);
+        assertEquals(FetchStep.Status.SUCCEEDED, step(catalogue, "Gaia DR3 via VizieR Harvard", "Field depth").status);
+        assertTrue(catalogue.fetchSteps.stream().noneMatch(row -> "Gaia DR3 via VizieR IDIA".equals(row.service)));
     }
 
     /** When ESA Gaia credentials are configured, ESA Gaia is queried first for both stars and depth patches, skipping VizieR. */
@@ -544,9 +544,9 @@ public class SkyCatalogueFetchStepTest {
         assertTrue(catalogue.problems.toString(), catalogue.problems.isEmpty());
         assertEquals(5, gaiaEndpointsAsked.size());
         assertTrue(gaiaEndpointsAsked.stream().allMatch(SkyCatalogueClient.ESA_GAIA_TAP::equals));
-        assertEquals(FetchStep.Status.SUCCEEDED, step(catalogue, "Gaia via the ESA archive", "Stars").status);
-        assertEquals(FetchStep.Status.SUCCEEDED, step(catalogue, "Gaia via the ESA archive", "Field depth").status);
-        assertTrue(catalogue.fetchSteps.stream().noneMatch(row -> "Gaia via VizieR".equals(row.service)));
+        assertEquals(FetchStep.Status.SUCCEEDED, step(catalogue, "Gaia DR3 via the ESA archive", "Stars").status);
+        assertEquals(FetchStep.Status.SUCCEEDED, step(catalogue, "Gaia DR3 via the ESA archive", "Field depth").status);
+        assertTrue(catalogue.fetchSteps.stream().noneMatch(row -> "Gaia DR3 via VizieR".equals(row.service)));
     }
 
     /** Fetches the standard test field to magnitude 15. */

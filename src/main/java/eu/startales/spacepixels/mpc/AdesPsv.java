@@ -81,6 +81,19 @@ public final class AdesPsv {
             if (t.observations().size() == 1) problems.add(name(t) + " has a single observation: the MPC returns a whole batch "
                     + "that contains single positions. Report at least two per night, preferably three to five.");
             if (t.observations().isEmpty()) problems.add(name(t) + " has no observations.");
+            var unsupportedCats = new java.util.LinkedHashSet<String>();
+            for (MpcObservation o : t.observations()) {
+                String cat = o.astCat() == null ? "" : o.astCat().trim();
+                if (!AstrometricReduction.GAIA_DR3.equals(cat)) {
+                    unsupportedCats.add(cat.isEmpty() ? "unknown catalogue" : cat);
+                }
+            }
+            if (!unsupportedCats.isEmpty()) {
+                problems.add(name(t) + " has observations reduced against " + String.join(", ", unsupportedCats)
+                        + ": MPC ADES submission currently accepts Gaia DR3 (" + AstrometricReduction.GAIA_DR3
+                        + ") only until the MPC publishes a DR4 astCat code. Fetch Gaia DR3 for that session to refit "
+                        + "its plate correction before submitting.");
+            }
         }
         return problems;
     }
@@ -118,32 +131,35 @@ public final class AdesPsv {
                 .append("! detector ").append(context.detector().trim()).append('\n');
         out.append("# software\n! astrometry SpacePixels\n");
         if (!blank(context.comment())) out.append("# comment\n! line ").append(context.comment().trim().replace('\n', ' ')).append('\n');
-        appendData(out, context, tracklets);
+        appendData(out, context, tracklets, false);
         return out.toString();
     }
 
     /**
      * The observations alone, for an orbit program such as Find_Orb: the version, the observatory code and the data
-     * lines, without the submitter, observers, measurers or comment. Nothing personal leaves with it.
+     * lines, without the submitter, observers, measurers or comment. Nothing personal leaves with it. Observations
+     * reduced against a release without an MPC ADES code yet (such as Gaia DR4) write {@code UNK} for {@code astCat}
+     * so orbit programs accept them.
      */
     public static String writeObservations(Context context, List<Tracklet> tracklets) {
         var out = new StringBuilder("# version=").append(VERSION).append('\n');
         out.append("# observatory\n! mpcCode ").append(context.stationCode().trim()).append('\n');
-        appendData(out, context, tracklets);
+        appendData(out, context, tracklets, true);
         return out.toString();
     }
 
     /** The keyword line and one data line per observation. */
-    private static void appendData(StringBuilder out, Context context, List<Tracklet> tracklets) {
+    private static void appendData(StringBuilder out, Context context, List<Tracklet> tracklets, boolean forOrbitProgram) {
         out.append(row("permID", "provID", "trkSub", "mode", "stn", "obsTime", "ra", "dec", "rmsRA", "rmsDec", "astCat", "exp", "notes"))
                 .append('\n');
         for (Tracklet t : tracklets) {
             for (MpcObservation o : t.observations()) {
+                String astCat = forOrbitProgram && !AstrometricReduction.GAIA_DR3.equals(o.astCat()) ? "UNK" : text(o.astCat());
                 out.append(row(text(t.permID()), text(t.provID()), blank(t.permID()) && blank(t.provID()) ? t.trkSub() : text(t.trkSub()),
                         context.mode(), context.stationCode().trim(), OBS_TIME.format(Instant.ofEpochMilli(o.midpointMillis())),
                         ra(o.raDegrees()), String.format(Locale.US, "%+.7f", o.decDegrees()),
                         String.format(Locale.US, "%.3f", o.rmsRaArcsec()), String.format(Locale.US, "%.3f", o.rmsDecArcsec()),
-                        o.astCat(), o.exposureMillis() >= 1000 ? Long.toString(Math.round(o.exposureMillis() / 1000.0))
+                        astCat, o.exposureMillis() >= 1000 ? Long.toString(Math.round(o.exposureMillis() / 1000.0))
                                 : o.exposureMillis() > 0 ? String.format(Locale.US, "%.3f", o.exposureMillis() / 1000.0) : "",
                         text(o.notes()))).append('\n');
             }

@@ -43,7 +43,8 @@ public interface SessionMetadataStore {
                     solarSystem = null;
                 }
                 if (correction != null && (solution == null
-                        || !solution.getTransformer().solutionKey().equals(correction.solutionKey))) correction = null;
+                        || !solution.getTransformer().solutionKey().equals(correction.solutionKey)
+                        || (catalogue != null && !correction.matchesRelease(catalogue.gaiaRelease())))) correction = null;
                 AutoTuneSessionStore.Document tuning = files.length == 0 ? null : AutoTuneSessionStore.loadMatching(folder,
                         files.length, files[0].getSizeWidth(), files[0].getSizeHeight(),
                         Arrays.stream(files).map(file -> new File(file.getFilePath()).getName()).toList());
@@ -69,7 +70,11 @@ public interface SessionMetadataStore {
                 SolarSystemStore.save(folder, objects);
             }
             @Override public void saveCorrection(File folder, PlateSolutionCorrection correction) throws IOException {
-                PlateSolutionCorrection.save(folder, correction);
+                if (correction == null) {
+                    PlateSolutionCorrection.delete(folder);
+                } else {
+                    PlateSolutionCorrection.save(folder, correction);
+                }
             }
             @Override public void saveAutoTune(File folder, AutoTuneSessionStore.Document document) throws IOException {
                 AutoTuneSessionStore.save(folder, document);

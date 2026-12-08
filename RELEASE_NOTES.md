@@ -6,6 +6,7 @@
 - [2026.12-01](#202612-01)
   - [Identify all and the asteroid filter](#identify-all-and-the-asteroid-filter)
   - [Reporting to the MPC, follow-up and recovery](#reporting-to-the-mpc-follow-up-and-recovery)
+  - [Sky catalogues and Gaia DR4](#sky-catalogues-and-gaia-dr4)
   - [Command line for batch searches](#command-line-for-batch-searches)
   - [Agent boards](#agent-boards)
   - [Excluded areas from data-quality masks](#excluded-areas-from-data-quality-masks)
@@ -91,6 +92,13 @@
 - **Keep a recovered night.** A found object can be kept with **Keep as a recovered night…** as a small `recovery_<time>` report beside the session, leaving existing reports unchanged. The night is linked to the object and the orbit is fitted again. SpacePixels then asks JPL and SkyBoT for every known object within 1′ of the find, without a magnitude limit; `spacepixels-cli identify --report recovery_<time>` does the same. MPC export requires at least two sub-stacks at signal-to-noise 5 or more and no conflicting known object with agreeing motion, other than the object's own identification. A night seen only in the whole stack still refines the orbit but is not exported, and a possible find is not kept. [Searching a later session](MANUAL.md#searching-a-later-session)
 - **A saved follow-up list.** **Add to follow-up list** in the planner explicitly saves an object with its orbit, observations, site and camera. **Follow-up list** at the top right of the main window opens without a session or report, gives each object's latest observation, next usable dark window and prediction limit, and opens its planner. Nothing is added automatically; opening the planner from the object's report updates its entry with the latest fit. [Follow-up list](MANUAL.md#follow-up-list)
 - **Link another night against the fitted orbit.** **Link another night…** shows how far a measured object lies from the orbit, whether it is inside the uncertainty, and the differences in rate and direction. [Orbits](MANUAL.md#orbits-built-in-solver-and-optional-find_orb)
+
+### Sky catalogues and Gaia DR4
+
+- **Opt-in Gaia DR4 alongside Gaia DR3.** Choose **Gaia DR3** (default, epoch J2016.0) or **Gaia DR4** (opt-in, epoch J2017.5) beside **Fetch Sky Catalogue**, in **Astrometry Config**, or with `spacepixels-cli solve --gaia dr3|dr4`. The chosen release and its reference epoch are persisted with `sky_catalogue.json` and `plate_correction.json` (using schema version 2 for DR4 so older SpacePixels builds cannot misread a DR4 file as DR3), propagated cleanly through proper-motion projection, overlays, plate fitting, field depth, photometry, `inventory`, and reports, and shown with release-qualified designations (`Gaia DR3 …` / `Gaia DR4 …`). Saved DR3 sessions load unchanged without a new fetch.
+- **Same-release failover and repaired ARI Heidelberg DR3 route.** ARI Heidelberg DR3 requests now use `/dr3_tap/sync`, while DR4 routes through ESA Gaia Archive (reusing any configured ESA Cosmos login) and ARI Heidelberg (`/tap/sync`) for main stars, depth patches, and deeper plate-fit queries without ever falling back across releases to VizieR/DR3. If all providers for the requested release fail, any previous usable catalogue is kept and its release is reported.
+- **SIMBAD tries IDIA first.** Deep-sky and bright-star queries now try IDIA first, then CfA Harvard, then CDS Strasbourg, avoiding stalls during Strasbourg outages while recording every attempt in the fetch summary.
+- **Reduction provenance and MPC ADES guard.** Switching a session's Gaia release invalidates and refits its plate correction. Saved faint-mover sub-stack measurements preserve the release they were reduced against across release switches. Because the MPC does not yet publish an accepted DR4 `astCat` code, ADES export in the window and `spacepixels-cli export` require `Gaia3` (DR3) observations while keeping review and orbit fitting (including Find_Orb) working on DR4 sessions. [Annotate](MANUAL.md#annotate-stars-deep-sky-objects-and-variable-stars)
 
 ### Command line for batch searches
 

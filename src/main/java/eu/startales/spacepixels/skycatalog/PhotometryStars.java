@@ -141,9 +141,18 @@ public final class PhotometryStars {
 
     /** The stars' pixel positions {x, y, G} on a frame of this size, at least {@code margin} pixels inside its edges. */
     public static List<double[]> onFrame(List<SkyCatalogue.Star> stars, WcsCoordinateTransformer wcs, int width, int height, double margin) {
+        return onFrame(stars, wcs, width, height, margin, 0, SkyCatalogue.GAIA_EPOCH_MILLIS);
+    }
+
+    /**
+     * The stars' pixel positions {x, y, G} on a frame taken at {@code timestampMillis} (propagated from
+     * {@code epochMillis} when {@code timestampMillis > 0}), at least {@code margin} pixels inside its edges.
+     */
+    public static List<double[]> onFrame(List<SkyCatalogue.Star> stars, WcsCoordinateTransformer wcs, int width, int height,
+                                         double margin, long timestampMillis, long epochMillis) {
         var positions = new ArrayList<double[]>();
         for (var star : stars) {
-            double[] p = wcs.skyToPixel(star.ra, star.dec);
+            double[] p = SkyProjection.starPixel(wcs, star, timestampMillis, epochMillis);
             if (p == null || !(p[0] >= margin && p[1] >= margin && p[0] < width - margin && p[1] < height - margin)) continue;
             positions.add(new double[]{p[0], p[1], star.g});
         }
@@ -181,9 +190,19 @@ public final class PhotometryStars {
      * {@value #FALLBACK_FWHM} pixels is assumed, which still finds saturated cores and faint stars.
      */
     public static Check check(short[][] frame, String frameName, WcsCoordinateTransformer wcs, SkyCatalogue catalogue) {
+        return check(frame, frameName, wcs, catalogue, 0);
+    }
+
+    /**
+     * Checks the catalogue against one aligned frame taken at {@code timestampMillis}, propagating proper motions from
+     * {@link SkyCatalogue#gaiaEpochMillis()} when {@code timestampMillis > 0}.
+     */
+    public static Check check(short[][] frame, String frameName, WcsCoordinateTransformer wcs, SkyCatalogue catalogue,
+                              long timestampMillis) {
         int height = frame.length, width = frame[0].length;
         double saturation = MovingObjectPhotometry.saturationThreshold(frame);
-        var all = onFrame(candidates(catalogue), wcs, width, height, 0);
+        long epochMillis = catalogue.gaiaEpochMillis();
+        var all = onFrame(candidates(catalogue), wcs, width, height, 0, timestampMillis, epochMillis);
         double measuredFwhm = fwhm(frame, all, saturation);
         double fwhm = measuredFwhm > 0 ? measuredFwhm : FALLBACK_FWHM;
         double margin = Math.max(EDGE_FWHM, MovingObjectPhotometry.ANNULUS_OUTER_FWHM + 1) * fwhm;
@@ -192,7 +211,7 @@ public final class PhotometryStars {
         check.fwhm = measuredFwhm;
         check.depth = catalogue.starMagnitudeLimit;
         var limits = new ArrayList<Double>();
-        for (Measured m : measure(frame, onFrame(candidates(catalogue), wcs, width, height, margin), fwhm, saturation)) {
+        for (Measured m : measure(frame, onFrame(candidates(catalogue), wcs, width, height, margin, timestampMillis, epochMillis), fwhm, saturation)) {
             check.onFrame++;
             if (m.flags() == 0 && m.snr() >= LIMIT_SNR) limits.add(m.g() + 2.5 * Math.log10(m.snr()));
             if (m.saturated()) {
@@ -251,7 +270,8 @@ public final class PhotometryStars {
             eu.startales.spacepixels.fits.FitsFileInformation file = files[files.length / 2];
             try (nom.tam.fits.Fits fits = new nom.tam.fits.Fits(new java.io.File(file.getFilePath()))) {
                 Object kernel = eu.startales.spacepixels.fits.FitsInput.getImageHDU(fits).getKernel();
-                return kernel instanceof short[][] pixels ? check(pixels, file.getFileName(), solution.getTransformer(), catalogue) : null;
+                return kernel instanceof short[][] pixels
+                        ? check(pixels, file.getFileName(), solution.getTransformer(), catalogue, file.getObservationTimestamp()) : null;
             }
         } catch (java.io.IOException | RuntimeException cannotCheck) {
             java.util.logging.Logger.getLogger(PhotometryStars.class.getName()).log(java.util.logging.Level.FINE,

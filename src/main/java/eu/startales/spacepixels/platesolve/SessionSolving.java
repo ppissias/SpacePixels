@@ -11,7 +11,9 @@ package eu.startales.spacepixels.platesolve;
 
 import eu.startales.spacepixels.config.AppConfig;
 import eu.startales.spacepixels.fits.FitsFileInformation;
+import eu.startales.spacepixels.fits.WcsSolutionResolver;
 import eu.startales.spacepixels.skycatalog.FetchStep;
+import eu.startales.spacepixels.skycatalog.GaiaRelease;
 import eu.startales.spacepixels.skycatalog.PhotometryStars;
 import eu.startales.spacepixels.skycatalog.PlateCorrectionFitter;
 import eu.startales.spacepixels.skycatalog.SkyCatalogue;
@@ -129,39 +131,72 @@ public final class SessionSolving {
 
     /**
      * Fetches the Gaia catalogue (with the photometry check) unless the session has one, and fits the plate correction
-     * unless it has one. {@code log} hears what is fetched (progress indented two spaces).
+     * unless it has one matching the catalogue's Gaia release and plate solution. {@code log} hears what is fetched
+     * (progress indented two spaces).
      */
     public static GaiaCheck checkAgainstGaia(File prepared, FitsFileInformation[] files, AppConfig config, Consumer<String> log) throws Exception {
+        return checkAgainstGaia(prepared, files, config, null, log);
+    }
+
+    /**
+     * Fetches the Gaia catalogue (using {@code requestedRelease} when explicitly supplied, otherwise keeping any
+     * existing usable catalogue or defaulting to {@link AppConfig#skyCatalogueGaiaRelease()}) and fits or refits the
+     * plate correction when missing, stale for the plate solution, or fitted against another Gaia release. If a
+     * requested release fetch fails, any previously saved usable catalogue is preserved and its release is reported.
+     */
+    public static GaiaCheck checkAgainstGaia(File prepared, FitsFileInformation[] files, AppConfig config,
+                                             GaiaRelease requestedRelease, Consumer<String> log) throws Exception {
         SkyCatalogueClient client = new SkyCatalogueClient(config);
-        SkyCatalogue catalogue = SkyCatalogueStore.load(prepared);
+        SkyCatalogue existing = SkyCatalogueStore.load(prepared);
+        boolean hasExisting = existing != null && existing.stars != null && !existing.stars.isEmpty();
+        GaiaRelease targetRelease = requestedRelease != null ? requestedRelease
+                : (hasExisting ? existing.gaiaRelease() : config.skyCatalogueGaiaRelease());
+        boolean needsFetch = !hasExisting || (requestedRelease != null && existing.gaiaRelease() != requestedRelease);
+        SkyCatalogue catalogue = existing;
         String catalogueStep;
         Object seconds = null;
-        if (catalogue == null || catalogue.stars == null || catalogue.stars.isEmpty()) {
+        if (needsFetch) {
             CancellationScope.check();
             SkyField field = SkyField.ofFrames(files);
-            log.accept("Gaia catalogue " + field.sizeText() + " to G " + config.skyCatalogueStarMagnitude());
-            catalogue = client.fetch(field, config.skyCatalogueStarMagnitude(), (n, total, text) -> log.accept("  " + text));
-            if (catalogue != null) seconds = FetchStep.secondsByStep(catalogue.fetchSteps);
-            if (catalogue == null || catalogue.isEmpty() || (catalogue.stars.isEmpty() && !catalogue.problems.isEmpty())) {
-                return new GaiaCheck(null, "failed" + (catalogue == null ? "" : ": " + catalogue.problems), seconds, null, true);
+            log.accept(targetRelease.displayName() + " catalogue " + field.sizeText() + " to G " + config.skyCatalogueStarMagnitude());
+            SkyCatalogue fetched = client.fetch(field, config.skyCatalogueStarMagnitude(), targetRelease,
+                    (n, total, text) -> log.accept("  " + text));
+            if (fetched != null) seconds = FetchStep.secondsByStep(fetched.fetchSteps);
+            if (fetched == null || fetched.isEmpty() || (fetched.stars.isEmpty() && !fetched.problems.isEmpty())) {
+                String kept = hasExisting ? "; kept existing " + existing.gaiaRelease().displayName() + " catalogue" : "";
+                String reason = fetched == null ? "" : ": " + fetched.problems;
+                return new GaiaCheck(hasExisting ? existing : null,
+                        "failed (" + targetRelease.displayName() + ")" + reason + kept, seconds, null, true);
             }
             CancellationScope.check();
-            catalogue.photometryCheck = PhotometryStars.checkSession(files, catalogue);
-            SkyCatalogueStore.save(prepared, catalogue);
-            catalogueStep = "fetched: " + catalogue.summary();
+            fetched.photometryCheck = PhotometryStars.checkSession(files, fetched);
+            SkyCatalogueStore.save(prepared, fetched);
+            catalogue = fetched;
+            catalogueStep = "fetched (" + catalogue.gaiaRelease().displayName() + "): " + catalogue.summary();
         } else {
-            catalogueStep = "existing";
+            catalogueStep = "existing (" + catalogue.gaiaRelease().displayName() + ")";
         }
         String correctionStep;
-        if (PlateSolutionCorrection.load(prepared) == null) {
+        PlateSolutionCorrection existingCorrection = PlateSolutionCorrection.load(prepared);
+        var resolvedHeader = WcsSolutionResolver.resolveUncorrected(null, files);
+        String headerKey = resolvedHeader == null || resolvedHeader.getTransformer() == null
+                ? null : resolvedHeader.getTransformer().solutionKey();
+        boolean releaseChanged = existingCorrection != null && !existingCorrection.matchesRelease(catalogue.gaiaRelease());
+        boolean solutionChanged = existingCorrection != null && headerKey != null
+                && !headerKey.equals(existingCorrection.solutionKey);
+        if (existingCorrection == null || releaseChanged || solutionChanged) {
+            if (releaseChanged || solutionChanged) {
+                PlateSolutionCorrection.delete(prepared);
+            }
             CancellationScope.check();
-            log.accept("plate correction");
+            log.accept("plate correction (" + catalogue.gaiaRelease().displayName() + ")");
             PlateSolutionCorrection correction = PlateCorrectionFitter.fit(files, catalogue, client, text -> log.accept("  " + text));
-            correction.initializeEnabled(null);
+            correction.initializeEnabled(existingCorrection);
             PlateSolutionCorrection.save(prepared, correction);
-            correctionStep = (correction.enabled ? "fitted and switched on: " : "fitted, not needed: ") + correction.improvementText();
+            correctionStep = (correction.enabled ? "fitted and switched on" : "fitted, not needed")
+                    + " (" + correction.gaiaRelease().displayName() + "): " + correction.improvementText();
         } else {
-            correctionStep = "existing";
+            correctionStep = "existing (" + existingCorrection.gaiaRelease().displayName() + ")";
         }
         return new GaiaCheck(catalogue, catalogueStep, seconds, correctionStep, false);
     }

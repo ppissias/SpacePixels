@@ -634,13 +634,15 @@ final class SkyAnnotations {
                     variable.max == null ? Double.NaN : variable.max, 0, 0, 0, variable.name, variableDescription(variable),
                     PeriodWithinSession.qualifies(variable, spanMillis)));
         }
+        long epochMillis = catalogue.gaiaEpochMillis();
+        eu.startales.spacepixels.skycatalog.GaiaRelease release = catalogue.gaiaRelease();
         for (SkyCatalogue.Star star : catalogue.stars) {
-            double[] position = SkyProjection.starPixel(transformer, star, timestampMillis);
+            double[] position = SkyProjection.starPixel(transformer, star, timestampMillis, epochMillis);
             if (position == null || !onFrame(position, width, height, -EDGE_ROOM)) {
                 continue;
             }
             marks.add(new SkyMark(SkyMark.Kind.STAR, position[0], position[1], star.g, 0, 0, 0,
-                    String.format(Locale.US, "%.1f", star.g), starDescription(star)));
+                    String.format(Locale.US, "%.1f", star.g), starDescription(release, star)));
         }
         return marks;
     }
@@ -780,6 +782,13 @@ final class SkyAnnotations {
 
     static String starDescription(SkyCatalogue.Star star) {
         String text = String.format(Locale.US, "Gaia G %.1f", star.g);
+        return star.bpRp == null ? text : text + String.format(Locale.US, " · BP−RP %.2f", star.bpRp);
+    }
+
+    /** Star overlay description including the Gaia release ("Gaia DR4 G 14.2 · BP−RP 0.90"). */
+    static String starDescription(eu.startales.spacepixels.skycatalog.GaiaRelease release, SkyCatalogue.Star star) {
+        String prefix = release == null ? "Gaia" : release.displayName();
+        String text = String.format(Locale.US, "%s G %.1f", prefix, star.g);
         return star.bpRp == null ? text : text + String.format(Locale.US, " · BP−RP %.2f", star.bpRp);
     }
 

@@ -178,7 +178,7 @@ final class AcknowledgementsDialog extends JDialog {
                 + logoCard("esa.png", 72, 28,
                         "<b>European Space Agency (ESA)</b>:"
                         + "<ul>"
-                        + "  <li><a href='https://www.cosmos.esa.int/web/gaia'>Gaia DR3</a>: Star positions, proper motions, <i>G</i> magnitudes and <i>BP&minus;RP</i> colours support sky overlays, plate-solution correction, field-depth and observing-condition diagnostics. Queried through VizieR TAP, then the ESA Gaia Archive, then <a href='https://gaia.ari.uni-heidelberg.de/'>ARI Heidelberg</a>, for the main star catalogue and for the faint field-depth patches.</li>"
+                        + "  <li><a href='https://www.cosmos.esa.int/web/gaia'>Gaia DR3 &amp; DR4</a>: Star positions, proper motions, <i>G</i> magnitudes and <i>BP&minus;RP</i> colours support sky overlays, plate-solution correction, field-depth and observing-condition diagnostics. Gaia DR3 (default, J2016.0) is queried through VizieR TAP, the ESA Gaia Archive, <a href='https://gaia.ari.uni-heidelberg.de/dr3_tap.html'>ARI Heidelberg DR3 TAP</a> and VizieR cone mirrors; opt-in Gaia DR4 (J2017.5) is queried through the ESA Gaia Archive and <a href='https://gaia.ari.uni-heidelberg.de/'>ARI Heidelberg</a>.</li>"
                         + "</ul>"
                         + "<p class='muted'>Credit: ESA/Gaia/DPAC. Gaia data are processed by the "
                         + "<a href='https://www.cosmos.esa.int/web/gaia/dpac/consortium'>Data Processing and Analysis Consortium</a>; "
@@ -187,7 +187,7 @@ final class AcknowledgementsDialog extends JDialog {
                 + logoCard("cds.png", 67, 40,
                         "<b>CDS (Centre de Donn&eacute;es astronomiques de Strasbourg)</b>:"
                         + "<ul>"
-                        + "  <li><a href='https://simbad.cds.unistra.fr/simbad/'>SIMBAD</a>: Supplies deep-sky objects and named bright stars for sky annotations, from Strasbourg, then the <a href='https://simbad.cfa.harvard.edu/simbad/'>Harvard</a> and <a href='https://simbad.idia.ac.za/'>IDIA</a> mirrors when Strasbourg does not answer. Reports also link to object searches. <a href='https://doi.org/10.1051/aas:2000332'>Wenger et al. (2000)</a>.</li>"
+                        + "  <li><a href='https://simbad.cds.unistra.fr/simbad/'>SIMBAD</a>: Supplies deep-sky objects and named bright stars for sky annotations, from the <a href='https://simbad.idia.ac.za/'>IDIA</a> mirror first, then the <a href='https://simbad.cfa.harvard.edu/simbad/'>Harvard</a> mirror, then Strasbourg. Reports also link to object searches. <a href='https://doi.org/10.1051/aas:2000332'>Wenger et al. (2000)</a>.</li>"
                         + "  <li><a href='https://vizier.cds.unistra.fr/'>VizieR</a>: TAP access to Gaia DR3 (<i>I/355/gaiadr3</i>) and AAVSO VSX (<i>B/vsx/vsx</i>), including faint Gaia samples for field-depth estimates. <a href='https://doi.org/10.1051/aas:2000169'>Ochsenbein, Bauer &amp; Marcout (2000)</a>; <a href='https://doi.org/10.26093/cds/vizier'>service DOI</a>.</li>"
                         + "</ul>")
                 + logoCard("astrometry.png", 72, 22,

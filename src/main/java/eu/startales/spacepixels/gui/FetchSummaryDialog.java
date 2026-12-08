@@ -72,8 +72,18 @@ final class FetchSummaryDialog extends JDialog {
      */
     void present(String dataset, List<FetchStep> catalogueSteps, boolean catalogueRunning,
             List<FetchStep> solarSteps, boolean solarRunning) {
+        present(dataset, null, catalogueSteps, catalogueRunning, solarSteps, solarRunning);
+    }
+
+    /**
+     * Shows these steps with an optional sky-catalogue subtitle (for example {@code "Gaia DR4 (J2017.5)"}).
+     * An unchanged list leaves the scroll position alone. Called on the EDT.
+     */
+    void present(String dataset, String catalogueDetail, List<FetchStep> catalogueSteps, boolean catalogueRunning,
+            List<FetchStep> solarSteps, boolean solarRunning) {
         String title = dataset == null || dataset.isBlank() ? "Fetch summary" : "Fetch summary — " + dataset;
-        String key = title + "\n" + catalogueRunning + "\n" + textOf(catalogueSteps) + "\n" + solarRunning + "\n" + textOf(solarSteps);
+        String heading = catalogueDetail == null || catalogueDetail.isBlank() ? "Sky catalogue" : "Sky catalogue — " + catalogueDetail;
+        String key = title + "\n" + heading + "\n" + catalogueRunning + "\n" + textOf(catalogueSteps) + "\n" + solarRunning + "\n" + textOf(solarSteps);
         if (key.equals(shown)) {
             return;
         }
@@ -87,7 +97,7 @@ final class FetchSummaryDialog extends JDialog {
         layout.weightx = 1;
         layout.fill = GridBagConstraints.HORIZONTAL;
         layout.anchor = GridBagConstraints.NORTHWEST;
-        addSection(page, layout, "Sky catalogue", catalogueSteps, catalogueRunning);
+        addSection(page, layout, heading, catalogueSteps, catalogueRunning);
         layout.insets = new Insets(16, 0, 0, 0);
         addSection(page, layout, "Asteroids and comets", solarSteps, solarRunning);
         layout.weighty = 1;

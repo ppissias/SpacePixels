@@ -3,27 +3,49 @@ package eu.startales.spacepixels.gui;
 import eu.startales.spacepixels.config.AppConfig;
 import eu.startales.spacepixels.fits.FitsFileInformation;
 import eu.startales.spacepixels.fits.ObservingSite;
+import eu.startales.spacepixels.skycatalog.GaiaRelease;
 import eu.startales.spacepixels.skycatalog.SkyCatalogue;
 import eu.startales.spacepixels.solarsystem.SolarSystemObjects;
 import eu.startales.spacepixels.solarsystem.SolarSystemQuery;
 import javax.swing.*;
 import java.awt.*;
 import java.util.Locale;
+import java.util.function.Consumer;
 
-/** Compact read-only fetch settings beside their commands; all construction and updates belong to the EDT. */
+/** Compact fetch settings beside their commands (with inline Gaia release choice); all construction and updates belong to the EDT. */
 final class FetchSettingsPanel extends JPanel {
+    private final JComboBox<GaiaRelease> gaiaReleaseCombo = new JComboBox<>(GaiaRelease.values());
     private final WrappingHelpLabel sky = new WrappingHelpLabel("", 180);
     private final WrappingHelpLabel solar = new WrappingHelpLabel("", 180);
     /** What the session holds from earlier fetches, so the observer can judge whether to fetch again. */
     private final WrappingHelpLabel saved = new WrappingHelpLabel("", 400);
+    private boolean updatingRelease;
 
     /** Keeps the existing shared command buttons and supplies keyboard-accessible navigation to their settings. */
     FetchSettingsPanel(JButton skyButton, JButton solarButton, Runnable editSettings) {
+        this(skyButton, solarButton, editSettings, null);
+    }
+
+    /** Keeps the shared buttons, inline Gaia release selector and keyboard-accessible navigation to Astrometry Config. */
+    FetchSettingsPanel(JButton skyButton, JButton solarButton, Runnable editSettings, Consumer<GaiaRelease> onReleaseChanged) {
         super(new GridBagLayout());
         setOpaque(false);
+        gaiaReleaseCombo.setName("gaiaRelease");
+        gaiaReleaseCombo.setFont(UiStyle.bodyFont());
+        gaiaReleaseCombo.getAccessibleContext().setAccessibleName("Gaia release");
+        gaiaReleaseCombo.setToolTipText("<html>Gaia data release used by the next Fetch Sky Catalogue.<br>"
+                + "<b>Gaia DR3</b> (default, J2016.0): VizieR, ESA and ARI Heidelberg; accepted for MPC ADES (Gaia3).<br>"
+                + "<b>Gaia DR4</b> (opt-in, J2017.5): ESA and ARI Heidelberg; MPC ADES submission still requires DR3.</html>");
+        if (onReleaseChanged != null) {
+            gaiaReleaseCombo.addActionListener(e -> {
+                if (updatingRelease) return;
+                GaiaRelease selected = (GaiaRelease) gaiaReleaseCombo.getSelectedItem();
+                if (selected != null) onReleaseChanged.accept(selected);
+            });
+        }
         sky.getAccessibleContext().setAccessibleName("Sky catalogue fetch settings");
         solar.getAccessibleContext().setAccessibleName("Asteroid and comet fetch settings");
-        sky.setToolTipText("The Gaia G magnitude limit used by the next Fetch Sky Catalogue.");
+        sky.setToolTipText("The Gaia release and G magnitude limit used by the next Fetch Sky Catalogue.");
         GridBagConstraints c = new GridBagConstraints();
         c.anchor = GridBagConstraints.NORTHWEST;
         c.insets = new Insets(2, 4, 2, 4);
@@ -31,8 +53,12 @@ final class FetchSettingsPanel extends JPanel {
         add(skyButton, c);
         c.gridy = 1;
         add(solarButton, c);
+        JPanel skyRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        skyRow.setOpaque(false);
+        skyRow.add(gaiaReleaseCombo);
+        skyRow.add(readout(sky));
         c.gridx = 1; c.gridy = 0; c.weightx = 1; c.fill = GridBagConstraints.HORIZONTAL;
-        add(readout(sky), c);
+        add(skyRow, c);
         c.gridy = 1;
         c.gridheight = 2;
         add(readout(solar), c);
@@ -77,7 +103,16 @@ final class FetchSettingsPanel extends JPanel {
         boolean deeper = frames > setting;
         String depth = deeper ? String.format(Locale.US, "V ≤ <b>%.1f</b> · frames' depth", frames)
                 : String.format(Locale.US, "V ≤ <b>%.1f</b>", setting);
-        sky.setText(String.format(Locale.US, "<html>Gaia G ≤ <b>%.1f</b></html>", config.skyCatalogueStarMagnitude()));
+        GaiaRelease nextRelease = config.skyCatalogueGaiaRelease();
+        updatingRelease = true;
+        try {
+            if (gaiaReleaseCombo.getSelectedItem() != nextRelease) {
+                gaiaReleaseCombo.setSelectedItem(nextRelease);
+            }
+        } finally {
+            updatingRelease = false;
+        }
+        sky.setText(String.format(Locale.US, "<html>G ≤ <b>%.1f</b></html>", config.skyCatalogueStarMagnitude()));
         String site;
         String source;
         SolarSystemQuery.Observer next = null;
@@ -119,7 +154,12 @@ final class FetchSettingsPanel extends JPanel {
                 + "Settings: IAU " + value(config.observatoryCode) + " · latitude " + value(config.siteLat) + " · longitude "
                 + value(config.siteLong) + " · altitude (m) " + value(config.siteAltitude)
                 + "<br>The readout rounds coordinates to two decimals and altitude to metres; fetches use full precision.</html>");
-        showSaved(files != null && files.length > 0, catalogue, objects, config.skyCatalogueStarMagnitude(), deeper ? frames : setting, next);
+        showSaved(files != null && files.length > 0, catalogue, objects, nextRelease, config.skyCatalogueStarMagnitude(), deeper ? frames : setting, next);
+    }
+
+    /** Enables or disables the inline Gaia release selector (for example while a fetch is running or the UI is locked). */
+    void setReleaseSelectorEnabled(boolean enabled) {
+        gaiaReleaseCombo.setEnabled(enabled);
     }
 
     /** The settings' site name after an IAU code, as " (Home)"; nothing when the site has no name. */
@@ -128,17 +168,26 @@ final class FetchSettingsPanel extends JPanel {
     }
 
     /** The line on the session's fetched data; see {@link #showSettings(AppConfig, FitsFileInformation[], SkyCatalogue, SolarSystemObjects)}. */
-    private void showSaved(boolean session, SkyCatalogue catalogue, SolarSystemObjects objects, double nextStars, double nextDepth,
-                           SolarSystemQuery.Observer next) {
+    private void showSaved(boolean session, SkyCatalogue catalogue, SolarSystemObjects objects, GaiaRelease nextRelease,
+                           double nextStars, double nextDepth, SolarSystemQuery.Observer next) {
         saved.setVisible(session);
         if (!session) return;
         var parts = new java.util.ArrayList<String>();
         var tip = new StringBuilder("<html>What this session holds from earlier fetches, kept with its frames.");
         if (catalogue != null && catalogue.fetchedAtUtc != null) {
+            GaiaRelease savedRelease = catalogue.gaiaRelease();
             boolean shallower = nextStars > catalogue.starMagnitudeLimit + 0.01;
-            parts.add(String.format(Locale.US, "stars&nbsp;G&nbsp;≤&nbsp;<b>%.1f</b> (%s)", catalogue.starMagnitudeLimit, when(catalogue.fetchedAtUtc))
-                    + (shallower ? mark("next fetch deeper") : ""));
-            tip.append(String.format(Locale.US, "<br>Sky catalogue: Gaia G ≤ %.1f, fetched %s.", catalogue.starMagnitudeLimit, fullTime(catalogue.fetchedAtUtc)));
+            boolean otherRelease = nextRelease != savedRelease;
+            String marks = (otherRelease ? "next fetch " + nextRelease.displayName() : "")
+                    + (otherRelease && shallower ? ", " : "")
+                    + (shallower ? "next fetch deeper" : "");
+            parts.add(String.format(Locale.US, "%s&nbsp;G&nbsp;≤&nbsp;<b>%.1f</b> (%s)",
+                    savedRelease.displayName().replace(" ", "&nbsp;"), catalogue.starMagnitudeLimit, when(catalogue.fetchedAtUtc))
+                    + (marks.isEmpty() ? "" : mark(marks)));
+            tip.append(String.format(Locale.US, "<br>Sky catalogue: %s (%s) G ≤ %.1f, fetched %s.",
+                    savedRelease.displayName(), GaiaRelease.formatEpoch(catalogue.gaiaEpochYears()),
+                    catalogue.starMagnitudeLimit, fullTime(catalogue.fetchedAtUtc)));
+            if (otherRelease) tip.append(" The next fetch uses ").append(nextRelease.displayName()).append('.');
             if (shallower) tip.append(String.format(Locale.US, " The next fetch goes to G %.1f.", nextStars));
         } else {
             parts.add("no sky catalogue");

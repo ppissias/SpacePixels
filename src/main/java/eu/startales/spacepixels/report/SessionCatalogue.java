@@ -11,9 +11,11 @@ package eu.startales.spacepixels.report;
 import eu.startales.spacepixels.util.SkyMath;
 import eu.startales.spacepixels.fits.FitsFileInformation;
 import eu.startales.spacepixels.fits.WcsCoordinateTransformer;
+import eu.startales.spacepixels.skycatalog.GaiaRelease;
 import eu.startales.spacepixels.skycatalog.SkyCatalogue;
 import eu.startales.spacepixels.skycatalog.SkyCatalogueStore;
 import eu.startales.spacepixels.skycatalog.SkyField;
+import eu.startales.spacepixels.skycatalog.SkyProjection;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -100,25 +102,20 @@ final class SessionCatalogue {
         return matches;
     }
 
-    /** The Gaia star nearest a position within this radius (moved to the date of the session), or null. */
+    /** The Gaia star nearest a position within this radius (moved from the catalogue's epoch to the session date), or null. */
     SkyCatalogue.Star gaiaStarNear(double ra, double dec, double radiusArcsec) {
         if (catalogue == null) {
             return null;
         }
-        double years = timestampMillis > 0 ? (timestampMillis - SkyCatalogue.GAIA_EPOCH_MILLIS) / MILLIS_PER_YEAR : 0;
+        long epochMillis = catalogue.gaiaEpochMillis();
         SkyCatalogue.Star nearest = null;
         double nearestSeparation = radiusArcsec;
         for (SkyCatalogue.Star star : catalogue.stars) {
-            double starDec = star.dec;
-            double starRa = star.ra;
-            if (years != 0 && star.pmra != null && star.pmdec != null) {
-                starDec += star.pmdec * years / 3.6e6;
-                starRa += star.pmra * years / 3.6e6 / Math.max(1e-6, Math.cos(Math.toRadians(star.dec)));
-            }
-            if (Math.abs(starDec - dec) * 3600 > nearestSeparation) {
+            double[] sky = SkyProjection.starSky(star, timestampMillis, epochMillis);
+            if (Math.abs(sky[1] - dec) * 3600 > nearestSeparation) {
                 continue;
             }
-            double separation = SkyMath.separationArcsec(ra, dec, starRa, starDec);
+            double separation = SkyMath.separationArcsec(ra, dec, sky[0], sky[1]);
             if (separation <= nearestSeparation) {
                 nearest = star;
                 nearestSeparation = separation;
@@ -148,13 +145,10 @@ final class SessionCatalogue {
         }
         if (named != null) return named;
         if (gaia == null || gaia.sourceId == null || !gaia.sourceId.matches("[0-9]+")) return null;
-        double years = timestampMillis > 0 ? (timestampMillis - SkyCatalogue.GAIA_EPOCH_MILLIS) / MILLIS_PER_YEAR : 0;
-        double starRa = gaia.ra, starDec = gaia.dec;
-        if (years != 0 && gaia.pmra != null && gaia.pmdec != null) {
-            starDec += gaia.pmdec * years / 3.6e6;
-            starRa += gaia.pmra * years / 3.6e6 / Math.max(1e-6, Math.cos(Math.toRadians(gaia.dec)));
-        }
-        return new StarIdentity("Gaia DR3 " + gaia.sourceId, "Gaia DR3", SkyMath.separationArcsec(ra, dec, starRa, starDec));
+        double[] sky = SkyProjection.starSky(gaia, timestampMillis, catalogue.gaiaEpochMillis());
+        GaiaRelease release = catalogue.gaiaRelease();
+        return new StarIdentity(release.qualifiedSourceId(gaia.sourceId), release.displayName(),
+                SkyMath.separationArcsec(ra, dec, sky[0], sky[1]));
     }
 
     /** "EW (W UMa-type eclipsing binary)", or the VSX type as it is when it is not one of the common types. */

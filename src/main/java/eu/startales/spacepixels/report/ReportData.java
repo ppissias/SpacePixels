@@ -51,6 +51,10 @@ final class ReportData {
     private final Map<String, Object> starWidth;
     private final List<RescueTrackAssociations.Match> rescueAssociations;
     private final KnownSolarSystemReport.Summary knownSolarSystem;
+    /** Sky catalogue provenance captured at run admission (release, epoch, source); null when no catalogue existed. */
+    private final Map<String, Object> skyCatalogueProvenance;
+    /** Plate correction provenance captured at run admission (release, fit timestamp, enabled); null when absent. */
+    private final Map<String, Object> plateCorrectionProvenance;
     private final List<eu.startales.spacepixels.detection.SavedReportOverlays.FrameIdentity> inputFrames;
     /** The rectangles left out of detection, each {x, y, width, height} in frame pixels; empty for none. */
     private final List<Map<String, Integer>> excludedAreas = new ArrayList<>();
@@ -77,6 +81,27 @@ final class ReportData {
         starWidth = StarWidthPresentation.data(telemetry);
         rescueAssociations = context.rescueAssociations;
         knownSolarSystem = context.knownSolarSystem;
+        var sessionCat = context.catalogue() == null ? null : context.catalogue().catalogue;
+        if (sessionCat != null) {
+            var catInfo = new LinkedHashMap<String, Object>();
+            catInfo.put("gaiaRelease", sessionCat.gaiaRelease().code());
+            catInfo.put("gaiaEpochYears", sessionCat.gaiaEpochYears());
+            if (sessionCat.starSource != null) catInfo.put("starSource", sessionCat.starSource);
+            skyCatalogueProvenance = catInfo;
+        } else {
+            skyCatalogueProvenance = null;
+        }
+        var runCorrection = context.runContext == null ? null : context.runContext.correction();
+        if (runCorrection != null) {
+            var corrInfo = new LinkedHashMap<String, Object>();
+            corrInfo.put("gaiaRelease", runCorrection.gaiaRelease().code());
+            if (runCorrection.fittedAtUtc != null) corrInfo.put("fittedAtUtc", runCorrection.fittedAtUtc);
+            corrInfo.put("enabled", runCorrection.enabled);
+            if (runCorrection.solutionKey != null) corrInfo.put("solutionKey", runCorrection.solutionKey);
+            plateCorrectionProvenance = corrInfo;
+        } else {
+            plateCorrectionProvenance = null;
+        }
         totalFrames = context.rawFrames.size();
         Set<Integer> rejected = new HashSet<>(UnclassifiedTransientSectionWriter.rejectedFrameIndices(telemetry));
         if (telemetry != null) for (var frame : telemetry.frameQualityStats) if (frame.rejected) rejected.add(frame.frameIndex);
@@ -263,6 +288,8 @@ final class ReportData {
         data.put("streakObservations", streakObservations);
         if (!rescueAssociations.isEmpty()) data.put("rescueAssociations", rescueAssociations);
         if (knownSolarSystem != null) data.put("knownSolarSystem", knownSolarSystem);
+        if (skyCatalogueProvenance != null) data.put("skyCatalogue", skyCatalogueProvenance);
+        if (plateCorrectionProvenance != null) data.put("plateCorrection", plateCorrectionProvenance);
         data.put("variableStarPresentation", variableStarOptions);
         try (var file = new AtomicReportFile(new File(directory, FILE_NAME))) {
             new GsonBuilder().setPrettyPrinting().create().toJson(data, file.writer()); file.commit();

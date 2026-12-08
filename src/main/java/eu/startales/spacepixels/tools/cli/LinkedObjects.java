@@ -88,10 +88,15 @@ final class LinkedObjects {
         double raDegrees, decDegrees, uncertaintyArcsec;
         double latitudeDegrees, longitudeDegrees, altitudeMeters;
         String siteSource;
+        /** Catalogue provenance of the reduction ("Gaia3" or "GaiaDR4"); absent in legacy object files (Gaia3). */
+        String astCat;
+        /** Fit timestamp of the plate correction used when reducing this place; absent in legacy object files. */
+        String plateCorrectionFittedAtUtc;
 
         MpcObservation observation() {
+            String catalogue = astCat == null || astCat.isBlank() ? AstrometricReduction.GAIA_DR3 : astCat;
             return new MpcObservation(0, Instant.parse(time).toEpochMilli(), exposureMillis, x, y, raDegrees, decDegrees,
-                    uncertaintyArcsec, uncertaintyArcsec, AstrometricReduction.GAIA_DR3, stack ? "K" : "");
+                    uncertaintyArcsec, uncertaintyArcsec, catalogue, stack ? "K" : "");
         }
 
         ObservingSite site() {
@@ -390,6 +395,8 @@ final class LinkedObjects {
         p.longitudeDegrees = site.longitudeDeg();
         p.altitudeMeters = site.altitudeMeters();
         p.siteSource = site.source();
+        p.astCat = o.astCat();
+        p.plateCorrectionFittedAtUtc = reduction.reduction().fittedAtUtc();
         return p;
     }
 

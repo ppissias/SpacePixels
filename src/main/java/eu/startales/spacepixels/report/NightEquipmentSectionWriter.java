@@ -602,8 +602,9 @@ final class NightEquipmentSectionWriter {
                 + "coma from offsets that grow from a point without coma.</p>");
         StringBuilder calibration = new StringBuilder("<p>Transparency compares the same stars between frames. ");
         if (ne.calibrationStars > 0) {
-            calibration.append(String.format(Locale.US, "%d stars were matched with Gaia DR3; each frame's zero point uses Gaia G with a colour term of %.2f per magnitude of BP&minus;RP",
-                    ne.calibrationStars, ne.colourTerm));
+            String gaiaLabel = ne.gaiaReleaseLabel != null && !ne.gaiaReleaseLabel.isBlank() ? ne.gaiaReleaseLabel : "Gaia DR3";
+            calibration.append(String.format(Locale.US, "%d stars were matched with %s; each frame's zero point uses Gaia G with a colour term of %.2f per magnitude of BP&minus;RP",
+                    ne.calibrationStars, esc(gaiaLabel), ne.colourTerm));
             if (!Double.isNaN(ne.linearity)) {
                 calibration.append(String.format(Locale.US, ", and the brightness follows Gaia with a slope of %.2f (1 for linear data)", ne.linearity));
             }

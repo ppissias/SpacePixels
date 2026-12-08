@@ -17,7 +17,6 @@ A request is a proposal until the maintainer decides on it. A settled choice is 
 | [F38](#f38-agent-board-the-agent-shows-results-and-the-user-reviews-them) | Agent board: the agent shows results and the user reviews them | Step 1 implemented 2026-12-01: board and review files, Board window (Agent ▾), `spacepixels-cli board` with orbit-following blinks; later steps proposed |
 | [F40](#f40-sessions-with-changing-transparency-and-seeing) | Sessions with changing transparency and seeing | Noted 2026-12-02 from two cloudy test nights; item 2 (report animations) implemented 2026-12-07, the rest proposals, not decided |
 | [F45](#f45-faster-and-more-resilient-solar-system-predictions) | Faster and more resilient solar-system predictions | Requested 2026-12-03; stage 1 (User-Agent, one JPL request at a time, retries, timings) implemented 2026-12-03; Horizons reuse within a session done 2026-12-05; stages 2–4 proposed |
-| [F51](#f51-support-gaia-dr4-alongside-dr3) | Support Gaia DR4 alongside DR3 | Requested 2026-12-07. Repair the Heidelberg DR3 route, add opt-in DR4, and try IDIA first for SIMBAD. |
 
 Registration quality is owned by JTransient: [registration quality](../JTransient/FEATURE-REQUESTS.md#pt-5-registration-quality-and-shared-jitter-tolerances). ST-7 is closed: the maintainer confirmed that the [existing single faint-streak retention](../JTransient/ALGORITHM.md#135-faint-streak-search), using the shared elongation/size and shape checks, meets the request; no separate threshold is needed. The requested [plain-English scientific photometry overview](../JTransient/ALGORITHM.md#photometry-in-plain-english) is now in the algorithm reference. Application settings, reports and callers must follow any agreed engine changes in the same work.
 
@@ -40,6 +39,7 @@ The engine's [XC-3 background proposal](../JTransient/FEATURE-REQUESTS.md#xc-3-l
 <a id="f48-excluding-frames-and-finding-frames-with-many-false-detections"></a>
 <a id="f49-closing-the-cli-orbit-refinement-and-mpc-export-loop"></a>
 <a id="f50-cli-efficiency-external-request-reduction-and-correctness-fixes"></a>
+<a id="f51-support-gaia-dr4-alongside-dr3"></a>
 <a id="f52-follow-up-planner-recovery-search-in-the-window-and-a-follow-up-list"></a>
 <a id="f53-close-the-follow-up-planning-and-recovery-review"></a>
 
@@ -526,43 +526,3 @@ The `identify` measurement over the test sessions, with step times, is still to 
 - Whether the SkyBoT fallback is automatic (recorded in `problems` and `fetchSteps`), as proposed, or a policy, and whether a "SkyBoT first" fast mode is wanted.
 - How close in time and on the sky sessions must be to share a field search.
 - For Stage 4, MPC or JPL elements, and the epoch gap beyond which local predictions defer to SkyBoT and JPL.
-
-## F51. Support Gaia DR4 alongside DR3
-
-**Request (2026-12-07).** Let users choose Gaia DR4 when fetching a session's sky catalogue, with Gaia DR3 as the initial default. Use the chosen release for overlays, the plate correction, field-depth estimates and catalogue-based photometry. Keep saved DR3 sessions usable without a new fetch.
-
-### Restore the Heidelberg DR3 route
-
-SpacePixels explicitly asks for `gaiadr3.gaia_source` in both the main star query and the field-depth queries. ARI Heidelberg moved older releases to a separate TAP service when it put DR4 online on 2026-12-02. Its existing `/tap/sync` endpoint serves DR4 and rejects the DR3 table with HTTP 400. The reported fetch recovered through VizieR Harvard. ESA's timeout was a separate service failure.
-
-Point SpacePixels' Heidelberg DR3 requests to `https://gaia.ari.uni-heidelberg.de/dr3_tap/sync` and keep the existing DR3 ADQL and CSV parsing. Live one-row probes verified the corrected route with both SpacePixels query shapes. The DR4 probe returned a row only after explicitly selecting `gaiadr4.gaia_source` on Heidelberg's DR4 endpoint. [ARI release notice](https://gaia.ari.uni-heidelberg.de/news.html) · [ARI DR3 TAP](https://gaia.ari.uni-heidelberg.de/dr3_tap.html) · [Current SpacePixels endpoint](src/main/java/eu/startales/spacepixels/skycatalog/SkyCatalogueClient.java#L94)
-
-### Gaia endpoints by release
-
-The 2026-12-07 audit used small anonymous queries to check the URL, table and response format. The main catalogue and field-depth queries should use the same release routing. [Configured services](src/main/java/eu/startales/spacepixels/skycatalog/SkyCatalogueClient.java#L81)
-
-| Provider | DR3 | DR4 |
-|---|---|---|
-| ESA Gaia Archive | Keep `https://gea.esac.esa.int/tap-server/tap/sync` with `gaiadr3.gaia_source`. A bounded request returned the expected CSV. | Use the same URL with `gaiadr4.gaia_source`. ESA documents both releases on this archive. DR4 probes reached the service and received HTTP 503 because the synchronous queue was full. Reuse the existing ESA login for either release. [ESA archive documentation](https://gea.esac.esa.int/archive/documentation/GDR4/index.html) · [TAP service description](https://arxiv.org/abs/2612.02808) |
-| ARI Heidelberg | Change the URL to `https://gaia.ari.uni-heidelberg.de/dr3_tap/sync` with `gaiadr3.gaia_source`. The query returned the expected CSV. | Use `https://gaia.ari.uni-heidelberg.de/tap/sync` with `gaiadr4.gaia_source`. The query returned the expected CSV and epoch 2017.5. [ARI release notice](https://gaia.ari.uni-heidelberg.de/news.html) |
-| CDS Strasbourg VizieR TAP | Keep `https://tapvizier.cds.unistra.fr/TAPVizieR/tap/sync` with `"I/355/gaiadr3"`. The probe timed out during the documented Strasbourg service disruption. Fall back to the working same-release providers. | Use the VizieR routes for DR3 only in the initial implementation. Add DR4 when a VizieR table and column mapping are verified. [CDS service status](https://cdsweb.u-strasbg.fr/) · [VizieR DR3 catalogue](https://cdsarc.cds.unistra.fr/viz-bin/cat/I/355) |
-| CfA Harvard and IDIA VizieR cone mirrors | Keep `https://vizier.cfa.harvard.edu/viz-bin/votable` and `https://vizier.idia.ac.za/viz-bin/votable` with `-source=I/355/gaiadr3`. Both returned VOTables with the expected DR3 fields. | Reserve these routes for DR3 until DR4 is verified through the mirror responses. [CDS mirror list](https://cdsweb.u-strasbg.fr/#vizier) |
-| Gaia@AIP, possible additional provider | The published TAP service is `https://gaia.aip.de/tap/sync` and hosts DR3. The probe returned HTTP 502. | The same service documents the full DR4 catalogue. The DR4 probe also returned HTTP 502. Consider adding it after live CSV checks pass. [Gaia@AIP scripted access](https://gaia.aip.de/cms/services/scripted-access/) · [Gaia@AIP DR4](https://gaia.aip.de/cms/data/gdr4/) |
-
-### SIMBAD mirror order
-
-**Use IDIA first for SIMBAD**, at `https://simbad.idia.ac.za/simbad/sim-tap/sync`, followed by CfA Harvard and then Strasbourg. In the 2026-12-06 saved sky-catalogue fetch, Strasbourg answered HTTP 404 and the Harvard query timed out at 60 seconds. IDIA was the first successful answer and returned 61 rows for deep-sky catalogue names in 7.9 seconds. It also answered the large-galaxy, common-name and named-bright-star queries. Live one-row checks of the same deep-sky query succeeded on both mirrors. Strasbourg still returned HTTP 404. [CDS service status and TAP mirrors](https://cdsweb.u-strasbg.fr/#simbad) · [Current SIMBAD order](src/main/java/eu/startales/spacepixels/skycatalog/SkyCatalogueClient.java#L348)
-
-**Timing recheck (2026-12-07).** Five paired runs of the saved, full deep-sky names query through SpacePixels' TAP client returned 61 rows from each mirror every time. Harvard was faster in all five pairs, with a median of 0.61 s (range 0.56–0.77 s) versus 0.94 s for IDIA (0.93–1.48 s). A separate check timed all four saved SIMBAD queries twice, using one HTTP client per mirror in each run. Both mirrors completed both runs. IDIA was faster in the first (6.05 s versus Harvard's 7.16 s), and Harvard was faster in the second (1.38 s versus IDIA's 2.09 s). Strasbourg returned HTTP 404. The first-query results favour Harvard for response time in this sample. The full sequence had a different winner in each run, and IDIA answered in the original fetch when Harvard stalled.
-
-### Proposed DR4 support
-
-1. **One release choice for the fetch.** Offer DR3 and DR4 in **Fetch Sky Catalogue** and expose the same choice to workspace `solve`. Query the main `gaiadr4.gaia_source` table for positions, proper motions, G, BP−RP, source ID and `ref_epoch`. Use the selected release for the main star list, depth patches and any deeper stars requested for plate fitting. Reuse ESA's authenticated TAP session when credentials are configured. Fail over to another provider that offers the selected release, such as ARI. If all providers fail, keep the previous usable catalogue and report its release. [Gaia DR4 data model](https://gea.esac.esa.int/archive/documentation/GDR4/Gaia_archive/chap_datamodel/sec_dm_main_source_catalogue/ssec_dm_gaia_source.html)
-2. **Carry the release and epoch through every consumer.** Persist both with the catalogue and show the actual release in the fetch summary, inventory and reports. Read older catalogues as DR3 at J2016.0. Use the recorded epoch for proper-motion propagation in overlays, plate fitting and report matching. DR4 uses J2017.5. Store source IDs as text and qualify them by release. Use the published cross-match if a workflow needs to compare source identities between releases. Ensure older SpacePixels builds cannot silently interpret a DR4 file as DR3. [Current epoch](src/main/java/eu/startales/spacepixels/skycatalog/SkyCatalogue.java#L24) · [ESA cross-match guidance](https://gea.esac.esa.int/archive/documentation/GDR4/Catalogue_consolidation/chap_cu9dr3xm/sec_cu9dr3xm_motivation/)
-3. **Record the catalogue used for each reduction.** Refit the plate correction when a session changes release. Tie saved astrometry to the correction used to produce it, so reopening an older report or exporting stored measurements preserves their provenance. For MPC submission, continue to use observations reduced against DR3 until the MPC publishes an accepted DR4 `astCat` value. SpacePixels currently writes `Gaia3`, and the MPC's list checked on 2026-12-07 has no DR4 code. [Astrometric reduction](src/main/java/eu/startales/spacepixels/mpc/AstrometricReduction.java#L25) · [MPC accepted ADES values](https://docs.minorplanetcenter.net/mpc-ops-docs/observations/valid-ades-values/#astcat-photcat-star-catalogs)
-
-### Verification
-
-- Check both query paths with recorded CSV responses, including missing proper motions or colour, and verify that a high-proper-motion star projects correctly from each release's epoch. Test same-release fallback, loading legacy DR3 files and invalidating the plate correction after a release change.
-- Check that SIMBAD tries IDIA, Harvard and Strasbourg in that order, stops at the first successful result for each query, and records the attempts in the fetch summary.
-- Run both releases on the same wide and deep reference sessions. Compare matched-star coverage, plate residuals on stars held out of the fit, photometric zero-point scatter, and main-field and depth-patch completeness. Check saved observations and ADES export after switching releases. Use those results to decide whether DR4 should become the default.

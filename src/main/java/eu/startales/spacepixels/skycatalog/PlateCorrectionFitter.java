@@ -100,6 +100,8 @@ public final class PlateCorrectionFitter {
         int width = files[0].getSizeWidth();
         int height = files[0].getSizeHeight();
 
+        GaiaRelease release = catalogue.gaiaRelease();
+        long epochMillis = catalogue.gaiaEpochMillis();
         List<SkyCatalogue.Star> stars = catalogue.stars;
         List<String> notes = new ArrayList<>();
         if (countOnFrame(stars, header, width, height) < ENOUGH_STARS) {
@@ -107,9 +109,11 @@ public final class PlateCorrectionFitter {
                 if (depth <= catalogue.starMagnitudeLimit) {
                     continue;
                 }
-                progress.update(String.format(Locale.US, "fetching stars to magnitude %.1f for the fit", depth));
-                stars = client.fetchStars(catalogue.field, depth);
-                notes.add(String.format(Locale.US, "Fitted to Gaia stars down to magnitude %.1f (the field has few brighter ones).", depth));
+                progress.update(String.format(Locale.US, "fetching %s stars to magnitude %.1f for the fit",
+                        release.displayName(), depth));
+                stars = client.fetchStars(catalogue.field, depth, release);
+                notes.add(String.format(Locale.US, "Fitted to %s stars down to magnitude %.1f (the field has few brighter ones).",
+                        release.displayName(), depth));
                 if (countOnFrame(stars, header, width, height) >= ENOUGH_STARS) {
                     break;
                 }
@@ -137,7 +141,8 @@ public final class PlateCorrectionFitter {
             DataArea frameArea = DataArea.ofFrame(data);
             List<DetectedObject> objects = DebugOutput.withEngineDiagnostics(() -> SourceExtractor.extractSources(data, 5.0, 5, starConfig,
                     frameArea, frameArea)).objects;
-            FramePairs pairs = FramePairs.match(file.getFileName(), stars, header, objects, width, height, file.getObservationTimestamp());
+            FramePairs pairs = FramePairs.match(file.getFileName(), stars, header, objects, width, height,
+                    file.getObservationTimestamp(), epochMillis);
             if (pairs.size() >= MIN_FRAME_PAIRS) {
                 frames.add(pairs);
             } else {
@@ -148,7 +153,9 @@ public final class PlateCorrectionFitter {
             throw new IOException("too few catalogue stars could be matched to the stars in the frames.");
         }
         progress.update("fitting");
-        return fitPairs(frames, header.solutionKey(), width, height, notes);
+        PlateSolutionCorrection correction = fitPairs(frames, header.solutionKey(), width, height, notes);
+        correction.setGaiaRelease(release);
+        return correction;
     }
 
     /** The fit itself, from the matched stars of each frame. */
@@ -339,23 +346,26 @@ public final class PlateCorrectionFitter {
         }
 
         /**
-         * Matches the stars: a first offset from voting over pairs of the brightest stars, then nearest neighbours
-         * within a shrinking radius around positions predicted by a fit that is refined each time. Only stars without
-         * a similarly bright neighbour are used, and each detection is used once.
+         * Matches the stars from epoch J2016.0: a first offset from voting over pairs of the brightest stars, then
+         * nearest neighbours within a shrinking radius around positions predicted by a fit that is refined each time.
+         * Only stars without a similarly bright neighbour are used, and each detection is used once.
          */
         static FramePairs match(String name, List<SkyCatalogue.Star> catalogue, WcsCoordinateTransformer solution,
                                 List<DetectedObject> objects, int width, int height, long timestamp) {
+            return match(name, catalogue, solution, objects, width, height, timestamp, SkyCatalogue.GAIA_EPOCH_MILLIS);
+        }
+
+        /**
+         * Matches the stars propagated from {@code epochMillis} to {@code timestamp}: a first offset from voting over
+         * pairs of the brightest stars, then nearest neighbours within a shrinking radius around positions predicted
+         * by a fit that is refined each time.
+         */
+        static FramePairs match(String name, List<SkyCatalogue.Star> catalogue, WcsCoordinateTransformer solution,
+                                List<DetectedObject> objects, int width, int height, long timestamp, long epochMillis) {
             FramePairs result = new FramePairs(name);
-            double years = timestamp > 0 ? (timestamp - SkyCatalogue.GAIA_EPOCH_MILLIS) / (365.25 * 86_400_000.0) : 0;
             List<double[]> stars = new ArrayList<>(); // x, y, G
             for (SkyCatalogue.Star star : catalogue) {
-                double ra = star.ra;
-                double dec = star.dec;
-                if (years != 0 && star.pmra != null && star.pmdec != null) {
-                    dec += star.pmdec * years / 3.6e6;
-                    ra += star.pmra * years / 3.6e6 / Math.max(1e-6, Math.cos(Math.toRadians(star.dec)));
-                }
-                double[] p = solution.skyToPixel(ra, dec);
+                double[] p = SkyProjection.starPixel(solution, star, timestamp, epochMillis);
                 if (p != null && p[0] >= 10 && p[1] >= 10 && p[0] <= width - 11 && p[1] <= height - 11) {
                     stars.add(new double[]{p[0], p[1], star.g});
                 }

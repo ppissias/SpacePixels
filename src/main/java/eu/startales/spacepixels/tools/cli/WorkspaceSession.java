@@ -7,6 +7,7 @@ import eu.startales.spacepixels.detection.ExcludedAreas;
 import eu.startales.spacepixels.fits.FitsInput;
 import eu.startales.spacepixels.fits.WcsCoordinateTransformer;
 import eu.startales.spacepixels.preparation.PreparedFolders;
+import eu.startales.spacepixels.skycatalog.GaiaRelease;
 import nom.tam.fits.BasicHDU;
 import nom.tam.fits.Fits;
 
@@ -209,6 +210,9 @@ final class WorkspaceSession {
         if (!(products.get("skyCatalogue") instanceof Map<?, ?> sky) || sky.containsKey("problem")
                 || !(sky.get("stars") instanceof Number stars) || stars.intValue() == 0) return true;
         if (!(products.get("plateCorrection") instanceof Map<?, ?> correction) || correction.containsKey("problem")) return true;
+        GaiaRelease skyRelease = GaiaRelease.orDefault(sky.get("gaiaRelease") instanceof String s ? s : null);
+        GaiaRelease corrRelease = GaiaRelease.orDefault(correction.get("gaiaRelease") instanceof String s ? s : null);
+        if (skyRelease != corrRelease) return true;
         return !(products.get("solarSystem") instanceof Map<?, ?> known) || known.containsKey("problem") || "".equals(known.get("source"));
     }
 
@@ -221,8 +225,21 @@ final class WorkspaceSession {
             if (headers(frame).containsKey("CTYPE1")) { solved = true; break; }
         }
         p.put("plateSolution", solved);
-        p.put("skyCatalogue", summary(new File(prepared, "sky_catalogue.json"), "starMagnitudeLimit", "fetchedAtUtc"));
-        p.put("plateCorrection", summary(new File(prepared, "plate_correction.json"), "enabled", "beforeMedianPx"));
+        Map<String, Object> sky = summary(new File(prepared, "sky_catalogue.json"),
+                "gaiaRelease", "gaiaEpochYears", "starSource", "starMagnitudeLimit", "fetchedAtUtc");
+        if (sky != null && !sky.containsKey("problem")) {
+            GaiaRelease release = GaiaRelease.orDefault(sky.get("gaiaRelease") instanceof String s ? s : null);
+            sky.putIfAbsent("gaiaRelease", release.code());
+            sky.putIfAbsent("gaiaEpochYears", release.epochYears());
+        }
+        p.put("skyCatalogue", sky);
+        Map<String, Object> corr = summary(new File(prepared, "plate_correction.json"),
+                "gaiaRelease", "enabled", "beforeMedianPx");
+        if (corr != null && !corr.containsKey("problem")) {
+            GaiaRelease release = GaiaRelease.orDefault(corr.get("gaiaRelease") instanceof String s ? s : null);
+            corr.putIfAbsent("gaiaRelease", release.code());
+        }
+        p.put("plateCorrection", corr);
         p.put("solarSystem", summary(new File(prepared, "solar_system.json"), "magnitudeLimit", "fetchedAtUtc", "source"));
         return p;
     }

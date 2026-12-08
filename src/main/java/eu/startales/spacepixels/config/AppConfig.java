@@ -20,6 +20,7 @@ public class AppConfig {
         copy.pixelSize = pixelSize;
         copy.focalLength = focalLength;
         copy.skyCatalogueStarMagnitude = skyCatalogueStarMagnitude;
+        copy.gaiaRelease = gaiaRelease;
         copy.solarSystemMagnitude = solarSystemMagnitude;
         copy.esaGaiaUsername = esaGaiaUsername;
         copy.esaGaiaPassword = esaGaiaPassword;
@@ -93,6 +94,8 @@ public class AppConfig {
     public String gpuDeviceId = "";
     /** Faintest Gaia G magnitude fetched by Fetch Sky Catalogue. */
     public double skyCatalogueStarMagnitude = DEFAULT_SKY_CATALOGUE_STAR_MAGNITUDE;
+    /** Gaia data release used by Fetch Sky Catalogue and CLI solve ("DR3" default, or opt-in "DR4"). */
+    public String gaiaRelease = eu.startales.spacepixels.skycatalog.GaiaRelease.DEFAULT.code();
 
     public static final double DEFAULT_SKY_CATALOGUE_STAR_MAGNITUDE = 15.0;
     public static final double MIN_SKY_CATALOGUE_STAR_MAGNITUDE = 10.0;
@@ -114,6 +117,11 @@ public class AppConfig {
             return skyCatalogueStarMagnitude == 0 ? DEFAULT_SKY_CATALOGUE_STAR_MAGNITUDE : MIN_SKY_CATALOGUE_STAR_MAGNITUDE;
         }
         return Math.min(MAX_SKY_CATALOGUE_STAR_MAGNITUDE, skyCatalogueStarMagnitude);
+    }
+
+    /** The configured Gaia data release (defaults to Gaia DR3 when absent or invalid). */
+    public eu.startales.spacepixels.skycatalog.GaiaRelease skyCatalogueGaiaRelease() {
+        return eu.startales.spacepixels.skycatalog.GaiaRelease.orDefault(gaiaRelease);
     }
 
     /** The asteroid and comet depth, within the allowed range (an edited or old file may hold anything). */

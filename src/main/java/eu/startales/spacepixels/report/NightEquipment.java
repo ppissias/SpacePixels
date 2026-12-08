@@ -150,6 +150,8 @@ final class NightEquipment {
     double comaCentreY = Double.NaN;
     // Calibration against Gaia
     int calibrationStars;
+    /** Gaia release used for photometric calibration ("Gaia DR3" or "Gaia DR4"). */
+    String gaiaReleaseLabel;
     double colourTerm = Double.NaN;
     double linearity = Double.NaN;
     boolean calibrated;
@@ -607,6 +609,7 @@ final class NightEquipment {
         if (catalogue == null || transformer == null || catalogue.stars.isEmpty()) {
             return;
         }
+        gaiaReleaseLabel = catalogue.gaiaRelease().displayName();
         long timestamp = files != null && !kept.isEmpty() && kept.get(0) < files.length && files[kept.get(0)] != null
                 ? files[kept.get(0)].getObservationTimestamp() : 0;
         GaiaMatch[] matches = matchGaia(stars, catalogue, transformer, timestamp, width, height);
@@ -751,9 +754,10 @@ final class NightEquipment {
     /** Each star's Gaia match (or null): the nearest Gaia star, after the local offset is removed, with no bright neighbour. */
     private static GaiaMatch[] matchGaia(List<DetectedObject> stars, SkyCatalogue catalogue,
                                          WcsCoordinateTransformer transformer, long timestamp, int width, int height) {
+        long epochMillis = catalogue.gaiaEpochMillis();
         List<double[]> gaia = new ArrayList<>(); // x, y, G, BP-RP
         for (SkyCatalogue.Star star : catalogue.stars) {
-            double[] p = SkyProjection.starPixel(transformer, star, timestamp);
+            double[] p = SkyProjection.starPixel(transformer, star, timestamp, epochMillis);
             if (p != null && p[0] >= -10 && p[1] >= -10 && p[0] < width + 10 && p[1] < height + 10) {
                 gaia.add(new double[]{p[0], p[1], star.g, star.bpRp != null ? star.bpRp : Double.NaN});
             }

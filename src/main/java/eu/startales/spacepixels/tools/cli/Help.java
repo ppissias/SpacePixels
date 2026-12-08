@@ -33,13 +33,16 @@ final class Help {
                       --negative-values (default offset) and --outliers (default stop) control pixel scaling during
                       conversion. Sessions already prepared are left as they are. All sessions when none is named.""";
             case "solve": return """
-                    solve [<session>...] [--solver <solver,solver,...>] [--workspace <folder>]
+                    solve [<session>...] [--solver <solver,solver,...>] [--gaia dr3|dr4] [--workspace <folder>]
                       Plate solves one prepared frame, fetches the Gaia catalogue, fits the plate correction and fetches
                       the known asteroids and comets for the workspace's site, to the depth the frames reach. Steps
                       already done are skipped; predictions shallower than the frames are fetched again.
                       --solver: astrometry-net (the online service, the default), local (a local server with the
                       Astrometry.net API) or astap, or several comma-separated, tried in that order until one solves
-                      the frame, for example --solver astap,astrometry-net.""";
+                      the frame, for example --solver astap,astrometry-net.
+                      --gaia: dr3 (default, epoch J2016.0; required for MPC ADES export) or dr4 (opt-in, epoch J2017.5).
+                      Switching a session's Gaia release fetches the requested release and refits its plate correction;
+                      if all providers for the requested release fail, any previous usable catalogue is kept.""";
             case "detect": return """
                     detect [<session>...] [--folder <dir>] [--profile <file>] [--search off|point|trailed|both]
                            [--auto-tune low|medium|high|maximum|off] [--report html|data|none] [--html] [--data-only]

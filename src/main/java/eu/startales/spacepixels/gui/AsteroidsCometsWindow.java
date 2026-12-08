@@ -774,7 +774,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                         publish("Fetching fainter Gaia stars for comparison stars…");
                         try {
                             fetchedStars = new eu.startales.spacepixels.skycatalog.SkyCatalogueClient(appConfigSnapshot)
-                                    .fetchStars(catalogue.field, DEEPER_COMPARISON_STARS);
+                                    .fetchStars(catalogue.field, DEEPER_COMPARISON_STARS, catalogue.gaiaRelease());
                         } catch (java.io.IOException cannotFetch) {
                             note = "fainter Gaia stars could not be fetched (" + cannotFetch.getMessage() + ")";
                         }
@@ -785,7 +785,8 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                         var more = LightCurve.comparisonStars(middle, sky, deeper, box, fwhm);
                         if (more.size() > comparisons.size()) {
                             comparisons = more;
-                            note = String.format(Locale.US, "comparison stars from Gaia to G %.1f, fetched for this window", DEEPER_COMPARISON_STARS);
+                            note = String.format(Locale.US, "comparison stars from %s to G %.1f, fetched for this window",
+                                    catalogue.gaiaRelease().displayName(), DEEPER_COMPARISON_STARS);
                         }
                     }
                 }
@@ -1430,6 +1431,11 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         }
         if (reduction.reduction() == null && reduction.problem() != null && !reduction.problem().isBlank()) {
             rows.add(new String[]{"Astrometry", reduction.problem()});
+        } else if (reduction.reduction() != null) {
+            var release = reduction.reduction().release();
+            rows.add(new String[]{"Astrometry", release.isMpcAdesAccepted()
+                    ? release.displayName() + " (" + release.adesCode() + ")"
+                    : release.displayName() + " (MPC ADES submission requires Gaia DR3)"});
         }
         identificationModel.setRows(rows);
 
@@ -2606,7 +2612,10 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         var inputs = new FollowUpPlanner.Inputs(id, orbit, ensemble, nights, Instant.ofEpochMilli(latest), resolvedSite(), camera,
                 observed, itf, itfSnapshotTime, text -> saveRecoveryPlan(saveId, text),
                 open3dAtJd == null ? null : time -> open3dAtJd.accept(OrbitGeometry.instantToJd(time)),
-                (field, magnitude) -> new eu.startales.spacepixels.skycatalog.SkyCatalogueClient(appConfigSnapshot).fetchStars(field, magnitude),
+                (field, magnitude) -> new eu.startales.spacepixels.skycatalog.SkyCatalogueClient(appConfigSnapshot)
+                        .fetchStars(field, magnitude, appConfigSnapshot == null
+                                ? eu.startales.spacepixels.skycatalog.GaiaRelease.DEFAULT
+                                : appConfigSnapshot.skyCatalogueGaiaRelease()),
                 faintMover, recovered, listing, settings == null ? null : settings::getConfig);
         followUpPlanner = new FollowUpPlanner(this, inputs);
         followUpPlanner.addWindowListener(new java.awt.event.WindowAdapter() {
@@ -3019,11 +3028,12 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         return sessionSolution(header, correction.get(), files);
     }
 
-    /** Whether the session's correction was fitted again since this window opened, so its MPC reduction is out of date. */
+    /** Whether the session's correction was fitted again or switched release since this window opened. */
     private boolean correctionChangedSinceOpening() {
         PlateSolutionCorrection now = correction.get();
         return now != openedCorrection && (now == null || openedCorrection == null
-                || !java.util.Objects.equals(now.fittedAtUtc, openedCorrection.fittedAtUtc));
+                || !java.util.Objects.equals(now.fittedAtUtc, openedCorrection.fittedAtUtc)
+                || now.gaiaRelease() != openedCorrection.gaiaRelease());
     }
 
     /**
@@ -3474,7 +3484,9 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                     observations.put(object.id(), list);
                     var allIndices = new TreeSet<>(java.util.stream.IntStream.range(0, list.size()).boxed().toList());
                     selected.put(object.id(), allIndices);
-                    measurementEntry(object.id()).measured(stacks, list);
+                    String releaseCode = reduction.reduction() == null ? null : reduction.reduction().release().code();
+                    String fittedAt = reduction.reduction() == null ? null : reduction.reduction().fittedAtUtc();
+                    measurementEntry(object.id()).measured(stacks, list, releaseCode, fittedAt);
                     saveMeasurements();
                     problemsArea.setText(" ");
                 } catch (Exception e) {

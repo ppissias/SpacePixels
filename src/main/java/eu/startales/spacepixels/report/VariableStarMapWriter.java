@@ -47,8 +47,10 @@ final class VariableStarMapWriter {
 
         report.println("<div class='variable-candidate-map' style='margin:16px 0;'>");
         report.println("<h3>Variable candidates across the field</h3>");
+        String gaiaLabel = context.catalogue().isAvailable()
+                ? context.catalogue().catalogue.gaiaRelease().displayName() : "Gaia";
         report.println("<p class='compact-note'>The " + context.fieldName() + " with all " + candidates.size()
-                + " reported candidates circled. Labels prefer a VSX name, then a catalogue star name or Gaia DR3 designation; otherwise they use the table's V number. "
+                + " reported candidates circled. Labels prefer a VSX name, then a catalogue star name or " + gaiaLabel + " designation; otherwise they use the table's V number. "
                 + "<span style='color:" + PhotometrySvgChart.SERIES_BLUE + ";'>Blue: high confidence.</span> "
                 + "<span style='color:" + PhotometrySvgChart.SERIES_ORANGE + ";'>Orange: possible.</span> "
                 + "Click the picture to open the full-size image in a new tab, with a small light curve beside each candidate.</p>");

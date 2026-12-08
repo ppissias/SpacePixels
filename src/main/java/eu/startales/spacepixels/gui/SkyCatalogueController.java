@@ -6,6 +6,7 @@ import eu.startales.spacepixels.fits.FitsFileInformation;
 import eu.startales.spacepixels.platesolve.PlateSolutionCorrection;
 import eu.startales.spacepixels.fits.WcsSolutionResolver;
 import eu.startales.spacepixels.skycatalog.FetchStep;
+import eu.startales.spacepixels.skycatalog.GaiaRelease;
 import eu.startales.spacepixels.skycatalog.PhotometryStars;
 import eu.startales.spacepixels.skycatalog.PlateCorrectionFitter;
 import eu.startales.spacepixels.skycatalog.SkyCatalogue;
@@ -48,6 +49,11 @@ final class SkyCatalogueController implements AutoCloseable {
     interface Work {
         /** Fetches a catalogue on the worker; interruption cancels the request. */
         SkyCatalogue fetch(SkyField field, double depth, SkyCatalogueClient.Progress progress) throws InterruptedException;
+        /** Fetches a catalogue for {@code release} on the worker; defaults to {@link #fetch(SkyField, double, SkyCatalogueClient.Progress)}. */
+        default SkyCatalogue fetch(SkyField field, double depth, GaiaRelease release, SkyCatalogueClient.Progress progress)
+                throws InterruptedException {
+            return fetch(field, depth, progress);
+        }
         /** Fits the captured frames on the worker; no live UI or settings are read. */
         PlateSolutionCorrection fit(FitsFileInformation[] files, SkyCatalogue catalogue, PlateCorrectionFitter.Progress progress)
                 throws IOException, InterruptedException;
@@ -61,10 +67,16 @@ final class SkyCatalogueController implements AutoCloseable {
             this.client = new SkyCatalogueClient(config);
         }
 
-        /** Fetches through the existing catalogue service, without changing its policy. */
+        /** Fetches through the existing catalogue service using the default Gaia release. */
         @Override public SkyCatalogue fetch(SkyField field, double depth, SkyCatalogueClient.Progress progress)
                 throws InterruptedException {
             return client.fetch(field, depth, progress);
+        }
+
+        /** Fetches through the existing catalogue service for {@code release}. */
+        @Override public SkyCatalogue fetch(SkyField field, double depth, GaiaRelease release, SkyCatalogueClient.Progress progress)
+                throws InterruptedException {
+            return client.fetch(field, depth, release, progress);
         }
 
         /** Fits through the existing correction service with the same request-local client. */
@@ -79,19 +91,23 @@ final class SkyCatalogueController implements AutoCloseable {
         final FitsFileInformation[] files;
         final SkyField field;
         final double depth;
+        final GaiaRelease release;
         final SkyCatalogue existing;
         final eu.startales.spacepixels.config.AppConfig appConfig;
+        /** Previous correction remembered on the EDT when a release switch invalidates it prior to refitting. */
+        PlateSolutionCorrection previousCorrection;
         FutureTask<Void> future;
         volatile boolean fitting;
         /** Steps published by the fetch in progress. The worker writes it; the EDT reads it. */
         volatile List<FetchStep> steps = List.of();
 
         /** Captures the session's detached frame array and the values admitted on the EDT. */
-        Request(FitsFileInformation[] files, SkyField field, double depth, SkyCatalogue existing,
+        Request(FitsFileInformation[] files, SkyField field, double depth, GaiaRelease release, SkyCatalogue existing,
                 eu.startales.spacepixels.config.AppConfig appConfig) {
             this.files = files;
             this.field = field;
             this.depth = depth;
+            this.release = release == null ? GaiaRelease.DEFAULT : release;
             this.existing = existing;
             this.appConfig = appConfig;
             fitting = existing != null;
@@ -118,6 +134,8 @@ final class SkyCatalogueController implements AutoCloseable {
     private String correctionProblem;
     /** Steps of a fetch that was cancelled or could not be installed. Empty once a catalogue is installed. */
     private List<FetchStep> retainedSteps = List.of();
+    /** Gaia release associated with {@link #retainedSteps}, or null. */
+    private GaiaRelease retainedRelease;
 
     /** Creates the desktop workflow on the EDT and gives its shutdown to the session. */
     SkyCatalogueController(ProcessingSession session, BooleanSupplier currentSession, Listener listener) {
@@ -146,8 +164,13 @@ final class SkyCatalogueController implements AutoCloseable {
         session.ownSkyCatalogueWork(this::close);
     }
 
-    /** Starts a fetch with the current field and captured depth, or cancels the current request; EDT only. */
+    /** Starts a fetch with the default Gaia release, or cancels the current request; EDT only. */
     void fetchOrCancel(double depth) {
+        fetchOrCancel(depth, GaiaRelease.DEFAULT);
+    }
+
+    /** Starts a fetch with the current field, captured depth and Gaia release, or cancels the current request; EDT only. */
+    void fetchOrCancel(double depth, GaiaRelease release) {
         if (isRunning()) {
             cancel();
             return;
@@ -159,18 +182,21 @@ final class SkyCatalogueController implements AutoCloseable {
             changed();
             return;
         }
+        GaiaRelease chosen = release == null ? GaiaRelease.DEFAULT : release;
         catalogueProblem = null;
         correctionProblem = null;
-        listener.message("Fetching the sky catalogue (" + field.sizeText() + " field)…");
-        start(field, depth, null);
+        listener.message("Fetching the sky catalogue (" + chosen.displayName() + ", " + field.sizeText() + " field)…");
+        start(field, depth, chosen, null);
     }
 
-    /** Starts the saved catalogue's missing correction, using imported metadata rather than rereading files. */
+    /** Starts the saved catalogue's missing or mismatched-release correction, using imported metadata. */
     void restore() {
         SkyCatalogue saved = session.getSkyCatalogue().get();
         SkyField field = field(session.getFiles());
-        if (saved != null && session.getSkyCatalogue().getCorrection() == null && !saved.stars.isEmpty() && field != null) {
-            start(field, saved.starMagnitudeLimit, saved);
+        PlateSolutionCorrection correction = session.getSkyCatalogue().getCorrection();
+        boolean needsFit = correction == null || (saved != null && !correction.matchesRelease(saved.gaiaRelease()));
+        if (saved != null && needsFit && !saved.stars.isEmpty() && field != null) {
+            start(field, saved.starMagnitudeLimit, saved.gaiaRelease(), saved);
         }
     }
 
@@ -179,12 +205,17 @@ final class SkyCatalogueController implements AutoCloseable {
         return SkyField.ofFrames(files);
     }
 
-    /** Admits or replaces a request on the EDT; the request identity invalidates all older queued callbacks. */
+    /** Admits or replaces a request on the EDT using the default Gaia release. */
     void start(SkyField field, double depth, SkyCatalogue existing) {
+        start(field, depth, existing == null ? GaiaRelease.DEFAULT : existing.gaiaRelease(), existing);
+    }
+
+    /** Admits or replaces a request on the EDT; the request identity invalidates all older queued callbacks. */
+    void start(SkyField field, double depth, GaiaRelease release, SkyCatalogue existing) {
         if (closed.get() || session.isClosed()) throw new IllegalStateException("Sky catalogue workflow is closed.");
         if (active != null) active.future.cancel(true);
         eu.startales.spacepixels.config.AppConfig snapshot = configSupplier == null ? null : configSupplier.get();
-        Request request = new Request(session.getFiles(), field, depth, existing, snapshot);
+        Request request = new Request(session.getFiles(), field, depth, release, existing, snapshot);
         request.future = new FutureTask<>(() -> { run(request); return null; }) {
             /** Keeps memory failures on the worker for the application's fatal handler, even after cancellation. */
             @Override protected void setException(Throwable failure) {
@@ -213,6 +244,7 @@ final class SkyCatalogueController implements AutoCloseable {
         cancelling = false;
         stage = "";
         retainedSteps = List.of();
+        retainedRelease = null;
         showStage(request, existing == null ? "Sky catalogue: starting" : "Checking the plate solution: starting");
         timer.start();
         executor.execute(request.future);
@@ -225,7 +257,7 @@ final class SkyCatalogueController implements AutoCloseable {
         if (catalogue == null) {
             SkyCatalogue result;
             try {
-                result = operations.fetch(request.field, request.depth, new SkyCatalogueClient.Progress() {
+                result = operations.fetch(request.field, request.depth, request.release, new SkyCatalogueClient.Progress() {
                     /** Shows the current source on the EDT. */
                     @Override public void stage(int number, int total, String text) {
                         post(request, () -> showStage(request, "Sky catalogue " + number + "/" + total + ": " + text));
@@ -299,17 +331,45 @@ final class SkyCatalogueController implements AutoCloseable {
 
     /** Installs a completed catalogue and queues its save before the later fit result; EDT only. */
     private void catalogueFinished(Request request, SkyCatalogue result, String failure, boolean fitFollows) {
+        SkyCatalogue previous = session.getSkyCatalogue().get();
+        boolean hasPreviousUsable = previous != null && previous.stars != null && !previous.stars.isEmpty();
         if (failure != null || result == null) {
             retainedSteps = request.steps;
-            catalogueProblem = "The fetch failed: " + failure;
-            listener.message("Sky catalogue: the fetch failed");
-        } else if (result.isEmpty()) {
+            retainedRelease = request.release;
+            if (hasPreviousUsable) {
+                catalogueProblem = request.release.displayName() + " could not be fetched (" + failure
+                        + "); kept the previous " + previous.gaiaRelease().displayName() + " catalogue.";
+                listener.message("Sky catalogue: " + request.release.displayName() + " failed; kept " + previous.gaiaRelease().displayName());
+            } else {
+                catalogueProblem = "The fetch failed: " + failure;
+                listener.message("Sky catalogue: the fetch failed");
+            }
+        } else if (result.isEmpty() || (hasPreviousUsable && result.stars.isEmpty() && !result.problems.isEmpty())) {
             retainedSteps = result.fetchSteps == null ? request.steps : List.copyOf(result.fetchSteps);
-            catalogueProblem = result.problems.isEmpty() ? "The services found nothing in this field." : String.join("\n", result.problems);
-            listener.message("Sky catalogue: nothing could be fetched");
+            retainedRelease = request.release;
+            String detail = result.problems.isEmpty() ? "The services found nothing in this field." : String.join("\n", result.problems);
+            if (hasPreviousUsable) {
+                catalogueProblem = request.release.displayName() + " could not be fetched; kept the previous "
+                        + previous.gaiaRelease().displayName() + " catalogue.\n" + detail;
+                listener.message("Sky catalogue: " + request.release.displayName() + " failed; kept " + previous.gaiaRelease().displayName());
+            } else {
+                catalogueProblem = detail;
+                listener.message("Sky catalogue: nothing could be fetched");
+            }
         } else {
             retainedSteps = List.of();
+            retainedRelease = null;
             catalogueProblem = result.problems.isEmpty() ? null : String.join("\n", result.problems);
+            PlateSolutionCorrection currentCorrection = session.getSkyCatalogue().getCorrection();
+            request.previousCorrection = currentCorrection;
+            if (currentCorrection != null && !currentCorrection.matchesRelease(result.gaiaRelease())) {
+                // Release switched: invalidate the previous release's correction immediately before refitting.
+                try {
+                    session.getSkyCatalogue().saveCorrection(null);
+                } catch (IOException ignored) {
+                    session.getSkyCatalogue().setCorrection(null);
+                }
+            }
             session.saveCatalogue(result, problem -> {
                 if (problem != null && !closed.get() && currentSession.getAsBoolean() && session.getSkyCatalogue().get() == result) {
                     LOGGER.log(Level.WARNING, "Cannot save the sky catalogue", problem);
@@ -321,7 +381,8 @@ final class SkyCatalogueController implements AutoCloseable {
                 }
             });
             session.getSkyCatalogue().set(result);
-            listener.message("Sky catalogue: " + result.summary() + (result.problems.isEmpty() ? "" : " (incomplete)")
+            listener.message("Sky catalogue (" + result.gaiaRelease().displayName() + "): " + result.summary()
+                    + (result.problems.isEmpty() ? "" : " (incomplete)")
                     + (result.photometryCheck != null && !result.photometryCheck.enough() ? " · too few comparison stars for light curves" : ""));
         }
         if (!fitFollows) stop();
@@ -336,7 +397,9 @@ final class SkyCatalogueController implements AutoCloseable {
             listener.message("Plate solution check failed");
         } else {
             correctionProblem = null;
-            correction.initializeEnabled(session.getSkyCatalogue().getCorrection());
+            PlateSolutionCorrection prior = request.previousCorrection != null
+                    ? request.previousCorrection : session.getSkyCatalogue().getCorrection();
+            correction.initializeEnabled(prior);
             try {
                 session.getSkyCatalogue().saveCorrection(correction);
             } catch (IOException cannotSave) {
@@ -354,7 +417,10 @@ final class SkyCatalogueController implements AutoCloseable {
 
     /** Ends a cancelled request even when its scientific operation ignores interruption and returns late. */
     private void cancelled(Request request) {
-        if (!request.fitting) retainedSteps = request.steps;
+        if (!request.fitting) {
+            retainedSteps = request.steps;
+            retainedRelease = request.release;
+        }
         stop();
         listener.message(request.fitting ? "Plate solution check: cancelled" : "Sky catalogue: cancelled");
         changed();
@@ -396,6 +462,12 @@ final class SkyCatalogueController implements AutoCloseable {
     /** Steps kept after a cancel or a fetch that was not installed. Empty once a catalogue is in use. */
     List<FetchStep> retainedSteps() {
         return retainedSteps;
+    }
+
+    /** The Gaia release of the running fetch or retained attempt, or null when showing a saved catalogue. */
+    GaiaRelease summaryRelease() {
+        if (fetchInProgress()) return active.release;
+        return retainedSteps.isEmpty() ? null : retainedRelease;
     }
     /** The current phase description, for the view's short astrometry status. */
     String stage() { return stage; }

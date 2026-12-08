@@ -16,6 +16,7 @@ import eu.startales.spacepixels.platesolve.PlateSolutionCorrection;
 import eu.startales.spacepixels.platesolve.PlateSolveService;
 import eu.startales.spacepixels.preparation.SessionPreparation;
 import eu.startales.spacepixels.skycatalog.FetchStep;
+import eu.startales.spacepixels.skycatalog.GaiaRelease;
 import eu.startales.spacepixels.skycatalog.SkyCatalogue;
 import eu.startales.spacepixels.skycatalog.SkyField;
 import eu.startales.spacepixels.solarsystem.SolarSystemClient;
@@ -122,6 +123,17 @@ final class SessionSteps {
      * fetched again.
      */
     static Map<String, Object> solve(WorkspaceSession session, AppConfig config, List<PlateSolveService.Solver> solvers, PrintStream log) {
+        return solve(session, config, solvers, null, log);
+    }
+
+    /**
+     * Plate solves the prepared frames (one frame; the solvers are tried in the given order until one solves it),
+     * fetches the Gaia catalogue (for {@code gaiaRelease} when explicitly requested, otherwise keeping any existing
+     * usable catalogue or defaulting to {@link AppConfig#skyCatalogueGaiaRelease()}), fits or refits the plate
+     * correction, and fetches known asteroids and comets to the frames' depth.
+     */
+    static Map<String, Object> solve(WorkspaceSession session, AppConfig config, List<PlateSolveService.Solver> solvers,
+                                     GaiaRelease gaiaRelease, PrintStream log) {
         Map<String, Object> entry = new LinkedHashMap<>();
         entry.put("name", session.name());
         File prepared = session.prepared();
@@ -146,7 +158,7 @@ final class SessionSteps {
                 steps.put("plateSolution", "existing");
             }
 
-            var gaia = eu.startales.spacepixels.platesolve.SessionSolving.checkAgainstGaia(prepared, files, config,
+            var gaia = eu.startales.spacepixels.platesolve.SessionSolving.checkAgainstGaia(prepared, files, config, gaiaRelease,
                     line -> log.println(line.startsWith("  ") ? line : session.name() + ": " + line));
             if (gaia.catalogueSeconds() != null) steps.put("skyCatalogueSeconds", gaia.catalogueSeconds());
             steps.put("skyCatalogue", gaia.catalogueStep());

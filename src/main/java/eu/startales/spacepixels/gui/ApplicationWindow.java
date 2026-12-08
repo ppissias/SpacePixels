@@ -230,6 +230,7 @@ public class ApplicationWindow {
             mainApplicationPanel.refreshWorkflowStatus();
             detectionConfigurationPanel.refreshGpuContext();
         });
+        mainApplicationPanel.onGaiaReleaseChanged(configurationApplicationPanel::syncGaiaReleaseFromConfig);
         mainApplicationPanel.attach(stretchPanel, detectionConfigurationPanel,
                 () -> tabbedPane.setSelectedComponent(detectionConfigurationPanel));
         mainApplicationPanel.configurePreparation(this::showPreparation,
@@ -882,8 +883,11 @@ public class ApplicationWindow {
             followUpList.toFront();
             return;
         }
-        followUpList = new FollowUpListWindow(frmIpodImage, FollowUpList.standard(), (field, magnitude) ->
-                new eu.startales.spacepixels.skycatalog.SkyCatalogueClient(applicationSettings.getConfig().copy()).fetchStars(field, magnitude),
+        followUpList = new FollowUpListWindow(frmIpodImage, FollowUpList.standard(), (field, magnitude) -> {
+                    var config = applicationSettings.getConfig().copy();
+                    return new eu.startales.spacepixels.skycatalog.SkyCatalogueClient(config)
+                            .fetchStars(field, magnitude, config.skyCatalogueGaiaRelease());
+                },
                 applicationSettings::getConfig);
         followUpList.setVisible(true);
     }

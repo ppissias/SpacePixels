@@ -102,6 +102,9 @@ public class ConfigurationPanel extends JPanel {
     private final JLabel footerStateLabel = new JLabel(" ");
     private final SettingsRowPanel.ControlColumn settingsControlColumn = new SettingsRowPanel.ControlColumn();
     private final JLabel footerMessageLabel = new JLabel(" ");
+    private final JComboBox<eu.startales.spacepixels.skycatalog.GaiaRelease> gaiaReleaseCombo =
+            new JComboBox<>(eu.startales.spacepixels.skycatalog.GaiaRelease.values());
+    private final JLabel gaiaReleaseStatus = statusLabel();
     private final JSpinner starDepthSpinner = UiStyle.spinner(new DecimalSpinnerModel(
             AppConfig.DEFAULT_SKY_CATALOGUE_STAR_MAGNITUDE, AppConfig.MIN_SKY_CATALOGUE_STAR_MAGNITUDE,
             AppConfig.MAX_SKY_CATALOGUE_STAR_MAGNITUDE, 0.5));
@@ -142,6 +145,7 @@ public class ConfigurationPanel extends JPanel {
     private String savedAstrometryApiKey = "";
     private String savedLocalSolverAddress = "";
     private String savedLocalSolverApiKey = "";
+    private String savedGaiaRelease = eu.startales.spacepixels.skycatalog.GaiaRelease.DEFAULT.code();
     private double savedStarDepth;
     private double savedSolarDepth;
     private String savedEsaGaiaUsername = "";
@@ -256,6 +260,17 @@ public class ConfigurationPanel extends JPanel {
         mainContent.add(plateSolving);
 
         JPanel skyCatalogue = section("Sky Catalogue (Annotate)");
+        gaiaReleaseCombo.setName("gaiaRelease");
+        gaiaReleaseCombo.getAccessibleContext().setAccessibleName("Gaia Release");
+        gaiaReleaseCombo.addActionListener(e -> gaiaReleaseChanged());
+        skyCatalogue.add(createConfigRow(
+                "Gaia Release",
+                "Gaia data release used by <b>Fetch Sky Catalogue</b> and workspace <code>solve</code>. "
+                        + "<b>Gaia DR3</b> (default, epoch J2016.0) queries VizieR, ESA and ARI Heidelberg and is "
+                        + "accepted for MPC ADES submission (<code>Gaia3</code>). <b>Gaia DR4</b> (opt-in, epoch "
+                        + "J2017.5) queries the ESA Gaia Archive and ARI Heidelberg; MPC ADES submission still "
+                        + "requires Gaia DR3 until the MPC publishes a DR4 <code>astCat</code> code.",
+                rightColumn(gaiaReleaseCombo, gaiaReleaseStatus)));
         starDepthSpinner.setEditor(new JSpinner.NumberEditor(starDepthSpinner, "0.0"));
         UiStyle.numberInput(starDepthSpinner);
         starDepthSpinner.addChangeListener(e -> starDepthChanged());
@@ -479,6 +494,8 @@ public class ConfigurationPanel extends JPanel {
         astapPathLabel.setText(astap == null || astap.isEmpty() ? "Not set" : astap);
         loading = true;
         try {
+            gaiaReleaseCombo.setSelectedItem(config.skyCatalogueGaiaRelease());
+            showGaiaReleaseNote();
             starDepthSpinner.setValue(config.skyCatalogueStarMagnitude());
             starDepthStatus.setText(" ");
             solarDepthSpinner.setValue(config.solarSystemMagnitude());
@@ -510,6 +527,7 @@ public class ConfigurationPanel extends JPanel {
         savedAstrometryApiKey = nullToEmpty(config.astrometryNetApiKey);
         savedLocalSolverAddress = nullToEmpty(config.localSolverAddress);
         savedLocalSolverApiKey = nullToEmpty(config.localSolverApiKey);
+        savedGaiaRelease = config.skyCatalogueGaiaRelease().code();
         savedStarDepth = config.skyCatalogueStarMagnitude();
         savedSolarDepth = config.solarSystemMagnitude();
         savedEsaGaiaUsername = nullToEmpty(config.esaGaiaUsername);
@@ -745,6 +763,7 @@ public class ConfigurationPanel extends JPanel {
                 savedAstrometryApiKey = nullToEmpty(snapshot.astrometryNetApiKey);
                 savedLocalSolverAddress = nullToEmpty(snapshot.localSolverAddress);
                 savedLocalSolverApiKey = nullToEmpty(snapshot.localSolverApiKey);
+                savedGaiaRelease = snapshot.skyCatalogueGaiaRelease().code();
                 savedStarDepth = snapshot.skyCatalogueStarMagnitude();
                 savedSolarDepth = snapshot.solarSystemMagnitude();
                 savedEsaGaiaUsername = nullToEmpty(snapshot.esaGaiaUsername);
@@ -894,12 +913,53 @@ public class ConfigurationPanel extends JPanel {
                 || !nullToEmpty(config().astrometryNetApiKey).equals(savedAstrometryApiKey)
                 || !nullToEmpty(config().localSolverAddress).equals(savedLocalSolverAddress)
                 || !nullToEmpty(config().localSolverApiKey).equals(savedLocalSolverApiKey)
+                || !config().skyCatalogueGaiaRelease().code().equals(savedGaiaRelease)
                 || config().skyCatalogueStarMagnitude() != savedStarDepth
                 || config().solarSystemMagnitude() != savedSolarDepth
                 || !nullToEmpty(config().esaGaiaUsername).equals(savedEsaGaiaUsername)
                 || !nullToEmpty(config().esaGaiaPassword).equals(savedEsaGaiaPassword)
                 || !config().gpuMode().equals(savedGpuMode)
                 || !config().gpuDeviceId().equals(savedGpuDeviceId);
+    }
+
+    /** Keeps the selected Gaia release at once and persists it, like the star depth. */
+    private void gaiaReleaseChanged() {
+        if (loading) {
+            return;
+        }
+        eu.startales.spacepixels.skycatalog.GaiaRelease chosen =
+                (eu.startales.spacepixels.skycatalog.GaiaRelease) gaiaReleaseCombo.getSelectedItem();
+        if (chosen == null) {
+            return;
+        }
+        config().gaiaRelease = chosen.code();
+        showGaiaReleaseNote();
+        fetchSettingsChanged.run();
+        updateSavedState();
+        saveDefaults(false);
+    }
+
+    /** Shows the active epoch and MPC ADES note for the selected Gaia release. */
+    private void showGaiaReleaseNote() {
+        eu.startales.spacepixels.skycatalog.GaiaRelease release = config().skyCatalogueGaiaRelease();
+        if (release == eu.startales.spacepixels.skycatalog.GaiaRelease.DR4) {
+            showStatus(gaiaReleaseStatus, null, wrapStatus("Epoch J2017.5 · ESA & ARI Heidelberg (MPC ADES export requires DR3)."));
+        } else {
+            showStatus(gaiaReleaseStatus, null, wrapStatus("Default · epoch J2016.0 · accepted for MPC ADES (Gaia3)."));
+        }
+    }
+
+    /** Refreshes the Gaia release selector when changed inline beside Fetch Sky Catalogue. */
+    void syncGaiaReleaseFromConfig() {
+        loading = true;
+        try {
+            gaiaReleaseCombo.setSelectedItem(config().skyCatalogueGaiaRelease());
+            showGaiaReleaseNote();
+        } finally {
+            loading = false;
+        }
+        savedGaiaRelease = config().skyCatalogueGaiaRelease().code();
+        updateSavedState();
     }
 
     /** Keeps the new star depth at once, like the ASTAP path. */

@@ -102,7 +102,10 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
     private final JButton skyCatalogueButton = new JButton(FETCH_SKY_CATALOGUE);
     private final JButton solarSystemButton = new JButton(FETCH_SOLAR_SYSTEM);
     private final FetchSettingsPanel fetchSettings = new FetchSettingsPanel(skyCatalogueButton, solarSystemButton,
-            () -> { if (!this.uiLocked) showAstrometrySettings.run(); });
+            () -> { if (!this.uiLocked) showAstrometrySettings.run(); },
+            this::onGaiaReleaseSelected);
+    /** Optional callback fired when the inline Gaia release selector changes, so Astrometry Config stays in sync. */
+    private Runnable onGaiaReleaseSynced = () -> { };
     private final SteadyWidthButton detectSingleButton = new SteadyWidthButton();
     private final JButton manualTransientInspectionButton = new JButton("Manual Transient Inspection");
     private final JButton qualityControlButton = new JButton("Run quality control");
@@ -1226,6 +1229,7 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
         ProcessingSession current = sessions.current();
         fetchSettings.showSettings(applicationSettings.getConfig(), current == null ? new FitsFileInformation[0] : current.getFiles(),
                 skyCatalogue().get(), skyCatalogue().getSolarSystem());
+        fetchSettings.setReleaseSelectorEnabled(!uiLocked && (skyController == null || !skyController.isRunning()));
         int frames = table == null || table.getModel() == null ? 0 : table.getRowCount();
         refreshFrameList(frames);
         if (frames == 0) {
@@ -1650,8 +1654,31 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
     /** Delegates catalogue fetch/cancel to the current session's workflow; EDT only. */
     private void onSkyCatalogueButton() {
         if (skyController != null) {
-            skyController.fetchOrCancel(applicationSettings.getConfig().skyCatalogueStarMagnitude());
+            AppConfig config = applicationSettings.getConfig();
+            skyController.fetchOrCancel(config.skyCatalogueStarMagnitude(), config.skyCatalogueGaiaRelease());
         }
+    }
+
+    /** Registers a callback invoked when the inline Gaia release selector changes beside Fetch Sky Catalogue. */
+    void onGaiaReleaseChanged(Runnable listener) {
+        onGaiaReleaseSynced = listener == null ? () -> { } : listener;
+    }
+
+    /** Applies an inline Gaia release selection, saves defaults asynchronously, and refreshes status readouts. */
+    private void onGaiaReleaseSelected(eu.startales.spacepixels.skycatalog.GaiaRelease release) {
+        if (release == null || applicationSettings == null) return;
+        AppConfig config = applicationSettings.getConfig();
+        if (config.skyCatalogueGaiaRelease() == release) return;
+        config.gaiaRelease = release.code();
+        AppConfig snapshot = config.copy();
+        if (storage != null) {
+            storage.submit("Application defaults", () -> {
+                applicationSettings.save(snapshot);
+                return null;
+            });
+        }
+        onGaiaReleaseSynced.run();
+        refreshWorkflowStatus();
     }
 
     /** Delegates the asteroid and comet fetch/cancel to the current session's workflow, with the live settings; EDT only. */
@@ -1798,7 +1825,7 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
         }
         boolean fewComparisons = catalogue.photometryCheck != null && !catalogue.photometryCheck.enough();
         return (catalogue.problems.isEmpty() && skyCatalogueProblem() == null && !fewComparisons ? "" : "⚠ ")
-                + String.format(Locale.US, "%,d stars", catalogue.stars.size());
+                + String.format(Locale.US, "%,d stars (%s)", catalogue.stars.size(), catalogue.gaiaRelease().code());
     }
 
     /** Breaks HTML text at spaces into lines of about {@code width} characters, for tooltips. */
@@ -1824,10 +1851,19 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
                 + "and variable-star candidates are matched against AAVSO VSX.");
         SkyCatalogue catalogue = skyCatalogue().get();
         if (catalogue != null) {
+            eu.startales.spacepixels.skycatalog.GaiaRelease savedRelease = catalogue.gaiaRelease();
             text.append("<br><br>Sky catalogue for the Annotate switch: ").append(catalogue.summary())
-                    .append(String.format(Locale.US, "<br>Stars to Gaia G %.1f", catalogue.starMagnitudeLimit))
+                    .append(String.format(Locale.US, "<br>Stars to %s (%s) G %.1f",
+                            savedRelease.displayName(),
+                            eu.startales.spacepixels.skycatalog.GaiaRelease.formatEpoch(catalogue.gaiaEpochYears()),
+                            catalogue.starMagnitudeLimit))
                     .append(catalogue.starSource == null ? "" : " from " + catalogue.starSource)
                     .append(catalogue.fetchedAtUtc == null ? "" : ", fetched " + fetchedText(catalogue.fetchedAtUtc));
+            if (sessions.current() != null && applicationSettings.getConfig().skyCatalogueGaiaRelease() != savedRelease) {
+                text.append("<br><i>The Gaia release is now set to ")
+                        .append(applicationSettings.getConfig().skyCatalogueGaiaRelease().displayName())
+                        .append(": fetch again to use it.</i>");
+            }
             double depth = sessions.current() == null ? catalogue.starMagnitudeLimit
                     : applicationSettings.getConfig().skyCatalogueStarMagnitude();
             if (Math.abs(depth - catalogue.starMagnitudeLimit) > 0.01) {
@@ -1860,15 +1896,17 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
         }
         PlateSolutionCorrection correction = skyCatalogue().getCorrection();
         if (correction != null && !correction.isNeeded()) {
-            text.append(String.format(Locale.US, "<br><br>Plate solution checked against the Gaia stars: %,d stars per frame in %d frames.<br>"
+            text.append(String.format(Locale.US, "<br><br>Plate solution checked against %s stars: %,d stars per frame in %d frames.<br>"
                             + "Distance from the catalogue stars to the stars found in the frames: %.2f px (90 %%: %.2f px).<br>"
                             + "The FITS header solution already matches the stars: a correction would not bring them closer, so none is offered.",
-                    correction.starsPerFrame, correction.framesFitted, correction.beforeMedianPx, correction.beforeP90Px));
+                    correction.gaiaRelease().displayName(), correction.starsPerFrame, correction.framesFitted,
+                    correction.beforeMedianPx, correction.beforeP90Px));
         } else if (correction != null) {
-            text.append(String.format(Locale.US, "<br><br>Plate solution checked against the Gaia stars: %,d stars per frame in %d frames.<br>"
+            text.append(String.format(Locale.US, "<br><br>Plate solution checked against %s stars: %,d stars per frame in %d frames.<br>"
                             + "Distance from the catalogue stars to the stars found in the frames: %.2f px (90 %%: %.2f px)<br>"
                             + "as in the FITS header, %.2f px (90 %%: %.2f px) corrected.",
-                    correction.starsPerFrame, correction.framesFitted, correction.beforeMedianPx, correction.beforeP90Px,
+                    correction.gaiaRelease().displayName(), correction.starsPerFrame, correction.framesFitted,
+                    correction.beforeMedianPx, correction.beforeP90Px,
                     correction.afterMedianPx, correction.afterP90Px));
             text.append(correction.enabled
                     ? "<br>The correction is <b>in use</b>: in the viewers, the cursor RA/Dec and the report of the next Detect Moving Targets."
@@ -1952,9 +1990,23 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
 
     /** Paints the current catalogue and asteroid steps into the summary window. */
     private void fillFetchSummary() {
-        fetchSummary.present(datasetName(), catalogueSummarySteps(),
+        fetchSummary.present(datasetName(), catalogueSummaryDetail(), catalogueSummarySteps(),
                 skyController != null && skyController.fetchInProgress(),
                 solarSummarySteps(), solarController != null && solarController.isRunning());
+    }
+
+    /** Short Gaia release and epoch label for the Fetch Summary heading, or null when unavailable. */
+    private String catalogueSummaryDetail() {
+        eu.startales.spacepixels.skycatalog.GaiaRelease active = skyController == null ? null : skyController.summaryRelease();
+        if (active != null) {
+            return active.displayName() + " (" + active.epochLabel() + ")";
+        }
+        SkyCatalogue catalogue = skyCatalogue().get();
+        if (catalogue != null) {
+            return catalogue.gaiaRelease().displayName() + " ("
+                    + eu.startales.spacepixels.skycatalog.GaiaRelease.formatEpoch(catalogue.gaiaEpochYears()) + ")";
+        }
+        return null;
     }
 
     /** The imported folder's name, used as the summary window's title. */

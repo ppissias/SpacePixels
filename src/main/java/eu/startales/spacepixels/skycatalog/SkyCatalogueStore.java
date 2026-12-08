@@ -36,6 +36,12 @@ public final class SkyCatalogueStore {
 
     /** Writes the catalogue, replacing the previous one only once the new file is complete. */
     public static void save(File sessionFolder, SkyCatalogue catalogue) throws IOException {
+        if (catalogue != null && catalogue.gaiaRelease() == GaiaRelease.DR4) {
+            catalogue.version = Math.max(catalogue.version, SkyCatalogue.CURRENT_VERSION);
+            if (catalogue.gaiaEpochYears == null) {
+                catalogue.gaiaEpochYears = GaiaRelease.DR4.epochYears();
+            }
+        }
         try (StagedFile staged = new StagedFile(fileIn(sessionFolder))) {
             try (Writer writer = staged.newWriter()) {
                 GSON.toJson(catalogue, writer);
@@ -53,6 +59,10 @@ public final class SkyCatalogueStore {
         try (Reader reader = Files.newBufferedReader(file.toPath(), StandardCharsets.UTF_8)) {
             SkyCatalogue catalogue = GSON.fromJson(reader, SkyCatalogue.class);
             if (catalogue == null || catalogue.field == null || catalogue.version > SkyCatalogue.CURRENT_VERSION) {
+                return null;
+            }
+            if (catalogue.gaiaRelease != null && !catalogue.gaiaRelease.isBlank()
+                    && GaiaRelease.parse(catalogue.gaiaRelease) == null) {
                 return null;
             }
             if (catalogue.stars == null) {

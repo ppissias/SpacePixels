@@ -190,6 +190,10 @@ public final class SavedMeasurements {
         public String id;
         /** Measured sub-stacks of a faint mover; null when not measured. */
         public List<SavedSubStack> subStacks;
+        /** Gaia release of the plate correction used to reduce {@link #subStacks} ("DR3" or "DR4"); null in older files. */
+        public String astrometryRelease;
+        /** Fit timestamp of the plate correction used to reduce {@link #subStacks}; null in older files. */
+        public String plateCorrectionFittedAtUtc;
         /** Selected observation indices (zero-based); null when the default selection applies. */
         public List<Integer> selectedIndices;
         /** Measured light curve; null when not measured. */
@@ -202,7 +206,15 @@ public final class SavedMeasurements {
 
         /** Takes a sub-stack measurement in, with every observation selected, as a fresh measurement is. */
         public void measured(List<SubStackAstrometry.Measurement> stacks, List<MpcObservation> observations) {
+            measured(stacks, observations, null, null);
+        }
+
+        /** Takes a sub-stack measurement in and records the plate correction release and timestamp that reduced it. */
+        public void measured(List<SubStackAstrometry.Measurement> stacks, List<MpcObservation> observations,
+                             String release, String fittedAtUtc) {
             subStacks = pairSubStacks(stacks, observations);
+            astrometryRelease = release;
+            plateCorrectionFittedAtUtc = fittedAtUtc;
             selectedIndices = new ArrayList<>(java.util.stream.IntStream.range(0, observations.size()).boxed().toList());
         }
 
@@ -211,6 +223,8 @@ public final class SavedMeasurements {
             var copy = new Entry();
             copy.id = id;
             copy.subStacks = subStacks == null ? null : new ArrayList<>(subStacks);
+            copy.astrometryRelease = astrometryRelease;
+            copy.plateCorrectionFittedAtUtc = plateCorrectionFittedAtUtc;
             copy.selectedIndices = selectedIndices == null ? null : new ArrayList<>(selectedIndices);
             copy.lightCurve = lightCurve;
             return copy;
@@ -290,6 +304,15 @@ public final class SavedMeasurements {
      */
     public static boolean saveSubStacks(File reportFolder, String id, List<SubStackAstrometry.Measurement> stacks,
                                         List<MpcObservation> observations) throws IOException {
+        return saveSubStacks(reportFolder, id, stacks, observations, null, null);
+    }
+
+    /**
+     * Overload recording the plate correction's Gaia release and fit timestamp alongside the saved sub-stack
+     * observations so reopening or exporting preserves provenance across release switches.
+     */
+    public static boolean saveSubStacks(File reportFolder, String id, List<SubStackAstrometry.Measurement> stacks,
+                                        List<MpcObservation> observations, String release, String fittedAtUtc) throws IOException {
         if (observations.isEmpty()) return false;
         var entries = load(reportFolder);
         Entry entry = entries.get(id);
@@ -299,7 +322,7 @@ public final class SavedMeasurements {
             entry.id = id;
             entries.put(id, entry);
         }
-        entry.measured(stacks, observations);
+        entry.measured(stacks, observations, release, fittedAtUtc);
         save(reportFolder, entries);
         return true;
     }

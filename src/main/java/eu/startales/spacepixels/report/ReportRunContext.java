@@ -13,6 +13,7 @@ public final class ReportRunContext {
     private final DetectionRunOptions options;
     private final FitsFileInformation[] files;
     private final DetectionReportAstrometry.Context astrometry;
+    private final PlateSolutionCorrection correction;
     private final SessionCatalogue catalogue;
     private final eu.startales.spacepixels.solarsystem.SolarSystemObjects solarSystem;
     private final eu.startales.spacepixels.detection.ExcludedAreas excludedAreas;
@@ -29,8 +30,9 @@ public final class ReportRunContext {
                 .map(FitsFileInformation::getFilePath).filter(Objects::nonNull)
                 .map(path -> new java.io.File(path).getAbsoluteFile().getParentFile()).findFirst().orElse(null);
         boolean fromSession = sky != null && sky.belongsTo(directory);
-        var correction = fromSession ? sky.correction() : directory == null ? null : PlateSolutionCorrection.load(directory);
-        this.astrometry = AstrometryContextFactory.buildContext(this.files, options.applicationConfig(), correction);
+        var loadedCorrection = fromSession ? sky.correction() : directory == null ? null : PlateSolutionCorrection.load(directory);
+        this.correction = loadedCorrection == null ? null : loadedCorrection.copy();
+        this.astrometry = AstrometryContextFactory.buildContext(this.files, options.applicationConfig(), this.correction);
         this.catalogue = fromSession ? SessionCatalogue.of(this.files, astrometry, folder -> sky.catalogue())
                 : SessionCatalogue.load(this.files, astrometry);
         var predictions = fromSession ? sky.solarSystem() : directory == null ? null
@@ -95,6 +97,11 @@ public final class ReportRunContext {
     /** Supplies the resolved astrometry to report writers without another correction-file lookup. */
     DetectionReportAstrometry.Context astrometry() {
         return astrometry;
+    }
+
+    /** Supplies the plate correction snapshot captured at run admission, or null when none existed. */
+    PlateSolutionCorrection correction() {
+        return correction;
     }
 
     /** Supplies the privately loaded catalogue, including an explicit absent catalogue, without rereading disk. */

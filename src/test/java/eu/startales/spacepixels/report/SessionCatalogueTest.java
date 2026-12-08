@@ -78,6 +78,28 @@ public class SessionCatalogueTest {
     }
 
     @Test
+    public void dr4CatalogueQualifiesIdentifiersAsGaiaDr4AndPropagatesFromJ2017Point5() throws Exception {
+        SkyCatalogue catalogue = new SkyCatalogue();
+        catalogue.setGaiaRelease(eu.startales.spacepixels.skycatalog.GaiaRelease.DR4, 2017.5);
+        SkyCatalogue.Star gaia = new SkyCatalogue.Star();
+        gaia.ra = 150.0;
+        gaia.dec = 0.0;
+        gaia.pmra = 1000.0;
+        gaia.pmdec = 0.0;
+        gaia.sourceId = "9876543210987654321";
+        catalogue.stars.add(gaia);
+        Constructor<SessionCatalogue> constructor = SessionCatalogue.class.getDeclaredConstructor(SkyCatalogue.class, long.class);
+        constructor.setAccessible(true);
+        // 8.5 years after J2017.5 = J2026.0 -> +8.5 arcsec in RA at Dec 0.
+        SessionCatalogue session = constructor.newInstance(catalogue, eu.startales.spacepixels.skycatalog.GaiaRelease.julianEpochMillis(2026.0));
+        assertNull("must not use J2016.0 offset (+10 arcsec)", session.starIdentityNear(150 + 10.0 / 3600, 0, 1));
+        var match = session.starIdentityNear(150 + 8.5 / 3600, 0, 1);
+        assertEquals("Gaia DR4 9876543210987654321", match.name());
+        assertEquals("Gaia DR4", match.source());
+        assertEquals(0, match.separationArcsec(), 1e-6);
+    }
+
+    @Test
     public void aDifferentNearbyNamedStarDoesNotReplaceTheNearestGaiaIdentification() throws Exception {
         SkyCatalogue catalogue = new SkyCatalogue();
         SkyCatalogue.Star target = new SkyCatalogue.Star();

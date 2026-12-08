@@ -26,6 +26,7 @@ import java.util.Locale;
 import java.util.Map;
 import eu.startales.spacepixels.fits.WcsCoordinateTransformer;
 import eu.startales.spacepixels.fits.WcsSolutionResolver;
+import eu.startales.spacepixels.skycatalog.GaiaRelease;
 import eu.startales.spacepixels.util.StagedFile;
 
 /**
@@ -38,16 +39,19 @@ import eu.startales.spacepixels.util.StagedFile;
 public final class PlateSolutionCorrection {
 
     public static final String FILE_NAME = "plate_correction.json";
-    static final int CURRENT_VERSION = 1;
+    /** Version 2 records non-DR3 Gaia releases so older builds cannot export DR4 corrections as Gaia3. */
+    static final int CURRENT_VERSION = 2;
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
     /** Loaded corrections by folder, with the file time they were read at. */
 
-    public int version = CURRENT_VERSION;
+    public int version = 1;
     /** Whether the correction is used. */
     public boolean enabled;
     /** Explicit viewer choice, or null until the user chooses; kept across fits of the same solution. */
     public Boolean userEnabled;
     public String fittedAtUtc;
+    /** Gaia release used to fit this correction ("DR3" or "DR4"); absent in older v1 files (DR3). */
+    public String gaiaRelease;
     /** The header solution it corrects (see {@link WcsCoordinateTransformer#solutionKey()}). */
     public String solutionKey;
     public int width;
@@ -133,6 +137,23 @@ public final class PlateSolutionCorrection {
         return global != null;
     }
 
+    /** The Gaia release this correction was fitted against; legacy v1 files default to Gaia DR3. */
+    public GaiaRelease gaiaRelease() {
+        return GaiaRelease.orDefault(gaiaRelease);
+    }
+
+    /** Sets the Gaia release and bumps the version to 2 for DR4 so older builds cannot read it as DR3. */
+    public void setGaiaRelease(GaiaRelease release) {
+        GaiaRelease chosen = release == null ? GaiaRelease.DEFAULT : release;
+        this.gaiaRelease = chosen.code();
+        this.version = chosen == GaiaRelease.DR4 ? CURRENT_VERSION : 1;
+    }
+
+    /** True when this correction was fitted against {@code release}. */
+    public boolean matchesRelease(GaiaRelease release) {
+        return gaiaRelease() == (release == null ? GaiaRelease.DEFAULT : release);
+    }
+
     public PlateSolutionCorrection copy() {
         return GSON.fromJson(GSON.toJson(this), PlateSolutionCorrection.class);
     }
@@ -167,11 +188,26 @@ public final class PlateSolutionCorrection {
     }
 
     public static void save(File sessionFolder, PlateSolutionCorrection correction) throws IOException {
+        if (correction != null && correction.gaiaRelease() == GaiaRelease.DR4) {
+            correction.version = Math.max(correction.version, CURRENT_VERSION);
+        }
         try (StagedFile staged = new StagedFile(fileIn(sessionFolder))) {
             try (Writer writer = staged.newWriter()) {
                 GSON.toJson(correction, writer);
             }
             staged.publish();
+        }
+    }
+
+    /** Deletes any saved plate correction in {@code sessionFolder} (used when invalidating after a release change). */
+    public static void delete(File sessionFolder) {
+        if (sessionFolder == null) {
+            return;
+        }
+        try {
+            Files.deleteIfExists(fileIn(sessionFolder).toPath());
+        } catch (IOException ignored) {
+            // Best-effort cleanup before refitting.
         }
     }
 
@@ -185,6 +221,10 @@ public final class PlateSolutionCorrection {
             PlateSolutionCorrection correction = GSON.fromJson(reader, PlateSolutionCorrection.class);
             if (correction == null || correction.version > CURRENT_VERSION
                     || (correction.global != null && !correction.global.isValid()) || correction.solutionKey == null) {
+                return null;
+            }
+            if (correction.gaiaRelease != null && !correction.gaiaRelease.isBlank()
+                    && GaiaRelease.parse(correction.gaiaRelease) == null) {
                 return null;
             }
             if (correction.frames == null) {

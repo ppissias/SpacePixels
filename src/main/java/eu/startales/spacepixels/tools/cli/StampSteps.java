@@ -122,9 +122,11 @@ final class StampSteps {
                 FitsFileInformation[] files;
                 try (FitsImportService importer = new FitsImportService(session.prepared(), null)) { files = importer.readHeaders(); }
                 log.println(key + ": measuring in sub-stacks");
-                var measured = FaintMoverSubStacks.measure(night.report(), o, files, night.reduction().reduction(), () -> false);
+                var red = night.reduction().reduction();
+                var measured = FaintMoverSubStacks.measure(night.report(), o, files, red, () -> false);
                 observations = measured == null ? List.of() : measured.observations();
-                if (measured != null) SavedMeasurements.saveSubStacks(folder, o.id(), measured.measurements(), observations);
+                if (measured != null) SavedMeasurements.saveSubStacks(folder, o.id(), measured.measurements(), observations,
+                        red.release().code(), red.fittedAtUtc());
             }
             if (observations.isEmpty()) throw new CliException(CliException.NEEDS_OPTION, key + " has no observations to export.");
             if (night.lacksMeasurements(o)) {
@@ -198,6 +200,23 @@ final class StampSteps {
             if (placed > 0) object.put("places", placed);
             object.put("named", MpcExport.describe(t.tracklet(), label.substring(label.indexOf('#') + 1)));
             objects.add(object);
+        }
+        var nonDr3Cats = new java.util.LinkedHashSet<String>();
+        for (AdesPsv.Tracklet t : tracklets) {
+            for (MpcObservation o : t.observations()) {
+                String cat = o.astCat() == null ? "" : o.astCat().trim();
+                if (!eu.startales.spacepixels.mpc.AstrometricReduction.GAIA_DR3.equals(cat)) {
+                    nonDr3Cats.add(cat.isEmpty() ? "unknown catalogue" : cat);
+                }
+            }
+        }
+        if (!nonDr3Cats.isEmpty()) {
+            throw new CliException(CliException.NEEDS_OPTION,
+                    "MPC ADES export requires observations reduced against Gaia DR3 ("
+                            + eu.startales.spacepixels.mpc.AstrometricReduction.GAIA_DR3
+                            + "), not " + String.join(", ", nonDr3Cats)
+                            + ", until the MPC defines an accepted DR4 astCat code. Run 'solve --gaia dr3' on the "
+                            + "session to refit its plate correction before exporting for the MPC.");
         }
         AdesPsv.Context context = MpcExport.context(workspace.config());
         problems.addAll(AdesPsv.problems(context, tracklets));

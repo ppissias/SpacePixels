@@ -29,18 +29,38 @@ public final class SkyProjection {
     }
 
     /**
-     * The pixel of a Gaia star on a frame taken at this time: the star is moved from the Gaia epoch by its proper
-     * motion (not at all when the time is unknown). Null when the position is outside the projection.
+     * The pixel of a Gaia DR3 star on a frame taken at this time: the star is moved from J2016.0 by its proper motion
+     * (not at all when the time is unknown). Null when the position is outside the projection.
      */
     public static double[] starPixel(WcsCoordinateTransformer transformer, SkyCatalogue.Star star, long timestampMillis) {
+        return starPixel(transformer, star, timestampMillis, SkyCatalogue.GAIA_EPOCH_MILLIS);
+    }
+
+    /**
+     * The pixel of a Gaia star on a frame taken at this time: the star is moved from {@code epochMillis} (such as
+     * {@link SkyCatalogue#gaiaEpochMillis()}) by its proper motion (not at all when the time is unknown). Null when
+     * the position is outside the projection.
+     */
+    public static double[] starPixel(WcsCoordinateTransformer transformer, SkyCatalogue.Star star, long timestampMillis,
+                                     long epochMillis) {
+        double[] sky = starSky(star, timestampMillis, epochMillis);
+        return transformer.skyToPixel(sky[0], sky[1]);
+    }
+
+    /**
+     * The ICRS position {@code {ra, dec}} in degrees of a Gaia star moved from {@code epochMillis} to
+     * {@code timestampMillis} by its proper motion (unchanged when {@code timestampMillis <= 0} or proper motion is
+     * absent).
+     */
+    public static double[] starSky(SkyCatalogue.Star star, long timestampMillis, long epochMillis) {
         double ra = star.ra;
         double dec = star.dec;
-        double years = timestampMillis > 0 ? (timestampMillis - SkyCatalogue.GAIA_EPOCH_MILLIS) / MILLIS_PER_YEAR : 0;
+        double years = timestampMillis > 0 ? (timestampMillis - epochMillis) / MILLIS_PER_YEAR : 0;
         if (years != 0 && star.pmra != null && star.pmdec != null) {
             dec += star.pmdec * years / 3.6e6;
             ra += star.pmra * years / 3.6e6 / Math.max(1e-6, Math.cos(Math.toRadians(star.dec)));
         }
-        return transformer.skyToPixel(ra, dec);
+        return new double[]{ra, dec};
     }
 
     /**

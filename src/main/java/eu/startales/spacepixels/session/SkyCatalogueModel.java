@@ -109,14 +109,18 @@ public final class SkyCatalogueModel {
     }
 
     /**
-     * Puts {@code updated} in use at once and saves a copy on the session writer. When the save fails, the correction
-     * stays in use for this session and {@link #getSaveFailure} says why; a later successful save clears it.
+     * Puts {@code updated} in use at once and saves a copy on the session writer. Passing null invalidates the
+     * correction in memory and deletes any saved correction file on disk (used when switching Gaia releases).
      */
     public void saveCorrection(PlateSolutionCorrection updated) throws IOException {
         if (closed) throw new IOException("This session is closed.");
-        PlateSolutionCorrection snapshot = updated.copy();
+        PlateSolutionCorrection snapshot = updated == null ? null : updated.copy();
         if (correctionWriter == null) {
-            PlateSolutionCorrection.save(sessionFolder, snapshot);
+            if (snapshot == null) {
+                PlateSolutionCorrection.delete(sessionFolder);
+            } else {
+                PlateSolutionCorrection.save(sessionFolder, snapshot);
+            }
             setCorrection(updated);
             return;
         }

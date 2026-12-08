@@ -996,6 +996,8 @@ public final class PhotometryReportSectionWriter {
                     + "Use <strong>Fetch Sky Catalogue</strong> again, then regenerate the report to name candidates "
                     + "without a VSX match. A star must be within the fetched Gaia magnitude limit and matching radius.</p>");
         }
+        String gaiaLabel = sessionCatalogue.isAvailable()
+                ? sessionCatalogue.catalogue.gaiaRelease().displayName() : "Gaia";
         report.println("<div class='scroll-box compact-table-box' style='max-height: 420px;'>");
         report.println("<table><thead><tr>"
                 + th("#", "Stable candidate number, shared with maps, CSVs and viewers. A linked number has a detailed card below.")
@@ -1006,7 +1008,7 @@ public final class PhotometryReportSectionWriter {
                 + th("Time Span", "Time between the first and last usable measurements.")
                 + th("Change", "The rough shape of the light curve: a steady fade, a steady rise, a dip, a peak, or up and down.")
                 + th("Failed Check", "The one check a possible candidate failed. High-confidence candidates have none.")
-                + (sky ? th("Known As", "VSX variable-star identification when matched; otherwise a proper name or Gaia DR3 designation from the session catalogue. A catalogue-star match does not establish known variability.") : "")
+                + (sky ? th("Known As", "VSX variable-star identification when matched; otherwise a proper name or " + gaiaLabel + " designation from the session catalogue. A catalogue-star match does not establish known variability.") : "")
                 + "</tr></thead><tbody>");
         VariableStarPresentation presentation = context.variablePresentation(analysis);
         for (StarLightCurve star : candidates) {
@@ -1118,7 +1120,8 @@ public final class PhotometryReportSectionWriter {
         }
         SkyCatalogue.Star gaia = sessionCatalogue.gaiaStarNear(target.raDegrees, target.decDegrees, Math.min(target.radiusArcsec, 5.0));
         if (gaia != null) {
-            html.append("<br>Gaia DR3: G ").append(String.format(Locale.US, "%.2f", gaia.g));
+            html.append("<br>").append(ReportFormat.escapeHtml(sessionCatalogue.catalogue.gaiaRelease().displayName()))
+                    .append(": G ").append(String.format(Locale.US, "%.2f", gaia.g));
             if (gaia.bpRp != null) {
                 html.append(", BP&minus;RP ").append(String.format(Locale.US, "%.2f", gaia.bpRp));
             }

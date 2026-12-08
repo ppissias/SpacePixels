@@ -21,13 +21,21 @@ public final class SkyCatalogue {
 
     /** The file in the session folder. */
     public static final String FILE_NAME = "sky_catalogue.json";
-    /** Gaia DR3 positions are for epoch J2016.0; the stars are moved from there to the date of each frame. */
-    public static final long GAIA_EPOCH_MILLIS = Instant.parse("2016-01-01T12:00:00Z").toEpochMilli();
-    static final int CURRENT_VERSION = 1;
+    /** Gaia DR3 positions are for epoch J2016.0; legacy saved files without an explicit epoch use this value. */
+    public static final long GAIA_EPOCH_MILLIS = GaiaRelease.DR3.epochMillis();
+    /**
+     * Schema version 2 adds explicit Gaia release and reference epoch metadata. DR4 catalogues write version 2 so
+     * older SpacePixels builds (which accept up to version 1) reject them rather than misreading J2017.5 DR4 as DR3.
+     */
+    static final int CURRENT_VERSION = 2;
 
-    public int version = CURRENT_VERSION;
+    public int version = 1;
     public String fetchedAtUtc;
     public SkyField field;
+    /** Gaia data release of the stars and depth patches ("DR3" or "DR4"); absent in older saved DR3 files. */
+    public String gaiaRelease;
+    /** Reference Julian epoch of the star positions in years (2016.0 for DR3, 2017.5 for DR4); absent in older files. */
+    public Double gaiaEpochYears;
     /** The faintest Gaia G magnitude fetched. */
     public double starMagnitudeLimit;
     /** Where the stars came from, for example "VizieR (CDS)". */
@@ -63,9 +71,44 @@ public final class SkyCatalogue {
         return stars.stream().anyMatch(star -> star.sourceId != null && star.sourceId.matches("[0-9]+"));
     }
 
-    /** A Gaia DR3 star at epoch J2016.0. */
+    /** The Gaia release of this catalogue's stars and depth patches; legacy v1 files default to Gaia DR3. */
+    public GaiaRelease gaiaRelease() {
+        return GaiaRelease.orDefault(gaiaRelease);
+    }
+
+    /** The reference Julian epoch of this catalogue's star positions in years (2016.0 for legacy DR3, 2017.5 for DR4). */
+    public double gaiaEpochYears() {
+        if (gaiaEpochYears != null && Double.isFinite(gaiaEpochYears) && gaiaEpochYears > 1900.0 && gaiaEpochYears < 2200.0) {
+            return gaiaEpochYears;
+        }
+        return gaiaRelease().epochYears();
+    }
+
+    /** The reference epoch of this catalogue's star positions in UTC epoch milliseconds. */
+    public long gaiaEpochMillis() {
+        return GaiaRelease.julianEpochMillis(gaiaEpochYears());
+    }
+
+    /**
+     * Records the Gaia release and reference epoch (falling back to the release's standard epoch when {@code epochYears}
+     * is absent), and sets version 2 for DR4 so older builds cannot silently interpret a DR4 file as DR3.
+     */
+    public void setGaiaRelease(GaiaRelease release, Double epochYears) {
+        GaiaRelease chosen = release == null ? GaiaRelease.DEFAULT : release;
+        this.gaiaRelease = chosen.code();
+        this.gaiaEpochYears = epochYears != null && Double.isFinite(epochYears) && epochYears > 1900.0 && epochYears < 2200.0
+                ? epochYears : chosen.epochYears();
+        this.version = chosen == GaiaRelease.DR4 ? CURRENT_VERSION : 1;
+    }
+
+    /** Release-qualified Gaia designation of {@code star} (e.g. {@code "Gaia DR4 3131..."}), or null when absent. */
+    public String starDesignation(Star star) {
+        return star == null ? null : gaiaRelease().qualifiedSourceId(star.sourceId);
+    }
+
+    /** A Gaia star at the catalogue's reference epoch (J2016.0 for DR3, J2017.5 for DR4). */
     public static final class Star {
-        /** Gaia DR3 source identifier, kept as text to preserve all digits; absent in older saved catalogues. */
+        /** Numeric Gaia source identifier kept as text to preserve all digits; qualify with {@link #starDesignation(Star)}. */
         public String sourceId;
         public double ra;
         public double dec;

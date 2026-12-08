@@ -398,10 +398,12 @@ final class ObjectSteps {
                     } else if (measureFaintMovers && o.faintMover() && o.motion() != null && night.reduction().reduction() != null) {
                         if (files == null) files = frames(session.prepared());
                         log.println(session.name() + ": measuring " + o.id() + " in sub-stacks");
-                        var measured = FaintMoverSubStacks.measure(night.report(), o, files, night.reduction().reduction(), () -> false);
+                        var red = night.reduction().reduction();
+                        var measured = FaintMoverSubStacks.measure(night.report(), o, files, red, () -> false);
                         observations = measured == null ? List.of() : measured.observations();
                         source = measured != null && SavedMeasurements.saveSubStacks(night.report().folder(), o.id(),
-                                measured.measurements(), observations) ? "sub-stacks, saved" : "sub-stacks";
+                                measured.measurements(), observations, red.release().code(), red.fittedAtUtc())
+                                ? "sub-stacks, saved" : "sub-stacks";
                     } else {
                         source = "none (a faint mover's path is fitted; --measure-faint-movers measures it)";
                     }
@@ -431,6 +433,7 @@ final class ObjectSteps {
         o.put("frame", m.frameNumber());
         o.put("x", WorkspaceSession.round(m.x()));
         o.put("y", WorkspaceSession.round(m.y()));
+        if (m.astCat() != null && !m.astCat().isBlank()) o.put("astCat", m.astCat());
         if (m.notes() != null && !m.notes().isBlank()) o.put("notes", m.notes());
         return o;
     }
