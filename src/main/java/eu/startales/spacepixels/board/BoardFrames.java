@@ -153,11 +153,22 @@ public final class BoardFrames {
     public static final double SEARCH_ROUNDING_PIXELS = Math.sqrt(0.5);
 
     /**
-     * One sub-stack measured along a path: its reference frame (the middle one) and number of frames, the object's
-     * place in the reference frame's pixels (the measured centroid, or the path's place when {@code centroid} is
-     * false), the centroid's signal-to-noise (NaN when it could not be measured) and the star width.
+     * One sub-stack measured along a path: its reference frame (nearest the middle), number of constituent frames, the
+     * object's measured pixel place (anchored to the sub-stack's mean position when {@code centroid} is true), whether
+     * a clear centroid was found, the centroid's signal-to-noise (NaN when unmeasurable), the star width, and the
+     * ordered filenames of the constituent frames.
      */
-    public record Along(String frame, int frames, double x, double y, boolean centroid, double snr, double starWidth) { }
+    public record Along(String frame, int frames, double x, double y, boolean centroid, double snr, double starWidth,
+                        List<String> stackFrames) {
+        public Along {
+            stackFrames = stackFrames == null || stackFrames.isEmpty() ? List.of(frame) : List.copyOf(stackFrames);
+        }
+
+        /** Convenience constructor for callers that supply only the reference frame. */
+        public Along(String frame, int frames, double x, double y, boolean centroid, double snr, double starWidth) {
+            this(frame, frames, x, y, centroid, snr, starWidth, List.of(frame));
+        }
+    }
 
     /**
      * Measures an object along its path in up to {@code groups} sub-stacks of consecutive frames, each the mean of
@@ -177,13 +188,17 @@ public final class BoardFrames {
             double radius = Math.max(10, MEASURE_RADIUS_FWHM * width);
             int size = 2 * (int) Math.ceil(radius) + 16, half = size / 2;
             List<File> files = new ArrayList<>();
+            List<String> names = new ArrayList<>(sub.size());
             List<int[]> centres = new ArrayList<>();
-            double fracX = 0, fracY = 0;
+            double fracX = 0, fracY = 0, sumX = 0, sumY = 0;
             for (Board.StackFrame f : sub) {
                 files.add(frame(folder, f.frame));
+                names.add(f.frame);
                 centres.add(new int[]{(int) Math.round(f.x), (int) Math.round(f.y)});
                 fracX += f.x - Math.round(f.x);
                 fracY += f.y - Math.round(f.y);
+                sumX += f.x;
+                sumY += f.y;
             }
             float[][] tile = Cutouts.stack(files, centres, size);
             double[][] pixels = new double[size][];
@@ -192,12 +207,15 @@ public final class BoardFrames {
                 for (int x = 0; x < size; x++) pixels[y][x] = tile[y][x];
             }
             // Where the path puts the object in the stack: the mean of the frames' roundings from the middle.
+            // Anchoring the measured offset to the sub-stack's mean path position matches the unweighted mean exposure
+            // midpoint so any residual velocity mismatch cancels to first order.
+            double meanX = sumX / sub.size(), meanY = sumY / sub.size();
             double tx = half + fracX / sub.size(), ty = half + fracY / sub.size();
             var c = SubStackAstrometry.centroid(pixels, tx, ty, width, radius);
             boolean kept = c != null && c.snr() >= MEASURE_SNR
                     && Math.hypot(c.x() - tx, c.y() - ty) <= SEARCH_ROUNDING_PIXELS + 3 * width / (2.3548 * c.snr());
-            out.add(new Along(reference.frame, sub.size(), kept ? reference.x + c.x() - tx : reference.x,
-                    kept ? reference.y + c.y() - ty : reference.y, kept, c == null ? Double.NaN : c.snr(), width));
+            out.add(new Along(reference.frame, sub.size(), kept ? meanX + c.x() - tx : meanX,
+                    kept ? meanY + c.y() - ty : meanY, kept, c == null ? Double.NaN : c.snr(), width, names));
         }
         return out;
     }

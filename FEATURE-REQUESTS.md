@@ -18,7 +18,6 @@ A request is a proposal until the maintainer decides on it. A settled choice is 
 | [F40](#f40-sessions-with-changing-transparency-and-seeing) | Sessions with changing transparency and seeing | Noted 2026-12-02 from two cloudy test nights; item 2 (report animations) implemented 2026-12-07, the rest proposals, not decided |
 | [F45](#f45-faster-and-more-resilient-solar-system-predictions) | Faster and more resilient solar-system predictions | Requested 2026-12-03; stage 1 (User-Agent, one JPL request at a time, retries, timings) implemented 2026-12-03; Horizons reuse within a session done 2026-12-05; stages 2–4 proposed |
 | [F51](#f51-support-gaia-dr4-alongside-dr3) | Support Gaia DR4 alongside DR3 | Requested 2026-12-07. Repair the Heidelberg DR3 route, add opt-in DR4, and try IDIA first for SIMBAD. |
-| [F53](#f53-close-the-follow-up-planning-and-recovery-review) | Close the follow-up planning and recovery review | Review recorded (2026-12-08); no fix selected. |
 
 Registration quality is owned by JTransient: [registration quality](../JTransient/FEATURE-REQUESTS.md#pt-5-registration-quality-and-shared-jitter-tolerances). ST-7 is closed: the maintainer confirmed that the [existing single faint-streak retention](../JTransient/ALGORITHM.md#135-faint-streak-search), using the shared elongation/size and shape checks, meets the request; no separate threshold is needed. The requested [plain-English scientific photometry overview](../JTransient/ALGORITHM.md#photometry-in-plain-english) is now in the algorithm reference. Application settings, reports and callers must follow any agreed engine changes in the same work.
 
@@ -42,6 +41,7 @@ The engine's [XC-3 background proposal](../JTransient/FEATURE-REQUESTS.md#xc-3-l
 <a id="f49-closing-the-cli-orbit-refinement-and-mpc-export-loop"></a>
 <a id="f50-cli-efficiency-external-request-reduction-and-correctness-fixes"></a>
 <a id="f52-follow-up-planner-recovery-search-in-the-window-and-a-follow-up-list"></a>
+<a id="f53-close-the-follow-up-planning-and-recovery-review"></a>
 
 ## F04. Command line for asteroid searches by AI agents
 
@@ -566,84 +566,3 @@ The 2026-12-07 audit used small anonymous queries to check the URL, table and re
 - Check both query paths with recorded CSV responses, including missing proper motions or colour, and verify that a high-proper-motion star projects correctly from each release's epoch. Test same-release fallback, loading legacy DR3 files and invalidating the plate correction after a release change.
 - Check that SIMBAD tries IDIA, Harvard and Strasbourg in that order, stops at the first successful result for each query, and records the attempts in the fetch summary.
 - Run both releases on the same wide and deep reference sessions. Compare matched-star coverage, plate residuals on stars held out of the fit, photometric zero-point scatter, and main-field and depth-patch completeness. Check saved observations and ADES export after switching releases. Use those results to decide whether DR4 should become the default.
-
-## F53. Close the follow-up planning and recovery review
-
-**Review request (2026-12-08).** Review the delivered follow-up planner, targeted recovery search, saved follow-up list, recovered-night persistence and MPC handoff, including the command line and the window. The implementation reviewed is the F52 delivery from `2b78bf6` through `b0b0e1d`. The items below are proposals: no fix or behavior change is decided.
-
-### Process that exists and should remain
-
-- The planner takes one fitted orbit and its recovery ensemble, propagates it with N-body perturbations and light time, and presents the same prediction in the sky view, field chart, plan table, pointing text and 3D-orbit handoff.
-- For the built-in solver, the planner and command line share the same broad limits: up to 3′ of 3σ uncertainty for a targeted search, camera-field and mosaic levels for observing, and a 2° uncertainty limit in addition to the 60-day cap.
-- The GUI **Search a session** and `spacepixels-cli recover` call `TargetedSearch`: the nominal position and uncertainty determine the path, the ensemble can supply several motions, controls use the same frames and search, and reviewable sub-stacks are measured after a found or possible result.
-- **Prepare and search** and **Solve and search** use a separate worker, leave the main window's session alone, show progress and support **Stop**. A stopped solve keeps completed prepared frames; cancellation of the active path-search work also reaches the shared engine scope.
-- The window lets the user keep a `found` recovery as a small `recovery_<time>` report, link it to the original finding, ask about known objects near it and apply a stricter export rule. A `possible` result is not kept.
-- The follow-up list is explicit: nothing is added automatically, and opening a listed object does not require its report.
-- The sky and field views, bright-star catalogue, timeline, mosaic display and off-screen synthetic tests cover the core presentation without changing detection science.
-
-### Correctness and persistence findings
-
-| Priority | Review finding | Practical consequence and proposed resolution |
-|---|---|---|
-| High | [`RecoveryEphemeris.computeEllipse`](src/main/java/eu/startales/spacepixels/mpc/RecoveryEphemeris.java) sets the two semi-axes from the largest independent projections of all samples. Two different samples can attain those maxima, so a sample with large projections on both axes can still be outside the resulting ellipse. | The planner and `TargetedSearch` can omit a position represented by the fit's retained recovery ensemble while calling the shape an enclosing 3σ footprint. After choosing the orientation, scale or otherwise construct the ellipse until every retained sample satisfies `UncertaintyEllipse.contains`. Test that invariant on two-dimensional, not only nearly collinear, ensembles. |
-| High | **Keep as a recovered night…** says the night is linked and the orbit is fitted again before either asynchronous operation has completed. [`SessionSearchPanel`](src/main/java/eu/startales/spacepixels/gui/SessionSearchPanel.java) calls the keeper and immediately starts the known-object check; [`AsteroidsCometsWindow.linkRecovery`](src/main/java/eu/startales/spacepixels/gui/AsteroidsCometsWindow.java) writes the link and invalidates the cached fit, but does not start a new fit or replace the planner's immutable orbit. | A link failure is shown only elsewhere in the window while the planner still says "linked". Even after a successful link, the planner continues with the old orbit and samples. Make linking, refitting and installing the new forecast one explicit completion path with failure/retry; announce success only after it finishes, and update the follow-up-list entry from the new fit. |
-| High | A recovery report does not retain the observing site in its `TargetedSearch.SessionPath`. [`RecoveryReport.checkKnown`](src/main/java/eu/startales/spacepixels/mpc/RecoveryReport.java) and [`NightLinks.open`](src/main/java/eu/startales/spacepixels/mpc/NightLinks.java) reconstruct the observer from FITS headers or the current application/workspace configuration instead. | Frames without site headers, or a planner using a different site for follow-up, can later be identified and fitted from the wrong topocentric observer. Persist the resolved site with the recovery and use that snapshot for astrometric reduction, linked orbit fitting and the known-object question. |
-| High | A clear recovery sub-stack is written as an ordinary `ReportedObjects.Position`, retaining only a reference frame. The night is then reduced by `AstrometricReduction.reducePositions`, not `observeStack`. The sub-stack's constituent-frame count, weighted midpoint, total exposure and ADES `K` note are lost. | A recovered night may be exported with single-exposure timing and no stacked-image provenance even though the export rule calls the position a sub-stack. Preserve the full `BoardFrames.Along` / `SubStackAstrometry.Measurement` facts, restore them as stacked observations, and test the resulting ADES `exp` and `notes=K`. |
-| High | A local Find_Orb fit keeps nominal elements and some marginal element 1σ values, and `FindOrb.parse` reads the `U` field, but it supplies no orbit ensemble or covariance to `RecoveryEphemeris`. `AsteroidsCometsWindow` explicitly removes `orbitSamples` and `orbitRecoverySamples` after a successful Find_Orb fit. | The planner therefore has no sky uncertainty ellipse. The current fallback treats that as no uncertainty: the forecast runs for 60 days without a 2° stop, the timeline has no searchable stretch, `FollowUpPlanner.recoveryHtml` says a targeted search is possible, `TargetedSearch.plan` silently substitutes a 5″ circle and one nominal motion, and the recovery/list and link views cannot show an LOV check. Represent Find_Orb uncertainty as unavailable until a full covariance/ensemble is imported; do not turn unknown uncertainty into a nominal 5″ search region. |
-| Medium | In a multi-motion search, JTransient's signal map is expressed relative to motion zero at the middle frame. `TargetedSearch` passes the selected `Probe`'s raw `dx`/`dy` to `peakAway`, and `SessionSearchPanel.mapImage` draws the circle from the same raw offsets. | When the best motion is not motion zero, the in-region control can compare with the wrong part of the map and the review marker can be displaced. Translate the selected motion's middle-frame displacement before in-region peak lookup and drawing, and test the no-beside-control case with at least two motions. |
-| Medium | `RecoveryReport.recordKnown` accepts any non-empty fetched `source` as a completed check and writes `knownObjectsChecked=true`, even when the fetch retained JPL results with other service or Horizons failures. The incomplete steps and affected objects are not saved with the recovery. | A known object available only through the failed service can be missed and the recovery can be treated as exportable. Reuse the ordinary identification-check completeness policy: retain the step outcomes, distinguish complete from partial, and keep a partial recovery blocked until the check is retried or an explicit maintainer policy allows it. |
-| Medium | `SessionSearchPanel.clearResult` does not clear `keptFolder`, while `showState` can still show or enable **Check known objects**. A new search or folder can then call `checkKnownObjects` with `review == null`, and `verdictHtml(null)` dereferences it. | A user who reopens another session after keeping a result can trigger an event-thread failure. Reset kept-report state and the shown result as one transaction, and test choose/search/keep/retry sequences rather than only one successful flow. |
-| Medium | The GUI targeted-search path always uses a new `DetectionConfig`'s `faintMoverCloudSpread`; the CLI reads the workspace detection profile, falling back quietly when it cannot. | The same cloudy frames and orbit can give different GUI and CLI scores. Pass a frozen, explicit cloud-spread setting into the shared recovery operation, record it in the result, and test GUI/CLI equality on transparent and cloudy synthetic sequences. |
-
-### Built-in solver and Find_Orb differences
-
-The two solver buttons do not currently provide interchangeable uncertainty products:
-
-| Aspect | Built-in solver | Local Find_Orb |
-|---|---|---|
-| Orbit fit | Clean-room Gauss / Herget–Lambert and N-body correction. Short arcs use Statistical Ranging and a Solar-System prior. | `Find_Orb.fit` supplies the nominal elements and residuals from `total.json`; the viewer still propagates the resulting elements with SpacePixels' N-body `RecoveryEphemeris`. |
-| Site input | Each observation can carry its own FITS-header or configured `ObservingSite`, so linked nights from different sites remain in the topocentric fit. | Observations are exported under one configured IAU station code. A different-site linked night is left out of the external fit and reported as a problem. An IAU code is required. |
-| Displayed element errors | 1σ marginal element spreads are calculated from the selected posterior or covariance representation. | The scalar `a`, `e`, `i`, node, perihelion, mean-anomaly and `q` sigmas that Find_Orb writes are parsed and shown after `±`. The parsed `U` value is not used by planning. |
-| 3D uncertainty cloud | A smaller sample list is retained for the viewer. | No cloud is supplied or offered. |
-| Recovery sky uncertainty | A fuller posterior/covariance ensemble is propagated at each requested time; its tangent-plane footprint supplies the 3σ ellipse, 3′ search rule, mosaics and 2° stopping rule. | There is no covariance or correlated recovery ensemble. The current code produces no ellipse and cannot distinguish the missing uncertainty from a very small one. |
-| Link another night | A candidate can be checked for placement inside the propagated LOV ellipse as well as for offset, rate and direction. | There is no LOV check; only nominal offset and motion are available. |
-| Follow-up list / CLI | The built-in solution and recovery ensemble are saved in the list; CLI orbit, coverage, recovery and board fits use the built-in solver. | The list can save the nominal orbit, but it has no uncertainty to reopen. Workspace CLI orbit/recovery commands do not use local Find_Orb, so this path is GUI-only. |
-| Online Find_Orb | Not applicable. | SpacePixels copies observations and opens the web page when no local executable exists. It does not read an online result back, so that path cannot populate the planner at all. |
-
-Element sigmas are not enough to invent a recovery ellipse. Their correlations matter strongly on short arcs, especially along the line of variation; independent perturbation of each reported element can produce a volume of impossible or highly mis-weighted sky paths. One Find_Orb marginal `a` or `U` value cannot safely replace the correlated sky-plane ensemble.
-
-**Preferred decision.** Support one of these explicit states:
-
-1. **Full uncertainty.** Import a Find_Orb covariance matrix or an accepted set of correlated clone orbits, turn it into the same recovery-sample contract as the built-in solver, and verify propagated sky positions against Find_Orb.
-2. **Nominal-only.** Keep nominal position, motion and element sigmas, but say "sky uncertainty unavailable". Do not show a 3σ LOV, 2°-uncertainty stop, mosaic, uncertainty-cloud control, in-ellipse verdict or automatic 5″ targeted-search circle. Offer only the nominal ephemeris, a planner cap that is plainly time-based, an explicitly chosen search radius if the maintainer wants one, or ordinary detection followed by linking.
-
-The current mixed state must not remain: it shows element uncertainty in the orbit viewer while treating missing sky uncertainty as exact enough for recovery. The 2° and 3′ decisions apply only when a propagated ensemble or covariance-backed uncertainty exists.
-
-### GUI and follow-up-list findings
-
-- **Custom site and camera changes are not what the list saves.** **Use this site** and camera **Use** mutate the planner's current forecast and dimensions, but `FollowUpList.entry` serializes the immutable `Inputs.site` and `Inputs.camera` from when the planner opened. A listed object reopened after those edits returns to the report's site and equipment. Save the current planner snapshot, and say whether that changes an existing entry opened from the report or only an explicit add/update action.
-- **The plan table's Save action is unsafe from the list.** A planner opened from the follow-up list has no `savePlan` callback, yet **Save plan…** is enabled and unconditionally calls it. Disable or hide Save in list-only mode, or give list-only planners their own save chooser.
-- **Geocentric list entries lose a value they could calculate.** `FollowUpListWindow.cells` returns "no observing site" for both the next dark window and prediction limit. The forecast limit is site-independent and can still be shown with geocentric predictions. Keep only the dark-window column site-dependent.
-- **A listed planner's report-dependent capabilities need a single visible contract.** The list correctly omits 3D orbit and keeping a recovery, but that difference and the missing save action should be represented deliberately in the planner rather than through scattered null callbacks. The UI should say which actions need the report and why.
-
-### Command-line and GUI process gap
-
-`recover` is a good read-only search and returns the verdict, controls, offset, sky position and measured sub-stacks. It does not yet perform the follow-up transaction the window offers: keep the result, link the recovery report, refit the orbit, check completeness of the known-object question and refresh dependent products. The board/linked-object route can preserve some measured places, but it is a separate file and lifecycle and can carry different site, midpoint, exposure and stack semantics.
-
-**Proposed parity.** Add one shared recovery workflow after the search itself. It should capture a frozen orbit/ensemble, target session and resolved site; run the search; require a `found` verdict for persistence; write stacked observations and provenance; link or save the night; refit; check known objects; and return one typed completed, declined, partial or failed outcome. The GUI presents that workflow interactively. A command-line option or follow-on command uses the same service with fixed policies and no prompts. If the CLI is intentionally to remain read-only for recovery, say so and document how an agent completes the steps without losing the metadata above.
-
-### Parts that checked out in the review
-
-No actionable finding was identified in the shared 3′ search and 2° planning constants, the bundled bright-star rendering, the ordinary whole-ellipse search path, the tested control placement when room exists beside the searched region, the explicit no-auto-add follow-up policy, or the tested **Stop** transition from blocked solving/preparation to a usable panel. Keep those boundaries while changing the recovery handoff.
-
-### Verification
-
-- Prove every retained recovery-sample position is inside the advertised ellipse; include orientations where samples occupy both ellipse axes, and compare the pointings at the 3′, one-field and 2° boundaries.
-- Pin a multi-motion search where the winning motion is not motion zero, no physical control place fits, the in-region peak is chosen correctly and the shown signal-map marker lands on the best place.
-- Run the same observations through the built-in and local Find_Orb paths. Assert that a Find_Orb result with only marginal element sigmas never produces an uncertainty ellipse, `SEARCHABLE` reach, 2° uncertainty stop or automatic targeted-search area; test the covariance/ensemble import path if one is selected.
-- Run a recovery report through NightLinks, refitting and ADES export, and assert the observing site, sub-stack midpoint, aggregate exposure, centroid uncertainty and `K` note survive all steps.
-- Test complete, partial and failed known-object fetches. A failed or incomplete check must not become `knownObjectsChecked=true` or unlock export.
-- Test the full GUI sequence: search, review, keep, link failure, retry, successful refit, choose another folder, and check-known retry. Assert the planner's active orbit and the follow-up entry change together.
-- Add list tests for custom site and camera persistence, list-opened plan saving, geocentric entries and an entry updated after a new linked night.
-- Compare GUI and CLI searches and verdicts on the same synthetic transparent, cloudy, multi-motion and whole-ellipse sessions with the same captured profile.
-- Re-run the off-screen tests, GUI mechanics and, before release, a real-data recovery session with live or recorded JPL, SkyBoT and Gaia answers. The review did not run GUI mechanics, an actual solver/Siril preparation, a real-data recovery, or live external services.

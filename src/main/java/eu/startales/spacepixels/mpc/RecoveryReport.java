@@ -15,9 +15,11 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import eu.startales.spacepixels.board.BoardFrames;
 import eu.startales.spacepixels.config.AppConfig;
 import eu.startales.spacepixels.fits.FitsFileInformation;
 import eu.startales.spacepixels.fits.FitsImportService;
+import eu.startales.spacepixels.fits.ObservingSite;
 import eu.startales.spacepixels.fits.WcsSolutionResolver;
 import eu.startales.spacepixels.solarsystem.SolarSystemClient;
 import eu.startales.spacepixels.solarsystem.SolarSystemObjects;
@@ -63,19 +65,64 @@ public final class RecoveryReport {
     private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss").withZone(ZoneOffset.UTC);
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
 
-    /** One sub-stack measurement along the motion found: its middle frame, place, whether the centroid is clear, signal-to-noise and star width. */
-    public record SubStack(String frame, double x, double y, boolean centroid, double snr, double starWidth) { }
+    /**
+     * One sub-stack measurement along the motion found: its reference frame, pixel position, clear-centroid flag,
+     * signal-to-noise, star width, and stacked provenance (constituent frame count, mean exposure midpoint in UTC ms,
+     * and summed exposure duration in ms).
+     */
+    public record SubStack(String frame, double x, double y, boolean centroid, double snr, double starWidth,
+                           int frames, long midpointMillis, long exposureMillis) {
+        /** Convenience constructor for tests and single-frame measurements without stacked timing metadata. */
+        public SubStack(String frame, double x, double y, boolean centroid, double snr, double starWidth) {
+            this(frame, x, y, centroid, snr, starWidth, 1, 0L, 0L);
+        }
+
+        /** Builds a sub-stack record from a {@link BoardFrames.Along} measurement and the session's frame headers. */
+        public static SubStack fromAlong(BoardFrames.Along along, FitsFileInformation[] files) {
+            long midSum = 0L;
+            long expSum = 0L;
+            int counted = 0;
+            if (files != null && along.stackFrames() != null) {
+                for (String name : along.stackFrames()) {
+                    for (FitsFileInformation f : files) {
+                        if (f != null && name.equals(f.getFileName())) {
+                            long ts = f.getObservationTimestamp();
+                            long exp = Math.max(0L, f.getExposureDurationMillis());
+                            if (ts > 0L) {
+                                midSum += ts + exp / 2L;
+                                expSum += exp;
+                                counted++;
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+            int frameCount = Math.max(1, along.frames());
+            long midpoint = counted > 0 ? midSum / counted : 0L;
+            return new SubStack(along.frame(), along.x(), along.y(), along.centroid(), along.snr(), along.starWidth(),
+                    frameCount, midpoint, expSum);
+        }
+    }
 
     /**
      * What a recovery report says about itself: the object, the verdict, the signal-to-noise, the clear sub-stacks, whether
-     * the known objects were checked, when it was kept, the other known objects near the find that move as it does
-     * ({@code name, offset″}), and those that are the object itself as identified.
+     * the known objects were completely checked, when it was kept, the other known objects near the find that move as it does
+     * ({@code name, offset″}), those that are the object itself as identified, and any problems that made the last
+     * known-object check incomplete.
      */
     public record Info(String object, String verdict, double snr, int clearSubStacks, boolean knownObjectsChecked, String confirmedUtc,
-                       List<String> agreeingKnown, List<String> itself) {
+                       List<String> agreeingKnown, List<String> itself, List<String> knownProblems) {
         public Info {
             agreeingKnown = agreeingKnown == null ? List.of() : List.copyOf(agreeingKnown);
             itself = itself == null ? List.of() : List.copyOf(itself);
+            knownProblems = knownProblems == null ? List.of() : List.copyOf(knownProblems);
+        }
+
+        /** Convenience constructor without recorded known-check problems. */
+        public Info(String object, String verdict, double snr, int clearSubStacks, boolean knownObjectsChecked, String confirmedUtc,
+                    List<String> agreeingKnown, List<String> itself) {
+            this(object, verdict, snr, clearSubStacks, knownObjectsChecked, confirmedUtc, agreeingKnown, itself, List.of());
         }
 
         /** Why the night cannot be exported, or null when it can. */
@@ -84,6 +131,10 @@ public final class RecoveryReport {
             if (clearSubStacks < EXPORT_SUB_STACKS) {
                 return "the recovery is seen only in the whole stack (fewer than " + EXPORT_SUB_STACKS + " sub-stacks at signal-to-noise "
                         + (int) EXPORT_SNR + "): it refines the orbit but is not exported";
+            }
+            if (!knownProblems.isEmpty()) {
+                return "the known-object check was incomplete (" + String.join("; ", knownProblems)
+                        + "): check again before exporting";
             }
             if (!knownObjectsChecked) return "the recovery has not been checked against the known objects near the find";
             if (!agreeingKnown.isEmpty()) {
@@ -128,13 +179,16 @@ public final class RecoveryReport {
         List<SubStack> clear = measured.stream().filter(m -> m.centroid() && m.snr() >= EXPORT_SNR).toList();
         List<Map<String, Object>> positions = new ArrayList<>();
         if (clear.size() >= EXPORT_SUB_STACKS) {
-            for (SubStack m : clear) positions.add(position(number(files, m.frame()), m.x(), m.y(), m.starWidth(), m.snr()));
+            for (SubStack m : clear) {
+                positions.add(position(number(files, m.frame()), m.x(), m.y(), m.starWidth(), m.snr(),
+                        m.frames(), m.midpointMillis(), m.exposureMillis()));
+            }
         } else {
             // The whole stack's place at the middle frame, its error widened by the search's whole-pixel rounding.
             double[] at = result.at(result.framesOnPath() / 2);
             double width = result.starWidthPixels();
             double sigma = Math.hypot(width / (2.3548 * result.snr()), WHOLE_STACK_EXTRA_PIXELS);
-            positions.add(position(result.centre().number(), at[0], at[1], width, width / (2.3548 * sigma)));
+            positions.add(position(result.centre().number(), at[0], at[1], width, width / (2.3548 * sigma), 1, 0L, 0L));
         }
         Map<String, Object> finding = new LinkedHashMap<>();
         finding.put("id", OBJECT_ID);
@@ -162,6 +216,14 @@ public final class RecoveryReport {
             at.put("decRateArcsecPerHour", round(sky.decRateArcsecPerHour()));
             recovery.put("place", at);
         }
+        if (path.site() != null) {
+            Map<String, Object> site = new LinkedHashMap<>();
+            site.put("latitudeDeg", path.site().latitudeDeg());
+            site.put("longitudeDeg", path.site().longitudeDeg());
+            site.put("altitudeMeters", path.site().altitudeMeters());
+            if (path.site().source() != null) site.put("source", path.site().source());
+            recovery.put("site", site);
+        }
         recovery.put("subStacks", measured.stream().map(m -> {
             Map<String, Object> s = new LinkedHashMap<>();
             s.put("frame", m.frame());
@@ -169,6 +231,9 @@ public final class RecoveryReport {
             s.put("y", round(m.y()));
             s.put("centroid", m.centroid());
             s.put("snr", round(m.snr()));
+            if (m.frames() > 1) s.put("frames", m.frames());
+            if (m.midpointMillis() > 0L) s.put("midpointMillis", m.midpointMillis());
+            if (m.exposureMillis() > 0L) s.put("exposureMillis", m.exposureMillis());
             return s;
         }).toList());
         recovery.put("clearSubStacks", clear.size());
@@ -250,11 +315,21 @@ public final class RecoveryReport {
             throw new IOException("The known objects could not be fetched (" + why + "); check again later.");
         }
         var matches = NearbyKnown.near(check.place(), NearbyKnown.at(fetched.bodies, check.timeMillis()));
+        List<String> problems = fetched.problems == null ? List.of()
+                : fetched.problems.stream().filter(p -> p != null && !p.isBlank()).toList();
+        boolean complete = problems.isEmpty();
         File file = new File(reportFolder, FILE);
         JsonObject data = JsonParser.parseString(Files.readString(file.toPath(), StandardCharsets.UTF_8)).getAsJsonObject();
         JsonObject recovery = data.getAsJsonObject("recovery");
-        recovery.addProperty("knownObjectsChecked", true);
+        recovery.addProperty("knownObjectsChecked", complete);
         recovery.addProperty("knownCheckedUtc", now.toString());
+        if (complete) {
+            recovery.remove("knownProblems");
+        } else {
+            JsonArray problemArray = new JsonArray();
+            for (String p : problems) problemArray.add(p);
+            recovery.add("knownProblems", problemArray);
+        }
         JsonArray near = new JsonArray();
         for (var m : matches) {
             JsonObject k = new JsonObject();
@@ -286,10 +361,18 @@ public final class RecoveryReport {
             throw new IOException("The session's frames cannot be read: " + unreadable.getMessage(), unreadable);
         }
         SolarSystemQuery.Observer observer;
-        try {
-            observer = SolarSystemQuery.observer(files, config);
-        } catch (IllegalArgumentException noSite) {
-            throw new IOException(noSite.getMessage());
+        ObservingSite headerSite = ObservingSite.fromHeaders(files, config == null ? null : config.siteAltitude);
+        ObservingSite savedSite = headerSite == null ? savedSite(reportFolder) : null;
+        if (headerSite != null) {
+            observer = new SolarSystemQuery.Observer(null, headerSite, "site from the FITS header");
+        } else if (savedSite != null) {
+            observer = new SolarSystemQuery.Observer(null, savedSite, "site saved with the recovery report");
+        } else {
+            try {
+                observer = SolarSystemQuery.observer(files, config);
+            } catch (IllegalArgumentException noSite) {
+                throw new IOException(noSite.getMessage());
+            }
         }
         KnownCheck check = knownCheck(reportFolder, observer);
         var fetched = new SolarSystemClient().fetchNear(check.query(), List.<double[]>of(new double[]{check.place().ra(), check.place().dec()}),
@@ -328,7 +411,12 @@ public final class RecoveryReport {
 
     /** The known objects near a kept find, worded for the user: none, or each with its distance and whether it moves alike. */
     public static String knownWords(Info info) {
-        if (info == null || !info.knownObjectsChecked()) return "The known objects near the find have not been checked.";
+        if (info == null) return "The known objects near the find have not been checked.";
+        if (!info.knownProblems().isEmpty()) {
+            return "The known-object check was incomplete (" + String.join("; ", info.knownProblems())
+                    + "): check again before exporting.";
+        }
+        if (!info.knownObjectsChecked()) return "The known objects near the find have not been checked.";
         String itself = info.itself().isEmpty() ? "" : "The find is where " + String.join("; ", info.itself())
                 + " is predicted, as the object is identified. ";
         if (info.agreeingKnown().isEmpty()) {
@@ -336,6 +424,25 @@ public final class RecoveryReport {
         }
         return "Known objects near the find that move as it does: " + String.join("; ", info.agreeingKnown())
                 + ". The find may be one of them; it is not exported.";
+    }
+
+    /** Returns the observing site persisted with a recovery report, or null when absent or not a recovery report. */
+    public static ObservingSite savedSite(File reportFolder) {
+        JsonObject r = recovery(reportFolder);
+        if (r == null || !r.has("site") || !r.get("site").isJsonObject()) return null;
+        try {
+            JsonObject s = r.getAsJsonObject("site");
+            double lat = s.get("latitudeDeg").getAsDouble();
+            double lon = s.get("longitudeDeg").getAsDouble();
+            double alt = s.has("altitudeMeters") && s.get("altitudeMeters").isJsonPrimitive()
+                    ? s.get("altitudeMeters").getAsDouble() : 0.0;
+            String source = s.has("source") && s.get("source").isJsonPrimitive()
+                    ? s.get("source").getAsString() : "Recovery report";
+            if (!Double.isFinite(lat) || !Double.isFinite(lon) || !Double.isFinite(alt)) return null;
+            return new ObservingSite(lat, lon, alt, source);
+        } catch (RuntimeException unreadable) {
+            return null;
+        }
     }
 
     private static JsonObject recovery(File reportFolder) {
@@ -347,13 +454,19 @@ public final class RecoveryReport {
         }
     }
 
-    private static Map<String, Object> position(int frameNumber, double x, double y, double fwhm, double snr) {
+    private static Map<String, Object> position(int frameNumber, double x, double y, double fwhm, double snr,
+                                                int stackedFrames, long midpointMillis, long exposureMillis) {
         Map<String, Object> p = new LinkedHashMap<>();
         p.put("frameNumber", frameNumber);
         p.put("x", x);
         p.put("y", y);
         p.put("fwhm", fwhm);
         p.put("snr", snr);
+        if (stackedFrames > 1 && midpointMillis > 0L && exposureMillis > 0L) {
+            p.put("stackedFrames", stackedFrames);
+            p.put("midpointMillis", midpointMillis);
+            p.put("exposureMillis", exposureMillis);
+        }
         return p;
     }
 
@@ -383,10 +496,16 @@ public final class RecoveryReport {
                     }
                 }
             }
+            List<String> knownProblems = new ArrayList<>();
+            if (r.has("knownProblems") && r.get("knownProblems").isJsonArray()) {
+                for (JsonElement e : r.getAsJsonArray("knownProblems")) {
+                    if (e.isJsonPrimitive()) knownProblems.add(e.getAsString());
+                }
+            }
             return new Info(r.has("object") ? r.get("object").getAsString() : null, r.get("verdict").getAsString(),
                     r.has("snr") ? r.get("snr").getAsDouble() : Double.NaN, r.has("clearSubStacks") ? r.get("clearSubStacks").getAsInt() : 0,
-                    r.has("knownObjectsChecked") && r.get("knownObjectsChecked").getAsBoolean(),
-                    r.has("confirmedUtc") ? r.get("confirmedUtc").getAsString() : null, agreeing, itself);
+                    r.has("knownObjectsChecked") && r.get("knownObjectsChecked").getAsBoolean() && knownProblems.isEmpty(),
+                    r.has("confirmedUtc") ? r.get("confirmedUtc").getAsString() : null, agreeing, itself, knownProblems);
         } catch (RuntimeException unreadable) {
             return null;
         }

@@ -109,6 +109,11 @@ final class FollowUpPlanner extends JDialog {
     private final Timer tableDelay;
     private RecoveryPlanner.PlanPanel planPanel;
 
+    private FindOrb.Orbit activeOrbit;
+    private List<FindOrb.Orbit> activeSamples;
+    private int activeNights;
+    private Instant activeLatest;
+    private List<FollowUpSkyViews.Observed> activeObserved;
     private FollowUpForecast forecast;
     private FollowUpForecast.Limit limit;
     private Instant searchableUntil;
@@ -125,22 +130,23 @@ final class FollowUpPlanner extends JDialog {
     FollowUpPlanner(Window owner, Inputs inputs) {
         super(owner, "Follow-up planner · " + inputs.id(), ModalityType.MODELESS);
         this.inputs = inputs;
-        var listing = inputs.listing();
-        if (listing != null && listing.fromReport()) {
-            // A listed object opened from its report takes the report's fit, which may include newer nights.
-            try {
-                listing.list().update(FollowUpList.entry(listing, inputs, Instant.now()));
-            } catch (java.io.IOException failed) {
-                java.util.logging.Logger.getLogger(FollowUpPlanner.class.getName()).warning("The follow-up list was not updated: " + failed.getMessage());
-            }
-        }
-        this.forecast = new FollowUpForecast(inputs.orbit(), inputs.samples(), inputs.site(), inputs.latest(), inputs.nights());
-        this.time = inputs.latest();
-        this.searchPanel = new SessionSearchPanel(() -> new TargetedSearch.Fitted(inputs.orbit(), inputs.samples()), () -> forecast.site(),
-                inputs.id(), inputs.recovered(), inputs.config());
+        this.activeOrbit = inputs.orbit();
+        this.activeSamples = inputs.samples() == null ? List.of() : List.copyOf(inputs.samples());
+        this.activeNights = inputs.nights();
+        this.activeLatest = inputs.latest();
+        this.activeObserved = inputs.observed() == null ? List.of() : List.copyOf(inputs.observed());
+        this.forecast = new FollowUpForecast(activeOrbit, activeSamples, inputs.site(), activeLatest, activeNights);
+        this.time = activeLatest;
         var camera = inputs.camera();
         cameraWidth = camera != null && camera.hasFov() ? camera.fovWidthArcmin() : Double.NaN;
         cameraHeight = camera != null && camera.hasFov() ? camera.fovHeightArcmin() : Double.NaN;
+        var listing = inputs.listing();
+        if (listing != null && listing.fromReport()) {
+            // A listed object opened from its report takes the report's fit, which may include newer nights.
+            syncListedEntry();
+        }
+        this.searchPanel = new SessionSearchPanel(() -> new TargetedSearch.Fitted(activeOrbit, activeSamples), () -> forecast.site(),
+                inputs.id(), inputs.recovered(), inputs.config(), this::installUpdatedFit);
         player = new Timer(150, e -> step());
         tableDelay = new Timer(TABLE_DELAY_MILLIS, e -> fillTable());
         tableDelay.setRepeats(false);
@@ -279,18 +285,59 @@ final class FollowUpPlanner extends JDialog {
         return listing != null && listing.list().contains(listing.key());
     }
 
-    /** Adds the object to the follow-up list, or removes it. */
+    /** Adds the object to the follow-up list (with active site, camera and orbit), or removes it. */
     private void toggleListed() {
         var listing = inputs.listing();
         if (listing == null) return;
         try {
             if (listed()) listing.list().remove(listing.key());
-            else listing.list().put(FollowUpList.entry(listing, inputs, Instant.now()));
+            else listing.list().put(currentListEntry(Instant.now()));
         } catch (java.io.IOException failed) {
             JOptionPane.showMessageDialog(this, "The follow-up list cannot be saved: " + failed.getMessage(), "Follow-up list",
                     JOptionPane.WARNING_MESSAGE);
         }
         showListed();
+    }
+
+    /** Returns the active camera context reflecting any user overrides in the planner fields. */
+    private RecoveryPlanner.CameraContext currentCamera() {
+        double fwhm = inputs.camera() == null ? Double.NaN : inputs.camera().fwhmArcsec();
+        return Double.isFinite(cameraWidth) && Double.isFinite(cameraHeight)
+                ? new RecoveryPlanner.CameraContext(cameraWidth, cameraHeight, fwhm)
+                : inputs.camera();
+    }
+
+    /** Builds a {@link FollowUpList.Entry} reflecting the planner's active orbit, site, camera and observations. */
+    private FollowUpList.Entry currentListEntry(Instant now) {
+        return FollowUpList.entry(inputs.listing(), activeOrbit, activeSamples, activeNights, activeLatest,
+                forecast.site(), currentCamera(), activeObserved, inputs.faintMover(), now);
+    }
+
+    /** Updates an existing follow-up list entry with the planner's current state without adding unlisted objects. */
+    private void syncListedEntry() {
+        var listing = inputs.listing();
+        if (listing == null) return;
+        try {
+            listing.list().update(currentListEntry(Instant.now()));
+        } catch (java.io.IOException failed) {
+            java.util.logging.Logger.getLogger(FollowUpPlanner.class.getName()).warning("The follow-up list was not updated: " + failed.getMessage());
+        }
+    }
+
+    /** Replaces the active orbit and ensemble after a linked recovery refits, refreshing forecast, table and list entry. */
+    void installUpdatedFit(SessionSearchPanel.LinkOutcome outcome) {
+        if (outcome == null || outcome.orbit() == null) return;
+        activeOrbit = outcome.orbit();
+        activeSamples = outcome.samples();
+        activeNights = outcome.nights();
+        if (outcome.latest() != null) activeLatest = outcome.latest();
+        if (!outcome.observed().isEmpty()) activeObserved = outcome.observed();
+        forecast = new FollowUpForecast(activeOrbit, activeSamples, forecast.site(), activeLatest, activeNights);
+        planPanel = null;
+        syncListedEntry();
+        updateHeader();
+        startForecast(time != null && !time.isBefore(activeLatest) ? time : null);
+        if (tabs.getSelectedComponent() == tablePanel) fillTable();
     }
 
     private void showListed() {
@@ -400,7 +447,7 @@ final class FollowUpPlanner extends JDialog {
             var path = current.path(night.start(), night.end());
             var next = new FollowUpSkyViews.Scene(inputs.id(), at, prediction, current.site(), night, path,
                     RecoveryEphemeris.sun(at), RecoveryEphemeris.moon(at), width, height, current.oneNight(),
-                    inputs.observed(), stars, starLimit);
+                    activeObserved, stars, starLimit);
             SwingUtilities.invokeLater(() -> {
                 if (sceneGeneration.get() != generation) return;
                 scene = next;
@@ -445,11 +492,11 @@ final class FollowUpPlanner extends JDialog {
 
     private void updateHeader() {
         StringBuilder text = new StringBuilder("<html><b>").append(escape(inputs.id())).append("</b> · ")
-                .append(inputs.nights()).append(inputs.nights() == 1 ? " night" : " nights").append(" in the fit · latest observation ")
-                .append(FollowUpSkyViews.TIME.format(inputs.latest()));
+                .append(activeNights).append(activeNights == 1 ? " night" : " nights").append(" in the fit · latest observation ")
+                .append(FollowUpSkyViews.TIME.format(activeLatest));
         if (limit != null) text.append(" · followed until ").append(FollowUpSkyViews.TIME.format(limit.end()))
                 .append(" (").append(escape(limit.reason())).append(")");
-        if (!forecast.hasUncertainty()) text.append("<br>This fit has no uncertainty estimate: the positions are shown without one.");
+        if (!forecast.hasUncertainty()) text.append("<br>Sky uncertainty unavailable for this fit: only nominal positions are shown.");
         else if (forecast.oneNight()) text.append("<br>One night only: the possible positions come from that night's short arc. "
                 + "Their ellipse is usually larger than the real uncertainty, though the object may also lie outside it.");
         header.setText(text.append("</html>").toString());
@@ -490,6 +537,8 @@ final class FollowUpPlanner extends JDialog {
                         : mosaic.totalPanels() + " camera fields along the long axis<br>");
             }
             if (shown.oneNight()) s.append("<i>One night: the ellipse is usually too large, and the object may lie outside</i><br>");
+        } else if (!forecast.hasUncertainty()) {
+            s.append("<br><b>Uncertainty (3σ)</b><br>Sky uncertainty unavailable (nominal positions only)<br>");
         }
         s.append("<br>").append(recoveryHtml(point));
         return s.append("</html>").toString();
@@ -501,7 +550,13 @@ final class FollowUpPlanner extends JDialog {
      */
     String recoveryHtml(RecoveryEphemeris.Point point) {
         StringBuilder s = new StringBuilder("<b>Recovery</b><br>");
-        boolean searchable = point.ellipse() == null || FollowUpForecast.searchable(point);
+        if (!forecast.hasUncertainty() || point.ellipse() == null) {
+            s.append("Sky uncertainty unavailable: this fit gives nominal positions only, without a 3σ sky ellipse. ")
+                    .append("Refit with the built-in solver for an uncertainty reach and automatic targeted search, ")
+                    .append("or run detection on the session and link the object found with <i>Link another night…</i>.<br>");
+            return s.toString();
+        }
+        boolean searchable = FollowUpForecast.searchable(point);
         String limitText = TargetedSearch.arc(PredictionReach.SEARCHABLE_ARCSEC);
         if (searchable) {
             s.append("Targeted search possible: the uncertainty is within ").append(limitText)
@@ -573,8 +628,8 @@ final class FollowUpPlanner extends JDialog {
         var camera = Double.isFinite(cameraWidth)
                 ? new RecoveryPlanner.CameraContext(cameraWidth, cameraHeight,
                 inputs.camera() == null ? Double.NaN : inputs.camera().fwhmArcsec()) : null;
-        planPanel = RecoveryPlanner.panel(inputs.id(), inputs.orbit(), inputs.samples(), inputs.nights(),
-                inputs.latest().toEpochMilli(), forecast.site(), inputs.itf(), inputs.itfSnapshot(), camera, time,
+        planPanel = RecoveryPlanner.panel(inputs.id(), activeOrbit, activeSamples, activeNights,
+                activeLatest.toEpochMilli(), forecast.site(), inputs.itf(), inputs.itfSnapshot(), camera, time,
                 inputs.savePlan());
         tablePanel.add(planPanel, BorderLayout.CENTER);
         tablePanel.revalidate();
@@ -610,6 +665,7 @@ final class FollowUpPlanner extends JDialog {
         forecast = forecast.at(site);
         planPanel = null;
         status.setText(" ");
+        syncListedEntry();
         startForecast(time);
         if (tabs.getSelectedComponent() == tablePanel) fillTable();
     }
@@ -629,6 +685,7 @@ final class FollowUpPlanner extends JDialog {
             cameraHeight = height;
             planPanel = null;
             status.setText(" ");
+            syncListedEntry();
             showTime(time);
             if (tabs.getSelectedComponent() == tablePanel) fillTable();
         } catch (NumberFormatException invalid) {
@@ -712,6 +769,8 @@ final class FollowUpPlanner extends JDialog {
         }
     }
 
+    FindOrb.Orbit activeOrbit() { return activeOrbit; }
+    int activeNights() { return activeNights; }
     FollowUpSkyViews.Scene scene() { return scene; }
     FollowUpForecast.Limit limit() { return limit; }
     List<FollowUpForecast.Window> windows() { return windows; }

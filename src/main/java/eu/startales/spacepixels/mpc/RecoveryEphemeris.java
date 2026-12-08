@@ -413,7 +413,71 @@ public final class RecoveryEphemeris {
             maxMinor = tmp;
             paDeg = (paDeg + 90.0) % 180.0;
         }
+        double alignedPhi = Math.toRadians(paDeg);
+        double aE = Math.sin(alignedPhi), aN = Math.cos(alignedPhi);
+        double[] absAlong = new double[n];
+        double[] absAcross = new double[n];
+        double a0 = Math.max(0.05, maxMajor);
+        double b0 = Math.max(0.05, maxMinor);
+        double maxNormSq = 0.0;
+        for (int i = 0; i < n; i++) {
+            double u = Math.abs(east[i] * aE + north[i] * aN);
+            double v = Math.abs(-east[i] * aN + north[i] * aE);
+            absAlong[i] = u;
+            absAcross[i] = v;
+            double normSq = (u * u) / (a0 * a0) + (v * v) / (b0 * b0);
+            if (normSq > maxNormSq) maxNormSq = normSq;
+        }
+        if (maxNormSq > 1.0) {
+            // Find the aspect ratio r = b / a in (0, 1] minimizing semi-axis sum (a + b) while enclosing every sample.
+            // Unlike uniform scaling, this avoids inflating a thin curved LOV's major axis by sqrt(2) for a small
+            // cross-axis deflection while reducing to the exact enclosing circle on isotropic 2D clouds.
+            double lo = Math.log(1e-4);
+            double hi = 0.0;
+            double phiGold = (Math.sqrt(5.0) - 1.0) * 0.5;
+            double c = hi - phiGold * (hi - lo);
+            double d = lo + phiGold * (hi - lo);
+            double fc = enclosingSemiAxisSum(absAlong, absAcross, Math.exp(c));
+            double fd = enclosingSemiAxisSum(absAlong, absAcross, Math.exp(d));
+            for (int iter = 0; iter < 32; iter++) {
+                if (fc < fd) {
+                    hi = d;
+                    d = c;
+                    fd = fc;
+                    c = hi - phiGold * (hi - lo);
+                    fc = enclosingSemiAxisSum(absAlong, absAcross, Math.exp(c));
+                } else {
+                    lo = c;
+                    c = d;
+                    fc = fd;
+                    d = lo + phiGold * (hi - lo);
+                    fd = enclosingSemiAxisSum(absAlong, absAcross, Math.exp(d));
+                }
+            }
+            double bestR = Math.exp(0.5 * (lo + hi));
+            double bestSum = enclosingSemiAxisSum(absAlong, absAcross, bestR);
+            double circleSum = enclosingSemiAxisSum(absAlong, absAcross, 1.0);
+            if (circleSum < bestSum) bestR = 1.0;
+            double a = enclosingSemiMajor(absAlong, absAcross, bestR) * (1.0 + 1e-9);
+            maxMajor = a;
+            maxMinor = a * bestR;
+        }
         return new UncertaintyEllipse(maxMajor, maxMinor, paDeg, n);
+    }
+
+    /** Smallest semi-major axis {@code a} enclosing all {@code (u, v)} samples at fixed aspect ratio {@code r = b / a}. */
+    private static double enclosingSemiMajor(double[] absAlong, double[] absAcross, double r) {
+        double a = 0.05;
+        for (int i = 0; i < absAlong.length; i++) {
+            double req = Math.hypot(absAlong[i], absAcross[i] / r);
+            if (req > a) a = req;
+        }
+        return a;
+    }
+
+    /** Objective {@code a + b} minimized over aspect ratio {@code r = b / a} to tighten the enclosing ellipse. */
+    private static double enclosingSemiAxisSum(double[] absAlong, double[] absAcross, double r) {
+        return enclosingSemiMajor(absAlong, absAcross, r) * (1.0 + r);
     }
 
     /** Propagates heliocentric state with N-body perturbations + light-time iteration and extracts distances & phase. */

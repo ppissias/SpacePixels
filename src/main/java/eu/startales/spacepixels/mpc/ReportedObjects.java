@@ -33,9 +33,23 @@ public final class ReportedObjects {
 
     /**
      * One position: a measured centroid of a track (with the detection's FWHM in pixels and signal-to-noise, null when
-     * the report did not keep them), or a fitted faint-mover position (FWHM and SNR null). Frame numbers are one-based.
+     * the report did not keep them), a stacked recovery sub-stack (carrying {@code stackedFrames > 1}, weighted
+     * {@code midpointMillis} and total {@code exposureMillis}), or a fitted faint-mover position (FWHM and SNR null).
+     * Frame numbers are one-based.
      */
-    public record Position(int frameNumber, double x, double y, Double fwhm, Double snr) { }
+    public record Position(int frameNumber, double x, double y, Double fwhm, Double snr,
+                           Integer stackedFrames, Long midpointMillis, Long exposureMillis) {
+        /** Convenience constructor for ordinary single-frame positions without stacked-image provenance. */
+        public Position(int frameNumber, double x, double y, Double fwhm, Double snr) {
+            this(frameNumber, x, y, fwhm, snr, null, null, null);
+        }
+
+        /** Whether this position was measured on a multi-frame stack with saved midpoint and total exposure. */
+        public boolean stacked() {
+            return stackedFrames != null && stackedFrames > 1 && midpointMillis != null && midpointMillis > 0
+                    && exposureMillis != null && exposureMillis > 0;
+        }
+    }
 
     /** A faint mover's fitted straight motion: its place at a reference time (UTC ms) and its rate in pixels per minute. */
     public record Motion(double x, double y, long referenceMillis, double vxPerMinute, double vyPerMinute) { }
@@ -147,8 +161,14 @@ public final class ReportedObjects {
             var positions = new ArrayList<Position>();
             for (JsonElement p : array(finding, "positions")) {
                 JsonObject position = p.getAsJsonObject();
+                Integer stackedFrames = position.has("stackedFrames") && position.get("stackedFrames").isJsonPrimitive()
+                        ? position.get("stackedFrames").getAsInt() : null;
+                Long midpointMillis = position.has("midpointMillis") && position.get("midpointMillis").isJsonPrimitive()
+                        ? position.get("midpointMillis").getAsLong() : null;
+                Long exposureMillis = position.has("exposureMillis") && position.get("exposureMillis").isJsonPrimitive()
+                        ? position.get("exposureMillis").getAsLong() : null;
                 positions.add(new Position(integer(position, "frameNumber"), number(position, "x", Double.NaN), number(position, "y", Double.NaN),
-                        optional(position, "fwhm"), optional(position, "snr")));
+                        optional(position, "fwhm"), optional(position, "snr"), stackedFrames, midpointMillis, exposureMillis));
             }
             objects.add(object(id, TRACK, identifications.get(id), positions, null));
         }

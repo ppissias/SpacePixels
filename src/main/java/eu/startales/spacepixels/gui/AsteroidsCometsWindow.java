@@ -3663,11 +3663,12 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         }.execute();
     }
 
-    /** What keeping a recovery of the object does: links it here, and asks about the known objects near the find. */
+    /** What keeping a recovery of the object does: links it here, refits the orbit, and checks known objects near it. */
     private SessionSearchPanel.Keeper recoveryKeeper(String objectId) {
         return new SessionSearchPanel.Keeper() {
-            @Override public void link(File folder) {
-                linkRecovery(objectId, folder);
+            @Override public void link(File folder,
+                                       java.util.function.BiConsumer<SessionSearchPanel.LinkOutcome, String> onComplete) {
+                linkRecovery(objectId, folder, onComplete);
             }
 
             @Override public eu.startales.spacepixels.mpc.RecoveryReport.Info checkKnown(File folder) throws Exception {
@@ -3679,25 +3680,126 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
     }
 
     /**
-     * Links a recovery kept in the Follow-up planner (a report holding only the recovered object) to the object, and
-     * fits its orbit again with the new night.
+     * Links a recovery kept in the Follow-up planner (a report holding only the recovered object) to the object,
+     * refits its orbit with the built-in solver on all linked nights, installs the updated orbit, and reports the
+     * outcome (or failure) back to the planner on the EDT.
      */
-    private void linkRecovery(String objectId, File recoveryFolder) {
+    private void linkRecovery(String objectId, File recoveryFolder,
+                              java.util.function.BiConsumer<SessionSearchPanel.LinkOutcome, String> onComplete) {
+        var object = report.objects().stream().filter(o -> o.id().equals(objectId)).findFirst().orElse(null);
+        List<MpcObservation> ownChosen = object == null ? List.of() : List.copyOf(chosenObservations(object));
+        ObservingSite thisSite = resolvedSite();
+        boolean builtIn = useBuiltInOrbitSolver();
         AppConfig config = settings.getConfig();
         String latitude = config.siteLat, longitude = config.siteLong, altitude = config.siteAltitude;
-        writeOnWorker(() -> {
-            NightLinks.Night other = openNight(recoveryFolder, latitude, longitude, altitude);
-            NightLinks.link(thisNight, objectId, other, eu.startales.spacepixels.mpc.RecoveryReport.OBJECT_ID);
-            return null;
-        }, problem -> {
-            if (problem != null) {
-                nightsLabel.setHtml(escape("The recovered night was kept in " + recoveryFolder.getName() + " but not linked: " + problem));
-                return;
+        File reportFolder = report.folder();
+        long sessionStart = report.sessionStartMillis();
+
+        record RefitBundle(OrbitDetermination.Solution fit, OrbitDetermination.Solution alone, int totalNights,
+                           long latestMillis, String siteNote, List<FollowUpSkyViews.Observed> observed, String note) { }
+
+        new SwingWorker<RefitBundle, Void>() {
+            @Override protected RefitBundle doInBackground() throws Exception {
+                NightLinks.Night other = openNight(recoveryFolder, latitude, longitude, altitude);
+                NightLinks.link(thisNight, objectId, other, eu.startales.spacepixels.mpc.RecoveryReport.OBJECT_ID);
+
+                // Reload all linked nights (including the newly linked recovery) to refit consistently.
+                var linked = NightLinks.linked(reportFolder, objectId);
+                List<LinkedExport.Night> linkedNights = new ArrayList<>();
+                for (var ref : linked.nights()) {
+                    try {
+                        var night = openNight(ref.folder(), latitude, longitude, altitude);
+                        var linkedObj = night.object(ref.objectId());
+                        if (linkedObj == null) continue;
+                        var saved = SavedMeasurements.load(ref.folder()).get(ref.objectId());
+                        var obs = linkedObj.measured() ? night.observations(linkedObj)
+                                : (saved == null ? List.<MpcObservation>of() : saved.restoredSubStackObservations());
+                        linkedNights.add(new LinkedExport.Night(night, linkedObj, obs,
+                                SavedMeasurements.selectedOrDefault(obs, saved),
+                                MpcRecords.load(ref.folder()).get(ref.objectId())));
+                    } catch (Exception ignored) {
+                        // Other unreadable nights are surfaced by readOtherNights().
+                    }
+                }
+                List<OrbitDetermination.SitedObservation> allSited = new ArrayList<>();
+                for (var o : ownChosen) allSited.add(new OrbitDetermination.SitedObservation(o, thisSite));
+                long latest = ownChosen.stream().mapToLong(MpcObservation::midpointMillis).max().orElse(sessionStart);
+                List<List<MpcObservation>> otherObsLists = new ArrayList<>();
+                int totalNights = 1;
+                for (var night : linkedNights) {
+                    var picked = night.chosen();
+                    if (picked.isEmpty()) continue;
+                    totalNights++;
+                    otherObsLists.add(picked);
+                    ObservingSite nightSite = night.night().site() != null ? night.night().site() : thisSite;
+                    for (var o : picked) {
+                        allSited.add(new OrbitDetermination.SitedObservation(o, nightSite));
+                        if (o.midpointMillis() > latest) latest = o.midpointMillis();
+                    }
+                }
+                List<FollowUpSkyViews.Observed> observed = observedPositions(ownChosen, otherObsLists);
+                String siteNote = totalNights > 1 ? combinedSiteSourceLabel(thisSite, linkedNights) : siteSourceLabel(thisSite);
+                if (!builtIn) {
+                    return new RefitBundle(null, null, totalNights, latest, siteNote, observed,
+                            "Re-run Find_Orb in Asteroids & Comets to refit with the new night.");
+                }
+                if (allSited.size() < 3) {
+                    return new RefitBundle(null, null, totalNights, latest, siteNote, observed,
+                            "Fewer than three observations are available to refit the orbit.");
+                }
+                try {
+                    OrbitDetermination.Solution fit = OrbitDetermination.fitSited(allSited);
+                    OrbitDetermination.Solution alone = null;
+                    if (totalNights > 1 && ownChosen.size() >= 3) {
+                        try {
+                            alone = OrbitDetermination.fit(ownChosen, thisSite);
+                        } catch (IllegalArgumentException ignored) {
+                            // Single-night comparison is optional.
+                        }
+                    }
+                    return new RefitBundle(fit, alone, totalNights, latest, siteNote, observed, null);
+                } catch (RuntimeException refitFailed) {
+                    return new RefitBundle(null, null, totalNights, latest, siteNote, observed,
+                            "Orbit refit failed (" + refitFailed.getMessage() + "); refit in Asteroids & Comets.");
+                }
             }
-            forgetOrbit(objectId);
-            if (shown != null && shown.id().equals(objectId)) updateOrbit();
-            readOtherNights();
-        });
+
+            @Override protected void done() {
+                if (closed) return;
+                try {
+                    RefitBundle bundle = get();
+                    if (bundle.fit() != null) {
+                        orbits.put(objectId, bundle.fit().orbit());
+                        orbitSamples.put(objectId, bundle.fit().sampleOrbits());
+                        orbitRecoverySamples.put(objectId, bundle.fit().recoverySamples());
+                        orbitSiteSources.put(objectId, bundle.siteNote());
+                        orbitNights.put(objectId, bundle.totalNights());
+                        if (bundle.alone() == null) singleNightOrbits.remove(objectId);
+                        else singleNightOrbits.put(objectId, bundle.alone().orbit());
+                        orbitProblems.remove(objectId);
+                    } else {
+                        forgetOrbit(objectId);
+                    }
+                    if (shown != null && shown.id().equals(objectId)) updateOrbit();
+                    readOtherNights();
+                    if (onComplete != null) {
+                        var outcome = new SessionSearchPanel.LinkOutcome(
+                                bundle.fit() == null ? null : bundle.fit().orbit(),
+                                bundle.fit() == null ? List.of() : bundle.fit().recoverySamples(),
+                                bundle.totalNights(),
+                                Instant.ofEpochMilli(bundle.latestMillis()),
+                                bundle.observed(),
+                                bundle.note());
+                        onComplete.accept(outcome, null);
+                    }
+                } catch (Exception e) {
+                    Throwable cause = e.getCause() == null ? e : e.getCause();
+                    String problem = cause.getMessage() == null ? cause.getClass().getSimpleName() : cause.getMessage();
+                    nightsLabel.setHtml(escape("The recovered night was kept in " + recoveryFolder.getName() + " but not linked: " + problem));
+                    if (onComplete != null) onComplete.accept(null, problem);
+                }
+            }
+        }.execute();
     }
 
     /** Lets the user pick the other night's object that is this one, then writes the link beside both reports. */

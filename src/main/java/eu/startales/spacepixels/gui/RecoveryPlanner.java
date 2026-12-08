@@ -76,6 +76,10 @@ final class RecoveryPlanner {
         JButton calculate = new JButton("Update plan");
         JButton copy = new JButton("Copy plan");
         JButton save = new JButton("Save plan…");
+        if (savePlan == null) {
+            save.setVisible(false);
+            save.setEnabled(false);
+        }
 
         JPanel controls = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 4));
         controls.add(new JLabel("Start UTC"));
@@ -103,7 +107,7 @@ final class RecoveryPlanner {
                 String planText = buildPlanText(id, orbit, samples, nights, referenceUtc, time, step, count,
                         site, itf, snapshot, camera);
                 output.setText(planText);
-                save.setEnabled(true);
+                save.setEnabled(savePlan != null);
                 copy.setEnabled(true);
             } catch (java.time.DateTimeException | ArithmeticException invalid) {
                 output.setText("Enter a UTC instant such as 2026-11-30T21:30:00Z.");
@@ -148,6 +152,7 @@ final class RecoveryPlanner {
             }
         });
         save.addActionListener(e -> {
+            if (savePlan == null) return;
             refresh.run();
             if (save.isEnabled()) savePlan.accept(output.getText());
         });

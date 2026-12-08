@@ -20,6 +20,7 @@ import eu.startales.spacepixels.fits.ObservingSite;
 import eu.startales.spacepixels.fits.WcsSolutionResolver;
 import eu.startales.spacepixels.platesolve.PlateSolveService;
 import eu.startales.spacepixels.platesolve.SessionSolving;
+import eu.startales.spacepixels.mpc.FindOrb;
 import eu.startales.spacepixels.mpc.PredictionReach;
 import eu.startales.spacepixels.mpc.RecoveryReport;
 import eu.startales.spacepixels.mpc.TargetedSearch;
@@ -76,13 +77,33 @@ final class SessionSearchPanel extends JPanel {
     private final Supplier<ObservingSite> site;
     private final String object;
     private final Keeper kept;
+    private final Consumer<LinkOutcome> onFitUpdated;
     private final JButton keep = new JButton("Keep as a recovered night…");
+    private final JButton retryLink = new JButton("Retry linking");
     private final JButton checkKnown = new JButton("Check known objects");
 
-    /** What keeping a find does beyond writing it: links it to the object, and asks about the known objects near it. */
+    /** Result of linking a kept recovery and refitting the orbit; {@code orbit} may be null when no refit ran. */
+    record LinkOutcome(FindOrb.Orbit orbit, List<FindOrb.Orbit> samples, int nights, java.time.Instant latest,
+                       List<FollowUpSkyViews.Observed> observed, String note) {
+        LinkOutcome {
+            samples = samples == null ? List.of() : List.copyOf(samples);
+            observed = observed == null ? List.of() : List.copyOf(observed);
+        }
+    }
+
+    /** What keeping a find does beyond writing it: links it to the object, refits, and checks known objects near it. */
     interface Keeper {
-        /** Links the kept recovery's report folder to the object and fits again; on the event thread. */
-        void link(File folder);
+        /**
+         * Links the kept recovery's report folder to the object and refits its orbit; must invoke {@code onComplete}
+         * on the event thread with either the outcome (and null error) or null outcome (and non-null error message).
+         */
+        default void link(File folder, BiConsumer<LinkOutcome, String> onComplete) {
+            link(folder);
+            onComplete.accept(null, null);
+        }
+
+        /** Convenience synchronous hook for callers/tests that do not need async completion or refitting. */
+        default void link(File folder) { }
 
         /** Asks the known-object services about the find and records the answer; on the search thread, may take a minute. */
         RecoveryReport.Info checkKnown(File folder) throws Exception;
@@ -150,6 +171,8 @@ final class SessionSearchPanel extends JPanel {
     private File keptFolder;
     private String keptText;
     private RecoveryReport.Info knownInfo;
+    private boolean linking;
+    private boolean linkFailed;
     private volatile AtomicBoolean running;
     private volatile Future<?> currentTask;
 
@@ -164,8 +187,15 @@ final class SessionSearchPanel extends JPanel {
      */
     SessionSearchPanel(Supplier<TargetedSearch.Fitted> fit, Supplier<ObservingSite> site, String object, Keeper kept,
                        Supplier<AppConfig> config) {
+        this(fit, site, object, kept, config, null);
+    }
+
+    /** As {@link #SessionSearchPanel(Supplier, Supplier, String, Keeper, Supplier)}, notifying {@code onFitUpdated} when a linked recovery refits the orbit. */
+    SessionSearchPanel(Supplier<TargetedSearch.Fitted> fit, Supplier<ObservingSite> site, String object, Keeper kept,
+                       Supplier<AppConfig> config, Consumer<LinkOutcome> onFitUpdated) {
         super(new BorderLayout());
         this.config = config;
+        this.onFitUpdated = onFitUpdated;
         prepareButton.setToolTipText("Prepare the frames here as for detection, plate-solve one frame, check the solution against "
                 + "Gaia stars, then search; the main window's session is not changed");
         prepareButton.addActionListener(e -> prepareAndSearch());
@@ -185,6 +215,8 @@ final class SessionSearchPanel extends JPanel {
         this.kept = kept;
         keep.setToolTipText("Keep this find as a small recovery report beside the session, link it to the object and fit its orbit again");
         keep.addActionListener(e -> keepFind());
+        retryLink.setToolTipText("Link the kept recovery report to the object and refit its orbit");
+        retryLink.addActionListener(e -> retryLinking());
         checkKnown.setToolTipText("Ask JPL and SkyBoT which known objects lie near the find: the export needs this");
         checkKnown.addActionListener(e -> checkKnownObjects());
         setBorder(BorderFactory.createEmptyBorder(UiStyle.space(8), UiStyle.space(8), UiStyle.space(8), UiStyle.space(8)));
@@ -215,7 +247,7 @@ final class SessionSearchPanel extends JPanel {
         top.add(left(row(search, wide, cancel)));
         top.add(Box.createVerticalStrut(UiStyle.space(6)));
         top.add(left(verdictLabel));
-        top.add(left(row(keep, checkKnown)));
+        top.add(left(row(keep, retryLink, checkKnown)));
 
         // The review keeps its own height: the space left over stays below it.
         JPanel body = new JPanel(new BorderLayout());
@@ -365,7 +397,11 @@ final class SessionSearchPanel extends JPanel {
         s.append(onPath.frames().size()).append(onPath.frames().size() == 1 ? " frame" : " frames").append(" on the predicted path");
         if (onPath.excluded() > 0) s.append(" (").append(onPath.excluded()).append(onPath.excluded() == 1 ? " frame" : " frames")
                 .append(" you excluded left out)");
-        s.append(String.format(Locale.ROOT, "; the prediction is uncertain by ±%s (3σ).<br>", TargetedSearch.arc(standard.uncertaintyArcsec())));
+        if (Double.isFinite(standard.uncertaintyArcsec())) {
+            s.append(String.format(Locale.ROOT, "; the prediction is uncertain by ±%s (3σ).<br>", TargetedSearch.arc(standard.uncertaintyArcsec())));
+        } else {
+            s.append("; sky uncertainty unavailable.<br>");
+        }
         if (standard.refusal() == null) {
             s.append("Searches ").append(area(standard)).append(".</html>");
             return s.toString();
@@ -582,8 +618,9 @@ final class SessionSearchPanel extends JPanel {
     private void keepFind() {
         Review current = review;
         if (current == null || !TargetedSearch.FOUND.equals(current.result().verdict()) || kept == null) return;
+        FitsFileInformation[] files = path == null ? null : path.files();
         List<RecoveryReport.SubStack> measured = current.measured().stream()
-                .map(a -> new RecoveryReport.SubStack(a.frame(), a.x(), a.y(), a.centroid(), a.snr(), a.starWidth())).toList();
+                .map(a -> RecoveryReport.SubStack.fromAlong(a, files)).toList();
         long clear = measured.stream().filter(m -> m.centroid() && m.snr() >= RecoveryReport.EXPORT_SNR).count();
         String export = clear >= RecoveryReport.EXPORT_SUB_STACKS
                 ? "Its " + clear + " clear sub-stacks are kept as its places. It can be sent to the MPC once checked against the "
@@ -599,7 +636,7 @@ final class SessionSearchPanel extends JPanel {
         keepNow(current, measured);
     }
 
-    /** Writes the agreed find and hands its folder on. */
+    /** Writes the agreed find, links it and refits before announcing completion and checking known objects. */
     void keepNow(Review current, List<RecoveryReport.SubStack> measured) {
         TargetedSearch.SessionPath onPath = path;
         File frames = prepared;
@@ -607,19 +644,57 @@ final class SessionSearchPanel extends JPanel {
             File folder = RecoveryReport.write(frames, onPath, object, current.result(), measured, java.time.Instant.now());
             return () -> {
                 keptFolder = folder;
-                keptText = "Kept in " + folder.getName() + " and linked to " + object + ".";
-                showKept(null);
-                kept.link(folder);
-                SwingUtilities.invokeLater(this::checkKnownObjects);
+                linkFailed = false;
+                linkKeptFolder(folder);
             };
+        });
+    }
+
+    /** Retries linking and refitting a recovery report whose previous link attempt failed. */
+    private void retryLinking() {
+        File folder = keptFolder;
+        if (folder == null || kept == null || running != null || linking) return;
+        linkKeptFolder(folder);
+    }
+
+    /** Links {@code folder} asynchronously through {@link #kept}, updates planner state on success, and handles retry on error. */
+    private void linkKeptFolder(File folder) {
+        linking = true;
+        linkFailed = false;
+        keptText = "Kept in " + folder.getName() + ". Linking to " + object + " and refitting…";
+        showKept(null);
+        showState();
+        kept.link(folder, (outcome, error) -> {
+            if (!folder.equals(keptFolder)) return;
+            linking = false;
+            if (error != null) {
+                linkFailed = true;
+                keptText = "Kept in " + folder.getName() + ", but linking failed: " + error;
+                showKept(null);
+                showState();
+                return;
+            }
+            linkFailed = false;
+            if (outcome != null && outcome.orbit() != null && onFitUpdated != null) {
+                onFitUpdated.accept(outcome);
+            }
+            String extra = outcome != null && outcome.note() != null && !outcome.note().isBlank()
+                    ? " " + outcome.note() : "";
+            keptText = (outcome != null && outcome.orbit() != null)
+                    ? "Kept in " + folder.getName() + ", linked to " + object + " and orbit refitted (" + outcome.nights() + " nights)." + extra
+                    : "Kept in " + folder.getName() + " and linked to " + object + "." + extra;
+            showKept(null);
+            showState();
+            SwingUtilities.invokeLater(this::checkKnownObjects);
         });
     }
 
     /** Asks about the known objects near the kept find, and shows the answer or why there is none. */
     private void checkKnownObjects() {
         File folder = keptFolder;
-        if (folder == null || kept == null || running != null) return;
-        TargetedSearch.Result result = review == null ? null : review.result();
+        Review current = review;
+        if (folder == null || current == null || kept == null || running != null || linking) return;
+        TargetedSearch.Result result = current.result();
         verdictLabel.setText(verdictHtml(result).replace("</html>", "<br>" + escape(keptText)
                 + "<br>Asking JPL and SkyBoT about the known objects near the find…</html>"));
         run(token -> {
@@ -635,7 +710,12 @@ final class SessionSearchPanel extends JPanel {
     }
 
     private void showKept(String known) {
-        TargetedSearch.Result result = review == null ? null : review.result();
+        Review current = review;
+        if (current == null) {
+            verdictLabel.setText(" ");
+            return;
+        }
+        TargetedSearch.Result result = current.result();
         verdictLabel.setText(verdictHtml(result).replace("</html>", "<br>" + escape(keptText)
                 + (known == null ? "" : "<br>" + escape(known)) + "</html>"));
         knownInfo = RecoveryReport.load(keptFolder);
@@ -797,6 +877,11 @@ final class SessionSearchPanel extends JPanel {
 
     private void clearResult() {
         review = null;
+        keptFolder = null;
+        keptText = null;
+        knownInfo = null;
+        linking = false;
+        linkFailed = false;
         verdictLabel.setText(" ");
         measuredLabel.setText(" ");
         pictures.removeAll();
@@ -850,11 +935,13 @@ final class SessionSearchPanel extends JPanel {
     }
 
     private void showState() {
-        boolean busy = running != null;
+        boolean busy = running != null || linking;
         keep.setVisible(kept != null);
         keep.setEnabled(!busy && review != null && TargetedSearch.FOUND.equals(review.result().verdict()) && keptFolder == null);
-        checkKnown.setVisible(kept != null && keptFolder != null);
-        checkKnown.setEnabled(!busy && keptFolder != null && (knownInfo == null || !knownInfo.knownObjectsChecked()));
+        retryLink.setVisible(kept != null && keptFolder != null && linkFailed);
+        retryLink.setEnabled(!busy && keptFolder != null && linkFailed);
+        checkKnown.setVisible(kept != null && keptFolder != null && review != null);
+        checkKnown.setEnabled(!busy && keptFolder != null && review != null && (knownInfo == null || !knownInfo.knownObjectsChecked()));
         choose.setEnabled(!busy);
         search.setEnabled(!busy && plan != null && plan.refusal() == null);
         wide.setVisible(widePlan != null);
@@ -903,13 +990,15 @@ final class SessionSearchPanel extends JPanel {
     JButton searchButton() { return search; }
     JButton wideButton() { return wide; }
     JButton keepButton() { return keep; }
+    JButton retryLinkButton() { return retryLink; }
     File keptFolder() { return keptFolder; }
     JButton checkKnownButton() { return checkKnown; }
 
     /** Keeps the shown find without asking, for tests. */
     void keepShown() {
         Review current = review;
+        FitsFileInformation[] files = path == null ? null : path.files();
         keepNow(current, current.measured().stream()
-                .map(a -> new RecoveryReport.SubStack(a.frame(), a.x(), a.y(), a.centroid(), a.snr(), a.starWidth())).toList());
+                .map(a -> RecoveryReport.SubStack.fromAlong(a, files)).toList());
     }
 }

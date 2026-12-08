@@ -139,11 +139,21 @@ final class FollowUpList {
 
     /** The entry for what the planner shows, its orbit's residuals left out (the ensemble's too). */
     static Entry entry(Listing listing, FollowUpPlanner.Inputs inputs, Instant now) {
-        List<Point> observed = inputs.observed() == null ? List.of()
-                : inputs.observed().stream().map(o -> new Point(o.time().toEpochMilli(), o.ra(), o.dec())).toList();
-        return new Entry(listing.key(), listing.label(), listing.reportFolder().getAbsolutePath(), listing.objectId(), now.toString(), now.toString(),
-                inputs.orbit(), inputs.samples().stream().map(FollowUpList::withoutResiduals).toList(), inputs.nights(),
-                inputs.latest().toEpochMilli(), inputs.site(), inputs.camera(), observed, inputs.faintMover());
+        return entry(listing, inputs.orbit(), inputs.samples(), inputs.nights(), inputs.latest(),
+                inputs.site(), inputs.camera(), inputs.observed(), inputs.faintMover(), now);
+    }
+
+    /** Builds a follow-up list entry from explicit active planner state (including custom site/camera or refitted orbit). */
+    static Entry entry(Listing listing, FindOrb.Orbit orbit, List<FindOrb.Orbit> samples, int nights, Instant latest,
+                       ObservingSite site, RecoveryPlanner.CameraContext camera, List<FollowUpSkyViews.Observed> observedList,
+                       boolean faintMover, Instant now) {
+        List<Point> observed = observedList == null ? List.of()
+                : observedList.stream().map(o -> new Point(o.time().toEpochMilli(), o.ra(), o.dec())).toList();
+        List<FindOrb.Orbit> compactSamples = samples == null ? List.of()
+                : samples.stream().map(FollowUpList::withoutResiduals).toList();
+        return new Entry(listing.key(), listing.label(), listing.reportFolder().getAbsolutePath(), listing.objectId(),
+                now.toString(), now.toString(), orbit, compactSamples, nights,
+                latest.toEpochMilli(), site, camera, observed, faintMover);
     }
 
     private static FindOrb.Orbit withoutResiduals(FindOrb.Orbit o) {

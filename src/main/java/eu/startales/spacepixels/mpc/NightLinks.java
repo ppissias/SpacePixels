@@ -226,7 +226,11 @@ public final class NightLinks {
         var resolved = WcsSolutionResolver.resolveUncorrected(null, files);
         var reduction = AstrometricReduction.create(resolved == null ? null : resolved.getTransformer(),
                 PlateSolutionCorrection.load(session), files);
-        return new Night(report, reduction, ObservingSite.resolve(files, fallbackLatitude, fallbackLongitude, fallbackAltitude),
+        ObservingSite headerSite = ObservingSite.fromHeaders(files, fallbackAltitude);
+        ObservingSite savedSite = headerSite == null ? RecoveryReport.savedSite(reportFolder) : null;
+        ObservingSite resolvedSite = headerSite != null ? headerSite
+                : (savedSite != null ? savedSite : ObservingSite.resolve(files, fallbackLatitude, fallbackLongitude, fallbackAltitude));
+        return new Night(report, reduction, resolvedSite,
                 java.util.Map.copyOf(SavedMeasurements.load(reportFolder)));
     }
 

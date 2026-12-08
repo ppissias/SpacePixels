@@ -311,7 +311,8 @@ final class LinkedObjects {
         File folder = BoardFrames.framesFolder(base, session);
         for (BoardFrames.Along a : BoardFrames.measureAlong(folder, path, SUB_STACKS)) {
             if (!a.centroid()) continue;
-            Place p = place(workspace, base, session, a.frame(), a.frames() > 1, a.x(), a.y(), true, a.snr(), a.starWidth(), a.snr(), 0, skipped);
+            Place p = place(workspace, base, session, a.frame(), a.frames() > 1, a.x(), a.y(), true, a.snr(),
+                    a.starWidth(), a.snr(), 0, a.stackFrames(), skipped);
             if (p != null) places.add(p);
         }
         return places;
@@ -324,6 +325,13 @@ final class LinkedObjects {
      */
     private static Place place(Workspace workspace, File base, String session, String frame, boolean stack, double x, double y, boolean centroid,
                                Double measuredSnr, double starWidth, double snr, double extraPixels, List<String> skipped) throws Exception {
+        return place(workspace, base, session, frame, stack, x, y, centroid, measuredSnr, starWidth, snr, extraPixels, List.of(), skipped);
+    }
+
+    /** Overload preserving constituent sub-stack frame names so stacked midpoint and total exposure are reduced via {@code observeStack}. */
+    private static Place place(Workspace workspace, File base, String session, String frame, boolean stack, double x, double y, boolean centroid,
+                               Double measuredSnr, double starWidth, double snr, double extraPixels, List<String> stackFrames,
+                               List<String> skipped) throws Exception {
         File folder = BoardFrames.framesFolder(base, session);
         String frameName = BoardFrames.frame(folder, frame).getName();
         FitsFileInformation[] files;
@@ -343,7 +351,16 @@ final class LinkedObjects {
         // The signal-to-noise that gives the centroid error with the extra pixels added: σ = FWHM / (2.355 SNR).
         double sigma = Math.hypot(starWidth / (2.3548 * snr), extraPixels);
         double effectiveSnr = starWidth / (2.3548 * sigma);
-        var observations = reduction.reduction().reducePositions(List.of(new ReportedObjects.Position(index + 1, x, y, starWidth, effectiveSnr)));
+        ReportedObjects.Position pos;
+        if (stack && stackFrames != null && stackFrames.size() > 1) {
+            var sub = eu.startales.spacepixels.mpc.RecoveryReport.SubStack.fromAlong(
+                    new BoardFrames.Along(frameName, stackFrames.size(), x, y, centroid, effectiveSnr, starWidth, stackFrames), files);
+            pos = new ReportedObjects.Position(index + 1, x, y, starWidth, effectiveSnr,
+                    sub.frames(), sub.midpointMillis(), sub.exposureMillis());
+        } else {
+            pos = new ReportedObjects.Position(index + 1, x, y, starWidth, effectiveSnr);
+        }
+        var observations = reduction.reduction().reducePositions(List.of(pos));
         if (observations.isEmpty()) {
             skipped.add(session + ": " + frameName + " has no time or sky position.");
             return null;

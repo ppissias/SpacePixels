@@ -88,7 +88,7 @@ public final class FollowUpForecast {
      */
     public Limit limit(BooleanSupplier cancelled) {
         Instant last = latest.plus(Duration.ofDays(PredictionReach.PLANNING_LIMIT_DAYS));
-        if (samples.isEmpty()) return new Limit(last, PredictionReach.PLANNING_LIMIT_DAYS + " days after the latest observation");
+        if (samples.isEmpty()) return new Limit(last, PredictionReach.PLANNING_LIMIT_DAYS + " days (sky uncertainty unavailable)");
         double limitArcmin = PredictionReach.PLANNING_LIMIT_DEGREES * 60;
         Instant usable = latest;
         for (int day = 1; day <= PredictionReach.PLANNING_LIMIT_DAYS; day++) {

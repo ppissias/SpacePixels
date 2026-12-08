@@ -243,6 +243,11 @@ public final class TargetedSearch {
         }
         int mid = frames.size() / 2;
         PathFrame centre = frames.get(mid);
+        if (radiusArcsec == null && solution.recoverySamples().isEmpty()) {
+            return new Plan("not searched: sky uncertainty is unavailable for this fit (nominal positions only); "
+                    + "refit with the built-in solver or run detection and link the object found",
+                    frames.size(), centre, Double.NaN, null, 0, 0, 0, List.of(), List.of(), null, 0, false);
+        }
         boolean beyond = radiusArcsec == null && uncertainty > PredictionReach.SEARCHABLE_ARCSEC;
         if (beyond && !wholeEllipse) {
             return new Plan(beyondLimit(uncertainty), frames.size(), centre, uncertainty, null, 0, 0, 0, List.of(), List.of(), null, 0, false);

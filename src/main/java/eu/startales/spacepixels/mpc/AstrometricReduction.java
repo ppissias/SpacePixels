@@ -85,11 +85,18 @@ public final class AstrometricReduction {
         return observations;
     }
 
-    /** The observations of a report's measured positions, in time order; positions without a frame or time are left out. */
+    /**
+     * The observations of a report's measured positions, in time order; positions without a frame or time are left out.
+     * Positions carrying stacked-image provenance ({@link ReportedObjects.Position#stacked()}) are reduced via
+     * {@link #observeStack} so aggregate exposure, stack midpoint and the ADES {@code K} note are preserved.
+     */
     public List<MpcObservation> reducePositions(List<ReportedObjects.Position> positions) {
         var observations = new ArrayList<MpcObservation>();
         for (var p : positions) {
-            MpcObservation observation = observe(p.frameNumber() - 1, p.x(), p.y(), p.fwhm(), p.snr());
+            MpcObservation observation = p.stacked()
+                    ? observeStack(p.frameNumber() - 1, p.midpointMillis(), p.exposureMillis(), p.x(), p.y(),
+                            p.fwhm() == null ? 0.0 : p.fwhm(), p.snr() == null ? 0.0 : p.snr())
+                    : observe(p.frameNumber() - 1, p.x(), p.y(), p.fwhm(), p.snr());
             if (observation != null) observations.add(observation);
         }
         observations.sort(java.util.Comparator.comparingLong(MpcObservation::midpointMillis));
