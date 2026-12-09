@@ -16,6 +16,7 @@ A request is a proposal until the maintainer decides on it. A settled choice is 
 | [F38](#f38-agent-board-the-agent-shows-results-and-the-user-reviews-them) | Agent board: the agent shows results and the user reviews them | Steps 1–2 and Board drill-down into HTML report & standalone Asteroids & Comets implemented (2026-12-09); later steps deferred |
 | [F40](#f40-sessions-with-changing-transparency-and-seeing) | Sessions with changing transparency and seeing | Report & Asteroids & Comets frame evening-out implemented (2026-12-07); main-window blink, cloudy tracks, seeing-adaptive mask and main-window chip remain |
 | [F45](#f45-faster-and-more-resilient-solar-system-predictions) | Faster and more resilient solar-system predictions | Stage 1 and within-session Horizons reuse implemented (2026-12-03, 2026-12-05); stages 2–4 remain |
+| [F54](#f54-consistent-asteroid-follow-up-and-export) | Consistent asteroid follow-up and export | Five proposed fixes from the CLI and desktop review (2026-12-09) |
 
 Registration quality is owned by JTransient: [registration quality](../JTransient/FEATURE-REQUESTS.md#pt-5-registration-quality-and-shared-jitter-tolerances). ST-7 is closed: the maintainer confirmed that the [existing single faint-streak retention](../JTransient/ALGORITHM.md#135-faint-streak-search), using the shared elongation/size and shape checks, meets the request; no separate threshold is needed. The requested [plain-English scientific photometry overview](../JTransient/ALGORITHM.md#photometry-in-plain-english) is now in the algorithm reference. Application settings, reports and callers must follow any agreed engine changes in the same work.
 
@@ -307,3 +308,46 @@ The saved Gaia star model (`SkyCatalogue.Star`) still contains source identity, 
 - Whether SkyBoT fallback is automatic (recorded in `problems` and `fetchSteps`) or opt-in policy, and whether a "SkyBoT first" fast mode is wanted.
 - Time and sky-separation thresholds for grouping sessions into one field search.
 - For Stage 4: MPC vs JPL elements, and the epoch gap beyond which local predictions defer to SkyBoT and JPL.
+
+## F54. Consistent asteroid follow-up and export
+
+**Request (2026-12-09).** Use the same recovery inputs and evidence rules when following an asteroid from CLI or desktop, from linking the first detections to exporting measured observations. This extends the CLI and agent-board workflows. [F04](#f04-command-line-for-asteroid-searches-by-ai-agents) · [F38](#f38-agent-board-the-agent-shows-results-and-the-user-reviews-them)
+
+**Review evidence.** The CLI and the desktop detection task produced the same effective settings, 15 frame records and 15 findings on the Apophis smoke session. Synthetic checks reproduced the board export, conflicting link group and coverage issues below. The observing-site and transparency issues were identified by tracing the inputs in code.
+
+**Reproduction setup.** Run the examples from a test workspace with prepared, plate-solved sessions and saved detection reports. Replace placeholders with the session names from `inventory` and detection keys from `objects`. Where an example uses `--object candidate`, use the object created in that example or first save the relevant detection keys with `spacepixels-cli object candidate "<session/report#id>"`.
+
+### 1. Apply the same export rules to recovered observations
+
+- **Reproduce.** In a workspace with a detection report and a later solved session where the object was missed by detection, create a follow-up panel with `spacepixels-cli board follow-up "<session/report#id>" --panel candidate --sessions <later-session>`. Use a recovery with only one measured centroid at signal-to-noise 5 or more. Import the panel with `spacepixels-cli object candidate --board follow-up --panel candidate`, then run `spacepixels-cli export --object candidate --out candidate.psv`. Inspect the later night's row in the PSV and `placesLeftOut` in the JSON.
+- **Bug.** The CLI can write that one centroid with exit code 0 even when the later session has never been checked for nearby known objects. Export of a recovery report requires a clear find, at least two clear sub-stacks and a completed known-object check with no other compatible body. A tracklet can therefore include a measurement from the wrong object through the board workflow. [CLI export](src/main/java/eu/startales/spacepixels/tools/cli/StampSteps.java#L145) · [Recovery report rules](src/main/java/eu/startales/spacepixels/mpc/RecoveryReport.java#L128)
+- **Proposed fix.** Preserve recovery evidence when adding board positions to an object. Apply one eligibility check per recovered session to the board and recovery-report paths. Carry a reason when the evidence is missing, the check is incomplete or a different known object is compatible with the find.
+- **Expected behaviour.** An ineligible visit can still contribute positions to a preliminary orbit. The ADES file omits that visit and the export result explains why. A confirmed visit with two clear sub-stacks and a completed, clear known-object check is eligible through either path.
+
+### 2. Flag conflicts in groups of linked detections
+
+- **Reproduce.** Run `spacepixels-cli link --all-pairs` over three sessions whose reports admit the mutually best pairs A/T1–B/T1, B/T1–C/T1 and A/T2–C/T1. A small regression fixture can supply those three passing pairs directly to `NightLinker.mutuallyBest` and `NightLinker.groups`. Inspect the resulting group for both track IDs from A's report.
+- **Bug.** The grouping code joins every connected pair. It reports A/T1 and A/T2 in one group without checking the combined orbit or flagging the competing tracks from the same report. An agent can then save both detections as one object. [Pair selection and grouping](src/main/java/eu/startales/spacepixels/mpc/NightLinker.java#L225) · [CLI groups](src/main/java/eu/startales/spacepixels/tools/cli/LinkSteps.java#L85)
+- **Proposed fix.** Check each proposed group for competing detections within a report and fit the group's observations together. Expose ambiguous links with their pairwise evidence so they can be reviewed before saving a group.
+- **Expected behaviour.** Consistent detections from several nights form one group. Competing tracks stay visible as alternatives, with the conflict shown in the CLI output.
+
+### 3. Use the workspace site for orbit forecasts
+
+- **Reproduce.** Set the workspace site to the intended follow-up observatory and use reports whose earliest observation has a different site in its FITS headers. Run `spacepixels-cli orbit --object candidate --at 2026-12-10T02:00:00Z`. Compare the prediction with one for the same fitted orbit and time at the workspace site.
+- **Bug.** The fit uses the observation sites, and the forecast then uses the earliest observation's site. The CLI promises a forecast at the workspace site. For a nearby object, the resulting pointing can be displaced by parallax. [CLI contract](CLI.md#orbit) · [Site selection](src/main/java/eu/startales/spacepixels/tools/cli/LinkSteps.java#L208)
+- **Proposed fix.** Keep each observation's site for fitting and resolve the forecast site from the workspace. Report the effective site using an IAU code or non-coordinate label, including an explicit geocentric result when the workspace has no usable site.
+- **Expected behaviour.** Changing the workspace forecast site changes the prediction for a fixed fitted orbit. The JSON shows which site the prediction uses.
+
+### 4. Honour the effective transparency threshold in both recovery paths
+
+- **Reproduce.** Set **Allow for clouds above** (`faintMoverCloudSpread`) to a custom value in the desktop detection profile and the workspace profile. Use the same fit, site, solved frames and exclusions in the GUI's **Search a session** tab and `spacepixels-cli recover --object candidate --session <later-session>`. Choose a session whose measured spread falls between the custom value and the built-in default, then compare the scores and verdicts.
+- **Bug.** The CLI reads the workspace profile, while the GUI starts with the built-in threshold. The same shared search can therefore take different transparency-correction branches and report different candidate or control scores. [GUI search](src/main/java/eu/startales/spacepixels/gui/SessionSearchPanel.java#L431) · [CLI search](src/main/java/eu/startales/spacepixels/tools/cli/LinkSteps.java#L420)
+- **Proposed fix.** Capture the effective profile threshold when each entry point admits the recovery and pass it in the shared search request.
+- **Expected behaviour.** With the same frames, orbit, site, search area and profile, both entry points apply the same transparency correction and give the same search scores and verdict.
+
+### 5. Make coverage report whether recovery can run
+
+- **Reproduce.** Use a solved session where a low-uncertainty prediction falls on only two usable frames. A session with three in-frame exposures and one excluded frame also works. Run `spacepixels-cli coverage --object candidate --sessions <later-session>`, followed by `spacepixels-cli recover --object candidate --session <later-session>`.
+- **Bug.** Coverage reports `searchable`, while recovery refuses because it needs at least three frames. The coverage check also treats a missing uncertainty estimate as zero, so it can label a nominal-only forecast searchable when the default ellipse search refuses it. [Coverage classification](src/main/java/eu/startales/spacepixels/tools/cli/LinkSteps.java#L306) · [Recovery plan](src/main/java/eu/startales/spacepixels/mpc/TargetedSearch.java#L236)
+- **Proposed fix.** Use the shared recovery planner to determine default search eligibility and report its reason when it refuses. Keep the in-frame count and available pointing information for planning.
+- **Expected behaviour.** Coverage still shows the two frames and the predicted positions. It reports why recovery would skip the session. A session labelled `searchable` passes the default search's planning checks.
