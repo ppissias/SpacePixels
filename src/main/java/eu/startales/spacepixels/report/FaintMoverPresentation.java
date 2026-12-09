@@ -68,7 +68,8 @@ final class FaintMoverPresentation {
         for (int i = 0; i < candidates.size(); i++) {
             var c = candidates.get(i);
             String id = category.id(i + 1);
-            var positions = new ArrayList<Position>();
+            var allPositions = new ArrayList<Position>();
+            var onFramePositions = new ArrayList<Position>();
             for (int frame : frames) {
                 if (frame >= context.fitsFiles.length || context.fitsFiles[frame] == null) continue;
                 var file = context.fitsFiles[frame];
@@ -76,8 +77,15 @@ final class FaintMoverPresentation {
                 long mid = file.getObservationTimestamp() + Math.max(0, file.getExposureDurationMillis()) / 2;
                 double[] p = c.positionAt(mid);
                 var sky = sky(c, wcs, mid);
-                positions.add(new Position(frame + 1, mid, p[0], p[1], sky.raDegrees, sky.decDegrees));
+                Position pos = new Position(frame + 1, mid, p[0], p[1], sky.raDegrees, sky.decDegrees);
+                allPositions.add(pos);
+                int fw = file.getSizeWidth(), fh = file.getSizeHeight();
+                if (Double.isFinite(p[0]) && Double.isFinite(p[1])
+                        && (fw <= 0 || fh <= 0 || (p[0] >= 0.0 && p[1] >= 0.0 && p[0] < fw && p[1] < fh))) {
+                    onFramePositions.add(pos);
+                }
             }
+            var positions = onFramePositions.isEmpty() ? allPositions : onFramePositions;
             long start = positions.stream().mapToLong(Position::midpointMillis).min().orElse(c.referenceTimeMillis);
             long end = positions.stream().mapToLong(Position::midpointMillis).max().orElse(c.referenceTimeMillis);
             var objects = context.runContext.solarSystem();
@@ -103,16 +111,13 @@ final class FaintMoverPresentation {
                                  List<Position> positions, long[] budget) {
         var d = c.diagnostics;
         String residualReason = d == null ? "No saved engine review evidence" : d.unavailableReason;
-        boolean residual = d != null && residualReason == null && d.frames.size() == positions.size();
-        if (residual) for (int i = 0; i < positions.size(); i++) {
-            if (positions.get(i).frameNumber() != d.frames.get(i).sequenceIndex + 1
-                    || positions.get(i).midpointMillis() != d.frames.get(i).midpointMillis) {
-                residual = false;
-                residualReason = "Engine review frames do not match the searched source frames";
-                break;
-            }
+        List<FaintMoverDiagnostics.Frame> matchedFrames = residualReason != null ? null : matchDiagnosticFrames(d, positions);
+        boolean residual = d != null && residualReason == null && matchedFrames != null;
+        if (!residual && residualReason == null) {
+            residualReason = d != null && d.frames != null && d.frames.size() >= positions.size()
+                    ? "Engine review frames do not match the searched source frames"
+                    : "Engine review frames are incomplete";
         }
-        if (!residual && residualReason == null) residualReason = "Engine review frames are incomplete";
         int x = 0, y = 0, w = 0, h = 0;
         boolean follow = false;
         List<Origin> origins = List.of();
@@ -128,7 +133,7 @@ final class FaintMoverPresentation {
             else follow = w > 0 && h > 0 && !FaintMoverDiagnostics.fixedRectangleFits(w, h, positions.size());
             if (follow) {
                 w = h = FaintMoverDiagnostics.FOLLOWING_SIDE;
-                origins = residual ? d.frames.stream().map(f -> new Origin(f.x, f.y)).toList()
+                origins = residual ? matchedFrames.stream().map(f -> new Origin(f.x, f.y)).toList()
                         : positions.stream().map(p -> new Origin((int) Math.round(p.x()) - margin,
                         (int) Math.round(p.y()) - margin)).toList();
                 x = origins.getFirst().x();
@@ -140,12 +145,28 @@ final class FaintMoverPresentation {
             else budget[0] -= bytes;
         }
         String prefix = folder + id.toLowerCase(java.util.Locale.ROOT);
-        Integer unmasked = residual ? (int) d.frames.stream().filter(f -> f.unmasked).count() : null;
-        List<PathSample> samples = residual ? d.frames.stream().map(f -> new PathSample(f.sequenceIndex + 1,
+        Integer unmasked = residual ? (int) matchedFrames.stream().filter(f -> f.unmasked).count() : null;
+        List<PathSample> samples = residual ? matchedFrames.stream().map(f -> new PathSample(f.sequenceIndex + 1,
                 f.midpointMillis, f.sampleX, f.sampleY, f.unmasked, finite(f.signal))).toList() : List.of();
         return new Review(unavailable == null ? prefix + "_view.js" : null, x, y, w, h, follow, origins, unavailable,
                 residualReason, unmasked, residual && d.firstHalf != null ? prefix + "_first_half.png" : null,
                 residual && d.secondHalf != null ? prefix + "_second_half.png" : null, samples);
+    }
+
+    /** Matches each retained on-sensor {@code positions} entry to its engine diagnostic frame, or returns null on mismatch. */
+    static List<FaintMoverDiagnostics.Frame> matchDiagnosticFrames(FaintMoverDiagnostics diagnostics, List<Position> positions) {
+        if (diagnostics == null || diagnostics.frames == null || positions.isEmpty()) return null;
+        var byNumber = new java.util.HashMap<Integer, FaintMoverDiagnostics.Frame>();
+        for (var f : diagnostics.frames) {
+            if (f != null) byNumber.put(f.sequenceIndex + 1, f);
+        }
+        var matched = new ArrayList<FaintMoverDiagnostics.Frame>(positions.size());
+        for (var p : positions) {
+            var f = byNumber.get(p.frameNumber());
+            if (f == null || f.midpointMillis != p.midpointMillis()) return null;
+            matched.add(f);
+        }
+        return matched;
     }
 
     /** Converts a fitted one-minute pixel displacement through WCS, handling RA wrapping and unavailable solutions. */

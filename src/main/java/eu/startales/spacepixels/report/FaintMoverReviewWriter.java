@@ -93,7 +93,8 @@ final class FaintMoverReviewWriter {
                     + "<svg data-fm-signal viewBox='0 0 640 150' role='img' aria-label='Processed residual signal versus searched frame'></svg>"
                     + "<div class='scroll-box'><table><thead><tr><th>Frame</th><th>Midpoint UTC</th><th>Sample x, y (px)</th>"
                     + "<th>Centre unmasked</th><th>Processed signal</th></tr></thead><tbody>");
-            for (var f : candidate.diagnostics.frames) out.printf(Locale.ROOT,
+            var matchedDiagnostics = FaintMoverPresentation.matchDiagnosticFrames(candidate.diagnostics, entry.fittedPositions());
+            for (var f : matchedDiagnostics != null ? matchedDiagnostics : candidate.diagnostics.frames) out.printf(Locale.ROOT,
                     "<tr><td>%d</td><td>%s</td><td>%d, %d</td><td>%s</td><td>%.4f</td></tr>%n", f.sequenceIndex + 1,
                     java.time.Instant.ofEpochMilli(f.midpointMillis), f.sampleX, f.sampleY, f.unmasked ? "yes" : "masked", f.signal);
             out.println("</tbody></table></div></details>");
@@ -109,6 +110,8 @@ final class FaintMoverReviewWriter {
         var source = ByteBuffer.allocate(2 * pixels * count).order(ByteOrder.LITTLE_ENDIAN);
         boolean residualAvailable = r.residualUnavailableReason() == null;
         var residual = residualAvailable ? ByteBuffer.allocate(4 * pixels * count).order(ByteOrder.LITTLE_ENDIAN) : null;
+        var matchedDiagnostics = residualAvailable
+                ? FaintMoverPresentation.matchDiagnosticFrames(candidate.diagnostics, entry.fittedPositions()) : null;
         var frameData = new ArrayList<Map<String, Object>>();
         for (int k = 0; k < count; k++) {
             CancellationScope.check();
@@ -121,8 +124,8 @@ final class FaintMoverReviewWriter {
             frame.put("number", p.frameNumber()); frame.put("midpoint", java.time.Instant.ofEpochMilli(p.midpointMillis()).toString());
             frame.put("x", p.x() - origin.x()); frame.put("y", p.y() - origin.y());
             if (r.followsPath()) { frame.put("originX", origin.x()); frame.put("originY", origin.y()); }
-            if (residualAvailable) {
-                var f = candidate.diagnostics.frames.get(k);
+            if (residualAvailable && matchedDiagnostics != null) {
+                var f = matchedDiagnostics.get(k);
                 for (float value : f.residual) residual.putFloat(value);
                 frame.put("unmasked", f.unmasked); frame.put("signal", f.signal);
             }

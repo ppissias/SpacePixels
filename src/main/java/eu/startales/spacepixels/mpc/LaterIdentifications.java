@@ -69,7 +69,7 @@ public final class LaterIdentifications {
             Entry entry = entries.get(object.id());
             applied.add(entry == null ? object : new ReportedObjects.ReportedObject(object.id(), object.kind(), entry.status,
                     entry.names == null ? List.of() : List.copyOf(entry.names), entry.note, object.positions(),
-                    object.speedArcsecPerHour(), object.positionAngleDegrees(), object.motion()));
+                    object.speedArcsecPerHour(), object.positionAngleDegrees(), object.motion(), object.score()));
         }
         return applied;
     }

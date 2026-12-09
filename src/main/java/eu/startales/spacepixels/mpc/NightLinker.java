@@ -237,32 +237,124 @@ public final class NightLinker {
                 && best.get(l.b().key() + ">" + l.a().session() + "/" + l.a().report()) == l).toList();
     }
 
-    /** Connected groups of candidates over the links, each sorted by time; largest groups first. */
+    /**
+     * A connected component of accepted links that contains competing candidates from the same report/session or fails
+     * a combined multi-night orbit check: kept out of {@link Grouping#groups} together with its pairwise link evidence.
+     */
+    public record Conflict(List<Candidate> members, List<String> conflictingReports, List<Link> links,
+                           Double jointRmsArcsec, String reason) { }
+
+    /** Consistent groups (at most one candidate per report and session) and ambiguous/conflicting components. */
+    public record Grouping(List<List<Candidate>> groups, List<Conflict> conflicts) { }
+
+    /**
+     * Connected consistent groups of candidates over the links (at most one candidate per report and session), each
+     * sorted by time; largest groups first. Conflicting components are excluded (use {@link #group(List, Gates)} to
+     * inspect them with their pairwise evidence).
+     */
     public static List<List<Candidate>> groups(List<Link> links) {
+        return group(links, null).groups();
+    }
+
+    /**
+     * Groups accepted links into consistent multi-night groups and explicit {@link Conflict} components. A component
+     * with two or more candidates from the same report or session is always surfaced as a conflict rather than merged.
+     * When {@code gates} is non-null, a component spanning three or more nights is also fitted jointly and surfaced as
+     * a conflict if the combined orbit fails or exceeds {@link Gates#maxRmsArcsec()}.
+     */
+    public static Grouping group(List<Link> links, Gates gates) {
         Map<String, Candidate> byKey = new LinkedHashMap<>();
-        Map<String, Set<String>> adjacent = new HashMap<>();
+        Map<String, List<Link>> incident = new HashMap<>();
         for (Link l : links) {
             byKey.put(l.a().key(), l.a());
             byKey.put(l.b().key(), l.b());
-            adjacent.computeIfAbsent(l.a().key(), k -> new HashSet<>()).add(l.b().key());
-            adjacent.computeIfAbsent(l.b().key(), k -> new HashSet<>()).add(l.a().key());
+            incident.computeIfAbsent(l.a().key(), k -> new ArrayList<>()).add(l);
+            incident.computeIfAbsent(l.b().key(), k -> new ArrayList<>()).add(l);
         }
         List<List<Candidate>> groups = new ArrayList<>();
+        List<Conflict> conflicts = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         for (String start : byKey.keySet()) {
             if (!seen.add(start)) continue;
-            List<Candidate> group = new ArrayList<>();
+            List<Candidate> members = new ArrayList<>();
+            Set<String> memberKeys = new HashSet<>();
             List<String> stack = new ArrayList<>(List.of(start));
             while (!stack.isEmpty()) {
                 String key = stack.removeLast();
-                group.add(byKey.get(key));
-                for (String next : adjacent.getOrDefault(key, Set.of())) if (seen.add(next)) stack.add(next);
+                memberKeys.add(key);
+                members.add(byKey.get(key));
+                for (Link edge : incident.getOrDefault(key, List.of())) {
+                    String other = edge.a().key().equals(key) ? edge.b().key() : edge.a().key();
+                    if (seen.add(other)) stack.add(other);
+                }
             }
-            group.sort(Comparator.comparingLong(Candidate::middleMillis));
-            groups.add(group);
+            members.sort(Comparator.comparingLong(Candidate::middleMillis));
+            List<Link> componentLinks = links.stream()
+                    .filter(l -> memberKeys.contains(l.a().key()) && memberKeys.contains(l.b().key()))
+                    .toList();
+            List<String> conflictingReports = conflictingReports(members);
+            if (!conflictingReports.isEmpty()) {
+                conflicts.add(new Conflict(List.copyOf(members), conflictingReports, componentLinks, null,
+                        "competing candidates from the same report or session (" + String.join(", ", conflictingReports) + ")"));
+                continue;
+            }
+            if (gates != null && members.size() >= 3) {
+                Double jointRms = combinedRms(members);
+                if (jointRms == null || !Double.isFinite(jointRms)) {
+                    conflicts.add(new Conflict(List.copyOf(members), List.of(), componentLinks, null,
+                            "combined multi-night orbit fit failed across " + members.size() + " nights"));
+                    continue;
+                }
+                if (jointRms > gates.maxRmsArcsec()) {
+                    conflicts.add(new Conflict(List.copyOf(members), List.of(), componentLinks, jointRms,
+                            String.format(java.util.Locale.ROOT, "combined multi-night orbit RMS %.2f\" exceeds max-rms %.2f\"",
+                                    jointRms, gates.maxRmsArcsec())));
+                    continue;
+                }
+            }
+            groups.add(List.copyOf(members));
         }
         groups.sort(Comparator.comparingInt((List<Candidate> g) -> -g.size()));
-        return groups;
+        conflicts.sort(Comparator.comparingInt((Conflict c) -> -c.members().size()));
+        return new Grouping(List.copyOf(groups), List.copyOf(conflicts));
+    }
+
+    /** Reports ({@code session/report}) or sessions contributing more than one candidate to a component. */
+    private static List<String> conflictingReports(List<Candidate> members) {
+        Map<String, Integer> byReport = new LinkedHashMap<>();
+        Map<String, List<String>> reportsPerSession = new LinkedHashMap<>();
+        for (Candidate c : members) {
+            String reportKey = c.session() + "/" + c.report();
+            byReport.merge(reportKey, 1, Integer::sum);
+            reportsPerSession.computeIfAbsent(c.session(), s -> new ArrayList<>()).add(reportKey);
+        }
+        Set<String> conflicted = new java.util.LinkedHashSet<>();
+        byReport.forEach((reportKey, count) -> {
+            if (count > 1) conflicted.add(reportKey);
+        });
+        reportsPerSession.forEach((session, reports) -> {
+            if (reports.size() > 1) {
+                boolean distinctReports = reports.stream().distinct().count() > 1;
+                if (distinctReports) conflicted.add(session);
+            }
+        });
+        return List.copyOf(conflicted);
+    }
+
+    /** Fits all observations of {@code members} jointly and returns the RMS in arcseconds, or null when the fit fails. */
+    private static Double combinedRms(List<Candidate> members) {
+        List<OrbitDetermination.SitedObservation> joint = new ArrayList<>();
+        for (Candidate c : members) {
+            for (MpcObservation o : c.observations()) {
+                joint.add(new OrbitDetermination.SitedObservation(o, c.site()));
+            }
+        }
+        joint.sort(Comparator.comparingLong(s -> s.observation().midpointMillis()));
+        try {
+            return OrbitDetermination.fitSited(joint).orbit().rmsArcsec();
+        } catch (RuntimeException failed) {
+            return null;
+        }
     }
 
     /**

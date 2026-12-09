@@ -888,7 +888,10 @@ public class ApplicationWindow {
                     return new eu.startales.spacepixels.skycatalog.SkyCatalogueClient(config)
                             .fetchStars(field, magnitude, config.skyCatalogueGaiaRelease());
                 },
-                applicationSettings::getConfig);
+                applicationSettings::getConfig,
+                () -> detectionConfigurationPanel != null
+                        ? detectionConfigurationPanel.settingsInUse().faintMoverCloudSpread
+                        : SessionSearchPanel.savedProfileCloudSpread());
         followUpList.setVisible(true);
     }
 

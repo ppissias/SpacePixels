@@ -82,8 +82,9 @@ final class LinkSteps {
         List<NightLinker.Link> accepted = NightLinker.mutuallyBest(links, gates);
         out.put("gatedPairs", links.size());
         out.put("links", accepted.stream().map(LinkSteps::link).toList());
+        NightLinker.Grouping grouping = NightLinker.group(accepted, gates);
         List<Map<String, Object>> groups = new ArrayList<>();
-        for (List<NightLinker.Candidate> group : NightLinker.groups(accepted)) {
+        for (List<NightLinker.Candidate> group : grouping.groups()) {
             Map<String, Object> g = new LinkedHashMap<>();
             g.put("nights", group.stream().map(c -> Instant.ofEpochMilli(c.observations().getFirst().midpointMillis()).toString()
                     .substring(0, 10)).distinct().toList());
@@ -93,6 +94,17 @@ final class LinkSteps {
             groups.add(g);
         }
         out.put("groups", groups);
+        List<Map<String, Object>> conflicts = new ArrayList<>();
+        for (NightLinker.Conflict conflict : grouping.conflicts()) {
+            Map<String, Object> c = new LinkedHashMap<>();
+            c.put("reason", conflict.reason());
+            if (!conflict.conflictingReports().isEmpty()) c.put("conflictingReports", conflict.conflictingReports());
+            if (conflict.jointRmsArcsec() != null) c.put("jointRmsArcsec", WorkspaceSession.round(conflict.jointRmsArcsec()));
+            c.put("members", conflict.members().stream().map(LinkSteps::member).toList());
+            c.put("links", conflict.links().stream().map(LinkSteps::link).toList());
+            conflicts.add(c);
+        }
+        out.put("conflicts", conflicts);
         if (allPairs) out.put("allGatedPairs", links.stream().map(LinkSteps::link).toList());
         if (control != null) {
             log.println("Control: " + control + "'s objects mirrored about its field centre...");
@@ -211,11 +223,21 @@ final class LinkSteps {
         describe(out, target, solution);
         out.put("observations", joint.size());
         out.put("orbit", elements(solution.orbit()));
-        ObservingSite site = joint.getFirst().site();
+        var ws = workspace.settings();
+        ObservingSite forecastSite = ObservingSite.fromConfiguration(ws.latitude, ws.longitude, ws.altitude);
+        out.put("forecastSite", forecastSiteLabel(ws, forecastSite));
         List<Map<String, Object>> predictions = new ArrayList<>();
-        for (Instant time : at) predictions.add(prediction(solution, time, site));
+        for (Instant time : at) predictions.add(prediction(solution, time, forecastSite));
         out.put("predictions", predictions);
         return out;
+    }
+
+    /** Non-coordinate label describing the effective observer site used for {@code orbit --at} forecasts. */
+    static String forecastSiteLabel(Workspace.Settings settings, ObservingSite site) {
+        if (site == null) return "geocentric";
+        String code = settings == null || settings.observatoryCode == null
+                ? "" : settings.observatoryCode.trim().toUpperCase(java.util.Locale.ROOT);
+        return code.isEmpty() ? "workspace site" : "IAU code " + code;
     }
 
     /** What the orbit was fitted to: the objects, and the linked object's places with how far each lies from the orbit. */
@@ -268,22 +290,39 @@ final class LinkSteps {
             if (session.duplicateOf() != null) continue;
             SessionPath path = path(solution, workspace, site, session);
             if (path == null || (path.frames().isEmpty() && path.excluded() == 0)) continue;
-            Map<String, Object> s = new LinkedHashMap<>();
-            s.put("session", session.name());
-            s.put("framesInside", path.frames().size());
-            if (path.excluded() > 0) s.put("framesExcluded", path.excluded());
-            s.put("frames", path.files().length);
-            if (!path.frames().isEmpty()) {
-                s.put("first", frame(path.frames().getFirst()));
-                s.put("last", frame(path.frames().getLast()));
-                Reach reach = reach(path);
-                s.put("prediction", reach.verdict());
-                if (reach.uncertaintyArcsec() > 0) s.put("uncertaintyArcsec", WorkspaceSession.round(reach.uncertaintyArcsec()));
-            }
-            found.add(s);
+            found.add(coverageEntry(session.name(), path, solution));
         }
         out.put("sessions", found);
         return out;
+    }
+
+    /** Coverage entry for one session path, delegating default search eligibility to {@link TargetedSearch#plan}. */
+    static Map<String, Object> coverageEntry(String sessionName, SessionPath path, OrbitDetermination.Solution solution) {
+        Map<String, Object> s = new LinkedHashMap<>();
+        s.put("session", sessionName);
+        s.put("framesInside", path.frames().size());
+        if (path.excluded() > 0) s.put("framesExcluded", path.excluded());
+        s.put("frames", path.files().length);
+        if (!path.frames().isEmpty()) {
+            s.put("first", frame(path.frames().getFirst()));
+            s.put("last", frame(path.frames().getLast()));
+        }
+        TargetedSearch.Plan plan = TargetedSearch.plan(path, solution, null, false);
+        if (plan.refusal() == null) {
+            s.put("prediction", SEARCHABLE);
+        } else {
+            if (!path.frames().isEmpty() && Double.isFinite(plan.uncertaintyArcsec())
+                    && plan.uncertaintyArcsec() > SEARCHED_UNCERTAINTY_ARCSEC) {
+                s.put("prediction", reach(path).verdict());
+            } else {
+                s.put("prediction", NOT_SEARCHABLE);
+            }
+            s.put("refusal", plan.refusal());
+        }
+        if (Double.isFinite(plan.uncertaintyArcsec()) && plan.uncertaintyArcsec() > 0) {
+            s.put("uncertaintyArcsec", WorkspaceSession.round(plan.uncertaintyArcsec()));
+        }
+        return s;
     }
 
     /** A prediction the path search covers ({@code recover}, and {@code board} where the object was not detected). */
@@ -292,6 +331,8 @@ final class LinkSteps {
     static final String LOOKABLE = "lookable";
     /** A prediction that could be anywhere in the frame or beyond: {@code board} gives it no cut-out. */
     static final String TOO_UNCERTAIN = "too uncertain";
+    /** A session where the default targeted search cannot run (fewer than 3 usable frames, no uncertainty ensemble, too many motions, etc.). */
+    static final String NOT_SEARCHABLE = "not searchable";
     /** The largest uncertainty, in arcseconds, that the path search covers: the rule shared with the Follow-up planner. */
     static final double SEARCHED_UNCERTAINTY_ARCSEC = eu.startales.spacepixels.mpc.PredictionReach.SEARCHABLE_ARCSEC;
 

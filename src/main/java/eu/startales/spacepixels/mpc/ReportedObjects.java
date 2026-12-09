@@ -54,9 +54,16 @@ public final class ReportedObjects {
     /** A faint mover's fitted straight motion: its place at a reference time (UTC ms) and its rate in pixels per minute. */
     public record Motion(double x, double y, long referenceMillis, double vxPerMinute, double vyPerMinute) { }
 
-    /** One track or faint mover with its status, positions and, for a faint mover, its fitted motion (else null). */
+    /** One track or faint mover with its status, positions, fitted motion (for faint movers) and optional detection score. */
     public record ReportedObject(String id, String kind, String status, List<String> names, String note,
-                                 List<Position> positions, Double speedArcsecPerHour, Double positionAngleDegrees, Motion motion) {
+                                 List<Position> positions, Double speedArcsecPerHour, Double positionAngleDegrees,
+                                 Motion motion, Double score) {
+        /** Convenience constructor without a faint-mover detection score. */
+        public ReportedObject(String id, String kind, String status, List<String> names, String note,
+                              List<Position> positions, Double speedArcsecPerHour, Double positionAngleDegrees, Motion motion) {
+            this(id, kind, status, names, note, positions, speedArcsecPerHour, positionAngleDegrees, motion, null);
+        }
+
         /** Whether the positions were measured frame by frame, rather than fitted along a path. */
         public boolean measured() { return TRACK.equals(kind); }
         /** Whether this finding is a short-trail faint mover candidate. */
@@ -170,7 +177,7 @@ public final class ReportedObjects {
                 positions.add(new Position(integer(position, "frameNumber"), number(position, "x", Double.NaN), number(position, "y", Double.NaN),
                         optional(position, "fwhm"), optional(position, "snr"), stackedFrames, midpointMillis, exposureMillis));
             }
-            objects.add(object(id, TRACK, identifications.get(id), positions, null));
+            objects.add(object(id, TRACK, identifications.get(id), positions, null, null));
         }
         // The point-like search's candidates (FM#), then the short-trail search's (FT#); older reports kept a
         // trail-only run's candidates under "faintMovers" with a trail-scoring search.
@@ -182,17 +189,25 @@ public final class ReportedObjects {
             for (JsonElement element : array(data, key)) {
                 JsonObject entry = element.getAsJsonObject();
                 String id = text(entry, "id");
-                var positions = new ArrayList<Position>();
+                var allPositions = new ArrayList<Position>();
+                var onFramePositions = new ArrayList<Position>();
                 for (JsonElement p : array(entry, "fittedPositions")) {
                     JsonObject position = p.getAsJsonObject();
-                    positions.add(new Position(integer(position, "frameNumber"), number(position, "x", Double.NaN),
-                            number(position, "y", Double.NaN), null, null));
+                    int frameNumber = integer(position, "frameNumber");
+                    double px = number(position, "x", Double.NaN);
+                    double py = number(position, "y", Double.NaN);
+                    Position pos = new Position(frameNumber, px, py, null, null);
+                    allPositions.add(pos);
+                    if (isOnFrame(frames, frameNumber, px, py)) {
+                        onFramePositions.add(pos);
+                    }
                 }
+                var positions = onFramePositions.isEmpty() ? allPositions : onFramePositions;
                 var motion = new Motion(number(entry, "x", Double.NaN), number(entry, "y", Double.NaN),
                         (long) number(entry, "referenceTimeMillis", 0), number(entry, "vxPixelsPerMinute", Double.NaN),
                         number(entry, "vyPixelsPerMinute", Double.NaN));
                 String kind = flag(entry, "trailed") || trailSearch ? TRAILED_FAINT_MOVER : FAINT_MOVER;
-                objects.add(object(id, kind, identifications.get(id), positions, motion));
+                objects.add(object(id, kind, identifications.get(id), positions, motion, optional(entry, "score")));
                 if (id != null) {
                     String cutout = text(entry, "cutout");
                     JsonObject review = entry.has("review") && entry.get("review").isJsonObject()
@@ -212,11 +227,22 @@ public final class ReportedObjects {
                 Map.copyOf(knownBodies), Map.copyOf(faintMoverAssets), exposure);
     }
 
+    /** Whether {@code (x, y)} lies inside the visible sensor area of {@code frameNumber} (when dimensions are recorded). */
+    private static boolean isOnFrame(List<Frame> frames, int frameNumber, double x, double y) {
+        if (!Double.isFinite(x) || !Double.isFinite(y)) return false;
+        int index = frameNumber - 1;
+        if (index < 0 || index >= frames.size()) return true;
+        Frame frame = frames.get(index);
+        if (frame.width() <= 0 || frame.height() <= 0) return true;
+        return x >= 0.0 && y >= 0.0 && x < frame.width() && y < frame.height();
+    }
+
     /** One object with the report's identification, or "not compared" when the report had no predictions. */
-    private static ReportedObject object(String id, String kind, JsonObject identification, List<Position> positions, Motion motion) {
+    private static ReportedObject object(String id, String kind, JsonObject identification, List<Position> positions,
+                                         Motion motion, Double score) {
         if (identification == null) {
             return new ReportedObject(id, kind, NOT_COMPARED, List.of(), "This report has no asteroid predictions to compare with.",
-                    List.copyOf(positions), null, null, motion);
+                    List.copyOf(positions), null, null, motion, score);
         }
         var names = new ArrayList<String>();
         for (JsonElement name : array(identification, "names")) names.add(name.getAsString());
@@ -225,7 +251,8 @@ public final class ReportedObjects {
         // An unmatched object's note already says it; a known one's motion is worth saying too.
         if (unusual != null && note != null && !note.contains(unusual)) note = note + " Unusual motion: " + unusual + ".";
         return new ReportedObject(id, kind, text(identification, "status"), List.copyOf(names), note,
-                List.copyOf(positions), optional(identification, "speedArcsecPerHour"), optional(identification, "positionAngleDegrees"), motion);
+                List.copyOf(positions), optional(identification, "speedArcsecPerHour"), optional(identification, "positionAngleDegrees"),
+                motion, score);
     }
 
     private static JsonArray array(JsonObject object, String key) {

@@ -76,7 +76,7 @@ final class Help {
                       (this reads the frames, so name the ones you need with --ids) and the measurement is saved
                       beside the report, as the Asteroids & Comets window saves it, unless sub-stacks are saved.""";
             case "identify": return """
-                    identify [<session>...] [--report <detections or recovery folder>] [--workspace <folder>]
+                    identify [<session>...] [--report <detections or recovery folder>] [--object <name>] [--workspace <folder>]
                       Identify all, as in the Asteroids & Comets window: asks JPL and SkyBoT, without a magnitude limit,
                       for every known object near the objects that are not Known, compares every object with the
                       predictions with those added, and marks Possible an object with a known one within 1' whose motion
@@ -84,7 +84,10 @@ final class Help {
                       objects found to the session's predictions. Run it again later: newly designated objects are found.
                       Each run is recorded beside the report, so export can tell an object that was never checked.
                       With --report recovery_<time> (a night kept in the Follow-up planner), checks the known objects
-                      within 1' of the find instead, as its Search a session tab does, for the export.""";
+                      within 1' of the find instead, as its Search a session tab does, for the export.
+                      With --object <name> (a linked object in objects/<name>.object.json), checks the known objects
+                      within 1' (no magnitude limit) of each confirmed recovered visit and records the results in the
+                      object file for export.""";
             case "itf": return """
                     itf [<session>...] [--report <detections folder>] [--refresh] [--workspace <folder>]
                       Looks up every object of the sessions' reports in the MPC Isolated Tracklet File, in one scan:
@@ -99,33 +102,37 @@ final class Help {
                       (a straight line for objects slower than 15"/h), with similar rate (6"/h or 35 %) and direction
                       (25 degrees from 2"/h), none slower than 1"/h, nights at most --max-days apart (10), are fitted
                       together, and a joint RMS within
-                      --max-rms (0.35") accepts the mutually best ones. Lists the links and the groups they form.
+                      --max-rms (0.35") accepts the mutually best ones. Lists the links, the consistent groups they form
+                      (at most one candidate per report/session, checked jointly across 3+ nights), and any ambiguous or
+                      conflicting components with their pairwise links.
                       --control moves that session's objects to the opposite side of its field and counts the links
                       chance gives. Faint movers use their fitted path unless all their saved sub-stacks are clear.""";
             case "orbit": return """
                     orbit [<session/report#id>...] [--object <name>] [--at <time,time,...>] [--workspace <folder>]
-                      Fits one orbit (built-in solver) to the named objects together and predicts it at the given
-                      UTC times (ISO 8601) for the workspace's site, with the uncertainty ellipse. --object adds a
-                      linked object's detections and its measured places on other nights (see 'object'), each
+                      Fits one orbit (built-in solver) to the named objects together (each observation at its own site)
+                      and predicts it at the given UTC times (ISO 8601) for the workspace's site (or geocentrically when
+                      the workspace has no site coordinates), reporting forecastSite and the uncertainty ellipse. --object
+                      adds a linked object's detections and its measured places on other nights (see 'object'), each
                       weighted by its uncertainty, and lists how far each place lies from the orbit.""";
             case "object": return """
                     object <name> [<session/report#id>...] [--board <name> --panel <id>] [--link-reports] [--clear]
                            [--workspace <folder>]
                       A linked object kept as objects/<name>.object.json in the workspace: the detections that make it
-                      and its measured places on nights without a detection, which orbit, coverage, recover and board
-                      take with --object. Adds the detections named; with a board panel, the panel's objects, the
-                      places the user clicked in its cut-outs and, in the other sessions where the path search found
-                      the object, the place found, measured with the centroid a click uses (on the stack along the
-                      orbit when there is one). Places taken from that panel before are replaced; a possible find is
-                      taken only when clicked. --link-reports writes symmetric multi-night links (linked_nights.json)
-                      beside each detection report so the Asteroids & Comets window shows the same links. --clear
-                      empties the object first. Lists the object.""";
+                      (at most one detection per report) and its measured places on nights without a detection, which
+                      orbit, coverage, recover and board take with --object. Adds the detections named; with a board panel,
+                      the panel's objects, the places the user clicked in its cut-outs and, in the other sessions where
+                      the path search found the object, the place found, measured with the centroid a click uses (on the
+                      stack along the orbit when there is one), recording visit-level recovery evidence. Places and visits
+                      taken from that panel before are replaced; a possible find is taken only when clicked. --link-reports
+                      writes symmetric multi-night links (linked_nights.json) beside each detection report so the Asteroids
+                      & Comets window shows the same links. --clear empties the object first. Lists the object.""";
             case "coverage": return """
                     coverage [<session/report#id>...] [--object <name>] [--sessions <name,name,...>] [--workspace <folder>]
                       Fits one orbit to the named objects and says which frames of the sessions (all unless named)
-                      it falls in, with the pixel positions at the first and last of them, and how far its
-                      prediction reaches there: searchable (to 3′), lookable (its circle fits in a cut-out) or
-                      too uncertain.""";
+                      it falls in, with the pixel positions at the first and last of them, and whether the default
+                      targeted search can run there: searchable (default search plan succeeds), lookable (beyond 3′
+                      but its circle fits in a cut-out), too uncertain, or not searchable (e.g. fewer than 3 usable
+                      frames, unavailable uncertainty ensemble, or too many motions), with the planner's refusal.""";
             case "recover": return """
                     recover [<session/report#id>...] [--object <name>] --session <name> [--radius <arcsec> | --whole-ellipse]
                             [--workspace <folder>]
@@ -152,8 +159,10 @@ final class Help {
                       new one that identify or itf has not checked. Faint movers are measured
                       in sub-stacks when needed. --one-object: the keys are the nights of one object; an unidentified
                       object's nights go into one tracklet under the earliest night's ID, as the MPC asks.
-                      --object: a linked object (see 'object'), its nights as one object, with its places measured
-                      as centroids of signal-to-noise 5 or more; the others are listed as left out.""";
+                      --object: a linked object (see 'object'), its nights as one object, with its recovered visits that
+                      have a confirmed recovery verdict, at least two clear sub-stack centroids of signal-to-noise 5 or
+                      more from the same site, and a completed known-object check ('identify --object <name>') with no
+                      agreeing unrelated known object; the others are listed as left out.""";
             case "exclude": return """
                     exclude [<session>] [--folder <dir>] [--frames <n or file,...>] [--board <frame-check board>]
                             [--include] [--clear] [--workspace <folder>]

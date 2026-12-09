@@ -13,6 +13,7 @@ import eu.startales.spacepixels.board.Board;
 import eu.startales.spacepixels.board.BoardFrames;
 import eu.startales.spacepixels.board.Cutouts;
 import eu.startales.spacepixels.config.AppConfig;
+import eu.startales.spacepixels.config.SpacePixelsDetectionProfileIO;
 import eu.startales.spacepixels.detection.DataQualityAreas;
 import eu.startales.spacepixels.fits.FitsFileInformation;
 import eu.startales.spacepixels.fits.FitsImportService;
@@ -35,6 +36,9 @@ import java.awt.*;
 import java.awt.geom.Ellipse2D;
 import java.awt.image.BufferedImage;
 import java.io.File;
+import java.io.Reader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -49,6 +53,7 @@ import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.DoubleSupplier;
 import java.util.function.Supplier;
 
 /**
@@ -120,6 +125,7 @@ final class SessionSearchPanel extends JPanel {
     private final JButton wide = new JButton("Search the whole ellipse anyway");
     private final JButton cancel = new JButton("Stop");
     private final Supplier<AppConfig> config;
+    private final DoubleSupplier cloudSpread;
     private final JButton prepareButton = new JButton("Prepare and search");
     private final JComboBox<PlateSolveService.Solver> solverChoice = new JComboBox<>();
     private final JLabel solverLabel = new JLabel("Solver:");
@@ -156,8 +162,15 @@ final class SessionSearchPanel extends JPanel {
         SessionSolving.GaiaCheck check(File prepared, FitsFileInformation[] files, AppConfig config, Consumer<String> log) throws Exception;
     }
 
+    /** Seam for running the targeted search on the worker thread, defaulting to {@link TargetedSearch#search}. */
+    @FunctionalInterface
+    interface SearchStep {
+        TargetedSearch.Result search(TargetedSearch.SessionPath onPath, TargetedSearch.Plan chosen, double cloudSpread) throws Exception;
+    }
+
     SolveStep solveStep = SessionSolving::solveOne;
     GaiaStep gaiaStep = SessionSolving::checkAgainstGaia;
+    SearchStep searchStep = TargetedSearch::search;
 
     private final JLabel verdictLabel = new JLabel(" ");
     private final JPanel pictures = new JPanel(new FlowLayout(FlowLayout.LEFT, UiStyle.space(8), UiStyle.space(4)));
@@ -187,14 +200,24 @@ final class SessionSearchPanel extends JPanel {
      */
     SessionSearchPanel(Supplier<TargetedSearch.Fitted> fit, Supplier<ObservingSite> site, String object, Keeper kept,
                        Supplier<AppConfig> config) {
-        this(fit, site, object, kept, config, null);
+        this(fit, site, object, kept, config, null, SessionSearchPanel::savedProfileCloudSpread);
     }
 
     /** As {@link #SessionSearchPanel(Supplier, Supplier, String, Keeper, Supplier)}, notifying {@code onFitUpdated} when a linked recovery refits the orbit. */
     SessionSearchPanel(Supplier<TargetedSearch.Fitted> fit, Supplier<ObservingSite> site, String object, Keeper kept,
                        Supplier<AppConfig> config, Consumer<LinkOutcome> onFitUpdated) {
+        this(fit, site, object, kept, config, onFitUpdated, SessionSearchPanel::savedProfileCloudSpread);
+    }
+
+    /**
+     * As {@link #SessionSearchPanel(Supplier, Supplier, String, Keeper, Supplier, Consumer)}, reading the effective
+     * {@code faintMoverCloudSpread} threshold from {@code cloudSpread} on the EDT when a search starts.
+     */
+    SessionSearchPanel(Supplier<TargetedSearch.Fitted> fit, Supplier<ObservingSite> site, String object, Keeper kept,
+                       Supplier<AppConfig> config, Consumer<LinkOutcome> onFitUpdated, DoubleSupplier cloudSpread) {
         super(new BorderLayout());
         this.config = config;
+        this.cloudSpread = cloudSpread == null ? SessionSearchPanel::savedProfileCloudSpread : cloudSpread;
         this.onFitUpdated = onFitUpdated;
         prepareButton.setToolTipText("Prepare the frames here as for detection, plate-solve one frame, check the solution against "
                 + "Gaia stars, then search; the main window's session is not changed");
@@ -428,15 +451,33 @@ final class SessionSearchPanel extends JPanel {
         return verdict.isEmpty() ? verdict : Character.toUpperCase(verdict.charAt(0)) + verdict.substring(1);
     }
 
+    /**
+     * Reads {@code faintMoverCloudSpread} from the user's saved detection profile
+     * ({@code ~/spacepixels_detection_profile.json}), falling back to {@link DetectionConfig}'s default if absent
+     * or unreadable.
+     */
+    static double savedProfileCloudSpread() {
+        double fallback = new DetectionConfig().faintMoverCloudSpread;
+        File file = new File(System.getProperty("user.home", ""), SpacePixelsDetectionProfileIO.DEFAULT_FILENAME);
+        if (!file.isFile()) return fallback;
+        try (Reader reader = Files.newBufferedReader(file.toPath(), StandardCharsets.UTF_8)) {
+            double value = SpacePixelsDetectionProfileIO.load(reader).getDetectionConfig().faintMoverCloudSpread;
+            return Double.isFinite(value) ? value : fallback;
+        } catch (Exception unreadable) {
+            return fallback;
+        }
+    }
+
     private void runSearch(TargetedSearch.Plan chosen) {
         if (path == null || chosen == null || chosen.refusal() != null) return;
         clearResult();
         TargetedSearch.SessionPath onPath = path;
         File frames = prepared;
         verdictLabel.setText(String.format(Locale.ROOT, "Searching %,d places in %d frames…", chosen.offsets(), onPath.frames().size()));
-        double cloudSpread = new DetectionConfig().faintMoverCloudSpread;
+        double configured = cloudSpread.getAsDouble();
+        double admittedCloudSpread = Double.isFinite(configured) ? configured : new DetectionConfig().faintMoverCloudSpread;
         run(token -> {
-            var result = TargetedSearch.search(onPath, chosen, cloudSpread);
+            var result = searchStep.search(onPath, chosen, admittedCloudSpread);
             Review built = review(onPath, frames, result);
             return () -> showReview(built);
         });

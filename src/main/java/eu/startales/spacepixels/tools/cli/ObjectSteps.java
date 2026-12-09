@@ -11,10 +11,13 @@ import eu.startales.spacepixels.mpc.KnownObjectIdentification;
 import eu.startales.spacepixels.mpc.LaterIdentifications;
 import eu.startales.spacepixels.mpc.MpcItfCatalog;
 import eu.startales.spacepixels.mpc.MpcObservation;
+import eu.startales.spacepixels.mpc.MpcRecords;
 import eu.startales.spacepixels.mpc.NearbyKnown;
 import eu.startales.spacepixels.mpc.NightLinks;
+import eu.startales.spacepixels.mpc.RecoveryReport;
 import eu.startales.spacepixels.mpc.ReportedObjects;
 import eu.startales.spacepixels.mpc.SavedMeasurements;
+import eu.startales.spacepixels.mpc.TargetedSearch;
 import eu.startales.spacepixels.platesolve.PlateSolutionCorrection;
 import eu.startales.spacepixels.skycatalog.FetchStep;
 import eu.startales.spacepixels.solarsystem.SolarSystemClient;
@@ -230,6 +233,148 @@ final class ObjectSteps {
             Thread.currentThread().interrupt();
             return SessionSteps.fail(entry, CliException.EXTERNAL, "The known-object check was interrupted.");
         }
+    }
+
+    /** Seam for fetching known objects near a recovered visit, defaulting to {@link SolarSystemClient#fetchNear}. */
+    @FunctionalInterface
+    interface KnownVisitFetcher {
+        SolarSystemObjects fetch(SolarSystemQuery query, List<double[]> around, double radiusArcsec,
+                                 SolarSystemClient.Progress progress) throws java.io.IOException, InterruptedException;
+    }
+
+    /** Outcome of {@link #identifyObject}: the JSON result and the command exit code. */
+    record ObjectIdentifyResult(Map<String, Object> document, int exitCode) { }
+
+    /**
+     * Checks known asteroids and comets within {@value NearbyKnown#RADIUS_ARCSEC}″ (no magnitude limit) for every
+     * confirmed recovered visit recorded in {@code objects/<name>.object.json}, using the same rules as
+     * {@link RecoveryReport#checkKnown}, and saves the results back to the object file.
+     */
+    static ObjectIdentifyResult identifyObject(Workspace workspace, String name, PrintStream log) throws Exception {
+        return identifyObject(workspace, name,
+                (query, around, radius, progress) -> new SolarSystemClient().fetchNear(query, around, radius, progress),
+                Instant.now(), log);
+    }
+
+    /** Package-private overload with injectable fetcher and timestamp for deterministic tests. */
+    static ObjectIdentifyResult identifyObject(Workspace workspace, String name, KnownVisitFetcher fetcher,
+                                               Instant now, PrintStream log) throws Exception {
+        File objectFile = LinkedObjects.file(workspace, name);
+        if (!objectFile.isFile()) {
+            throw new CliException(CliException.INVALID_INPUT, "No object " + name + " (" + objectFile + "): make it with 'object'.");
+        }
+        LinkedObjects.ObjectFile object = LinkedObjects.read(workspace, name);
+        List<String> objectNames = objectKnownNames(workspace, object);
+        List<Map<String, Object>> visitOut = new ArrayList<>();
+        int attempted = 0, failed = 0;
+        boolean changed = false;
+        for (LinkedObjects.Visit v : object.visits) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("session", v.session);
+            if (v.from != null) row.put("from", v.from);
+            row.put("verdict", v.verdict);
+            row.put("clearSubStacks", v.clearSubStacks);
+            if (!TargetedSearch.FOUND.equals(v.verdict)) {
+                row.put("status", "skipped");
+                row.put("reason", "not a confirmed recovery verdict");
+                String block = v.exportBlock();
+                row.put("exportable", block == null);
+                if (block != null) row.put("notExportedBecause", block);
+                visitOut.add(row);
+                continue;
+            }
+            NearbyKnown.Place place = v.skyPlace();
+            if (place == null || v.timeMillis == null) {
+                row.put("status", "skipped");
+                row.put("reason", "the visit has no sky position to check around");
+                String block = v.exportBlock();
+                row.put("exportable", block == null);
+                if (block != null) row.put("notExportedBecause", block);
+                visitOut.add(row);
+                continue;
+            }
+            attempted++;
+            try {
+                WorkspaceSession session = workspace.sessions(List.of(v.session)).getFirst();
+                File prepared = session.prepared();
+                if (prepared == null) {
+                    throw new java.io.IOException("Session " + v.session + " is not prepared.");
+                }
+                FitsFileInformation[] files = frames(prepared);
+                var resolved = WcsSolutionResolver.resolveUncorrected(null, files);
+                long[] span = SolarSystemQuery.observingSpan(files);
+                if (resolved == null || span == null) {
+                    throw new java.io.IOException("Session " + v.session + " has no plate solution or frame times.");
+                }
+                var observer = RecoveryReport.observerForSession(files, v.savedSite(), workspace.config());
+                var query = new SolarSystemQuery(resolved.getTransformer(), files[0].getSizeWidth(), files[0].getSizeHeight(),
+                        span[0], span[1], Double.POSITIVE_INFINITY, observer);
+                log.println(name + " (" + v.session + "): known objects near recovered visit (JPL and SkyBoT, no magnitude limit)");
+                SolarSystemObjects fetched = fetcher.fetch(query, List.<double[]>of(new double[]{place.ra(), place.dec()}),
+                        NearbyKnown.RADIUS_ARCSEC, text -> log.println("  " + text));
+                RecoveryReport.KnownEvaluation eval = RecoveryReport.evaluateKnown(place, v.timeMillis, fetched, objectNames);
+                v.knownObjectsChecked = eval.complete();
+                v.knownCheckedUtc = now.toString();
+                v.agreeingKnown = new ArrayList<>(eval.agreeingKnown());
+                v.itself = new ArrayList<>(eval.itself());
+                v.knownProblems = new ArrayList<>(eval.knownProblems());
+                changed = true;
+                row.put("status", "checked");
+                row.put("knownObjectsChecked", eval.complete());
+                if (!eval.knownProblems().isEmpty()) row.put("knownProblems", eval.knownProblems());
+                row.put("known", RecoveryReport.knownWords(eval.complete(), eval.agreeingKnown(), eval.itself(), eval.knownProblems()));
+                String block = v.exportBlock();
+                row.put("exportable", block == null);
+                if (block != null) row.put("notExportedBecause", block);
+            } catch (InterruptedException stopped) {
+                Thread.currentThread().interrupt();
+                failed++;
+                SessionSteps.fail(row, CliException.EXTERNAL, "The known-object check was interrupted.");
+            } catch (Exception failure) {
+                failed++;
+                SessionSteps.fail(row, CliException.EXTERNAL, failure.getMessage());
+            }
+            visitOut.add(row);
+        }
+        if (changed) LinkedObjects.write(workspace, object);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("object", name);
+        result.put("file", objectFile.getPath());
+        result.put("visits", visitOut);
+        if (object.visits.isEmpty() && !object.places.isEmpty()) {
+            result.put("note", "Legacy board places have no recorded visit evidence; re-import them with 'object ... --board ... --panel ...' before running 'identify --object'.");
+        }
+        int code = failed == 0 ? CliException.OK : failed == attempted ? CliException.EXTERNAL : CliException.PARTIAL;
+        return new ObjectIdentifyResult(result, code);
+    }
+
+    /** Collects known names and manual MPC designations across a linked object's detections. */
+    private static List<String> objectKnownNames(Workspace workspace, LinkedObjects.ObjectFile object) {
+        var names = new ArrayList<String>();
+        for (String key : object.detections) {
+            int slash = key.indexOf('/'), hash = key.indexOf('#');
+            if (slash < 0 || hash < slash) continue;
+            try {
+                WorkspaceSession session = workspace.sessions(List.of(key.substring(0, slash))).getFirst();
+                File prepared = session.prepared();
+                if (prepared == null) continue;
+                File folder = new File(prepared, key.substring(slash + 1, hash));
+                String id = key.substring(hash + 1);
+                var report = ReportedObjects.load(folder);
+                var later = LaterIdentifications.load(folder);
+                var objects = later.isEmpty() ? report.objects() : LaterIdentifications.apply(report.objects(), later);
+                for (var o : objects) {
+                    if (id.equals(o.id()) && o.names() != null) names.addAll(o.names());
+                }
+                var record = MpcRecords.load(folder).get(id);
+                if (record != null && MpcRecords.tidy(record.designation) != null) {
+                    names.add(MpcRecords.tidy(record.designation));
+                }
+            } catch (Exception unreadable) {
+                // Best effort: an unreadable report contributes no names.
+            }
+        }
+        return names;
     }
 
     static Map<String, Object> identify(WorkspaceSession session, Workspace workspace, String report, PrintStream log) {

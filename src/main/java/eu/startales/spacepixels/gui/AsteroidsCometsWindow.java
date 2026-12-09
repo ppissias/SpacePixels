@@ -116,6 +116,8 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
     private final PlateSolutionCorrection openedCorrection;
     /** Saves and installs the session's predictions after Identify all added objects to them. EDT only. */
     private final java.util.function.Consumer<eu.startales.spacepixels.solarsystem.SolarSystemObjects> savePredictions;
+    /** Effective faint-mover cloud-spread threshold for the Follow-up planner's targeted session search. EDT only. */
+    private final java.util.function.DoubleSupplier cloudSpread;
     /** The session's sky catalogue, for comparison stars; null without one. */
     private final SkyCatalogue catalogue;
     /** Fainter Gaia stars fetched for comparison stars when the saved catalogue had too few usable ones; empty until then. */
@@ -125,6 +127,8 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
     private final Map<String, eu.startales.spacepixels.mpc.LaterIdentifications.Entry> later;
     private final JButton identifyAllButton = new JButton("Identify all…");
     private final JButton itfButton = new JButton("Check MPC ITF…");
+    private final JProgressBar identifyProgressBar = new JProgressBar();
+    private JPanel objectsRootPanel;
     /** The running Identify all or MPC ITF check, while its button reads Cancel; null otherwise. EDT only. */
     private SwingWorker<?, ?> identifyWorker, itfWorker;
     /** The running light-curve and sub-stack measurements, while their Cancel buttons are shown; null otherwise. EDT only. */
@@ -194,7 +198,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
     private final Set<String> thisNightOnly = new java.util.HashSet<>();
     private final JCheckBox thisNightOnlyBox = new JCheckBox("This night only");
     private final JTextField designationField = new JTextField(10);
-    private final JButton designationSave = new JButton("Save");
+    private final JButton designationSave = new JButton("Save designation");
     private final JCheckBox submittedBox = new JCheckBox("Submitted from this night");
     private final WrappingHelpLabel recordLabel = new WrappingHelpLabel(" ", 320);
     private final WrappingHelpLabel workflowHintLabel = new WrappingHelpLabel(" ", 320);
@@ -217,7 +221,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
 
     /** Cutouts and optional faint-mover review evidence kept for one object while this window is open. */
     private record ObjectPictures(List<short[][][]> crops, int[] fixedOrigin, boolean fixedAvailable,
-                                  FaintMoverReviewAssets reviewAssets) { }
+                                  String starCentredTooltip, FaintMoverReviewAssets reviewAssets) { }
 
     private final AtomicInteger generation = new AtomicInteger();
     private SwingWorker<ObjectPictures, LoadProgress> worker;
@@ -346,6 +350,22 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                           ApplicationStorage storage, VisualizationSettings visualization, ObservingSite site, SkyCatalogue catalogue,
                           java.util.function.Supplier<eu.startales.spacepixels.solarsystem.SolarSystemObjects> predictions,
                           java.util.function.Consumer<eu.startales.spacepixels.solarsystem.SolarSystemObjects> savePredictions) {
+        this(owner, files, report, header, correction, settings, storage, visualization, site, catalogue, predictions,
+                savePredictions, SessionSearchPanel::savedProfileCloudSpread);
+    }
+
+    /**
+     * @param correction       the session's plate correction now (null when none), followed while the window is open
+     * @param savePredictions  saves and installs the session's predictions with the objects Identify all added; null
+     *                         keeps them in this window only
+     * @param cloudSpread      supplies the active {@code faintMoverCloudSpread} threshold on the EDT for targeted searches
+     */
+    AsteroidsCometsWindow(Window owner, FitsFileInformation[] files, ReportedObjects.Report report, WcsCoordinateTransformer header,
+                          java.util.function.Supplier<PlateSolutionCorrection> correction, ApplicationSettings settings,
+                          ApplicationStorage storage, VisualizationSettings visualization, ObservingSite site, SkyCatalogue catalogue,
+                          java.util.function.Supplier<eu.startales.spacepixels.solarsystem.SolarSystemObjects> predictions,
+                          java.util.function.Consumer<eu.startales.spacepixels.solarsystem.SolarSystemObjects> savePredictions,
+                          java.util.function.DoubleSupplier cloudSpread) {
         super("Asteroids & Comets · " + report.folder().getName());
         AppIcon.apply(this);
         this.files = files.clone();
@@ -363,6 +383,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         this.correction = correction == null ? () -> null : correction;
         this.openedCorrection = this.correction.get();
         this.savePredictions = savePredictions;
+        this.cloudSpread = cloudSpread == null ? SessionSearchPanel::savedProfileCloudSpread : cloudSpread;
         this.reduction = AstrometricReduction.create(header, openedCorrection, this.files);
         this.settings = settings;
         this.storage = storage;
@@ -568,6 +589,8 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         objectsTable.getColumnModel().getColumn(0).setMaxWidth(UiStyle.space(60));
         objectsTable.getColumnModel().getColumn(1).setMaxWidth(UiStyle.space(60));
         objectsTable.getColumnModel().getColumn(5).setPreferredWidth(UiStyle.space(120));
+        objectsTable.getColumnModel().getColumn(6).setPreferredWidth(UiStyle.space(55));
+        objectsTable.getColumnModel().getColumn(6).setMaxWidth(UiStyle.space(75));
         JButton compare = new JButton("Compare again");
         compare.setToolTipText("Compares every object with the session's saved asteroid and comet predictions again, by the "
                 + "report's rules: after Fetch Asteroids and Comets, without detecting again. Nothing is sent.");
@@ -589,6 +612,11 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         detailsLink.setVisible(false);
         itfButtons.add(detailsLink);
         itfButtons.setAlignmentX(LEFT_ALIGNMENT);
+        identifyProgressBar.setIndeterminate(false);
+        identifyProgressBar.setVisible(false);
+        identifyProgressBar.setAlignmentX(LEFT_ALIGNMENT);
+        identifyProgressBar.setPreferredSize(new Dimension(UiStyle.space(200), UiStyle.space(10)));
+        identifyProgressBar.setMaximumSize(new Dimension(Integer.MAX_VALUE, UiStyle.space(10)));
         compareLabel.setForeground(UiStyle.helpColor());
         compareLabel.setAlignmentX(LEFT_ALIGNMENT);
         JLabel heading = title("Objects · " + report.objects().size());
@@ -598,6 +626,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         north.add(heading);
         north.add(identifyButtons);
         north.add(itfButtons);
+        north.add(identifyProgressBar);
         north.add(compareLabel);
         JPanel panel = new JPanel(new BorderLayout());
         panel.add(north, BorderLayout.NORTH);
@@ -605,6 +634,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         // Keep a modest minimum width so the three main split panes can always be dragged freely.
         panel.setMinimumSize(new Dimension(UiStyle.space(180), UiStyle.space(140)));
         panel.setPreferredSize(new Dimension(UiStyle.space(360), UiStyle.space(400)));
+        objectsRootPanel = panel;
         return panel;
     }
 
@@ -1097,28 +1127,6 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         });
         panel.add(thisNightOnlyBox);
         panel.add(Box.createVerticalStrut(UiStyle.space(10)));
-        panel.add(title("At the MPC"));
-        JPanel designationRow = new JPanel(new FlowLayout(FlowLayout.LEFT, UiStyle.space(6), 0));
-        designationRow.add(new JLabel("MPC designation"));
-        designationField.setToolTipText("The designation the MPC gave this object: a provisional designation, a number, or "
-                + "the temporary designation on the NEO Confirmation Page. The file then names the object by it, on every linked night.");
-        designationField.addActionListener(e -> saveDesignation());
-        designationRow.add(designationField);
-        designationSave.addActionListener(e -> saveDesignation());
-        designationRow.add(designationSave);
-        designationRow.setAlignmentX(LEFT_ALIGNMENT);
-        panel.add(designationRow);
-        submittedBox.setToolTipText("Tick after you have submitted this night's observations of this object to the MPC. "
-                + "It is not offered for export again by default, and is left out when a linked night is exported.");
-        submittedBox.setAlignmentX(LEFT_ALIGNMENT);
-        submittedBox.addActionListener(e -> saveSubmitted());
-        panel.add(submittedBox);
-        recordLabel.setAlignmentX(LEFT_ALIGNMENT);
-        panel.add(recordLabel);
-        workflowHintLabel.setAlignmentX(LEFT_ALIGNMENT);
-        panel.add(workflowHintLabel);
-        updateNights();
-        panel.add(Box.createVerticalStrut(UiStyle.space(10)));
         panel.add(title("Orbit · Built-in & Find_Orb"));
         orbitSolverCombo.setToolTipText("Built-in runs SpacePixels' own preliminary orbit solver with no external program; "
                 + "Find_Orb uses Bill Gray's local fo64/fo executable or opens the online Find_Orb page");
@@ -1156,6 +1164,31 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         getFindOrb.setAlignmentX(LEFT_ALIGNMENT);
         panel.add(getFindOrb);
         updateOrbit();
+        panel.add(Box.createVerticalStrut(UiStyle.space(10)));
+        panel.add(title("At the MPC"));
+        JPanel designationRow = new JPanel(new FlowLayout(FlowLayout.LEFT, UiStyle.space(6), 0));
+        designationRow.add(new JLabel("MPC designation"));
+        designationField.setToolTipText("The designation the MPC gave this object: a provisional designation, a number, or "
+                + "the temporary designation on the NEO Confirmation Page. The file then names the object by it, on every linked night.");
+        designationField.addActionListener(e -> saveDesignation());
+        designationRow.add(designationField);
+        designationSave.setToolTipText("Saves the MPC designation typed above into mpc_records.json beside the report "
+                + "(for newly designated or NEOCP objects).");
+        designationSave.addActionListener(e -> saveDesignation());
+        designationRow.add(designationSave);
+        designationRow.setAlignmentX(LEFT_ALIGNMENT);
+        panel.add(designationRow);
+        submittedBox.setToolTipText("Saves immediately when ticked or unticked (no need to click Save designation). "
+                + "Tick after you have submitted this night's observations to the MPC: it unticks Export by default "
+                + "and omits this night when a linked night is exported.");
+        submittedBox.setAlignmentX(LEFT_ALIGNMENT);
+        submittedBox.addActionListener(e -> saveSubmitted());
+        panel.add(submittedBox);
+        recordLabel.setAlignmentX(LEFT_ALIGNMENT);
+        panel.add(recordLabel);
+        workflowHintLabel.setAlignmentX(LEFT_ALIGNMENT);
+        panel.add(workflowHintLabel);
+        updateNights();
         panel.add(Box.createVerticalStrut(UiStyle.space(10)));
         panel.add(title("Details for the MPC"));
         AppConfig config = settings.getConfig();
@@ -1446,6 +1479,9 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         String kindLabel = objectKindLabel(object);
         rows.add(new String[]{"Object", object.id() + " · " + kindLabel});
         rows.add(new String[]{"Status", statusText(status(object))});
+        if (object.score() != null && Double.isFinite(object.score())) {
+            rows.add(new String[]{"Score", String.format(Locale.US, "%.1f", object.score())});
+        }
         if (!object.names().isEmpty()) {
             rows.add(new String[]{"Known name", String.join(" or ", object.names()) + predictedMagnitudeSuffix(object)});
         }
@@ -1841,7 +1877,12 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         int fx = (int) Math.floor(minX) - CROP / 2, fy = (int) Math.floor(minY) - CROP / 2;
         int fw = (int) Math.ceil(maxX - minX) + CROP, fh = (int) Math.ceil(maxY - minY) + CROP;
         boolean fixed = fw <= MAX_FIXED && fh <= MAX_FIXED;
+        String starTip = fixed
+                ? "Keep background stars fixed while the object moves across the cutout"
+                : "Star-centred view is unavailable for " + object.id() + ": path needs " + fw + " × " + fh
+                        + " px (limit " + MAX_FIXED + " × " + MAX_FIXED + " px). Use Object-centred instead.";
         starCentred.setEnabled(fixed);
+        starCentred.setToolTipText(starTip);
         if (!fixed) objectCentred.setSelected(true);
         showFaintEvidenceBox.setVisible(false);
         updateResidualRangeVisibility();
@@ -1896,7 +1937,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                 for (int i = 0; i < objectCrops.size(); i++) {
                     crops.add(new short[][][]{objectCrops.get(i), fixed ? fixedCrops.get(i) : null});
                 }
-                return new ObjectPictures(List.copyOf(crops), new int[]{fx, fy}, fixed, reviewAssets);
+                return new ObjectPictures(List.copyOf(crops), new int[]{fx, fy}, fixed, starTip, reviewAssets);
             }
 
             @Override
@@ -1935,6 +1976,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         shownReviewAssets = loaded.reviewAssets();
         picture.fixedOrigin = loaded.fixedOrigin();
         starCentred.setEnabled(loaded.fixedAvailable());
+        starCentred.setToolTipText(loaded.starCentredTooltip());
         if (!loaded.fixedAvailable()) objectCentred.setSelected(true);
         boolean hasEvidence = shownReviewAssets != null && shownReviewAssets.hasAny();
         showFaintEvidenceBox.setVisible(hasEvidence);
@@ -2706,7 +2748,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                         .fetchStars(field, magnitude, appConfigSnapshot == null
                                 ? eu.startales.spacepixels.skycatalog.GaiaRelease.DEFAULT
                                 : appConfigSnapshot.skyCatalogueGaiaRelease()),
-                faintMover, recovered, listing, settings == null ? null : settings::getConfig);
+                faintMover, recovered, listing, settings == null ? null : settings::getConfig, cloudSpread);
         followUpPlanner = new FollowUpPlanner(this, inputs);
         followUpPlanner.addWindowListener(new java.awt.event.WindowAdapter() {
             @Override public void windowClosed(java.awt.event.WindowEvent e) {
@@ -3088,6 +3130,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                 if (identifyWorker == this) identifyWorker = null;
                 if (closed) return;
                 identifyAllButton.setText("Identify all…");
+                updateIdentifyBusyState();
                 if (isCancelled()) {
                     compareLabel.setText("Identify all was cancelled.");
                     return;
@@ -3103,7 +3146,21 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                 applyIdentifyOutcome(new IdentifyOutcome(fetched, search.places(), search.epochMillis()));
             }
         };
+        updateIdentifyBusyState();
         identifyWorker.execute();
+    }
+
+    /** Shows an indeterminate progress bar and busy cursor while Identify all or MPC ITF is running. */
+    private void updateIdentifyBusyState() {
+        boolean busy = identifyWorker != null || itfWorker != null;
+        identifyProgressBar.setIndeterminate(busy);
+        identifyProgressBar.setVisible(busy);
+        Cursor waitCursor = busy ? Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR) : null;
+        Cursor defaultCursor = Cursor.getDefaultCursor();
+        if (objectsRootPanel != null) objectsRootPanel.setCursor(waitCursor);
+        objectsTable.setCursor(waitCursor);
+        identifyAllButton.setCursor(defaultCursor);
+        itfButton.setCursor(defaultCursor);
     }
 
     /**
@@ -3422,6 +3479,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                 if (itfWorker == this) itfWorker = null;
                 if (closed) return;
                 itfButton.setText("Check MPC ITF…");
+                updateIdentifyBusyState();
                 if (isCancelled()) {
                     compareLabel.setText("MPC ITF check was cancelled.");
                     return;
@@ -3439,6 +3497,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                         queries.stream().map(q -> q.id()).toList(), List.of());
             }
         };
+        updateIdentifyBusyState();
         itfWorker.execute();
     }
 
@@ -4035,8 +4094,9 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
     /** Shows the shown object's MPC designation and submitted mark, and where a designation from another night comes from. */
     private void updateRecord() {
         var object = shown;
-        designationField.setEnabled(object != null);
-        designationSave.setEnabled(object != null);
+        boolean knownSingle = object != null && ReportedObjects.KNOWN.equals(object.status()) && object.names().size() == 1;
+        designationField.setEnabled(object != null && !knownSingle);
+        designationSave.setEnabled(object != null && !knownSingle);
         submittedBox.setEnabled(object != null && !observations.get(object.id()).isEmpty());
         thisNightOnlyBox.setEnabled(object != null && !nightsOf(object.id()).isEmpty());
         thisNightOnlyBox.setSelected(object != null && thisNightOnly.contains(object.id()));
@@ -4049,6 +4109,10 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         }
         var own = records.get(object.id());
         designationField.setText(own == null || own.designation == null ? "" : own.designation);
+        designationField.setToolTipText(knownSingle
+                ? "Disabled for known objects: already exported under " + object.names().getFirst() + "."
+                : "The designation the MPC gave this object: a provisional designation, a number, or "
+                        + "the temporary designation on the NEO Confirmation Page. Click Save designation to store it.");
         submittedBox.setSelected(own != null && own.submittedUtc != null);
         var text = new StringBuilder();
         if (own != null && own.submittedUtc != null) {
@@ -4057,6 +4121,15 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                 text.append(" (tracklet ID ").append(escape(own.trkSub)).append(")");
             }
             text.append(". ");
+        }
+        if (knownSingle) {
+            text.append("Known object — exported under its catalogued designation (<b>")
+                    .append(escape(object.names().getFirst()))
+                    .append("</b>); manual MPC designation is only for unidentified objects. "
+                            + "Tick Submitted from this night once you have sent this night's astrometry (saves immediately).");
+            recordLabel.setHtml(text.toString().trim());
+            updateWorkflowHint();
+            return;
         }
         String designation = designation(object.id());
         if (designation != null && (own == null || MpcRecords.tidy(own.designation) == null)) {
@@ -4076,8 +4149,9 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
             }
         }
         if (text.isEmpty()) {
-            text.append("When the MPC designates the object, or lists it on the NEO Confirmation Page, enter that designation: "
-                    + "later nights are then reported by it. Tick Submitted once you have sent this night.");
+            text.append("When the MPC designates the object, or lists it on the NEO Confirmation Page, enter that designation "
+                    + "and click Save designation: later nights are then reported by it. Tick Submitted from this night once you "
+                    + "have sent this night (saves immediately).");
         }
         recordLabel.setHtml(text.toString().trim());
         updateWorkflowHint();
@@ -4363,9 +4437,9 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         }
     }
 
-    /** The objects: export mark, ID, status, identification, selected observations and finding kind. */
+    /** The objects: export mark, ID, status, identification, selected observations, finding kind and faint-mover score. */
     private final class ObjectsModel extends AbstractTableModel {
-        private final String[] columns = {"Export", "Finding", "Status", "Identification", "Observations", "Kind"};
+        private final String[] columns = {"Export", "Finding", "Status", "Identification", "Observations", "Kind", "Score"};
 
         @Override public int getRowCount() { return report.objects().size(); }
         @Override public int getColumnCount() { return columns.length; }
@@ -4399,7 +4473,9 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                 case 4 -> (object.measured() ? selected.get(object.id()).size() + " of " + observations.get(object.id()).size()
                         : subStacks.containsKey(object.id()) ? subStacks.get(object.id()).size() + " sub-stacks" : "fitted only")
                         + linkedNightsSuffix(nightsOf(object.id()).size(), includedLinkedNightsCount(object));
-                default -> objectKindLabel(object);
+                case 5 -> objectKindLabel(object);
+                default -> object.score() != null && Double.isFinite(object.score())
+                        ? String.format(Locale.US, "%.1f", object.score()) : "";
             };
         }
 

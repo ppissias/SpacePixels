@@ -12,10 +12,13 @@ import eu.startales.spacepixels.fits.ObservingSite;
 import eu.startales.spacepixels.fits.WcsSolutionResolver;
 import eu.startales.spacepixels.mpc.AstrometricReduction;
 import eu.startales.spacepixels.mpc.MpcObservation;
+import eu.startales.spacepixels.mpc.NearbyKnown;
 import eu.startales.spacepixels.mpc.NightLinks;
 import eu.startales.spacepixels.mpc.OrbitDetermination;
 import eu.startales.spacepixels.mpc.RecoveryEphemeris;
+import eu.startales.spacepixels.mpc.RecoveryReport;
 import eu.startales.spacepixels.mpc.ReportedObjects;
+import eu.startales.spacepixels.mpc.TargetedSearch;
 import eu.startales.spacepixels.platesolve.PlateSolutionCorrection;
 import eu.startales.spacepixels.util.SkyMath;
 
@@ -66,6 +69,69 @@ final class LinkedObjects {
         List<String> detections = new ArrayList<>();
         /** Measured places on nights without a detection. */
         List<Place> places = new ArrayList<>();
+        /** Session-level recovery evidence for board visits (verdict, clear sub-stacks, known-object check). */
+        List<Visit> visits = new ArrayList<>();
+    }
+
+    /**
+     * Session-level recovery evidence for places imported from a board panel, carrying the same export-eligibility
+     * state as a {@link RecoveryReport}: recovery verdict, clear sub-stack count, sky position and motion for the
+     * 1′ known-object check ({@code identify --object}), and the recorded known-object check outcome.
+     */
+    static final class Visit {
+        String session;
+        String source;
+        String from;
+        String verdict;
+        int clearSubStacks;
+        boolean knownObjectsChecked;
+        String knownCheckedUtc;
+        List<String> agreeingKnown = new ArrayList<>();
+        List<String> itself = new ArrayList<>();
+        List<String> knownProblems = new ArrayList<>();
+        Long timeMillis;
+        Double raDegrees, decDegrees, raRateArcsecPerHour, decRateArcsecPerHour;
+        Double latitudeDegrees, longitudeDegrees, altitudeMeters;
+        String siteSource;
+
+        /** Matching key linking a {@link Place} to its {@link Visit}. */
+        String key() {
+            return visitKey(session, from);
+        }
+
+        /** The saved observing site of this visit, or null when absent. */
+        ObservingSite savedSite() {
+            if (latitudeDegrees == null || longitudeDegrees == null
+                    || !Double.isFinite(latitudeDegrees) || !Double.isFinite(longitudeDegrees)) return null;
+            double alt = altitudeMeters != null && Double.isFinite(altitudeMeters) ? altitudeMeters : 0.0;
+            return new ObservingSite(latitudeDegrees, longitudeDegrees, alt,
+                    siteSource == null || siteSource.isBlank() ? "Board recovery" : siteSource);
+        }
+
+        /** The sky place and motion at mid-visit for {@link NearbyKnown}, or null when absent. */
+        NearbyKnown.Place skyPlace() {
+            if (raDegrees == null || decDegrees == null || timeMillis == null
+                    || !Double.isFinite(raDegrees) || !Double.isFinite(decDegrees)) return null;
+            double raRate = raRateArcsecPerHour != null && Double.isFinite(raRateArcsecPerHour) ? raRateArcsecPerHour : 0.0;
+            double decRate = decRateArcsecPerHour != null && Double.isFinite(decRateArcsecPerHour) ? decRateArcsecPerHour : 0.0;
+            return new NearbyKnown.Place(raDegrees, decDegrees, raRate, decRate);
+        }
+
+        /** Why this visit cannot be exported to the MPC, or null when it can. */
+        String exportBlock() {
+            return exportBlock(clearSubStacks);
+        }
+
+        /** Why this visit cannot be exported when {@code eligibleClearPlaces} clear sub-stacks are available. */
+        String exportBlock(int eligibleClearPlaces) {
+            boolean checked = knownObjectsChecked && (knownProblems == null || knownProblems.isEmpty());
+            return RecoveryReport.exportBlock(verdict, Math.min(clearSubStacks, eligibleClearPlaces), checked, agreeingKnown, knownProblems);
+        }
+    }
+
+    /** Internal map key matching a {@link Place} to its owning {@link Visit}. */
+    static String visitKey(String session, String from) {
+        return (session == null ? "" : session) + "\0" + (from == null ? "" : from);
     }
 
     /**
@@ -126,6 +192,12 @@ final class LinkedObjects {
             if (read == null) throw new IOException("empty");
             if (read.detections == null) read.detections = new ArrayList<>();
             if (read.places == null) read.places = new ArrayList<>();
+            if (read.visits == null) read.visits = new ArrayList<>();
+            for (Visit v : read.visits) {
+                if (v.agreeingKnown == null) v.agreeingKnown = new ArrayList<>();
+                if (v.itself == null) v.itself = new ArrayList<>();
+                if (v.knownProblems == null) v.knownProblems = new ArrayList<>();
+            }
             read.name = name;
             return read;
         } catch (JsonParseException | IOException bad) {
@@ -173,6 +245,7 @@ final class LinkedObjects {
         if (clear) {
             object.detections.clear();
             object.places.clear();
+            object.visits.clear();
         }
         for (String key : keys) {
             int slash = key.indexOf('/'), hash = key.indexOf('#');
@@ -185,7 +258,10 @@ final class LinkedObjects {
         }
         if (change) {
             if (object.detections.isEmpty()) throw new CliException(CliException.INVALID_INPUT, "An object needs at least one detection (session/report#id).");
+            requireDistinctReports(object.detections);
             object.places.sort(Comparator.comparing((Place p) -> p.time));
+            object.visits.sort(Comparator.comparing((Visit v) -> v.timeMillis == null ? Long.MAX_VALUE : v.timeMillis)
+                    .thenComparing(v -> v.session == null ? "" : v.session));
             write(workspace, object);
         } else if (!file(workspace, name).isFile()) {
             throw new CliException(CliException.INVALID_INPUT, "No object " + name + ": name its detections, or a board with --board and --panel.");
@@ -262,7 +338,46 @@ final class LinkedObjects {
         List<Map<String, Object>> places = new ArrayList<>();
         for (Place p : object.places) places.add(describe(p));
         out.put("places", places);
+        if (!object.visits.isEmpty()) {
+            List<Map<String, Object>> visits = new ArrayList<>();
+            for (Visit v : object.visits) visits.add(describe(v));
+            out.put("visits", visits);
+        }
         return out;
+    }
+
+    /** Rejects saving two different detections from the same report ({@code session/report}) into one linked object. */
+    private static void requireDistinctReports(List<String> detections) {
+        Map<String, String> byReport = new LinkedHashMap<>();
+        for (String key : detections) {
+            int hash = key.indexOf('#');
+            String reportKey = key.substring(0, hash);
+            String existing = byReport.putIfAbsent(reportKey, key);
+            if (existing != null && !existing.equals(key)) {
+                throw new CliException(CliException.INVALID_INPUT,
+                        "Conflicting detections from the same report " + reportKey + ": " + existing + " and " + key
+                                + ". One linked object can hold at most one detection per report.");
+            }
+        }
+    }
+
+    /** One recovery visit as listed. */
+    static Map<String, Object> describe(Visit v) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("session", v.session);
+        if (v.source != null) m.put("source", v.source);
+        if (v.from != null) m.put("from", v.from);
+        if (v.verdict != null) m.put("verdict", v.verdict);
+        m.put("clearSubStacks", v.clearSubStacks);
+        boolean checked = v.knownObjectsChecked && (v.knownProblems == null || v.knownProblems.isEmpty());
+        m.put("knownObjectsChecked", checked);
+        if (v.knownCheckedUtc != null) m.put("knownCheckedUtc", v.knownCheckedUtc);
+        if (v.knownProblems != null && !v.knownProblems.isEmpty()) m.put("knownProblems", v.knownProblems);
+        m.put("known", RecoveryReport.knownWords(checked, v.agreeingKnown, v.itself, v.knownProblems));
+        String block = v.exportBlock();
+        m.put("exportable", block == null);
+        if (block != null) m.put("notExportedBecause", block);
+        return m;
     }
 
     /** One place as listed. */
@@ -302,7 +417,9 @@ final class LinkedObjects {
         }
         String from = boardFile.getName() + "#" + panelId;
         for (String key : panel.objects) if (!object.detections.contains(key)) object.detections.add(key);
+        requireDistinctReports(object.detections);
         object.places.removeIf(p -> from.equals(p.from));
+        object.visits.removeIf(v -> from.equals(v.from));
         var detected = new LinkedHashSet<String>();
         for (String key : object.detections) detected.add(key.substring(0, key.indexOf('/')));
         File base = BoardFrames.base(boardFile, board);
@@ -310,6 +427,7 @@ final class LinkedObjects {
         List<Board.Cutout> cutouts = panel.blink.cutouts;
 
         var clickedSessions = new LinkedHashSet<String>();
+        var clickedBySession = new LinkedHashMap<String, List<Place>>();
         for (int i = 0; i < cutouts.size(); i++) {
             BoardReview.Position clicked = review.position(panel, i + 1);
             if (clicked == null) continue;
@@ -326,6 +444,13 @@ final class LinkedObjects {
             p.from = from;
             object.places.add(p);
             clickedSessions.add(clicked.session);
+            clickedBySession.computeIfAbsent(clicked.session, s -> new ArrayList<>()).add(p);
+        }
+        for (var entry : clickedBySession.entrySet()) {
+            String session = entry.getKey();
+            List<Place> sessionPlaces = entry.getValue();
+            Visit visit = buildVisit(session, CLICKED, from, panelVerdict(panel, session, CLICKED), sessionPlaces, null, base);
+            object.visits.add(visit);
         }
 
         var bySession = new LinkedHashMap<String, List<Board.Cutout>>();
@@ -363,7 +488,121 @@ final class LinkedObjects {
                 p.from = from;
                 object.places.add(p);
             }
+            Visit visit = buildVisit(entry.getKey(), RECOVERED, from, panelVerdict(panel, entry.getKey(), TargetedSearch.FOUND),
+                    measured, path, base);
+            object.visits.add(visit);
         }
+    }
+
+    /** Verdict recorded on the board panel for {@code session}, or {@code fallback} when absent. */
+    private static String panelVerdict(Board.Panel panel, String session, String fallback) {
+        if (panel.sessions != null) {
+            for (Board.SessionResult sr : panel.sessions) {
+                if (sr != null && session.equals(sr.session) && sr.result != null && !sr.result.isBlank()) {
+                    return sr.result;
+                }
+            }
+        }
+        return fallback;
+    }
+
+    /** Builds session-level recovery evidence for a board visit from its places and optional path along the frames. */
+    private static Visit buildVisit(String session, String source, String from, String verdict,
+                                    List<Place> places, List<Board.StackFrame> path, File base) {
+        Visit v = new Visit();
+        v.session = session;
+        v.source = source;
+        v.from = from;
+        v.verdict = verdict;
+        v.clearSubStacks = (int) places.stream().filter(p -> p.centroid && p.snr != null && p.snr >= RecoveryReport.EXPORT_SNR).count();
+        v.knownObjectsChecked = false;
+        if (!places.isEmpty()) {
+            Place first = places.getFirst();
+            v.latitudeDegrees = first.latitudeDegrees;
+            v.longitudeDegrees = first.longitudeDegrees;
+            v.altitudeMeters = first.altitudeMeters;
+            v.siteSource = first.siteSource;
+        }
+        if (!populateSkyFromPath(v, session, path, base)) {
+            populateSkyFromPlaces(v, places);
+        }
+        return v;
+    }
+
+    /** Computes mid-visit sky place and motion rate from the recovered path frames through the session's WCS. */
+    private static boolean populateSkyFromPath(Visit v, String session, List<Board.StackFrame> path, File base) {
+        if (path == null || path.isEmpty()) return false;
+        try {
+            File folder = BoardFrames.framesFolder(base, session);
+            FitsFileInformation[] files;
+            try (FitsImportService importer = new FitsImportService(folder, null)) { files = importer.readHeaders(); }
+            var resolved = WcsSolutionResolver.resolve(null, files, PlateSolutionCorrection.load(folder));
+            if (resolved == null) return false;
+            var wcs = resolved.getTransformer();
+            Board.StackFrame first = path.getFirst(), mid = path.get(path.size() / 2), last = path.getLast();
+            var here = wcs.pixelToSky(mid.x, mid.y);
+            if (here == null) return false;
+            long midMs = frameMidpointMillis(files, folder, mid.frame);
+            long firstMs = frameMidpointMillis(files, folder, first.frame);
+            long lastMs = frameMidpointMillis(files, folder, last.frame);
+            if (midMs <= 0) return false;
+            double raRate = 0, decRate = 0;
+            double hours = (lastMs - firstMs) / 3_600_000.0;
+            var a = wcs.pixelToSky(first.x, first.y);
+            var b = wcs.pixelToSky(last.x, last.y);
+            if (hours > 0 && a != null && b != null) {
+                double dRa = b.getRaDegrees() - a.getRaDegrees();
+                if (dRa > 180) dRa -= 360;
+                if (dRa < -180) dRa += 360;
+                raRate = dRa * Math.cos(Math.toRadians(here.getDecDegrees())) * 3600.0 / hours;
+                decRate = (b.getDecDegrees() - a.getDecDegrees()) * 3600.0 / hours;
+            }
+            v.timeMillis = midMs;
+            v.raDegrees = here.getRaDegrees();
+            v.decDegrees = here.getDecDegrees();
+            v.raRateArcsecPerHour = raRate;
+            v.decRateArcsecPerHour = decRate;
+            return true;
+        } catch (Exception unavailable) {
+            return false;
+        }
+    }
+
+    private static long frameMidpointMillis(FitsFileInformation[] files, File folder, String frame) throws IOException {
+        String name = BoardFrames.frame(folder, frame).getName();
+        for (FitsFileInformation f : files) {
+            if (f != null && name.equals(f.getFileName())) {
+                long ts = f.getObservationTimestamp();
+                return ts > 0 ? ts + Math.max(0L, f.getExposureDurationMillis()) / 2L : 0L;
+            }
+        }
+        return 0L;
+    }
+
+    /** Fallback mid-visit sky place and motion rate computed directly from the visit's reduced places. */
+    private static void populateSkyFromPlaces(Visit v, List<Place> places) {
+        if (places == null || places.isEmpty()) return;
+        List<Place> ordered = places.stream().filter(p -> p.time != null)
+                .sorted(Comparator.comparing(p -> Instant.parse(p.time))).toList();
+        if (ordered.isEmpty()) return;
+        Place first = ordered.getFirst(), mid = ordered.get(ordered.size() / 2), last = ordered.getLast();
+        long firstMs = Instant.parse(first.time).toEpochMilli();
+        long midMs = Instant.parse(mid.time).toEpochMilli();
+        long lastMs = Instant.parse(last.time).toEpochMilli();
+        double raRate = 0, decRate = 0;
+        double hours = (lastMs - firstMs) / 3_600_000.0;
+        if (hours > 0) {
+            double dRa = last.raDegrees - first.raDegrees;
+            if (dRa > 180) dRa -= 360;
+            if (dRa < -180) dRa += 360;
+            raRate = dRa * Math.cos(Math.toRadians(mid.decDegrees)) * 3600.0 / hours;
+            decRate = (last.decDegrees - first.decDegrees) * 3600.0 / hours;
+        }
+        v.timeMillis = midMs;
+        v.raDegrees = mid.raDegrees;
+        v.decDegrees = mid.decDegrees;
+        v.raRateArcsecPerHour = raRate;
+        v.decRateArcsecPerHour = decRate;
     }
 
     /**

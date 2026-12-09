@@ -2442,7 +2442,10 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
                 var model = session.getSkyCatalogue();
                 var window = viewers.register(new AsteroidsCometsWindow(windowFrame, files, report,
                         resolved == null ? null : resolved.getTransformer(), model::getCorrection, applicationSettings, storage,
-                        visualization, site, catalogue, model::getSolarSystem, merged -> savePredictions(session, merged)));
+                        visualization, site, catalogue, model::getSolarSystem, merged -> savePredictions(session, merged),
+                        () -> detectionSettings != null
+                                ? detectionSettings.settingsInUse().faintMoverCloudSpread
+                                : SessionSearchPanel.savedProfileCloudSpread()));
                 window.selectObject(objectId);
                 window.setVisible(true);
             }

@@ -76,7 +76,7 @@ public final class KnownObjectIdentification {
             }
             var updated = new ReportedObjects.ReportedObject(object.id(), object.kind(), status, result.names(),
                     result.note() + noteSuffix,
-                    object.positions(), object.speedArcsecPerHour(), object.positionAngleDegrees(), object.motion());
+                    object.positions(), object.speedArcsecPerHour(), object.positionAngleDegrees(), object.motion(), object.score());
             replaced.add(updated);
             changed.add(new Changed(object, updated));
         }

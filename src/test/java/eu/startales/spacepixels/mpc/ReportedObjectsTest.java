@@ -100,4 +100,42 @@ public class ReportedObjectsTest {
         assertTrue(fm1.faintMover());
         assertEquals(2.0, report.faintMoverExposureMinutes(), 1e-6);
     }
+
+    /** Faint-mover scores load for FM# and FT#, and off-sensor fitted positions are clipped to the visible sensor. */
+    @Test
+    public void readsFaintMoverScoreAndClipsOffSensorFittedPositions() throws IOException {
+        String json = """
+                {"inputFrames":[
+                   {"fileName":"f1.fit","width":100,"height":80,"timestampMillis":1000,"exposureMillis":60000},
+                   {"fileName":"f2.fit","width":100,"height":80,"timestampMillis":61000,"exposureMillis":60000},
+                   {"fileName":"f3.fit","width":100,"height":80,"timestampMillis":121000,"exposureMillis":60000},
+                   {"fileName":"f4.fit","width":100,"height":80,"timestampMillis":181000,"exposureMillis":60000}],
+                 "findings":[],
+                 "faintMovers":[{"id":"FM1","score":8.05,"x":10.0,"y":40.0,"referenceTimeMillis":121000,
+                               "vxPixelsPerMinute":15.0,"vyPixelsPerMinute":0.0,
+                               "fittedPositions":[
+                                 {"frameNumber":1,"x":-20.0,"y":40.0,"midpointMillis":31000},
+                                 {"frameNumber":2,"x":-5.0,"y":40.0,"midpointMillis":91000},
+                                 {"frameNumber":3,"x":10.0,"y":40.0,"midpointMillis":151000},
+                                 {"frameNumber":4,"x":25.0,"y":40.0,"midpointMillis":211000}]}],
+                 "trailedFaintMovers":[{"id":"FT1","score":11.3,"trailed":true,"x":85.0,"y":20.0,"referenceTimeMillis":91000,
+                               "vxPixelsPerMinute":20.0,"vyPixelsPerMinute":0.0,
+                               "fittedPositions":[
+                                 {"frameNumber":1,"x":65.0,"y":20.0,"midpointMillis":31000},
+                                 {"frameNumber":2,"x":85.0,"y":20.0,"midpointMillis":91000},
+                                 {"frameNumber":3,"x":105.0,"y":20.0,"midpointMillis":151000}]}],
+                 "faintMoverSearch":{"fwhmPixels":2.5}}
+                """;
+        Files.writeString(folder.getRoot().toPath().resolve("report-data.json"), json);
+        var report = ReportedObjects.load(folder.getRoot());
+        assertEquals(2, report.objects().size());
+        var fm1 = report.objects().get(0);
+        assertEquals(8.05, fm1.score(), 1e-6);
+        assertEquals("frames 1-2 with x < 0 are clipped out", List.of(3, 4),
+                fm1.positions().stream().map(ReportedObjects.Position::frameNumber).toList());
+        var ft1 = report.objects().get(1);
+        assertEquals(11.3, ft1.score(), 1e-6);
+        assertEquals("frame 3 with x >= width is clipped out", List.of(1, 2),
+                ft1.positions().stream().map(ReportedObjects.Position::frameNumber).toList());
+    }
 }

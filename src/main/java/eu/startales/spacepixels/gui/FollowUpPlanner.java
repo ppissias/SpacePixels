@@ -64,7 +64,18 @@ final class FollowUpPlanner extends JDialog {
                   ObservingSite site, RecoveryPlanner.CameraContext camera, List<FollowUpSkyViews.Observed> observed,
                   MpcItfCatalog.FindingMatches itf, Instant itfSnapshot, Consumer<String> savePlan,
                   Consumer<Instant> open3d, StarFetcher stars, boolean faintMover, SessionSearchPanel.Keeper recovered,
-                  FollowUpList.Listing listing, java.util.function.Supplier<eu.startales.spacepixels.config.AppConfig> config) { }
+                  FollowUpList.Listing listing, java.util.function.Supplier<eu.startales.spacepixels.config.AppConfig> config,
+                  java.util.function.DoubleSupplier cloudSpread) {
+        /** Convenience constructor reading {@code faintMoverCloudSpread} from the saved detection profile. */
+        Inputs(String id, FindOrb.Orbit orbit, List<FindOrb.Orbit> samples, int nights, Instant latest,
+               ObservingSite site, RecoveryPlanner.CameraContext camera, List<FollowUpSkyViews.Observed> observed,
+               MpcItfCatalog.FindingMatches itf, Instant itfSnapshot, Consumer<String> savePlan,
+               Consumer<Instant> open3d, StarFetcher stars, boolean faintMover, SessionSearchPanel.Keeper recovered,
+               FollowUpList.Listing listing, java.util.function.Supplier<eu.startales.spacepixels.config.AppConfig> config) {
+            this(id, orbit, samples, nights, latest, site, camera, observed, itf, itfSnapshot, savePlan, open3d,
+                    stars, faintMover, recovered, listing, config, SessionSearchPanel::savedProfileCloudSpread);
+        }
+    }
 
     /** The largest chart, in degrees across, for which Gaia stars are fetched. */
     static final double MAX_GAIA_WIDTH_DEGREES = 1.5;
@@ -146,7 +157,7 @@ final class FollowUpPlanner extends JDialog {
             syncListedEntry();
         }
         this.searchPanel = new SessionSearchPanel(() -> new TargetedSearch.Fitted(activeOrbit, activeSamples), () -> forecast.site(),
-                inputs.id(), inputs.recovered(), inputs.config(), this::installUpdatedFit);
+                inputs.id(), inputs.recovered(), inputs.config(), this::installUpdatedFit, inputs.cloudSpread());
         player = new Timer(150, e -> step());
         tableDelay = new Timer(TABLE_DELAY_MILLIS, e -> fillTable());
         tableDelay.setRepeats(false);

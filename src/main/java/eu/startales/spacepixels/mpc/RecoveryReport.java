@@ -127,21 +127,81 @@ public final class RecoveryReport {
 
         /** Why the night cannot be exported, or null when it can. */
         public String exportBlock() {
-            if (!TargetedSearch.FOUND.equals(verdict)) return "the recovery was not found clearly";
-            if (clearSubStacks < EXPORT_SUB_STACKS) {
-                return "the recovery is seen only in the whole stack (fewer than " + EXPORT_SUB_STACKS + " sub-stacks at signal-to-noise "
-                        + (int) EXPORT_SNR + "): it refines the orbit but is not exported";
+            return RecoveryReport.exportBlock(verdict, clearSubStacks, knownObjectsChecked, agreeingKnown, knownProblems);
+        }
+    }
+
+    /**
+     * Why a recovered visit cannot be exported to the MPC, or null when it can. Shared between
+     * {@link Info#exportBlock()} ({@code recovery_<time>} reports) and workspace linked objects
+     * ({@code objects/<name>.object.json}).
+     */
+    public static String exportBlock(String verdict, int clearSubStacks, boolean knownObjectsChecked,
+                                     List<String> agreeingKnown, List<String> knownProblems) {
+        if (!TargetedSearch.FOUND.equals(verdict)) return "the recovery was not found clearly";
+        if (clearSubStacks < EXPORT_SUB_STACKS) {
+            return "the recovery is seen only in the whole stack (fewer than " + EXPORT_SUB_STACKS + " sub-stacks at signal-to-noise "
+                    + (int) EXPORT_SNR + "): it refines the orbit but is not exported";
+        }
+        if (knownProblems != null && !knownProblems.isEmpty()) {
+            return "the known-object check was incomplete (" + String.join("; ", knownProblems)
+                    + "): check again before exporting";
+        }
+        if (!knownObjectsChecked) return "the recovery has not been checked against the known objects near the find";
+        if (agreeingKnown != null && !agreeingKnown.isEmpty()) {
+            return "a known object near the find moves as it does (" + String.join("; ", agreeingKnown)
+                    + "): the find may be that object";
+        }
+        return null;
+    }
+
+    /** Result of comparing fetched nearby known objects against a recovered sky place and motion. */
+    public record KnownEvaluation(boolean complete, List<String> agreeingKnown, List<String> itself,
+                                  List<String> knownProblems, List<NearbyKnown.Match> matches) { }
+
+    /**
+     * Evaluates a known-object fetch around a recovered sky place, separating agreeing known bodies that match the
+     * object's own identification ({@code objectNames}) from unrelated agreeing bodies that block export.
+     *
+     * @throws IOException when the services did not answer at all
+     */
+    public static KnownEvaluation evaluateKnown(NearbyKnown.Place place, long timeMillis, SolarSystemObjects fetched,
+                                                List<String> objectNames) throws IOException {
+        if (fetched == null || fetched.source == null || fetched.source.isEmpty()) {
+            String why = fetched == null || fetched.problems.isEmpty() ? "JPL did not answer." : String.join(" ", fetched.problems);
+            throw new IOException("The known objects could not be fetched (" + why + "); check again later.");
+        }
+        var matches = NearbyKnown.near(place, NearbyKnown.at(fetched.bodies, timeMillis));
+        List<String> problems = fetched.problems == null ? List.of()
+                : fetched.problems.stream().filter(p -> p != null && !p.isBlank()).toList();
+        List<String> agreeing = new ArrayList<>();
+        List<String> itself = new ArrayList<>();
+        for (var m : matches) {
+            if (!m.motionAgrees()) continue;
+            String named = m.name() + ", " + Math.round(m.offsetArcsec()) + "″";
+            if (objectNames != null && objectNames.stream().anyMatch(n -> sameName(n, m.name()))) {
+                itself.add(named);
+            } else {
+                agreeing.add(named);
             }
-            if (!knownProblems.isEmpty()) {
-                return "the known-object check was incomplete (" + String.join("; ", knownProblems)
-                        + "): check again before exporting";
-            }
-            if (!knownObjectsChecked) return "the recovery has not been checked against the known objects near the find";
-            if (!agreeingKnown.isEmpty()) {
-                return "a known object near the find moves as it does (" + String.join("; ", agreeingKnown)
-                        + "): the find may be that object";
-            }
-            return null;
+        }
+        return new KnownEvaluation(problems.isEmpty(), List.copyOf(agreeing), List.copyOf(itself), List.copyOf(problems), matches);
+    }
+
+    /** Resolves the observer for a recovered session's known-object check: FITS header site, else saved site, else config. */
+    public static SolarSystemQuery.Observer observerForSession(FitsFileInformation[] files, ObservingSite savedSite,
+                                                               AppConfig config) throws IOException {
+        ObservingSite headerSite = ObservingSite.fromHeaders(files, config == null ? null : config.siteAltitude);
+        if (headerSite != null) {
+            return new SolarSystemQuery.Observer(null, headerSite, "site from the FITS header");
+        }
+        if (savedSite != null) {
+            return new SolarSystemQuery.Observer(null, savedSite, "site saved with the recovery");
+        }
+        try {
+            return SolarSystemQuery.observer(files, config);
+        } catch (IllegalArgumentException noSite) {
+            throw new IOException(noSite.getMessage());
         }
     }
 
@@ -310,28 +370,21 @@ public final class RecoveryReport {
      */
     public static Info recordKnown(File reportFolder, KnownCheck check, SolarSystemObjects fetched, List<String> objectNames,
                                    Instant now) throws IOException {
-        if (fetched == null || fetched.source == null || fetched.source.isEmpty()) {
-            String why = fetched == null || fetched.problems.isEmpty() ? "JPL did not answer." : String.join(" ", fetched.problems);
-            throw new IOException("The known objects could not be fetched (" + why + "); check again later.");
-        }
-        var matches = NearbyKnown.near(check.place(), NearbyKnown.at(fetched.bodies, check.timeMillis()));
-        List<String> problems = fetched.problems == null ? List.of()
-                : fetched.problems.stream().filter(p -> p != null && !p.isBlank()).toList();
-        boolean complete = problems.isEmpty();
+        KnownEvaluation eval = evaluateKnown(check.place(), check.timeMillis(), fetched, objectNames);
         File file = new File(reportFolder, FILE);
         JsonObject data = JsonParser.parseString(Files.readString(file.toPath(), StandardCharsets.UTF_8)).getAsJsonObject();
         JsonObject recovery = data.getAsJsonObject("recovery");
-        recovery.addProperty("knownObjectsChecked", complete);
+        recovery.addProperty("knownObjectsChecked", eval.complete());
         recovery.addProperty("knownCheckedUtc", now.toString());
-        if (complete) {
+        if (eval.complete()) {
             recovery.remove("knownProblems");
         } else {
             JsonArray problemArray = new JsonArray();
-            for (String p : problems) problemArray.add(p);
+            for (String p : eval.knownProblems()) problemArray.add(p);
             recovery.add("knownProblems", problemArray);
         }
         JsonArray near = new JsonArray();
-        for (var m : matches) {
+        for (var m : eval.matches()) {
             JsonObject k = new JsonObject();
             k.addProperty("name", m.name());
             k.addProperty("offsetArcsec", round(m.offsetArcsec()));
@@ -360,20 +413,7 @@ public final class RecoveryReport {
         } catch (Exception unreadable) {
             throw new IOException("The session's frames cannot be read: " + unreadable.getMessage(), unreadable);
         }
-        SolarSystemQuery.Observer observer;
-        ObservingSite headerSite = ObservingSite.fromHeaders(files, config == null ? null : config.siteAltitude);
-        ObservingSite savedSite = headerSite == null ? savedSite(reportFolder) : null;
-        if (headerSite != null) {
-            observer = new SolarSystemQuery.Observer(null, headerSite, "site from the FITS header");
-        } else if (savedSite != null) {
-            observer = new SolarSystemQuery.Observer(null, savedSite, "site saved with the recovery report");
-        } else {
-            try {
-                observer = SolarSystemQuery.observer(files, config);
-            } catch (IllegalArgumentException noSite) {
-                throw new IOException(noSite.getMessage());
-            }
-        }
+        SolarSystemQuery.Observer observer = observerForSession(files, savedSite(reportFolder), config);
         KnownCheck check = knownCheck(reportFolder, observer);
         var fetched = new SolarSystemClient().fetchNear(check.query(), List.<double[]>of(new double[]{check.place().ra(), check.place().dec()}),
                 NearbyKnown.RADIUS_ARCSEC, progress);
@@ -412,17 +452,23 @@ public final class RecoveryReport {
     /** The known objects near a kept find, worded for the user: none, or each with its distance and whether it moves alike. */
     public static String knownWords(Info info) {
         if (info == null) return "The known objects near the find have not been checked.";
-        if (!info.knownProblems().isEmpty()) {
-            return "The known-object check was incomplete (" + String.join("; ", info.knownProblems())
+        return knownWords(info.knownObjectsChecked(), info.agreeingKnown(), info.itself(), info.knownProblems());
+    }
+
+    /** Shared wording for a recovery visit's known-object check status. */
+    public static String knownWords(boolean knownObjectsChecked, List<String> agreeingKnown, List<String> itself,
+                                    List<String> knownProblems) {
+        if (knownProblems != null && !knownProblems.isEmpty()) {
+            return "The known-object check was incomplete (" + String.join("; ", knownProblems)
                     + "): check again before exporting.";
         }
-        if (!info.knownObjectsChecked()) return "The known objects near the find have not been checked.";
-        String itself = info.itself().isEmpty() ? "" : "The find is where " + String.join("; ", info.itself())
+        if (!knownObjectsChecked) return "The known objects near the find have not been checked.";
+        String own = itself == null || itself.isEmpty() ? "" : "The find is where " + String.join("; ", itself)
                 + " is predicted, as the object is identified. ";
-        if (info.agreeingKnown().isEmpty()) {
-            return itself + "No other known object within " + (int) NearbyKnown.RADIUS_ARCSEC + "″ of the find moves as it does.";
+        if (agreeingKnown == null || agreeingKnown.isEmpty()) {
+            return own + "No other known object within " + (int) NearbyKnown.RADIUS_ARCSEC + "″ of the find moves as it does.";
         }
-        return "Known objects near the find that move as it does: " + String.join("; ", info.agreeingKnown())
+        return "Known objects near the find that move as it does: " + String.join("; ", agreeingKnown)
                 + ". The find may be one of them; it is not exported.";
     }
 

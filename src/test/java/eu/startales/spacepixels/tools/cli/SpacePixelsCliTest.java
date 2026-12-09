@@ -745,7 +745,7 @@ public class SpacePixelsCliTest {
         board.title = "candidates";
         var panel = new eu.startales.spacepixels.board.Board.Panel();
         panel.id = "A01";
-        panel.objects = List.of(a, b, "n1/detections_1#T3");
+        panel.objects = List.of(a, b, "n3b/detections_3b#T3");
         panel.blink = new eu.startales.spacepixels.board.Board.Blink();
         panel.blink.cutouts = new java.util.ArrayList<>();
         for (String[] c : new String[][]{{"n1", "detected"}, {"n3", "possible"}}) {
@@ -771,10 +771,12 @@ public class SpacePixelsCliTest {
         assertTrue(skipped, skipped.contains("n3: the path search possibly found it"));
         assertTrue(skipped, skipped.contains("Cut-out 1 (n1): the object was detected there"));
         assertEquals(CliException.INVALID_INPUT, run("object", "A01", "--board", "candidates", "--panel", "nosuch", "--workspace", root.getPath()).exitCode);
+        // Saving two competing detections from the same report into one object is refused without modifying the object.
+        assertEquals(CliException.INVALID_INPUT, run("object", "A01", "n1/detections_1#T3", "--workspace", root.getPath()).exitCode);
 
         Workspace workspace = Workspace.find(root);
         var target = LinkedObjects.target(workspace, List.of("n4/detections_4#T1"), "A01");
-        assertEquals(List.of(a, b, "n1/detections_1#T3", "n4/detections_4#T1"), target.keys());
+        assertEquals(List.of(a, b, "n3b/detections_3b#T3", "n4/detections_4#T1"), target.keys());
         assertEquals("A01", target.object());
         var place = new LinkedObjects.Place();
         place.source = LinkedObjects.CLICKED; place.session = "n3"; place.frame = "frame_000001.fit";

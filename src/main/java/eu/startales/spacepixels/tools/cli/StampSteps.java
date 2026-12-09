@@ -11,9 +11,9 @@ import eu.startales.spacepixels.mpc.MpcExport;
 import eu.startales.spacepixels.mpc.MpcObservation;
 import eu.startales.spacepixels.mpc.MpcRecords;
 import eu.startales.spacepixels.mpc.NightLinks;
+import eu.startales.spacepixels.mpc.RecoveryReport;
 import eu.startales.spacepixels.mpc.ReportedObjects;
 import eu.startales.spacepixels.mpc.SavedMeasurements;
-import io.github.ppissias.jtransient.core.SubStackAstrometry;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
@@ -94,15 +94,23 @@ final class StampSteps {
      * sub-stacks (measured now when the window has not), the observations ticked in the window, else its spread
      * selection, unless every observation is asked for. With {@code oneObject} the keys are the nights of one object,
      * which go into the file by the window's rule ({@link LinkedExport}); else each key is an object of its own. A
-     * linked object's places ({@code places}, from its object file; the keys are then its nights) go in with it when
-     * they are measured centroids of signal-to-noise {@value SubStackAstrometry#CLEAR_SNR} or more; the others are
-     * listed as left out. What
+     * linked object's places ({@code places}, from its object file; the keys are then its nights) go in with it only
+     * when they pass the same recovery export rules as {@link RecoveryReport.Info#exportBlock()}: measured centroids of
+     * signal-to-noise {@value RecoveryReport#EXPORT_SNR} or more, at least {@value RecoveryReport#EXPORT_SUB_STACKS}
+     * clear sub-stacks from a confirmed recovery visit, observed from the same site, and a completed known-object check
+     * with no agreeing unrelated known object; the others are listed as left out. What
      * the user recorded about the MPC beside each report names or leaves out nights as in the window. The submission
      * details come from the SpacePixels settings and the workspace's site; the checker's problems are listed, and the
      * file is written as it is.
      */
     static Map<String, Object> export(Workspace workspace, List<String> keys, File out, boolean allObservations, boolean oneObject,
                                       List<LinkedObjects.Place> places, PrintStream log) throws Exception {
+        return export(workspace, keys, out, allObservations, oneObject, places, List.of(), log);
+    }
+
+    /** As {@link #export(Workspace, List, File, boolean, boolean, List, PrintStream)}, checking visit-level recovery evidence. */
+    static Map<String, Object> export(Workspace workspace, List<String> keys, File out, boolean allObservations, boolean oneObject,
+                                      List<LinkedObjects.Place> places, List<LinkedObjects.Visit> visits, PrintStream log) throws Exception {
         if (keys.isEmpty()) throw new CliException(CliException.INVALID_INPUT, "Name the objects as session/report#id.");
         if (keys.stream().distinct().count() < keys.size()) throw new CliException(CliException.INVALID_INPUT, "An object is named twice.");
         var s = workspace.settings();
@@ -150,14 +158,40 @@ final class StampSteps {
                     || LinkedExport.designation(night, scope.stream().filter(n -> n != night).toList()) != null;
             if (!named) problems.addAll(IdentificationChecks.problems(night.night().report().folder(), keys.get(i), night.object().id()));
         }
+        Map<String, LinkedObjects.Visit> visitByKey = new LinkedHashMap<>();
+        Map<String, LinkedObjects.Visit> visitBySession = new LinkedHashMap<>();
+        if (visits != null) {
+            for (LinkedObjects.Visit v : visits) {
+                if (v == null) continue;
+                visitByKey.put(v.key(), v);
+                if (v.session != null) visitBySession.putIfAbsent(v.session, v);
+            }
+        }
+        Map<String, Integer> eligibleClearPerVisit = new LinkedHashMap<>();
+        for (LinkedObjects.Place p : places) {
+            if (p.centroid && p.snr != null && p.snr >= RecoveryReport.EXPORT_SNR
+                    && NightLinks.sameSite(nights.getFirst().night().site(), p.site())) {
+                eligibleClearPerVisit.merge(LinkedObjects.visitKey(p.session, p.from), 1, Integer::sum);
+            }
+        }
         List<MpcObservation> extra = new ArrayList<>();
         List<Map<String, Object>> leftOut = new ArrayList<>();
-        Map<String, Integer> perSession = new LinkedHashMap<>();
         for (LinkedObjects.Place p : places) {
-            String why = !p.centroid ? "not a measured centroid"
-                    : p.snr == null || p.snr < SubStackAstrometry.CLEAR_SNR
-                    ? String.format(java.util.Locale.ROOT, "signal-to-noise %.1f, below %.0f", p.snr == null ? 0 : p.snr, SubStackAstrometry.CLEAR_SNR)
-                    : !NightLinks.sameSite(nights.getFirst().night().site(), p.site()) ? "observed from another site" : null;
+            String key = LinkedObjects.visitKey(p.session, p.from);
+            LinkedObjects.Visit visit = visitByKey.get(key);
+            if (visit == null && p.from == null && p.session != null) visit = visitBySession.get(p.session);
+            String why;
+            if (!p.centroid) {
+                why = "not a measured centroid";
+            } else if (p.snr == null || p.snr < RecoveryReport.EXPORT_SNR) {
+                why = String.format(java.util.Locale.ROOT, "signal-to-noise %.1f, below %.0f", p.snr == null ? 0 : p.snr, RecoveryReport.EXPORT_SNR);
+            } else if (!NightLinks.sameSite(nights.getFirst().night().site(), p.site())) {
+                why = "observed from another site";
+            } else if (visit == null) {
+                why = "no recorded recovery evidence (re-import from the board and run 'identify --object' before exporting)";
+            } else {
+                why = visit.exportBlock(eligibleClearPerVisit.getOrDefault(key, 0));
+            }
             if (why != null) {
                 Map<String, Object> m = new LinkedHashMap<>();
                 m.put("session", p.session);
@@ -167,11 +201,7 @@ final class StampSteps {
                 continue;
             }
             extra.add(p.observation());
-            perSession.merge(p.session, 1, Integer::sum);
         }
-        perSession.forEach((session, count) -> {
-            if (count == 1) notes.add(session + ": one observation of the object; the MPC asks for a few a night.");
-        });
         List<LinkedExport.Tracklet> exported = new ArrayList<>();
         if (oneObject) {
             exported.addAll(LinkedExport.object(keys, nights, extra));

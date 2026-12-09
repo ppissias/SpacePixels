@@ -593,6 +593,56 @@ public class FaintMoverReportTest {
         assertEquals(0, partial.getAsJsonArray("trailedFaintMovers").size());
     }
 
+    /**
+     * A faint mover that enters the sensor mid-session has its off-sensor frames clipped from {@code fittedPositions}
+     * while retaining synchronized residual diagnostics for the on-sensor frames.
+     */
+    @Test public void clipsOffSensorFittedPositionsWhileKeepingMatchedDiagnostics() throws Exception {
+        var files = files();
+        // Frame 1 is at t0, frame 2 at t0+60s, frame 3 at t0+120s (all 100x100 px).
+        // Put the candidate off-sensor at frame 1 (x = -15) and on-sensor at frame 3 (x = 25).
+        long mid1 = files[0].getObservationTimestamp() + Math.max(0, files[0].getExposureDurationMillis()) / 2;
+        long mid3 = files[2].getObservationTimestamp() + Math.max(0, files[2].getExposureDurationMillis()) / 2;
+        var base = candidate(mid3);
+        var tree = new com.google.gson.GsonBuilder().serializeSpecialFloatingPointValues().create().toJsonTree(base).getAsJsonObject();
+        tree.addProperty("x", 25.0);
+        tree.addProperty("y", 50.0);
+        tree.addProperty("referenceTimeMillis", mid3);
+        tree.addProperty("vx", 20.0); // 2 minutes earlier at frame 1 -> x = 25 - 40 = -15 (off-sensor)
+        tree.addProperty("vy", 0.0);
+        var d = new com.google.gson.JsonObject();
+        d.addProperty("x", 0); d.addProperty("y", 48); d.addProperty("width", 3); d.addProperty("height", 3);
+        d.addProperty("followsPath", false);
+        var framesArr = new com.google.gson.JsonArray();
+        for (int idx : new int[]{0, 2}) {
+            var f = new com.google.gson.JsonObject();
+            f.addProperty("sequenceIndex", idx);
+            f.addProperty("midpointMillis", idx == 0 ? mid1 : mid3);
+            f.addProperty("x", 0); f.addProperty("y", 48);
+            f.addProperty("sampleX", idx == 0 ? -15 : 25); f.addProperty("sampleY", 50);
+            f.addProperty("unmasked", idx == 2);
+            f.addProperty("signal", idx == 2 ? 3.5f : 0f);
+            var res = new com.google.gson.JsonArray();
+            for (int k = 0; k < 9; k++) res.add(idx == 2 && k == 4 ? 3.5f : 0f);
+            f.add("residual", res);
+            framesArr.add(f);
+        }
+        d.add("frames", framesArr);
+        tree.add("diagnostics", d);
+        var c = new Gson().fromJson(tree, FaintMoverCandidate.class);
+
+        File output = export(files, c, telemetry(), ReportInclusion.all());
+        var data = JsonParser.parseString(Files.readString(output.toPath().resolve("report-data.json"))).getAsJsonObject();
+        var fm = data.getAsJsonArray("faintMovers").get(0).getAsJsonObject();
+        var fitted = fm.getAsJsonArray("fittedPositions");
+        assertEquals("off-sensor frame 1 clipped, on-sensor frame 3 retained", 1, fitted.size());
+        assertEquals(3, fitted.get(0).getAsJsonObject().get("frameNumber").getAsInt());
+        var review = fm.getAsJsonObject("review");
+        assertTrue("residual evidence remains available after clipping", !review.has("residualUnavailableReason")
+                || review.get("residualUnavailableReason").isJsonNull());
+        assertEquals(1, review.get("unmaskedFrames").getAsInt());
+    }
+
     /** Builds ambiguous matching predictions and one deliberately incompatible motion using the same WCS. */
     private static SolarSystemObjects predictions(FaintMoverCandidate c, WcsCoordinateTransformer wcs, FitsFileInformation file) {
         var objects = new SolarSystemObjects();

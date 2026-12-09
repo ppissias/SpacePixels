@@ -89,6 +89,34 @@ public class NightLinkerTest {
         assertEquals(List.of("night1/r#T1", "night2/r#T5", "night3/r#FM2"), groups.getFirst().stream().map(NightLinker.Candidate::key).toList());
     }
 
+    /**
+     * Three mutually-best links A/T1–B/T1, B/T1–C/T1 and A/T2–C/T1 form a conflicting component containing two
+     * competing detections from report A/r: they are never merged into one consistent group and are surfaced as an
+     * explicit conflict with their pairwise evidence.
+     */
+    @Test public void conflictingSameReportLinksAreNotMergedIntoOneGroup() {
+        var a1 = candidate("nightA", "T1", 10.0, 0.0, 0L);
+        var a2 = candidate("nightA", "T2", 10.01, 0.0, 0L);
+        var b1 = candidate("nightB", "T1", 9.5, 0.0, 86_400_000L);
+        var c1 = candidate("nightC", "T1", 9.0, 0.0, 2 * 86_400_000L);
+        var l1 = link(a1, b1, 0.10, 0.10);
+        var l2 = link(b1, c1, 0.12, 0.12);
+        var l3 = link(a2, c1, 0.15, 0.14);
+        var gates = NightLinker.Gates.defaults();
+        List<NightLinker.Link> accepted = NightLinker.mutuallyBest(List.of(l1, l2, l3), gates);
+        assertEquals("all three pairwise links are mutually best per report pair", 3, accepted.size());
+
+        assertTrue("groups() must not merge competing candidates from nightA/r", NightLinker.groups(accepted).isEmpty());
+        NightLinker.Grouping grouping = NightLinker.group(accepted, gates);
+        assertTrue(grouping.groups().isEmpty());
+        assertEquals(1, grouping.conflicts().size());
+        NightLinker.Conflict conflict = grouping.conflicts().getFirst();
+        assertEquals(List.of("nightA/r"), conflict.conflictingReports());
+        assertEquals(4, conflict.members().size());
+        assertEquals(3, conflict.links().size());
+        assertTrue(conflict.reason(), conflict.reason().contains("nightA/r"));
+    }
+
     /** The control mirrors only the chosen session's objects about their mean position, keeping each object's motion. */
     @Test public void controlMirrorsOneSessionAboutItsMeanPosition() {
         var a = candidate("night1", "T1", 10, 1, 0);

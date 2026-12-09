@@ -36,6 +36,7 @@ final class FollowUpListWindow extends JDialog {
     private final FollowUpList list;
     private final FollowUpPlanner.StarFetcher stars;
     private final java.util.function.Supplier<eu.startales.spacepixels.config.AppConfig> config;
+    private final java.util.function.DoubleSupplier cloudSpread;
     private final DefaultTableModel model = new DefaultTableModel(COLUMNS, 0) {
         @Override public boolean isCellEditable(int row, int column) { return false; }
     };
@@ -56,16 +57,29 @@ final class FollowUpListWindow extends JDialog {
 
     FollowUpListWindow(Window owner, FollowUpList list, FollowUpPlanner.StarFetcher stars,
                        java.util.function.Supplier<eu.startales.spacepixels.config.AppConfig> config) {
-        this(owner, list, stars, config, Instant::now);
+        this(owner, list, stars, config, Instant::now, SessionSearchPanel::savedProfileCloudSpread);
+    }
+
+    FollowUpListWindow(Window owner, FollowUpList list, FollowUpPlanner.StarFetcher stars,
+                       java.util.function.Supplier<eu.startales.spacepixels.config.AppConfig> config,
+                       java.util.function.DoubleSupplier cloudSpread) {
+        this(owner, list, stars, config, Instant::now, cloudSpread);
     }
 
     FollowUpListWindow(Window owner, FollowUpList list, FollowUpPlanner.StarFetcher stars,
                        java.util.function.Supplier<eu.startales.spacepixels.config.AppConfig> config, java.util.function.Supplier<Instant> now) {
+        this(owner, list, stars, config, now, SessionSearchPanel::savedProfileCloudSpread);
+    }
+
+    FollowUpListWindow(Window owner, FollowUpList list, FollowUpPlanner.StarFetcher stars,
+                       java.util.function.Supplier<eu.startales.spacepixels.config.AppConfig> config,
+                       java.util.function.Supplier<Instant> now, java.util.function.DoubleSupplier cloudSpread) {
         super(owner, "Follow-up list", ModalityType.MODELESS);
         this.list = list;
         this.stars = stars;
         this.config = config;
         this.now = now;
+        this.cloudSpread = cloudSpread == null ? SessionSearchPanel::savedProfileCloudSpread : cloudSpread;
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
         JPanel content = new JPanel(new BorderLayout(0, UiStyle.space(6)));
         content.setBorder(BorderFactory.createEmptyBorder(UiStyle.space(8), UiStyle.space(8), UiStyle.space(8), UiStyle.space(8)));
@@ -172,7 +186,7 @@ final class FollowUpListWindow extends JDialog {
         var entry = chosen();
         if (entry == null) return;
         if (planner != null) planner.dispose();
-        planner = new FollowUpPlanner(this, list.inputs(entry, stars, config));
+        planner = new FollowUpPlanner(this, list.inputs(entry, stars, config, cloudSpread));
         planner.addWindowListener(new java.awt.event.WindowAdapter() {
             @Override public void windowClosed(java.awt.event.WindowEvent e) {
                 if (e.getWindow() == planner) planner = null;

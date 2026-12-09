@@ -77,8 +77,24 @@ public class AsteroidsCometsWindowTest {
             assertEquals("Known", onEdt(() -> objects.getValueAt(0, 2)));
             assertEquals("Check", onEdt(() -> objects.getValueAt(1, 2)));
             assertEquals("Kind", onEdt(() -> objects.getColumnName(5)));
+            assertEquals("Score", onEdt(() -> objects.getColumnName(6)));
             assertEquals("Track", onEdt(() -> objects.getValueAt(0, 5)));
             assertEquals("Faint mover", onEdt(() -> objects.getValueAt(1, 5)));
+            assertEquals("", onEdt(() -> objects.getValueAt(0, 6)));
+            assertEquals("12.4", onEdt(() -> objects.getValueAt(1, 6)));
+            // "At the MPC" sits below "Orbit · Built-in & Find_Orb" in the side panel, and for Known track T1
+            // manual MPC designation is disabled while Submitted from this night remains enabled.
+            onEdt(() -> {
+                JLabel orbitHeading = labelContaining(window, "Orbit · Built-in & Find_Orb");
+                JLabel mpcHeading = labelContaining(window, "At the MPC");
+                Point orbitPos = SwingUtilities.convertPoint(orbitHeading, 0, 0, window.getContentPane());
+                Point mpcPos = SwingUtilities.convertPoint(mpcHeading, 0, 0, window.getContentPane());
+                assertTrue("At the MPC (" + mpcPos.y + ") sits below Orbit (" + orbitPos.y + ")", mpcPos.y > orbitPos.y);
+                assertFalse("Save designation disabled for Known object T1", button(window, "Save designation").isEnabled());
+                assertTrue("Submitted from this night stays enabled for Known object T1",
+                        button(window, "Submitted from this night").isEnabled());
+                return null;
+            });
             // External JPL SBDB details link is shown for the identified object T1 and hidden for unmatched FM1.
             assertTrue(onEdt(() -> button(window, "JPL details: 649341 (2011 DK30) ↗").isVisible()));
             assertEquals("https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html#/?sstr=649341",
@@ -138,6 +154,8 @@ public class AsteroidsCometsWindowTest {
             assertTrue(onEdt(() -> labels(window).stream().anyMatch(l -> l.getText().contains("fo64.exe") && l.getText().contains("fo32.exe"))));
             // Selecting faint mover FM1 automatically loads review assets and measures both sub-stacks and its light curve.
             onEdt(() -> { objects.setRowSelectionInterval(1, 1); return null; });
+            assertTrue("Identification table shows FM1 score", onEdt(() -> tableContains(idTable, "12.4")));
+            assertTrue("Save designation enabled for unidentified FM1", onEdt(() -> button(window, "Save designation").isEnabled()));
             waitFor("FM1 frames and faint-mover assets loaded", () -> onEdt(() -> button(window, "Residual & stack").isVisible()));
             assertTrue(onEdt(() -> button(window, "Residual & stack").isSelected()));
             waitFor("FM1 sub-stacks measured automatically", () -> onEdt(() -> tableContains(idTable, "#1 ·")));
@@ -718,7 +736,7 @@ public class AsteroidsCometsWindowTest {
         }
         String json = "{\"inputFrames\":[" + frames + "],"
                 + "\"findings\":[{\"id\":\"T1\",\"positions\":[" + t1 + "]}],"
-                + "\"faintMovers\":[{\"id\":\"FM1\",\"x\":60,\"y\":30,\"referenceTimeMillis\":" + files[0].getObservationTimestamp()
+                + "\"faintMovers\":[{\"id\":\"FM1\",\"score\":12.4,\"x\":60,\"y\":30,\"referenceTimeMillis\":" + files[0].getObservationTimestamp()
                 + ",\"vxPixelsPerMinute\":0,\"vyPixelsPerMinute\":1.5,\"cutout\":\"faint_movers/fm1_stack.png\","
                 + "\"review\":{\"data\":\"faint_movers/fm1_view.js\"},\"fittedPositions\":[" + fm1 + "]}],"
                 + "\"faintMoverSearch\":{\"fwhmPixels\":2.5},"

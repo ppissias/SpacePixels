@@ -169,9 +169,16 @@ final class FollowUpList {
      */
     FollowUpPlanner.Inputs inputs(Entry e, FollowUpPlanner.StarFetcher stars,
                                   java.util.function.Supplier<eu.startales.spacepixels.config.AppConfig> config) {
+        return inputs(e, stars, config, SessionSearchPanel::savedProfileCloudSpread);
+    }
+
+    /** As {@link #inputs(Entry, FollowUpPlanner.StarFetcher, java.util.function.Supplier)}, with an explicit {@code faintMoverCloudSpread} supplier. */
+    FollowUpPlanner.Inputs inputs(Entry e, FollowUpPlanner.StarFetcher stars,
+                                  java.util.function.Supplier<eu.startales.spacepixels.config.AppConfig> config,
+                                  java.util.function.DoubleSupplier cloudSpread) {
         List<FollowUpSkyViews.Observed> observed = e.observed().stream()
                 .map(p -> new FollowUpSkyViews.Observed(Instant.ofEpochMilli(p.timeMillis()), p.ra(), p.dec())).toList();
         return new FollowUpPlanner.Inputs(e.label(), e.orbit(), e.samples(), e.nights(), e.latest(), e.site(), e.camera(), observed, null, null, null, null,
-                stars, e.faintMover(), null, new Listing(this, new File(e.reportFolder()), e.objectId(), e.label(), false), config);
+                stars, e.faintMover(), null, new Listing(this, new File(e.reportFolder()), e.objectId(), e.label(), false), config, cloudSpread);
     }
 }

@@ -337,6 +337,54 @@ public class SessionSearchPanelTest {
         }
     }
 
+    /**
+     * SessionSearchPanel captures the effective {@code faintMoverCloudSpread} on the EDT from its admitted supplier
+     * (and reads {@code spacepixels_detection_profile.json} by default), matching CLI {@code recover}.
+     */
+    @Test public void usesEffectiveCloudSpreadFromSupplierAndSavedProfile() throws Exception {
+        var solution = TargetedSearchTest.solution(0.0066);
+        File session = temporary.newFolder("cloud_parity_session");
+        TargetedSearchTest.writeSession(session, solution, TargetedSearchTest.EPOCH.plus(Duration.ofDays(3)), 6,
+                Duration.ofMinutes(5), 18, solution.recoverySamples().getLast());
+
+        var observedCloudSpread = new AtomicReference<Double>();
+        var liveThreshold = new AtomicReference<>(0.075);
+        var panelRef = new AtomicReference<SessionSearchPanel>();
+        SwingUtilities.invokeAndWait(() -> panelRef.set(new SessionSearchPanel(
+                () -> TargetedSearch.Fitted.of(solution), () -> TargetedSearchTest.SITE,
+                "T7", null, null, null, liveThreshold::get)));
+        var tab = panelRef.get();
+        tab.searchStep = (onPath, chosen, cloudSpread) -> {
+            observedCloudSpread.set(cloudSpread);
+            return TargetedSearch.search(onPath, chosen, cloudSpread);
+        };
+        try {
+            SwingUtilities.invokeAndWait(() -> tab.open(session));
+            tab.awaitWork();
+            SwingUtilities.invokeAndWait(() -> tab.searchButton().doClick());
+            tab.awaitWork();
+            assertEquals("custom live cloudSpread is passed into TargetedSearch.search",
+                    0.075, observedCloudSpread.get(), 1e-9);
+        } finally {
+            tab.close();
+        }
+
+        // Saved profile fallback reads ~/spacepixels_detection_profile.json without touching the user's real home.
+        File fakeHome = temporary.newFolder("fake_home");
+        var cfg = new io.github.ppissias.jtransient.config.DetectionConfig();
+        cfg.faintMoverCloudSpread = 0.09;
+        eu.startales.spacepixels.testsupport.SyntheticDatasetFactory.writeDetectionProfile(
+                fakeHome.toPath(), eu.startales.spacepixels.config.SpacePixelsDetectionProfileIO.DEFAULT_FILENAME, cfg);
+        String oldHome = System.getProperty("user.home");
+        System.setProperty("user.home", fakeHome.getAbsolutePath());
+        try {
+            assertEquals("savedProfileCloudSpread reads custom faintMoverCloudSpread",
+                    0.09, SessionSearchPanel.savedProfileCloudSpread(), 1e-9);
+        } finally {
+            System.setProperty("user.home", oldHome);
+        }
+    }
+
     private static FitsImportInteraction autoAcceptInteraction() {
         return new FitsImportInteraction() {
             @Override public int confirm(String message, String title) { return YES; }

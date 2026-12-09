@@ -146,7 +146,7 @@ public final class NearbyKnown {
             marked.add(new ReportedObjects.ReportedObject(object.id(), object.kind(), ReportedObjects.POSSIBLE, List.of(best.name()),
                     "Identify all (" + date + ", JPL and SkyBoT without a magnitude limit): " + describe.apply(best)
                             + ". A looser match than Known: check it." + unusual,
-                    object.positions(), object.speedArcsecPerHour(), object.positionAngleDegrees(), object.motion()));
+                    object.positions(), object.speedArcsecPerHour(), object.positionAngleDegrees(), object.motion(), object.score()));
         }
         return marked;
     }

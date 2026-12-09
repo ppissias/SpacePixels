@@ -203,6 +203,18 @@ public final class SpacePixelsCli {
                 return each(workspace, a, document, s -> ObjectSteps.objects(s, workspace, a.option("report"), measure, ids, log));
             }
             case "identify": {
+                String objectName = a.option("object");
+                if (objectName != null) {
+                    if (!a.positional.isEmpty() || a.option("report") != null) {
+                        throw new CliException(CliException.INVALID_INPUT,
+                                "identify --object checks a linked object's recovered visits: do not combine it with session names or --report.");
+                    }
+                    document.put("workspace", workspace.root().getPath());
+                    document.put("site", workspace.siteLabel());
+                    var result = ObjectSteps.identifyObject(workspace, objectName, log);
+                    document.putAll(result.document());
+                    return result.exitCode();
+                }
                 boolean named = !a.positional.isEmpty();
                 return each(workspace, a, document, s -> !named && s.reports().isEmpty() && a.option("report") == null
                         ? skipped(s, "no detection report")
@@ -263,15 +275,18 @@ public final class SpacePixelsCli {
             case "export": {
                 if (a.option("out") == null) throw new CliException(CliException.INVALID_INPUT, "export needs --out <file.psv>.");
                 List<LinkedObjects.Place> places = List.of();
+                List<LinkedObjects.Visit> visits = List.of();
                 List<String> keys = a.positional;
                 boolean oneObject = a.flag("one-object");
                 if (a.option("object") != null) {
                     var target = LinkedObjects.target(workspace, a.positional, a.option("object"));
                     keys = target.keys();
-                    places = LinkedObjects.read(workspace, a.option("object")).places;
+                    var objectFile = LinkedObjects.read(workspace, a.option("object"));
+                    places = objectFile.places;
+                    visits = objectFile.visits;
                     oneObject = true;
                 }
-                document.putAll(StampSteps.export(workspace, keys, new File(a.option("out")), a.flag("all-observations"), oneObject, places, log));
+                document.putAll(StampSteps.export(workspace, keys, new File(a.option("out")), a.flag("all-observations"), oneObject, places, visits, log));
                 return CliException.OK;
             }
             case "exclude": {
