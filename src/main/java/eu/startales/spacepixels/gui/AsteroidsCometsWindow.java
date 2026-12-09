@@ -22,6 +22,7 @@ import eu.startales.spacepixels.mpc.AdesPsv;
 import eu.startales.spacepixels.mpc.AstrometricReduction;
 import eu.startales.spacepixels.mpc.FaintMoverReviewAssets;
 import eu.startales.spacepixels.mpc.FindOrb;
+import eu.startales.spacepixels.mpc.IdentificationChecks;
 import eu.startales.spacepixels.mpc.KnownObjectIdentification;
 import eu.startales.spacepixels.mpc.LightCurve;
 import eu.startales.spacepixels.mpc.LinkedExport;
@@ -153,6 +154,12 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
     private final Map<String, MpcItfCatalog.FindingMatches> itfMatches = new HashMap<>();
     /** Timestamp of the cached MPC ITF snapshot used for {@link #itfMatches}; null before Check MPC ITF. EDT only. */
     private Instant itfSnapshotTime;
+    /** Latest structured Identify all result (live or restored from {@code identification_checks.json}); null before any. EDT only. */
+    private IdentificationChecks.IdentifyResult identifyResult;
+    /** Latest structured MPC ITF result (live or restored from {@code identification_checks.json}); null before any. EDT only. */
+    private IdentificationChecks.ItfResult itfResult;
+    /** True when {@link #identifyResult} or {@link #itfResult} was restored from disk on open rather than run live here. EDT only. */
+    private boolean identifyRestored, itfRestored;
     private final JComboBox<String> binChoice = new JComboBox<>(new String[]{"Single frames", "Bins of 2", "Bins of 4"});
     private final Map<String, LightCurve.Curve> curves = new HashMap<>();
     private final LightCurvePlot curvePlot = new LightCurvePlot();
@@ -392,6 +399,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         this.header = header;
         this.catalogue = catalogue;
         this.predictions = predictions == null ? () -> null : predictions;
+        restoreSavedChecks();
         for (var object : report.objects()) {
             // A night already submitted is not offered again by default.
             var record = records.get(object.id());
@@ -609,7 +617,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         identifyButtons.setAlignmentX(LEFT_ALIGNMENT);
         JPanel itfButtons = new JPanel(new FlowLayout(FlowLayout.LEFT, UiStyle.space(6), UiStyle.space(3)));
         itfButtons.add(itfButton);
-        detailsLink.setVisible(false);
+        detailsLink.setVisible(comparisonDetails != null);
         itfButtons.add(detailsLink);
         itfButtons.setAlignmentX(LEFT_ALIGNMENT);
         identifyProgressBar.setIndeterminate(false);
@@ -1508,27 +1516,45 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
             rows.add(new String[]{"Report note", object.note()});
         }
         var near = nearby.get(object.id());
-        if (near != null) {
+        List<String> identifyStale = identifyStalenessReasons();
+        if (identifyResult != null) {
+            String suffix = identifyProvenanceSuffix(identifyResult, identifyRestored, identifyStale);
+            if (!identifyResult.covers(object.id())) {
+                rows.add(new String[]{"Identify all", "Not covered by the last Identify all" + suffix});
+            } else {
+                List<eu.startales.spacepixels.mpc.NearbyKnown.Match> foundNear = near == null ? List.of() : near;
+                rows.add(new String[]{"Identify all", (foundNear.isEmpty() ? "No known object within 1′"
+                        : foundNear.size() + " known object" + (foundNear.size() == 1 ? "" : "s") + " within 1′ (see table below)")
+                        + suffix});
+            }
+        } else if (near != null) {
             rows.add(new String[]{"Identify all", near.isEmpty() ? "No known object within 1′"
                     : near.size() + " known object" + (near.size() == 1 ? "" : "s") + " within 1′ (see table below)"});
         }
-        if (itfSnapshotTime != null) {
+        List<String> itfStale = itfStalenessReasons();
+        int itfWindowDays = itfResult != null ? itfResult.effectiveNearbyDays() : MpcItfCatalog.DEFAULT_NEARBY_DAYS;
+        if (itfResult != null || itfSnapshotTime != null) {
             var fm = itfMatches.get(object.id());
-            String snapDate = itfSnapshotTime.atZone(ZoneOffset.UTC).toLocalDate().toString();
-            if (fm != null) {
+            String tag = itfProvenanceTag(itfResult, itfRestored, itfSnapshotTime, itfStale);
+            if (itfResult != null && !itfResult.covers(object.id())) {
+                rows.add(new String[]{"MPC ITF", "Not covered by the last Check MPC ITF (" + tag + ")"});
+            } else if (fm != null) {
                 if (fm.hasSameNight()) {
                     rows.add(new String[]{"MPC ITF (same night)", "Already reported: "
                             + String.join(", ", fm.sameNight().stream().map(m -> m.tracklet().label()).toList())
-                            + " (snapshot " + snapDate + ")"});
+                            + " (" + tag + ")"});
                 } else {
-                    rows.add(new String[]{"MPC ITF (same night)", "Not reported in ITF (snapshot " + snapDate + ")"});
+                    rows.add(new String[]{"MPC ITF (same night)", "Not reported in ITF (" + tag + ")"});
                 }
                 if (fm.hasNearbyNights()) {
-                    rows.add(new String[]{"MPC ITF (±" + MpcItfCatalog.DEFAULT_NEARBY_DAYS + " d)",
-                            fm.nearbyNights().size() + " linear candidate" + (fm.nearbyNights().size() == 1 ? "" : "s")
-                                    + " — verify with orbit fit (see table below)"});
+                    String actionNote = itfStale.isEmpty()
+                            ? " — verify with orbit fit (see table below)"
+                            : " — out of date; re-run Check MPC ITF before testing orbit";
+                    rows.add(new String[]{"MPC ITF (±" + itfWindowDays + " d)",
+                            fm.nearbyNights().size() + " linear candidate" + (fm.nearbyNights().size() == 1 ? "" : "s") + actionNote});
                 } else {
-                    rows.add(new String[]{"MPC ITF (±" + MpcItfCatalog.DEFAULT_NEARBY_DAYS + " d)", "No nearby-night candidates"});
+                    rows.add(new String[]{"MPC ITF (±" + itfWindowDays + " d)",
+                            "No nearby-night candidates" + (itfStale.isEmpty() ? "" : " (out of date)")});
                 }
             }
         }
@@ -1567,6 +1593,8 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
 
         var matchRows = new ArrayList<String[]>();
         matchTableItfMatches.clear();
+        boolean hasIdentifyRows = false;
+        boolean hasItfRows = false;
         if (near != null) {
             for (var m : near) {
                 String mag = m.magnitude() == null ? "–" : String.format(Locale.US, "V %.1f", m.magnitude());
@@ -1576,20 +1604,32 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                         m.nearerFinding() == null ? "" : String.format(Locale.US, "; %s nearer (%.0f″)", m.nearerFinding(), m.nearerOffsetArcsec()));
                 matchRows.add(new String[]{"Identify all", m.name(), "Mid-session", mag, offset, motion});
                 matchTableItfMatches.add(null);
+                hasIdentifyRows = true;
             }
         }
-        if (itfSnapshotTime != null) {
+        if (itfResult != null || itfSnapshotTime != null) {
             var fm = itfMatches.get(object.id());
             if (fm != null) {
                 for (var m : fm.sameNight()) {
                     matchRows.add(itfMatchRow("ITF same night", m));
                     matchTableItfMatches.add(m);
+                    hasItfRows = true;
                 }
                 for (var m : fm.nearbyNights()) {
                     matchRows.add(itfMatchRow("ITF nearby", m));
                     matchTableItfMatches.add(m);
+                    hasItfRows = true;
                 }
             }
+        }
+        boolean anyStale = (hasIdentifyRows && !identifyStale.isEmpty()) || (hasItfRows && !itfStale.isEmpty());
+        boolean anySaved = (hasIdentifyRows && identifyRestored) || (hasItfRows && itfRestored);
+        if (anyStale) {
+            identificationMatchesTitle.setText("Nearby & MPC ITF matches (saved — out of date)");
+        } else if (anySaved) {
+            identificationMatchesTitle.setText("Nearby & MPC ITF matches (saved result)");
+        } else {
+            identificationMatchesTitle.setText("Nearby & MPC ITF matches");
         }
         identificationMatchesModel.setRows(matchRows);
         boolean hasMatches = !matchRows.isEmpty();
@@ -1624,13 +1664,20 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
     private void updateTestItfOrbitButton() {
         var match = selectedItfMatch();
         boolean hasItfObs = match != null;
-        boolean canRun = hasItfObs && shown != null && !chosenObservations(shown).isEmpty() && itfTrialWorker == null;
+        List<String> itfStale = itfStalenessReasons();
+        boolean stale = !itfStale.isEmpty();
+        boolean canRun = hasItfObs && !stale && shown != null && !chosenObservations(shown).isEmpty() && itfTrialWorker == null;
         testItfOrbitButton.setVisible(hasItfObs);
         testItfOrbitButton.setEnabled(canRun);
         if (match != null) {
-            testItfOrbitButton.setToolTipText("Run a read-only trial orbit combining " + (shown == null ? "this object" : shown.id())
-                    + " with MPC ITF " + match.tracklet().label() + " (" + match.tracklet().midDateUtc()
-                    + "); ITF observations are never exported as your own");
+            if (stale) {
+                testItfOrbitButton.setToolTipText("Saved MPC ITF result is out of date (" + String.join("; ", itfStale)
+                        + "); click Check MPC ITF… to refresh before testing an orbit");
+            } else {
+                testItfOrbitButton.setToolTipText("Run a read-only trial orbit combining " + (shown == null ? "this object" : shown.id())
+                        + " with MPC ITF " + match.tracklet().label() + " (" + match.tracklet().midDateUtc()
+                        + "); ITF observations are never exported as your own");
+            }
         }
     }
 
@@ -1638,7 +1685,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
     private void testOrbitWithSelectedItf() {
         var object = shown;
         var match = selectedItfMatch();
-        if (object == null || match == null) return;
+        if (object == null || match == null || !itfStalenessReasons().isEmpty()) return;
         var ownChosen = chosenObservations(object);
         if (ownChosen.isEmpty()) return;
         var ownSited = new ArrayList<OrbitDetermination.SitedObservation>();
@@ -3102,13 +3149,17 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
             compareLabel.setHtml(escape(noSite.getMessage()));
             return;
         }
+        PlateSolutionCorrection startCorrection = correction.get();
+        WcsCoordinateTransformer startSolution = sessionSolution(header, startCorrection, files);
         KnownObjectIdentification.Search search;
         try {
-            search = KnownObjectIdentification.search(report, report.objects(), header, sky(), observer);
+            search = KnownObjectIdentification.search(report, report.objects(), header, startSolution, observer);
         } catch (IllegalStateException nothing) {
             compareLabel.setHtml(escape(nothing.getMessage()));
             return;
         }
+        IdentificationChecks.CheckInputs capturedInputs = IdentificationChecks.CheckInputs.forIdentify(
+                report, header, startCorrection, files, observer, search.epochMillis());
         var query = search.query();
         List<double[]> around = search.around();
         var saved = predictions.get();
@@ -3143,7 +3194,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                     compareLabel.setHtml("Identify all could not ask the services: " + escape(String.valueOf(cause.getMessage())));
                     return;
                 }
-                applyIdentifyOutcome(new IdentifyOutcome(fetched, search.places(), search.epochMillis()));
+                applyIdentifyOutcome(new IdentifyOutcome(fetched, search.places(), search.epochMillis(), startSolution, capturedInputs));
             }
         };
         updateIdentifyBusyState();
@@ -3165,10 +3216,18 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
 
     /**
      * What Identify all fetched (the predictions of the objects near the findings), the findings' places on the sky at
-     * the middle of the span by object, and that time.
+     * the middle of the span by object, that time, and the sky solution and comparison inputs captured when the check
+     * started so a mid-fetch plate-correction change cannot mix two solutions.
      */
     record IdentifyOutcome(eu.startales.spacepixels.solarsystem.SolarSystemObjects fetched,
-                           Map<String, eu.startales.spacepixels.mpc.NearbyKnown.Place> places, long epochMillis) { }
+                           Map<String, eu.startales.spacepixels.mpc.NearbyKnown.Place> places, long epochMillis,
+                           WcsCoordinateTransformer solution, IdentificationChecks.CheckInputs inputs) {
+        /** Convenience constructor for tests using the window's current solution and inputs. */
+        IdentifyOutcome(eu.startales.spacepixels.solarsystem.SolarSystemObjects fetched,
+                        Map<String, eu.startales.spacepixels.mpc.NearbyKnown.Place> places, long epochMillis) {
+            this(fetched, places, epochMillis, null, null);
+        }
+    }
 
     /** The plate solution for places on the sky now: the header's, with the session's current correction while it is on. */
     private WcsCoordinateTransformer sky() {
@@ -3207,8 +3266,11 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
             return;
         }
         String today = java.time.LocalDate.now(java.time.ZoneOffset.UTC).toString();
+        WcsCoordinateTransformer usedSolution = outcome.solution() != null ? outcome.solution() : sky();
+        IdentificationChecks.CheckInputs usedInputs = outcome.inputs() != null
+                ? outcome.inputs() : currentIdentifyInputs(outcome.epochMillis());
         var result = KnownObjectIdentification.apply(report, report.objects(), predictions.get(), fetched,
-                new KnownObjectIdentification.Search(null, outcome.places(), outcome.epochMillis()), sky(), today);
+                new KnownObjectIdentification.Search(null, outcome.places(), outcome.epochMillis()), usedSolution, today);
         boolean merged = result.merged();
         int added = result.added();
         if (added > 0 && savePredictions != null) savePredictions.accept(result.used());
@@ -3236,10 +3298,14 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
             possible.add(marked.id());
         }
         report = report.withObjects(result.objects());
+        var problems = fetched.problems == null ? List.<String>of() : fetched.problems;
+        List<String> checkedIds = List.copyOf(outcome.places().keySet());
+        identifyResult = IdentificationChecks.IdentifyResult.from("Identify all", checkedIds, problems, usedInputs,
+                fetched.bodies.size(), nearby, Instant.now());
+        identifyRestored = false;
         refreshObjects();
         refreshExport();
-        var problems = fetched.problems == null ? List.<String>of() : fetched.problems;
-        recordCheck(eu.startales.spacepixels.mpc.IdentificationChecks.Kind.IDENTIFY, "Identify all", List.copyOf(outcome.places().keySet()), problems);
+        recordIdentifyResult(checkedIds, problems, usedInputs, fetched.bodies.size(), new java.util.LinkedHashMap<>(nearby));
         boolean changed = !confirmed.changes().isEmpty() || !possible.isEmpty();
         if (changed) saveLater();
         // A short summary: each object's matches are in its identification.
@@ -3252,6 +3318,10 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                 + (added > 0 ? String.format(Locale.US, " %d added to the session's predictions.", added) : "")
                 + (merged ? "" : " Fetch Asteroids and Comets in the main window to keep predictions of the whole field;"
                 + " these are used in this window only.");
+        List<String> stale = identifyStalenessReasons();
+        if (!stale.isEmpty()) {
+            summary += " Out of date (" + String.join("; ", stale) + "): re-run Identify all.";
+        }
         var details = new StringBuilder(summary);
         if (!confirmed.changes().isEmpty()) {
             details.append("\n\nConfirmed by ephemeris comparison:\n").append(String.join("\n", confirmed.changes()));
@@ -3260,7 +3330,8 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         for (var object : report.objects()) {
             var near = nearby.getOrDefault(object.id(), List.of());
             details.append("\n").append(object.id()).append(" (").append(statusText(object.status())).append("): ")
-                    .append(near.isEmpty() ? "none" : String.join("; ", near.stream().map(AsteroidsCometsWindow::nearbyText).toList()));
+                    .append(!identifyResult.covers(object.id()) ? "not covered"
+                            : near.isEmpty() ? "none" : String.join("; ", near.stream().map(AsteroidsCometsWindow::nearbyText).toList()));
         }
         showComparison(summary + (changed ? " Saved." : ""), details.toString());
         if (shown != null) show(report.objects().stream().filter(o -> o.id().equals(shown.id())).findFirst().orElse(null));
@@ -3271,17 +3342,40 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         later.put(object.id(), KnownObjectIdentification.entry(object, source));
     }
 
-    /** Saves the later identifications beside the report and says so, or why not. */
-    /** Records beside the report that Identify all or the MPC ITF check covered these objects, which export reads. */
-    private void recordCheck(eu.startales.spacepixels.mpc.IdentificationChecks.Kind kind, String by, List<String> objects,
-                             List<String> problems) {
+    /** Persists structured Identify all evidence atomically beside the report on a worker. */
+    private void recordIdentifyResult(List<String> checkedIds, List<String> problems, IdentificationChecks.CheckInputs inputs,
+                                      int knownBodiesFetched, Map<String, List<eu.startales.spacepixels.mpc.NearbyKnown.Match>> nearbySnapshot) {
         File folder = report.folder();
+        var checkedCopy = List.copyOf(checkedIds);
         var problemsCopy = List.copyOf(problems);
         writeOnWorker(() -> {
-            eu.startales.spacepixels.mpc.IdentificationChecks.record(folder, kind, by, objects, problemsCopy);
+            IdentificationChecks.recordIdentify(folder, "Identify all", checkedCopy, problemsCopy, inputs,
+                    knownBodiesFetched, nearbySnapshot);
             return null;
         }, problem -> {
-            if (problem != null) eu.startales.spacepixels.util.DebugOutput.println("The " + by + " check was not recorded beside the report: " + problem);
+            if (problem != null) {
+                eu.startales.spacepixels.util.DebugOutput.println("The Identify all result was not saved beside the report: " + problem);
+                compareLabel.setHtml(escape("The Identify all result was not saved beside the report (" + problem
+                        + "): it lasts until this window closes."));
+            }
+        });
+    }
+
+    /** Persists structured MPC ITF evidence (including tracklet observations) atomically beside the report on a worker. */
+    private void recordItfResult(List<String> checkedIds, List<String> problems, IdentificationChecks.CheckInputs inputs,
+                                 MpcItfCatalog.SearchResult searchResult, int nearbyDays) {
+        File folder = report.folder();
+        var checkedCopy = List.copyOf(checkedIds);
+        var problemsCopy = List.copyOf(problems);
+        writeOnWorker(() -> {
+            IdentificationChecks.recordItf(folder, "Check MPC ITF", checkedCopy, problemsCopy, inputs, searchResult, nearbyDays);
+            return null;
+        }, problem -> {
+            if (problem != null) {
+                eu.startales.spacepixels.util.DebugOutput.println("The MPC ITF result was not saved beside the report: " + problem);
+                compareLabel.setHtml(escape("The MPC ITF result was not saved beside the report (" + problem
+                        + "): it lasts until this window closes."));
+            }
         });
     }
 
@@ -3400,11 +3494,15 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
             compareLabel.setHtml("The frames have no times to compare with the MPC ITF.");
             return;
         }
-        var queries = MpcItfCatalog.queries(report, sky());
+        PlateSolutionCorrection startCorrection = correction.get();
+        WcsCoordinateTransformer startSolution = sessionSolution(header, startCorrection, files);
+        var queries = MpcItfCatalog.queries(report, startSolution);
         if (queries.isEmpty()) {
             compareLabel.setHtml("No objects have a sky position and motion to compare with the MPC ITF.");
             return;
         }
+        IdentificationChecks.CheckInputs capturedInputs = IdentificationChecks.CheckInputs.forItf(
+                report, header, startCorrection, files);
 
         java.nio.file.Path home = java.nio.file.Path.of(System.getProperty("user.home"));
         MpcItfCatalog.CacheStatus cache = MpcItfCatalog.cacheStatus(home);
@@ -3492,19 +3590,28 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                     compareLabel.setHtml("MPC ITF check failed: " + escape(String.valueOf(cause.getMessage())));
                     return;
                 }
-                applyItfResult(result);
-                recordCheck(eu.startales.spacepixels.mpc.IdentificationChecks.Kind.ITF, "Check MPC ITF",
-                        queries.stream().map(q -> q.id()).toList(), List.of());
+                applyItfResult(result, capturedInputs, queries.stream().map(MpcItfCatalog.FindingQuery::id).toList(), List.of());
             }
         };
         updateIdentifyBusyState();
         itfWorker.execute();
     }
 
+    /** Applies a live MPC ITF result using the window's current plate-correction inputs and persists it beside the report. */
     void applyItfResult(MpcItfCatalog.SearchResult result) {
+        applyItfResult(result, currentItfInputs(), List.copyOf(result.byFinding().keySet()), List.of());
+    }
+
+    /** Applies a live MPC ITF result with inputs captured when the scan started and saves it atomically. */
+    void applyItfResult(MpcItfCatalog.SearchResult result, IdentificationChecks.CheckInputs capturedInputs,
+                        List<String> checkedIds, List<String> problems) {
         itfMatches.clear();
         itfMatches.putAll(result.byFinding());
         itfSnapshotTime = result.snapshotTime();
+        itfResult = IdentificationChecks.ItfResult.from("Check MPC ITF", checkedIds, problems, capturedInputs,
+                result, MpcItfCatalog.DEFAULT_NEARBY_DAYS, Instant.now());
+        itfRestored = false;
+        recordItfResult(checkedIds, problems, capturedInputs, result, MpcItfCatalog.DEFAULT_NEARBY_DAYS);
         String snapDate = itfSnapshotTime == null ? "cached"
                 : itfSnapshotTime.atZone(ZoneOffset.UTC).toLocalDate().toString();
 
@@ -3524,10 +3631,16 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
             }
         }
         int unreported = Math.max(0, unmatchedTotal - unmatchedInItf);
+        List<String> itfStale = itfStalenessReasons();
         String summary = String.format(Locale.US,
-                "MPC ITF (%s, %d nearby-window tracklets): %d reported same-night (%d of %d unmatched); %d unmatched not in ITF%s.",
-                snapDate, result.candidateTracklets(), sameNightCount, unmatchedInItf, unmatchedTotal, unreported,
+                "MPC ITF (%s, %d nearby-window tracklets%s): %d reported same-night (%d of %d unmatched); %d unmatched not in ITF%s.",
+                snapDate, result.candidateTracklets(),
+                problems == null || problems.isEmpty() ? "" : "; partial: " + String.join("; ", problems),
+                sameNightCount, unmatchedInItf, unmatchedTotal, unreported,
                 nearbyOnlyCount > 0 ? "; " + nearbyOnlyCount + " more with nearby-night candidates" : "");
+        if (!itfStale.isEmpty()) {
+            summary += " Out of date (" + String.join("; ", itfStale) + "): re-run Check MPC ITF.";
+        }
 
         var details = new StringBuilder(summary);
         details.append(String.format(Locale.US, "\nScanned %,d MPC ITF observation lines (window ±%d days).",
@@ -3556,6 +3669,166 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         showComparison(summary, details.toString());
         refreshObjects();
         if (shown != null) show(report.objects().stream().filter(o -> o.id().equals(shown.id())).findFirst().orElse(null));
+    }
+
+    /** Restores saved Identify all and MPC ITF evidence from {@code identification_checks.json} offline on open. */
+    private void restoreSavedChecks() {
+        IdentificationChecks.Checks checks = IdentificationChecks.load(report.folder());
+        IdentificationChecks.IdentifyResult savedIdentify = checks.identifyResult();
+        IdentificationChecks.ItfResult savedItf = checks.itfResult();
+        if (savedIdentify != null) {
+            identifyResult = savedIdentify;
+            identifyRestored = true;
+            nearby.clear();
+            nearby.putAll(savedIdentify.toNearbyMap());
+        }
+        if (savedItf != null) {
+            itfResult = savedItf;
+            itfRestored = true;
+            MpcItfCatalog.SearchResult restored = savedItf.toSearchResult();
+            itfMatches.clear();
+            itfMatches.putAll(restored.byFinding());
+            itfSnapshotTime = restored.snapshotTime();
+        }
+        if (savedIdentify == null && savedItf == null) return;
+
+        List<String> summaryParts = new ArrayList<>();
+        if (!later.isEmpty()) {
+            summaryParts.add(later.size() + " identification" + (later.size() == 1 ? "" : "s")
+                    + " made after the report (from " + eu.startales.spacepixels.mpc.LaterIdentifications.FILE_NAME + ")");
+        }
+        StringBuilder details = new StringBuilder("Saved identification check results restored from ")
+                .append(IdentificationChecks.FILE_NAME).append(" (no online check was run when opening this report).");
+
+        if (savedIdentify != null) {
+            List<String> stale = identifyStalenessReasons();
+            StringBuilder part = new StringBuilder("Identify all (saved ").append(formatUtcShort(savedIdentify.atUtc))
+                    .append(", ").append(savedIdentify.checkedObjects == null ? 0 : savedIdentify.checkedObjects.size()).append(" checked");
+            if (!savedIdentify.isComplete()) {
+                part.append("; partial: ").append(String.join("; ", savedIdentify.problems));
+            }
+            if (!stale.isEmpty()) {
+                part.append("; out of date: ").append(String.join("; ", stale));
+            }
+            part.append(")");
+            summaryParts.add(part.toString());
+
+            details.append("\n\n").append(part).append("\nKnown objects within 1′ of each object at mid-session:");
+            for (var object : report.objects()) {
+                details.append("\n").append(object.id()).append(" (").append(statusText(object.status())).append("): ");
+                if (!savedIdentify.covers(object.id())) {
+                    details.append("not covered");
+                } else {
+                    var near = nearby.getOrDefault(object.id(), List.of());
+                    details.append(near.isEmpty() ? "none"
+                            : String.join("; ", near.stream().map(AsteroidsCometsWindow::nearbyText).toList()));
+                }
+            }
+        }
+        if (savedItf != null) {
+            List<String> stale = itfStalenessReasons();
+            String snapDate = itfSnapshotTime == null ? "cached"
+                    : itfSnapshotTime.atZone(ZoneOffset.UTC).toLocalDate().toString();
+            StringBuilder part = new StringBuilder("MPC ITF (saved ").append(formatUtcShort(savedItf.atUtc))
+                    .append(", snapshot ").append(snapDate);
+            if (!savedItf.isComplete()) {
+                part.append("; partial: ").append(String.join("; ", savedItf.problems));
+            }
+            if (!stale.isEmpty()) {
+                part.append("; out of date: ").append(String.join("; ", stale));
+            }
+            part.append(")");
+            summaryParts.add(part.toString());
+
+            details.append("\n\n").append(part)
+                    .append(String.format(Locale.US, "\nScanned %,d MPC ITF observation lines (window ±%d days).",
+                            savedItf.linesScanned, savedItf.effectiveNearbyDays()));
+            for (var object : report.objects()) {
+                details.append("\n").append(object.id()).append(" (").append(statusText(object.status())).append("):");
+                if (!savedItf.covers(object.id())) {
+                    details.append(" not covered");
+                    continue;
+                }
+                var fm = itfMatches.get(object.id());
+                if (fm != null && fm.hasSameNight()) {
+                    details.append(" REPORTED SAME NIGHT → ")
+                            .append(String.join("; ", fm.sameNight().stream().map(MpcItfCatalog::describeMatch).toList()));
+                } else {
+                    details.append(" not in ITF on this night");
+                }
+                if (fm != null && fm.hasNearbyNights()) {
+                    details.append("\n    Nearby nights (±").append(savedItf.effectiveNearbyDays()).append(" d): ")
+                            .append(String.join("; ", fm.nearbyNights().stream().map(MpcItfCatalog::describeMatch).toList()));
+                }
+            }
+        }
+        String summary = "Saved results: " + String.join(" · ", summaryParts) + ". Click Identify all… or Check MPC ITF… to refresh.";
+        showComparison(summary, details.toString());
+    }
+
+    /** Current comparison inputs for Identify all, tolerating an unconfigured observing site (observerKey null). */
+    private IdentificationChecks.CheckInputs currentIdentifyInputs(Long epochMillis) {
+        eu.startales.spacepixels.solarsystem.SolarSystemQuery.Observer observer = null;
+        try {
+            observer = eu.startales.spacepixels.solarsystem.SolarSystemQuery.observer(files, settings.getConfig());
+        } catch (IllegalArgumentException ignored) {
+            // Unconfigured site: incompatibilities() flags saved Identify results that required a site.
+        }
+        return IdentificationChecks.CheckInputs.capture(report, header, correction.get(), files, observer, epochMillis);
+    }
+
+    /** Current comparison inputs for MPC ITF (plate solution, correction and report frame span). */
+    private IdentificationChecks.CheckInputs currentItfInputs() {
+        return IdentificationChecks.CheckInputs.forItf(report, header, correction.get(), files);
+    }
+
+    /** Current mid-session comparison epoch of this report, or null when frames have no timestamps. */
+    private Long currentReportMidEpoch() {
+        long first = report.frames().stream().mapToLong(ReportedObjects.Frame::timestampMillis).filter(t -> t > 0).min().orElse(0);
+        long last = report.frames().stream().filter(f -> f.timestampMillis() > 0)
+                .mapToLong(f -> f.timestampMillis() + Math.max(0L, f.exposureMillis())).max().orElse(0);
+        return first > 0 ? first + (Math.max(first, last) - first) / 2 : null;
+    }
+
+    /** Reasons the current Identify all result no longer matches this window's observer or plate solution; empty when valid. */
+    List<String> identifyStalenessReasons() {
+        if (identifyResult == null || identifyResult.inputs == null) return List.of();
+        return identifyResult.inputs.incompatibilities(currentIdentifyInputs(currentReportMidEpoch()));
+    }
+
+    /** Reasons the current MPC ITF result no longer matches this window's plate solution; empty when valid. */
+    List<String> itfStalenessReasons() {
+        if (itfResult == null || itfResult.inputs == null) return List.of();
+        return itfResult.inputs.incompatibilities(currentItfInputs());
+    }
+
+    private static String formatUtcShort(String isoUtc) {
+        if (isoUtc == null || isoUtc.isBlank()) return "earlier";
+        try {
+            Instant t = Instant.parse(isoUtc);
+            return DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm 'UTC'", Locale.US).withZone(ZoneOffset.UTC).format(t);
+        } catch (RuntimeException unreadable) {
+            return isoUtc;
+        }
+    }
+
+    private static String identifyProvenanceSuffix(IdentificationChecks.IdentifyResult result, boolean restored, List<String> stale) {
+        List<String> tags = new ArrayList<>();
+        if (restored) tags.add("saved " + formatUtcShort(result.atUtc));
+        if (!result.isComplete()) tags.add("partial: " + String.join("; ", result.problems));
+        if (!stale.isEmpty()) tags.add("out of date: " + String.join("; ", stale) + " — re-run Identify all");
+        return tags.isEmpty() ? "" : " [" + String.join("; ", tags) + "]";
+    }
+
+    private static String itfProvenanceTag(IdentificationChecks.ItfResult result, boolean restored, Instant snapshotTime,
+                                           List<String> stale) {
+        List<String> parts = new ArrayList<>();
+        if (restored && result != null) parts.add("saved " + formatUtcShort(result.atUtc));
+        String snapDate = snapshotTime == null ? "cached" : snapshotTime.atZone(ZoneOffset.UTC).toLocalDate().toString();
+        parts.add("snapshot " + snapDate);
+        if (result != null && !result.isComplete()) parts.add("partial: " + String.join("; ", result.problems));
+        if (!stale.isEmpty()) parts.add("out of date: " + String.join("; ", stale));
+        return String.join(", ", parts);
     }
 
     /** Shows a short result line and keeps the full text behind the ⓘ link. */
@@ -4206,8 +4479,9 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
             return;
         }
         int unsentLinked = (int) nightsOf(object.id()).stream().filter(o -> !o.submitted()).count();
+        MpcItfCatalog.FindingMatches usableItf = itfStalenessReasons().isEmpty() ? itfMatches.get(object.id()) : null;
         String hint = workflowHintText(object, records.get(object.id()), designation(object.id()),
-                orbits.get(object.id()), unsentLinked, itfMatches.get(object.id()));
+                orbits.get(object.id()), unsentLinked, usableItf);
         workflowHintLabel.setHtml(escape(hint));
     }
 
@@ -4461,12 +4735,13 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                         yield String.join(" or ", object.names());
                     }
                     var fm = itfMatches.get(object.id());
-                    if (fm != null && fm.hasSameNight()) {
-                        yield "ITF: " + fm.sameNight().getFirst().tracklet().label()
-                                + (fm.hasNearbyNights() ? " (+" + fm.nearbyNights().size() + " nearby)" : "");
-                    }
-                    if (fm != null && fm.hasNearbyNights()) {
-                        yield "ITF nearby (" + fm.nearbyNights().size() + ")";
+                    if (fm != null && (fm.hasSameNight() || fm.hasNearbyNights())) {
+                        String staleTag = itfStalenessReasons().isEmpty() ? "" : " (out of date)";
+                        if (fm.hasSameNight()) {
+                            yield "ITF" + staleTag + ": " + fm.sameNight().getFirst().tracklet().label()
+                                    + (fm.hasNearbyNights() ? " (+" + fm.nearbyNights().size() + " nearby)" : "");
+                        }
+                        yield "ITF nearby" + staleTag + " (" + fm.nearbyNights().size() + ")";
                     }
                     yield "";
                 }

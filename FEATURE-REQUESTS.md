@@ -16,7 +16,6 @@ A request is a proposal until the maintainer decides on it. A settled choice is 
 | [F38](#f38-agent-board-the-agent-shows-results-and-the-user-reviews-them) | Agent board: the agent shows results and the user reviews them | Steps 1–2 and Board drill-down into HTML report & standalone Asteroids & Comets implemented (2026-12-09); later steps deferred |
 | [F40](#f40-sessions-with-changing-transparency-and-seeing) | Sessions with changing transparency and seeing | Report & Asteroids & Comets frame evening-out implemented (2026-12-07); main-window blink, cloudy tracks, seeing-adaptive mask and main-window chip remain |
 | [F45](#f45-faster-and-more-resilient-solar-system-predictions) | Faster and more resilient solar-system predictions | Stage 1 and within-session Horizons reuse implemented (2026-12-03, 2026-12-05); stages 2–4 remain |
-| [F55](#f55-restore-identification-check-evidence-in-asteroids--comets) | Restore identification-check evidence in Asteroids & Comets | Proposed 2026-12-09; keep Identify all and MPC ITF match details after reopening a report |
 
 Registration quality is owned by JTransient: [registration quality](../JTransient/FEATURE-REQUESTS.md#pt-5-registration-quality-and-shared-jitter-tolerances). ST-7 is closed: the maintainer confirmed that the [existing single faint-streak retention](../JTransient/ALGORITHM.md#135-faint-streak-search), using the shared elongation/size and shape checks, meets the request; no separate threshold is needed. The requested [plain-English scientific photometry overview](../JTransient/ALGORITHM.md#photometry-in-plain-english) is now in the algorithm reference. Application settings, reports and callers must follow any agreed engine changes in the same work.
 
@@ -44,6 +43,7 @@ The engine's [XC-3 background proposal](../JTransient/FEATURE-REQUESTS.md#xc-3-l
 <a id="f51-support-gaia-dr4-alongside-dr3"></a>
 <a id="f52-follow-up-planner-recovery-search-in-the-window-and-a-follow-up-list"></a>
 <a id="f53-close-the-follow-up-planning-and-recovery-review"></a>
+<a id="f55-restore-identification-check-evidence-in-asteroids--comets"></a>
 
 ## F04. Command line for asteroid searches by AI agents
 
@@ -309,45 +309,3 @@ The saved Gaia star model (`SkyCatalogue.Star`) still contains source identity, 
 - Whether SkyBoT fallback is automatic (recorded in `problems` and `fetchSteps`) or opt-in policy, and whether a "SkyBoT first" fast mode is wanted.
 - Time and sky-separation thresholds for grouping sessions into one field search.
 - For Stage 4: MPC vs JPL elements, and the epoch gap beyond which local predictions defer to SkyBoT and JPL.
-
-## F55. Restore identification-check evidence in Asteroids & Comets
-
-**Request (2026-12-09).** Reopening the Asteroids & Comets window should restore the explanatory results of the last **Identify all…** and **Check MPC ITF…** runs, without silently treating those saved results as a fresh online check.
-
-### Current observations
-
-- **Identify all and MPC ITF are separate searches.** `Identify all` rows in **Nearby & MPC ITF matches** are known asteroids and comets near a finding, obtained through JPL/SkyBoT and refined with Horizons. `MPC ITF same night` and `MPC ITF nearby` rows are previously submitted unlinked tracklets found in the locally cached MPC Isolated Tracklet File.
-- The window retains the detailed `nearby`, `itfMatches`, ITF snapshot timestamp and the last `ⓘ` details text only in memory. A reopened window starts with empty maps, so the evidence tables and explanations disappear.
-- The durable parts are intentionally narrower: `later_identifications.json` saves changed object status, names and note; `identification_checks.json` saves that a check ran, which objects it covered and any problems. When session predictions already exist, Identify all's added bodies are also merged into `solar_system.json`.
-- Those durable parts are not enough to reconstruct the former display exactly. The Identify all match is the per-finding result at a particular epoch and plate solution, including its offset, motion difference and nearer-finding deduction. An ITF result also depends on a particular cached snapshot and retains observations used by the follow-up orbit action.
-- The cached ITF archive is retained, but that is the source archive, not the result for this report. The field-search services used by Identify all are not a report-local cache: a rerun still asks for current known objects even when saved Horizons positions can be reused.
-
-### Proposed behaviour
-
-1. Extend the report-local `identification_checks.json` schema rather than add a second owner for check state. Keep the existing coverage record and add versioned, structured result data for each kind (`identify` and `itf`).
-2. For each result, retain:
-   - when and how the check ran, the covered object IDs and completion problems;
-   - the query inputs needed to judge whether the saved result still describes this report: observer/site, comparison epoch or time span, and the plate-solution/correction identity;
-   - per-finding Identify all matches in normalized fields (name, magnitude, offset, rate difference, motion agreement and nearer-finding relation);
-   - the ITF snapshot identity/date, scan summary, and same-night/nearby matches, including retained tracklet observations needed by actions such as **Test orbit with ITF…**.
-3. Save the combined record atomically after a completed or partially answered check. A partial result remains labelled partial and must not silently become a complete check when restored.
-4. On opening a report, load the saved evidence into the same models used by a live check. Show when it was checked and, for ITF, which snapshot produced it. Mark it visibly as a **saved result**; do not label it as freshly checked.
-5. Keep **Identify all…** and **Check MPC ITF…** as explicit refresh actions. Opening the page should not contact the services. ITF can prompt to reuse or update its cached archive when refreshed; Identify all refreshes the field services as today.
-6. If the current observer or applicable plate correction no longer matches the recorded inputs, show the result as **out of date** and explain which input changed. Re-running is required before treating it as evidence for the new inputs. The historical details can remain visible.
-7. Preserve the existing `later_identifications.json` responsibility. A changed object identity remains a report override; this request restores the evidence that explains that identity and the ITF/known-object checks. It should not change export rules merely because detailed evidence is now displayable.
-
-### Compatibility and verification
-
-- An absent `results` section means the current behaviour: status changes and coverage restore, while match details remain unavailable until the check is rerun.
-- Add tests for saving and reopening both complete and partial Identify all and ITF results, ITF orbit-test data after reopen, atomic write failure, a changed observing site, and a changed plate-correction identity.
-- Verify that reopening performs no network request, while refreshed checks still use the current services and cache policy.
-
-### Review (2026-12-09)
-
-**Recommendation.** Proceed with the latest structured result of each check per report, including the ITF observations needed for a trial orbit. Restore compatible results locally on reopen and replace them when an explicit refresh yields a new result.
-
-1. **Record each result's exact coverage and completion state.** The current coverage record accumulates object IDs and keeps the latest run's problems. An incomplete check of `T1` followed by a successful check of `T2` leaves both IDs recorded with the problem cleared. Keep export reading the existing coverage record. Give each saved result its own checked IDs, timestamp and completion state so the display can distinguish **no match**, **unchecked** and **partial**. [Coverage logic](src/main/java/eu/startales/spacepixels/mpc/IdentificationChecks.java#L79)
-2. **Capture comparison inputs at the start and check compatibility wherever the result is used.** The desktop reads the plate solution when it builds the Identify all query and reads it again when it applies the answer. A correction change during the fetch can mix two solutions. Capture the effective correction and observer when the check starts. Show stale results as historical evidence and require a refresh before they feed the **Next step** hint or **Test orbit with ITF…**. [Query inputs](src/main/java/eu/startales/spacepixels/gui/AsteroidsCometsWindow.java#L3098) · [Result application](src/main/java/eu/startales/spacepixels/gui/AsteroidsCometsWindow.java#L3209) · [ITF workflow hint](src/main/java/eu/startales/spacepixels/gui/AsteroidsCometsWindow.java#L4189)
-3. **Protect the whole read–update–write operation.** The current writer uses a shared `.part` file. In a scratch probe, simultaneous Identify and ITF writes left at least one check missing in all 20 attempts. Use one report-local store for the desktop and CLI, serialize updates to the same report, and stage each write in its own temporary file. Add a check that overlapping updates preserve both results. [Current writer](src/main/java/eu/startales/spacepixels/mpc/IdentificationChecks.java#L83)
-
-**Review verification.** All 27 targeted tests passed. Scratch probes reproduced the coverage and concurrent write issues. Live catalogue services were outside the review scope.

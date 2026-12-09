@@ -367,6 +367,237 @@ public class AsteroidsCometsWindowTest {
         }
     }
 
+    /**
+     * F55: reopening Asteroids &amp; Comets restores Identify all and MPC ITF evidence (including retained ITF
+     * observations for Test orbit with ITF) offline, preserves partial status, and flags out-of-date site or
+     * plate-correction changes while gating ITF orbit-test and workflow-hint actions on current inputs.
+     */
+    @Test(timeout = 120_000)
+    public void restoresSavedIdentifyAllAndItfResultsAndFlagsStaleInputs() throws Exception {
+        assumeFalse("needs a display", GraphicsEnvironment.isHeadless());
+        Path session = session(folder.newFolder("f55-session").toPath());
+        FitsFileInformation[] files = files(session);
+        WcsCoordinateTransformer wcs = WcsCoordinateTransformer.fromHeader(files[0].getFitsHeader());
+        long start = files[0].getObservationTimestamp();
+        File reportFolder = report(folder.newFolder("f55-report"), files);
+
+        PlateSolutionCorrection corrV1 = correction(wcs);
+        corrV1.enabled = true;
+        corrV1.fittedAtUtc = "2026-12-09T10:00:00Z";
+        corrV1.setGaiaRelease(eu.startales.spacepixels.skycatalog.GaiaRelease.DR3);
+
+        AppConfig cfgW84 = new AppConfig();
+        cfgW84.observatoryCode = "W84";
+        ApplicationSettings settingsW84 = ApplicationSettings.inMemory(cfgW84);
+
+        // 1) Save complete Identify all + MPC ITF (with earlier nearby-night tracklet observations) in a live window.
+        var report = ReportedObjects.load(reportFolder);
+        AsteroidsCometsWindow live = onEdt(() -> {
+            var w = new AsteroidsCometsWindow(null, files, report, wcs, () -> corrV1, settingsW84,
+                    new ApplicationStorage(), VisualizationSettings.defaults(),
+                    new ObservingSite(-30, -70, 2000, ObservingSite.FROM_CONFIGURATION), null, () -> null, null);
+            w.setFocusableWindowState(false);
+            w.setSize(1500, 950);
+            w.setLocation(-4000, -4000);
+            w.setVisible(true);
+            return w;
+        });
+        try {
+            var shifted = new eu.startales.spacepixels.solarsystem.SolarSystemObjects();
+            shifted.magnitudeLimit = Double.NaN;
+            shifted.source = "JPL Horizons API 1.2";
+            shifted.bodies = List.of(body(wcs, start, "2026 AB1", 80, 30, 0, 1.5));
+            long mid = epoch(report);
+            var obs1 = new eu.startales.spacepixels.mpc.MpcItfCatalog.Observation(start - 2 * 86_400_000L, 56.0, 24.0, "21.8 V");
+            var obs2 = new eu.startales.spacepixels.mpc.MpcItfCatalog.Observation(start - 2 * 86_400_000L + 600_000L, 56.002, 24.001, "21.9 V");
+            var trk = new eu.startales.spacepixels.mpc.MpcItfCatalog.Tracklet("W84", "F55TRK1", 2,
+                    obs1.epochMillis(), obs2.epochMillis(), obs1.epochMillis() + 300_000L, 56.001, 24.0005,
+                    12.0, 75.0, "21.8 V", List.of(obs1, obs2));
+            var nearbyItf = new eu.startales.spacepixels.mpc.MpcItfCatalog.Match(trk, false, -2.0, 18.0, 0.4, 2.0);
+            var fmFm1 = new eu.startales.spacepixels.mpc.MpcItfCatalog.FindingMatches("FM1", List.of(), List.of(nearbyItf));
+            var fmT1 = new eu.startales.spacepixels.mpc.MpcItfCatalog.FindingMatches("T1", List.of(), List.of());
+            var itfSearch = new eu.startales.spacepixels.mpc.MpcItfCatalog.SearchResult(
+                    java.time.Instant.parse("2026-12-08T00:00:00Z"), 2500L, 3, Map.of("T1", fmT1, "FM1", fmFm1));
+            onEdt(() -> {
+                live.applyIdentifyOutcome(new AsteroidsCometsWindow.IdentifyOutcome(shifted, places(report, wcs), mid));
+                live.applyItfResult(itfSearch);
+                return null;
+            });
+            waitFor("both structured Identify all and ITF results saved", () -> {
+                var saved = eu.startales.spacepixels.mpc.IdentificationChecks.load(reportFolder);
+                return saved.identifyResult() != null && saved.itfResult() != null;
+            });
+        } finally {
+            onEdt(() -> { live.dispose(); return null; });
+        }
+
+        // 2) Reopen offline with identical site and plate correction: results restore cleanly and Test orbit with ITF works.
+        AsteroidsCometsWindow reopened = onEdt(() -> {
+            AsteroidsCometsWindow w;
+            try {
+                w = new AsteroidsCometsWindow(null, files, ReportedObjects.load(reportFolder), wcs, () -> corrV1, settingsW84,
+                        new ApplicationStorage(), VisualizationSettings.defaults(),
+                        new ObservingSite(-30, -70, 2000, ObservingSite.FROM_CONFIGURATION), null, () -> null, null);
+            } catch (java.io.IOException e) {
+                throw new RuntimeException(e);
+            }
+            w.setFocusableWindowState(false);
+            w.setSize(1500, 950);
+            w.setLocation(-4000, -4000);
+            w.setVisible(true);
+            return w;
+        });
+        try {
+            assertTrue("reopen shows saved results banner", onEdt(() -> labels(reopened).stream()
+                    .anyMatch(l -> l.getText().contains("Saved results:") && l.getText().contains("2026-12-08"))));
+            assertTrue("details icon visible for restored results", onEdt(() -> all(reopened.getContentPane(), AbstractButton.class, new ArrayList<>())
+                    .stream().anyMatch(b -> "ⓘ".equals(b.getText())
+                            && "Details of the last comparison".equals(b.getAccessibleContext().getAccessibleName())
+                            && b.isVisible())));
+            JTable objects = onEdt(() -> tables(reopened).getFirst());
+            JTable idTable = onEdt(() -> tables(reopened).get(2));
+            JTable matchTable = onEdt(() -> tables(reopened).get(3));
+            onEdt(() -> { objects.setRowSelectionInterval(1, 1); return null; }); // FM1
+            waitFor("FM1 sub-stacks measured for ITF trial orbit check", () -> onEdt(() -> tableContains(idTable, "#1 ·")));
+            assertTrue("saved Identify all row restored", onEdt(() -> tableContains(idTable, "saved")));
+            assertTrue("restored Identify all match visible", onEdt(() -> tableContains(matchTable, "2026 AB1")));
+            assertTrue("restored ITF tracklet visible", onEdt(() -> tableContains(matchTable, "W84 F55TRK1")));
+            assertTrue("matches header labels saved result", onEdt(() -> labels(reopened).stream()
+                    .anyMatch(l -> l.getText().contains("Nearby & MPC ITF matches (saved result)"))));
+            assertTrue("Test orbit with ITF enabled from restored observations", onEdt(() -> button(reopened, "Test orbit with ITF…").isEnabled()));
+            assertTrue("workflow hint uses current restored earlier ITF tracklet", onEdt(() -> labels(reopened).stream()
+                    .anyMatch(l -> l.getText().contains("earlier MPC ITF tracklet exists"))));
+            assertTrue(onEdt(reopened::identifyStalenessReasons).isEmpty());
+            assertTrue(onEdt(reopened::itfStalenessReasons).isEmpty());
+        } finally {
+            onEdt(() -> { reopened.dispose(); return null; });
+        }
+
+        // 3) Reopen with a changed observing site: Identify all becomes out of date while ITF stays valid.
+        AppConfig cfgF51 = new AppConfig();
+        cfgF51.observatoryCode = "F51";
+        ApplicationSettings settingsF51 = ApplicationSettings.inMemory(cfgF51);
+        AsteroidsCometsWindow changedSite = onEdt(() -> {
+            AsteroidsCometsWindow w;
+            try {
+                w = new AsteroidsCometsWindow(null, files, ReportedObjects.load(reportFolder), wcs, () -> corrV1, settingsF51,
+                        new ApplicationStorage(), VisualizationSettings.defaults(),
+                        new ObservingSite(20.7, -156.3, 3055, ObservingSite.FROM_CONFIGURATION), null, () -> null, null);
+            } catch (java.io.IOException e) {
+                throw new RuntimeException(e);
+            }
+            w.setFocusableWindowState(false);
+            w.setSize(1500, 950);
+            w.setLocation(-4000, -4000);
+            w.setVisible(true);
+            return w;
+        });
+        try {
+            List<String> idStale = onEdt(changedSite::identifyStalenessReasons);
+            assertFalse("changed site invalidates Identify all", idStale.isEmpty());
+            assertTrue(idStale.getFirst(), idStale.getFirst().contains("observing site changed"));
+            assertTrue("changed site does not invalidate ITF", onEdt(changedSite::itfStalenessReasons).isEmpty());
+        } finally {
+            onEdt(() -> { changedSite.dispose(); return null; });
+        }
+
+        // 4) Reopen with a refitted DR4 plate correction: both checks become out of date, historical rows stay visible,
+        //    and Test orbit with ITF and workflow hint are gated until refreshed.
+        PlateSolutionCorrection corrV2 = correction(wcs);
+        corrV2.enabled = true;
+        corrV2.fittedAtUtc = "2026-12-09T12:30:00Z";
+        corrV2.setGaiaRelease(eu.startales.spacepixels.skycatalog.GaiaRelease.DR4);
+        AsteroidsCometsWindow changedCorr = onEdt(() -> {
+            AsteroidsCometsWindow w;
+            try {
+                w = new AsteroidsCometsWindow(null, files, ReportedObjects.load(reportFolder), wcs, () -> corrV2, settingsW84,
+                        new ApplicationStorage(), VisualizationSettings.defaults(),
+                        new ObservingSite(-30, -70, 2000, ObservingSite.FROM_CONFIGURATION), null, () -> null, null);
+            } catch (java.io.IOException e) {
+                throw new RuntimeException(e);
+            }
+            w.setFocusableWindowState(false);
+            w.setSize(1500, 950);
+            w.setLocation(-4000, -4000);
+            w.setVisible(true);
+            return w;
+        });
+        try {
+            assertFalse("changed correction invalidates Identify all", onEdt(changedCorr::identifyStalenessReasons).isEmpty());
+            assertFalse("changed correction invalidates ITF", onEdt(changedCorr::itfStalenessReasons).isEmpty());
+            JTable objects = onEdt(() -> tables(changedCorr).getFirst());
+            JTable idTable = onEdt(() -> tables(changedCorr).get(2));
+            onEdt(() -> { objects.setRowSelectionInterval(1, 1); return null; }); // FM1
+            waitFor("FM1 sub-stacks ready on stale reopen", () -> onEdt(() -> tableContains(idTable, "#1 ·")));
+            JTable matchTable = onEdt(() -> tables(changedCorr).get(3));
+            assertTrue("historical ITF row remains visible", onEdt(() -> tableContains(matchTable, "W84 F55TRK1")));
+            assertTrue("matches header flags out-of-date saved results", onEdt(() -> labels(changedCorr).stream()
+                    .anyMatch(l -> l.getText().contains("out of date"))));
+            assertFalse("Test orbit with ITF disabled when stale", onEdt(() -> button(changedCorr, "Test orbit with ITF…").isEnabled()));
+            assertFalse("stale ITF must not feed Next step hint", onEdt(() -> labels(changedCorr).stream()
+                    .anyMatch(l -> l.getText().contains("earlier MPC ITF tracklet exists"))));
+        } finally {
+            onEdt(() -> { changedCorr.dispose(); return null; });
+        }
+
+        // 5) Partial Identify all stays labelled partial after reopen, and a mid-fetch plate-correction change is detected.
+        File partialFolder = report(folder.newFolder("f55-partial-report"), files);
+        var partialReport = ReportedObjects.load(partialFolder);
+        var liveCorrRef = new java.util.concurrent.atomic.AtomicReference<>(corrV1);
+        AsteroidsCometsWindow partialWin = onEdt(() -> new AsteroidsCometsWindow(null, files, partialReport, wcs,
+                liveCorrRef::get, settingsW84, new ApplicationStorage(), VisualizationSettings.defaults(),
+                new ObservingSite(-30, -70, 2000, ObservingSite.FROM_CONFIGURATION), null, () -> null, null));
+        try {
+            var startSolution = AsteroidsCometsWindow.sessionSolution(wcs, corrV1, files);
+            long mid = epoch(partialReport);
+            var startInputs = eu.startales.spacepixels.mpc.IdentificationChecks.CheckInputs.forIdentify(
+                    partialReport, wcs, corrV1, files,
+                    eu.startales.spacepixels.solarsystem.SolarSystemQuery.observer(files, cfgW84), mid);
+            // Switch the session's live plate correction mid-fetch before applying the outcome.
+            liveCorrRef.set(corrV2);
+            var partialFetched = new eu.startales.spacepixels.solarsystem.SolarSystemObjects();
+            partialFetched.magnitudeLimit = Double.NaN;
+            partialFetched.source = "JPL Horizons API 1.2";
+            partialFetched.problems = List.of("IMCCE SkyBoT did not answer.");
+            partialFetched.bodies = List.of();
+            onEdt(() -> {
+                partialWin.applyIdentifyOutcome(new AsteroidsCometsWindow.IdentifyOutcome(
+                        partialFetched, Map.of("FM1", places(partialReport, startSolution).get("FM1")), mid, startSolution, startInputs));
+                return null;
+            });
+            assertFalse("mid-fetch correction change flagged immediately", onEdt(partialWin::identifyStalenessReasons).isEmpty());
+            waitFor("partial Identify all saved", () -> eu.startales.spacepixels.mpc.IdentificationChecks.load(partialFolder).identifyResult() != null);
+        } finally {
+            onEdt(() -> { partialWin.dispose(); return null; });
+        }
+
+        AsteroidsCometsWindow partialReopened = onEdt(() -> {
+            AsteroidsCometsWindow w;
+            try {
+                w = new AsteroidsCometsWindow(null, files, ReportedObjects.load(partialFolder), wcs, () -> corrV1, settingsW84,
+                        new ApplicationStorage(), VisualizationSettings.defaults(),
+                        new ObservingSite(-30, -70, 2000, ObservingSite.FROM_CONFIGURATION), null, () -> null, null);
+            } catch (java.io.IOException e) {
+                throw new RuntimeException(e);
+            }
+            w.setFocusableWindowState(false);
+            w.setSize(1500, 950);
+            w.setLocation(-4000, -4000);
+            w.setVisible(true);
+            return w;
+        });
+        try {
+            JTable objects = onEdt(() -> tables(partialReopened).getFirst());
+            JTable idTable = onEdt(() -> tables(partialReopened).get(2));
+            // T1 was not in checkedObjects; FM1 was checked partially.
+            assertTrue("T1 distinguishes unchecked from no match", onEdt(() -> tableContains(idTable, "Not covered by the last Identify all")));
+            onEdt(() -> { objects.setRowSelectionInterval(1, 1); return null; });
+            assertTrue("FM1 preserves partial warning on reopen", onEdt(() -> tableContains(idTable, "partial: IMCCE SkyBoT did not answer.")));
+        } finally {
+            onEdt(() -> { partialReopened.dispose(); return null; });
+        }
+    }
+
     /** The middle of the report's span, where Identify all takes the findings' places. */
     private static long epoch(ReportedObjects.Report report) {
         long first = report.frames().stream().mapToLong(ReportedObjects.Frame::timestampMillis).min().orElseThrow();

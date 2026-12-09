@@ -377,7 +377,23 @@ final class ObjectSteps {
         return names;
     }
 
+    /** Seam for fetching known objects for session-level {@code identify}, defaulting to {@link SolarSystemClient#fetchNear}. */
+    @FunctionalInterface
+    interface SessionIdentifyFetcher {
+        SolarSystemObjects fetch(SolarSystemQuery query, List<double[]> around, double radiusArcsec,
+                                 SolarSystemObjects saved, SolarSystemClient.Progress progress)
+                throws java.io.IOException, InterruptedException;
+    }
+
     static Map<String, Object> identify(WorkspaceSession session, Workspace workspace, String report, PrintStream log) {
+        return identify(session, workspace, report,
+                (query, around, radius, saved, progress) -> new SolarSystemClient().fetchNear(query, around, radius, saved, progress),
+                log);
+    }
+
+    /** Package-private overload with injectable fetcher seam for deterministic offline tests. */
+    static Map<String, Object> identify(WorkspaceSession session, Workspace workspace, String report,
+                                        SessionIdentifyFetcher fetcher, PrintStream log) {
         Map<String, Object> entry = new LinkedHashMap<>();
         entry.put("name", session.name());
         if (report != null && report.startsWith(eu.startales.spacepixels.mpc.RecoveryReport.PREFIX)) {
@@ -393,7 +409,8 @@ final class ObjectSteps {
             var resolved = WcsSolutionResolver.resolveUncorrected(null, files);
             if (resolved == null) return SessionSteps.fail(entry, CliException.NEEDS_OPTION, "No plate solution: run 'solve' first.");
             var header = resolved.getTransformer();
-            var solution = KnownObjectIdentification.sessionSolution(header, PlateSolutionCorrection.load(prepared), files);
+            PlateSolutionCorrection correction = PlateSolutionCorrection.load(prepared);
+            var solution = KnownObjectIdentification.sessionSolution(header, correction, files);
             var observer = SolarSystemQuery.observer(files, workspace.config());
             String today = java.time.LocalDate.now(java.time.ZoneOffset.UTC).toString();
             List<Map<String, Object>> out = new ArrayList<>();
@@ -426,7 +443,7 @@ final class ObjectSteps {
                 int places = asked.stream().mapToInt(a -> a.search().places().size()).sum();
                 log.println(session.name() + ": known objects near " + places + " objects of "
                         + String.join(", ", asked.stream().map(a -> a.folder().getName()).toList()) + " (JPL and SkyBoT, no magnitude limit)");
-                SolarSystemObjects fetched = new SolarSystemClient().fetchNear(asked.getFirst().search().query(), around,
+                SolarSystemObjects fetched = fetcher.fetch(asked.getFirst().search().query(), around,
                         NearbyKnown.RADIUS_ARCSEC, SolarSystemStore.load(prepared), text -> log.println("  " + text));
                 entry.put("fetchSeconds", FetchStep.secondsByStep(fetched.fetchSteps));
                 if (fetched.source == null || fetched.source.isEmpty()) {
@@ -455,8 +472,10 @@ final class ObjectSteps {
                         changed.add(change(p, objects.stream().filter(o -> o.id().equals(p.id())).findFirst().map(ReportedObjects.ReportedObject::status).orElse(null)));
                     }
                     if (!changed.isEmpty()) LaterIdentifications.save(folder, later);
-                    IdentificationChecks.record(folder, IdentificationChecks.Kind.IDENTIFY, "identify", search.places().keySet(),
-                            fetched.problems);
+                    IdentificationChecks.CheckInputs inputs = IdentificationChecks.CheckInputs.forIdentify(
+                            a.night().report(), header, correction, files, observer, search.epochMillis());
+                    IdentificationChecks.recordIdentify(folder, "identify", search.places().keySet(),
+                            fetched.problems, inputs, fetched.bodies == null ? 0 : fetched.bodies.size(), outcome.nearby());
                     r.put("knownObjectsNearby", outcome.nearby().values().stream().flatMap(List::stream)
                             .map(m -> m.name()).distinct().count());
                     r.put("addedToPredictions", outcome.added());
@@ -659,8 +678,15 @@ final class ObjectSteps {
             log.println("Downloading the MPC Isolated Tracklet File...");
             MpcItfCatalog.download(home, refresh, (done, total) -> { });
         }
+        return itfFromArchive(workspace, sessions, report, MpcItfCatalog.cacheFile(home), log);
+    }
+
+    /** Scans {@code itfArchive} for the chosen sessions' reports and persists structured ITF evidence per report. */
+    static Map<String, Object> itfFromArchive(Workspace workspace, List<WorkspaceSession> sessions, String report,
+                                              Path itfArchive, PrintStream log) throws Exception {
+        record ReportItfContext(File folder, IdentificationChecks.CheckInputs inputs, Map<String, String> keyToId) { }
         Map<String, String> owner = new HashMap<>();
-        Map<File, List<String>> asked = new LinkedHashMap<>();
+        Map<File, ReportItfContext> reportContexts = new LinkedHashMap<>();
         List<MpcItfCatalog.FindingQuery> queries = new ArrayList<>();
         Map<String, Object> result = new LinkedHashMap<>();
         var settings = workspace.settings();
@@ -668,27 +694,46 @@ final class ObjectSteps {
             if (session.duplicateOf() != null) continue;
             Selection selection = select(session, report);
             if (selection.isEmpty()) continue;
-            var solution = eu.startales.spacepixels.fits.WcsSolutionResolver.resolve(null, frames(session.prepared()),
-                    eu.startales.spacepixels.platesolve.PlateSolutionCorrection.load(session.prepared()));
-            if (solution == null) continue;
+            FitsFileInformation[] sessionFiles = frames(session.prepared());
+            PlateSolutionCorrection correction = PlateSolutionCorrection.load(session.prepared());
+            var headerResolved = WcsSolutionResolver.resolveUncorrected(null, sessionFiles);
+            if (headerResolved == null) continue;
+            var header = headerResolved.getTransformer();
+            var solution = KnownObjectIdentification.sessionSolution(header, correction, sessionFiles);
             for (File folder : selection.reports()) {
                 NightLinks.Night night = NightLinks.open(folder, settings.latitude, settings.longitude, settings.altitude);
                 Map<String, ReportedObjects.ReportedObject> byId = new HashMap<>();
                 for (var o : night.report().objects()) byId.put(o.id(), o);
-                for (var q : MpcItfCatalog.queries(night.report(), solution.getTransformer())) {
+                IdentificationChecks.CheckInputs inputs = IdentificationChecks.CheckInputs.forItf(
+                        night.report(), header, correction, sessionFiles);
+                for (var q : MpcItfCatalog.queries(night.report(), solution)) {
                     var o = byId.get(q.id());
                     if (o != null && !selection.includes(folder, o)) continue;
                     String key = session.name() + "/" + folder.getName() + "#" + q.id();
                     owner.put(key, q.id());
-                    asked.computeIfAbsent(folder, f -> new ArrayList<>()).add(q.id());
+                    reportContexts.computeIfAbsent(folder, f -> new ReportItfContext(f, inputs, new LinkedHashMap<>()))
+                            .keyToId().put(key, q.id());
                     queries.add(new MpcItfCatalog.FindingQuery(key, q.epochMillis(), q.raDegrees(), q.decDegrees(),
                             q.raRateArcsecPerHour(), q.decRateArcsecPerHour()));
                 }
             }
         }
         log.println("Scanning the ITF for " + queries.size() + " objects...");
-        var search = MpcItfCatalog.search(MpcItfCatalog.cacheFile(home), queries, MpcItfCatalog.DEFAULT_NEARBY_DAYS, lines -> { });
-        for (var e : asked.entrySet()) IdentificationChecks.record(e.getKey(), IdentificationChecks.Kind.ITF, "itf", e.getValue(), List.of());
+        var search = MpcItfCatalog.search(itfArchive, queries, MpcItfCatalog.DEFAULT_NEARBY_DAYS, lines -> { });
+        for (ReportItfContext ctx : reportContexts.values()) {
+            Map<String, MpcItfCatalog.FindingMatches> perReport = new LinkedHashMap<>();
+            for (var entry : ctx.keyToId().entrySet()) {
+                var fm = search.byFinding().get(entry.getKey());
+                String id = entry.getValue();
+                perReport.put(id, fm == null
+                        ? new MpcItfCatalog.FindingMatches(id, List.of(), List.of())
+                        : new MpcItfCatalog.FindingMatches(id, fm.sameNight(), fm.nearbyNights()));
+            }
+            var reportSearch = new MpcItfCatalog.SearchResult(search.snapshotTime(), search.linesScanned(),
+                    search.candidateTracklets(), perReport);
+            IdentificationChecks.recordItf(ctx.folder(), "itf", ctx.keyToId().values(), List.of(),
+                    ctx.inputs(), reportSearch, MpcItfCatalog.DEFAULT_NEARBY_DAYS);
+        }
         result.put("itfSnapshot", search.snapshotTime() == null ? null : search.snapshotTime().toString());
         result.put("objectsChecked", queries.size());
         List<Map<String, Object>> matches = new ArrayList<>();
