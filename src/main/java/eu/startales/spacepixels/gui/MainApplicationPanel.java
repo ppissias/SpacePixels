@@ -325,6 +325,7 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
         });
         blink.setOpenInPreview(this::showInPreview);
         BoardWindow.setFrameCheckHandler(this::excludeFromBoard);
+        BoardWindow.setReportOpenHandler(this::openAsteroidsCometsFromBoard);
         jobs.setListener(new JobCoordinator.Listener() {
             @Override
             public void jobStarted(JobHandle handle) {
@@ -2369,6 +2370,25 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
     }
 
     /**
+     * Opens Asteroids &amp; Comets on {@code reportFolder} from a Board panel, pre-selecting {@code objectId}. When
+     * that report belongs to the session already open in the main window, attaches to the live session; otherwise opens
+     * standalone directly from disk without touching the main window. EDT only.
+     */
+    private void openAsteroidsCometsFromBoard(Component parent, File reportFolder, String objectId) {
+        ProcessingSession session = sessions.current();
+        File sessionDir = reportFolder == null ? null : reportFolder.getAbsoluteFile().getParentFile();
+        if (session != null && session.getFiles().length > 0 && sessionDir != null) {
+            File currentDir = new File(session.getFiles()[0].getFilePath()).getAbsoluteFile().getParentFile();
+            if (currentDir.toPath().normalize().equals(sessionDir.toPath().normalize())) {
+                openAsteroidsCometsForSession(session, reportFolder, objectId);
+                return;
+            }
+        }
+        AsteroidsCometsWindow.openStandalone(parent, reportFolder, objectId, applicationSettings, storage,
+                detectionSettings.visualizationSettings());
+    }
+
+    /**
      * Opens the Asteroids &amp; Comets window on the last report, or on a report folder the user chooses when the last
      * report is an iterative index. The report data is read on a worker; the report must come from this session's frames.
      */
@@ -2384,7 +2404,11 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
             if (chooser.showOpenDialog(windowFrame) != JFileChooser.APPROVE_OPTION) return;
             folder = chooser.getSelectedFile();
         }
-        File chosen = folder;
+        openAsteroidsCometsForSession(session, folder, null);
+    }
+
+    /** Opens Asteroids &amp; Comets bound to {@code session}, optionally selecting {@code objectId}. EDT only. */
+    private void openAsteroidsCometsForSession(ProcessingSession session, File chosen, String objectId) {
         FitsFileInformation[] files = session.getFiles();
         var config = applicationSettings.getConfig();
         var site = eu.startales.spacepixels.fits.ObservingSite.resolve(files, config.siteLat, config.siteLong, config.siteAltitude);
@@ -2419,6 +2443,7 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
                 var window = viewers.register(new AsteroidsCometsWindow(windowFrame, files, report,
                         resolved == null ? null : resolved.getTransformer(), model::getCorrection, applicationSettings, storage,
                         visualization, site, catalogue, model::getSolarSystem, merged -> savePredictions(session, merged)));
+                window.selectObject(objectId);
                 window.setVisible(true);
             }
         }.execute();

@@ -12,6 +12,7 @@ import eu.startales.spacepixels.fits.ObservingSite;
 import eu.startales.spacepixels.fits.WcsSolutionResolver;
 import eu.startales.spacepixels.mpc.AstrometricReduction;
 import eu.startales.spacepixels.mpc.MpcObservation;
+import eu.startales.spacepixels.mpc.NightLinks;
 import eu.startales.spacepixels.mpc.OrbitDetermination;
 import eu.startales.spacepixels.mpc.RecoveryEphemeris;
 import eu.startales.spacepixels.mpc.ReportedObjects;
@@ -160,10 +161,12 @@ final class LinkedObjects {
     /**
      * The {@code object} command: adds detections by key, and with a board panel its objects, the places the board's
      * path searches found and the places the user clicked (which replace what was taken from that panel before);
-     * {@code clear} empties the file first. Without changes it lists the object. Then lists the object.
+     * {@code clear} empties the file first. When {@code linkReports} is true, writes symmetric multi-night links
+     * ({@link NightLinks#link}) into each detection report's {@code linked_nights.json} so the Asteroids &amp; Comets
+     * window sees the same linked nights. Without changes it lists the object. Then lists the object.
      */
     static Map<String, Object> object(Workspace workspace, String name, List<String> keys, File boardFile, String panelId,
-                                      boolean clear, PrintStream log) throws Exception {
+                                      boolean clear, boolean linkReports, PrintStream log) throws Exception {
         ObjectFile object = read(workspace, name);
         boolean change = clear || !keys.isEmpty() || boardFile != null;
         List<String> skipped = new ArrayList<>();
@@ -190,7 +193,64 @@ final class LinkedObjects {
         Map<String, Object> out = describe(workspace, object);
         out.put("changed", change);
         out.put("skipped", skipped);
+        if (linkReports) linkDetectionReports(workspace, object, out, log);
         return out;
+    }
+
+    /**
+     * Writes symmetric {@code linked_nights.json} entries across the object's detection reports so the Asteroids &amp;
+     * Comets window sees the same multi-night links as the workspace object. Recovered/clicked places on sessions
+     * without a detection report stay in {@code objects/<name>.object.json} and are noted in {@code linkNotes}.
+     */
+    private static void linkDetectionReports(Workspace workspace, ObjectFile object, Map<String, Object> out,
+                                             PrintStream log) throws Exception {
+        record DetectionNight(String key, File folder, String id, NightLinks.Night night) { }
+        var s = workspace.settings();
+        List<DetectionNight> nights = new ArrayList<>();
+        List<String> notes = new ArrayList<>();
+        for (String key : object.detections) {
+            int slash = key.indexOf('/'), hash = key.indexOf('#');
+            String sessionName = key.substring(0, slash), reportName = key.substring(slash + 1, hash), id = key.substring(hash + 1);
+            WorkspaceSession session = workspace.sessions(List.of(sessionName)).getFirst();
+            if (session.prepared() == null) {
+                throw new CliException(CliException.NEEDS_OPTION, "Session " + sessionName + " is not prepared.");
+            }
+            File folder = new File(session.prepared(), reportName);
+            if (!folder.isDirectory()) {
+                throw new CliException(CliException.INVALID_INPUT, "No report " + reportName + " in " + sessionName + ".");
+            }
+            NightLinks.Night night = NightLinks.open(folder, s.latitude, s.longitude, s.altitude);
+            if (night.object(id) == null) {
+                throw new CliException(CliException.INVALID_INPUT, "No object " + id + " in " + sessionName + "/" + reportName + ".");
+            }
+            nights.add(new DetectionNight(key, folder.getAbsoluteFile(), id, night));
+        }
+        nights.sort(Comparator.comparingLong(n -> n.night().report().sessionStartMillis()));
+        List<Map<String, Object>> linked = new ArrayList<>();
+        if (nights.size() < 2) {
+            notes.add("Only " + nights.size() + " detection report; at least 2 detection reports are needed to write linked_nights.json.");
+        } else {
+            DetectionNight anchor = nights.getFirst();
+            for (int i = 1; i < nights.size(); i++) {
+                DetectionNight other = nights.get(i);
+                if (anchor.folder().toPath().normalize().equals(other.folder().toPath().normalize())) {
+                    notes.add("Skipped " + other.key() + ": in the same report folder as " + anchor.key() + ".");
+                    continue;
+                }
+                NightLinks.link(anchor.night(), anchor.id(), other.night(), other.id());
+                log.println(object.name + ": linked " + anchor.key() + " <-> " + other.key() + " in linked_nights.json");
+                Map<String, Object> pair = new LinkedHashMap<>();
+                pair.put("a", anchor.key());
+                pair.put("b", other.key());
+                linked.add(pair);
+            }
+        }
+        if (!object.places.isEmpty()) {
+            notes.add(object.places.size() + " recovered/clicked place" + (object.places.size() == 1 ? "" : "s")
+                    + " stay in objects/" + object.name + SUFFIX + " only (not written to linked_nights.json).");
+        }
+        out.put("linkedReports", linked);
+        if (!notes.isEmpty()) out.put("linkNotes", notes);
     }
 
     /** The object as listed: its file, detections and places. */

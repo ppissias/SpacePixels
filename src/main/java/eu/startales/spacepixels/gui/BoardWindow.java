@@ -112,6 +112,8 @@ final class BoardWindow extends JFrame {
     private final JLabel cutoutStatus = new JLabel(" ");
     private final JTextArea detail = new JTextArea();
     private final JButton overviewButton = new JButton("Show overview");
+    private final JButton openReportButton = new JButton("Open report");
+    private final JButton openMpcButton = new JButton("Asteroids & Comets…");
     private final JButton previous = new JButton("◀");
     private final JLabel which = new JLabel(" ");
     private final JButton next = new JButton("▶");
@@ -156,11 +158,27 @@ final class BoardWindow extends JFrame {
         String exclude(File folder, List<String> fileNames, boolean runAgain);
     }
 
+    /**
+     * Opens a report in Asteroids &amp; Comets from a board panel (F38), without changing the main window's session.
+     */
+    interface ReportOpenHandler {
+        void openAsteroidsComets(Component parent, File reportFolder, String objectId);
+    }
+
+    /** A board panel's resolved detection report folder and optional object identifier (e.g. {@code T9}). */
+    record ReportTarget(File reportFolder, String objectId, String session) { }
+
     private static FrameCheckHandler frameCheckHandler;
+    private static ReportOpenHandler reportOpenHandler;
 
     /** Sets where frame-check decisions go; the main window sets itself. EDT. */
     static void setFrameCheckHandler(FrameCheckHandler handler) {
         frameCheckHandler = handler;
+    }
+
+    /** Sets how board panels open Asteroids &amp; Comets; the main window sets itself. EDT. */
+    static void setReportOpenHandler(ReportOpenHandler handler) {
+        reportOpenHandler = handler;
     }
     private final JTextField comment = new JTextField();
     private final JLabel saved = new JLabel(" ");
@@ -335,14 +353,22 @@ final class BoardWindow extends JFrame {
                 + "amber when only possibly found.<br>Dashed amber from the right and below: where its orbit predicts it, with a dashed circle "
                 + "for the prediction's uncertainty.</html>");
         overviewButton.addActionListener(e -> showOverview());
+        openReportButton.setToolTipText("Open this object's HTML detection report in your browser; the main window is unchanged.");
+        openMpcButton.setToolTipText("Open this object's report in Asteroids & Comets without changing the main window's session.");
+        openReportButton.addActionListener(e -> openCurrentReport());
+        openMpcButton.addActionListener(e -> openCurrentAsteroidsComets());
         previous.addActionListener(e -> step(-1));
         next.addActionListener(e -> step(1));
         zoomOut.addActionListener(e -> viewer.zoomBy(-1, Double.NaN, Double.NaN));
         zoomIn.addActionListener(e -> viewer.zoomBy(1, Double.NaN, Double.NaN));
         zoomFit.addActionListener(e -> viewer.fit());
         centreMarks.addActionListener(e -> { updateDetail(); viewer.repaint(); });
-        // Only the overview above the cut-outs; stepping, zoom and the marks below them.
+        // Overview and report drill-down above the cut-outs; stepping, zoom and the marks below them.
         tools.add(overviewButton);
+        tools.add(openReportButton);
+        tools.add(openMpcButton);
+        openReportButton.setVisible(false);
+        openMpcButton.setVisible(false);
         JPanel steps = new JPanel(new WrapLayout(FlowLayout.LEFT, UiStyle.space(6), UiStyle.space(2)));
         steps.add(previous);
         steps.add(which);
@@ -841,13 +867,110 @@ final class BoardWindow extends JFrame {
         return overview && visible.size() > 1;
     }
 
-    /** The toolbar for what is shown: which cut-out, and zoom only for one cut-out or a picture. */
+    /** The toolbar for what is shown: which cut-out, report drill-down, and zoom only for one cut-out or a picture. */
     private void updateTools() {
         int n = visible.size();
         boolean alone = !inOverview() && n > 0;
         overviewButton.setEnabled(n > 1 && !inOverview());
         which.setText(n > 1 ? (inOverview() ? n + " cut-outs" : (visible.indexOf(shown) + 1) + " / " + n) : " ");
         for (JComponent c : List.of(zoomOut, zoomFit, zoomIn)) c.setEnabled(alone);
+        ReportTarget target = currentReportTarget();
+        openReportButton.setVisible(target != null);
+        openMpcButton.setVisible(target != null && target.objectId() != null);
+        if (target != null) {
+            String suffix = target.objectId() == null ? target.reportFolder().getName()
+                    : target.session() + " · " + target.objectId();
+            openReportButton.setToolTipText("Open HTML report (" + suffix + ") in your browser; the main window is unchanged.");
+            openMpcButton.setToolTipText("Open " + suffix + " in Asteroids & Comets without changing the main window's session.");
+        }
+    }
+
+    /** The detection report and object for the panel (and, when viewing one cut-out alone, its session if detected there). */
+    private ReportTarget currentReportTarget() {
+        if (board == null || current == null) return null;
+        String preferredSession = null;
+        if (!inOverview() && current.blink != null && shown >= 0 && shown < current.blink.cutouts.size()) {
+            preferredSession = current.blink.cutouts.get(shown).session;
+        }
+        return resolveTarget(file, board, current, preferredSession);
+    }
+
+    /**
+     * Resolves a panel's detection report folder and object ID from {@code panel.objects} (preferring
+     * {@code preferredSession} when it matches one of the panel's detected nights, else the original detection) or
+     * from {@code board.frameCheck.report}. Returns null when the panel names no report or its session cannot be found.
+     */
+    static ReportTarget resolveTarget(File boardFile, Board board, Board.Panel panel, String preferredSession) {
+        if (board == null || panel == null) return null;
+        if (panel.objects != null && !panel.objects.isEmpty()) {
+            String chosen = panel.objects.getFirst();
+            if (preferredSession != null && !preferredSession.isBlank()) {
+                String prefix = preferredSession + "/";
+                for (String key : panel.objects) {
+                    if (key != null && key.startsWith(prefix)) { chosen = key; break; }
+                }
+            }
+            if (chosen != null) {
+                int slash = chosen.indexOf('/'), hash = chosen.indexOf('#');
+                if (slash > 0 && hash > slash + 1 && hash < chosen.length() - 1) {
+                    String session = chosen.substring(0, slash);
+                    String report = chosen.substring(slash + 1, hash);
+                    String id = chosen.substring(hash + 1);
+                    try {
+                        File framesDir = BoardFrames.framesFolder(BoardFrames.base(boardFile, board), session);
+                        return new ReportTarget(new File(framesDir, report), id, session);
+                    } catch (IOException missing) {
+                        return null;
+                    }
+                }
+            }
+        }
+        if (board.frameCheck != null && board.frameCheck.report != null && !board.frameCheck.report.isBlank()) {
+            File folder = board.frameCheckFolder(boardFile);
+            if (folder != null) return new ReportTarget(new File(folder, board.frameCheck.report), null, null);
+        }
+        return null;
+    }
+
+    /** Opens the current panel's HTML report in the system browser without disturbing the main window. */
+    private void openCurrentReport() {
+        ReportTarget target = currentReportTarget();
+        if (target == null) return;
+        File html = new File(target.reportFolder(), "detection_report.html");
+        if (!html.isFile()) {
+            saved.setText("No HTML report in " + target.reportFolder().getName() + " (this report may be data-only).");
+            saved.setForeground(UNSURE);
+            return;
+        }
+        if (java.awt.Desktop.isDesktopSupported() && java.awt.Desktop.getDesktop().isSupported(java.awt.Desktop.Action.BROWSE)) {
+            try {
+                java.awt.Desktop.getDesktop().browse(html.toURI());
+            } catch (IOException ex) {
+                saved.setText("Could not open the report: " + ex.getMessage());
+                saved.setForeground(ARTEFACT);
+            }
+        } else {
+            saved.setText("Report saved at: " + html.getAbsolutePath());
+            saved.setForeground(UiStyle.helpColor());
+        }
+    }
+
+    /** Opens the current panel's detection report in Asteroids &amp; Comets without changing the main window's session. */
+    private void openCurrentAsteroidsComets() {
+        ReportTarget target = currentReportTarget();
+        if (target == null) return;
+        if (!new File(target.reportFolder(), "report-data.json").isFile()) {
+            saved.setText("Report data not found in " + target.reportFolder().getName() + ".");
+            saved.setForeground(ARTEFACT);
+            return;
+        }
+        if (reportOpenHandler != null) {
+            reportOpenHandler.openAsteroidsComets(this, target.reportFolder(), target.objectId());
+        } else {
+            AsteroidsCometsWindow.openStandalone(this, target.reportFolder(), target.objectId(),
+                    eu.startales.spacepixels.config.ApplicationSettings.loadDefault(), null,
+                    eu.startales.spacepixels.config.VisualizationSettings.defaults());
+        }
     }
 
     /**

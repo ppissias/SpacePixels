@@ -6,14 +6,14 @@ A request is a proposal until the maintainer decides on it. A settled choice is 
 
 | ID | Request | Status |
 |---|---|---|
-| [F04](#f04-command-line-for-asteroid-searches-by-ai-agents) | Command line for asteroid searches by AI agents | Stages 1–2 (`init`, `inventory`, `prepare`, `solve`, `detect`, `objects`, `identify`, `itf`, `link`, `orbit`, `coverage`, `recover`, `stamps`, `object`, `export`, `exclude`, `board`) implemented; `masks`, `batch`, Stage 3 (general use) and contract leftovers remain |
+| [F04](#f04-command-line-for-asteroid-searches-by-ai-agents) | Command line for asteroid searches by AI agents | Stages 1–3 (22 commands, incl. `object --link-reports`, `quality`, `tune`, `profile`, `sky`, `sources`) implemented (2026-12-09); `picture`, `masks`, lock file, extra `objects` flags and `--progress json` deferred until needed |
 | [F09](#f09-consolidated-super-report-for-iterative-runs) | Consolidated "super report" for iterative runs | Retained for future work; matching and evidence-selection policy to be proposed |
 | [F23](#f23-fixed-camera-and-all-sky-sequence-analysis) | Fixed-camera and all-sky sequence analysis | Analysed 2026-11-02: streaming design proposed; needs camera details and sample data |
 | [F24](#f24-calibrated-magnitudes-for-variable-stars) | Calibrated magnitudes for variable stars | Reviewed 2026-11-03; estimated-G scope proposed, implementation deferred |
 | [F34](#f34-moving-object-light-curves-and-rotation-periods) | Moving-object light curves and rotation periods | Light curves shipped (F33 stage 5 + JTransient MP-1); rotation-period search remains open (F33 retired) |
 | [F35](#f35-raw-colour-frames-in-the-viewers) | Raw colour frames in the viewers | Left for later (2026-11-24); the rest of the Bayer-metadata request is implemented |
 | [F37](#f37-data-quality-masks-and-a-session-exclusion-mask) | Data-quality masks and a session exclusion mask | DECam masks and **Refresh from masks** implemented; mask downloads and other formats remain |
-| [F38](#f38-agent-board-the-agent-shows-results-and-the-user-reviews-them) | Agent board: the agent shows results and the user reviews them | Steps 1 and 2 implemented (2026-12-01, 2026-12-07); later steps proposed |
+| [F38](#f38-agent-board-the-agent-shows-results-and-the-user-reviews-them) | Agent board: the agent shows results and the user reviews them | Steps 1–2 and Board drill-down into HTML report & standalone Asteroids & Comets implemented (2026-12-09); later steps deferred |
 | [F40](#f40-sessions-with-changing-transparency-and-seeing) | Sessions with changing transparency and seeing | Report & Asteroids & Comets frame evening-out implemented (2026-12-07); main-window blink, cloudy tracks, seeing-adaptive mask and main-window chip remain |
 | [F45](#f45-faster-and-more-resilient-solar-system-predictions) | Faster and more resilient solar-system predictions | Stage 1 and within-session Horizons reuse implemented (2026-12-03, 2026-12-05); stages 2–4 remain |
 
@@ -51,42 +51,23 @@ The engine's [XC-3 background proposal](../JTransient/FEATURE-REQUESTS.md#xc-3-l
 
 **Decision (made, 2026-11-30):** "I would actually like you to proceed with the cli implementation, to implement what you need to do all this work using the cli tool." "I would also start by pointing to a directory like the [sessions folder] (this is the first command I think), which kind of sets the root processing folder for this asteroid batch detection work. and then make some assumptions, that each folder has the images (and maybe a folder with the masks) and then this is the input to SpacePixels. (we would obviously not supoport calibration, we expect calibratewd frames - but we would align them if they are not aligned)"
 
-**Implemented (2026-11-30 to 2026-12-07).** The `spacepixels-cli` launcher ships 17 commands (`init`, `inventory`, `prepare`, `solve`, `detect`, `objects`, `identify`, `itf`, `link`, `orbit`, `coverage`, `recover`, `stamps`, `object`, `export`, `exclude`, `board`), plus `help` and `@file` argument expansion; see [CLI.md](CLI.md) for current options and JSON schemas. Each command calls the shared services underneath the GUI.
+**Implemented (2026-11-30 to 2026-12-09).** The `spacepixels-cli` launcher ships 22 commands (`init`, `inventory`, `prepare`, `solve`, `detect`, `objects`, `identify`, `itf`, `link`, `orbit`, `coverage`, `recover`, `stamps`, `object` with `--link-reports`, `export`, `exclude`, `board`, plus Stage 3 `quality`, `tune`, `profile`, `sky`, `sources`), `help` and `@file` argument expansion; see [CLI.md](CLI.md) for current options and JSON schemas. Each command calls the shared services underneath the GUI.
 
-### Remaining asteroid-search commands (proposed)
+**Decision (made, 2026-12-09):** Finalised the CLI's broader scope and CLI↔GUI boundary:
+- **Implemented:** `object --link-reports` (syncs confirmed CLI detection links into GUI `linked_nights.json`), Stage 3 general-use & agent-vetting commands (`quality`, `tune`, `profile`, `sky`, `sources` with region filtering), and `BoardWindow` drill-down into the HTML report and standalone Asteroids & Comets ([F38](#f38-agent-board-the-agent-shows-results-and-the-user-reviews-them)).
+- **Deferred until a concrete need arises:** `picture` (non-asteroid visual panels), `masks` (detector-template copy / hotspot suggestions only; survey archive downloads remain external), per-session OS file lock (`FileChannel.tryLock()`), extra `objects` artefact flags, and `--progress json`.
+- **Closed / not pursued:** `batch` plan-file runner (commands are already resumable across a workspace), `schema <command>`, standalone `photometry`, CSV/`Find_Orb`/GIF minor extensions, and an MCP server.
+- **Settled policy:** stdout JSON names the observing site by IAU code/label only, never raw latitude/longitude; workspace, linking, orbit, recovery and board operations stay CLI-internal rather than joining the published [Java API](API.md).
 
-| Command | What it does | Main inputs | Returns |
-|---|---|---|---|
-| `masks` | Suggests excluded areas (sensor defects, saturated-star columns, places where false detections pile up, the [F37](#f37-data-quality-masks-and-a-session-exclusion-mask) data-quality masks), and copies a session's areas to other sessions from the same detector. Suggestions are written for review, never applied silently. | session(s) | proposed `excluded_areas.json` |
-| `batch` | Runs a list of steps over many sessions one after the other, resumable, with one log per session and a summary at the end. | plan file | progress and summary |
+### Deferred commands and extensions (build only when needed)
 
-### Stage 3: commands for general use (proposed, for agreement)
-
-**Request (2026-11-30).** "I think we should enhance the cli commands to a few more use cases, not just for this one, this can be done after we complete the asteroids search." "I am thinking the general case where an agent wants to use the functions of SpacePixels." For example: "i) run auto-tune to get initial settings ii) detect objects." On the list below: "sounds good, lets add them."
-
-**Decision (made, 2026-11-30):** add these as stage 3, to be built after the archive asteroid search is complete and finalised, like stages 1 and 2, before implementation.
-
-| Command | What it does | Main inputs | Returns | Order |
-|---|---|---|---|---|
-| `quality` | The per-frame quality check on its own, without detecting: star size, background, star count, transparency, and which frames would be rejected and why. Answers "is this data usable?" before a long run. | session | per-frame measurements, rejected frames with reasons, a summary | 1 |
-| `tune` | Runs Auto-Tune on a session and returns the proposed settings, without detecting; optionally saves them as a profile for `detect`. | session, Auto-Tune level, optional profile file to write | proposed settings, what was measured, the profile file | 2 |
-| `profile` | Shows the detection settings, or changes named settings in a profile file, with each setting's meaning, unit, range and default; settings are named as on the settings panel. Saves agents from editing the JSON by hand. | profile file, `get` or `set <name> <value>` | the settings, or the changed settings | 3 |
-| `picture` | A PNG of a frame, a stack or a region, with optional markings: a report's objects, known objects, excluded areas, a predicted path. `stamps` already writes PNG cut-out strips for review. | session, frame or stack, region, markings, stretch | image file | 4 |
-| `sources` | The sources in one frame (or the session's median stack): position, sky position through the corrected sky solution, brightness, size, and the Gaia star it matches. | session, frame | source list | 5 |
-| `sky` | Pixel ↔ RA/Dec for a frame through the corrected sky solution, and what lies at a position: catalogue stars, known asteroids and comets at the frame's time, excluded areas. | session, frame, positions | converted positions and what is there | 6 |
-| `photometry` | Brightness of a position or star across the frames, with comparison stars, as the variable-star photometry measures it: a light curve. | session, positions or star, comparison stars | per-frame magnitudes with uncertainties | 7 |
-
-### Remaining contract and parity gaps
-
-- **Not built yet from the CLI contract:** `--progress json`, `spacepixels-cli schema <command>`, and a per-session lock file to stop two commands writing the same session folder concurrently.
-- **Deferred (2026-12-05, from F49 4b):** saving links confirmed on the command line (`objects/<name>.object.json`) into the GUI's `linked_nights.json`, so the Asteroids & Comets window shows the same links.
-- **Optional command extensions (not yet built vs initial proposal):** extra artefact flags in `objects` (saturated-star column, excluded-area proximity, registration-flagged zone — currently emits `satellite-trail line`, `stationary`, `edge`) and CSV output; per-step options on `solve` (currently `--solver` and `--gaia dr3|dr4`); optional external `Find_Orb` in `orbit` (currently built-in solver only); animated blink GIFs in `stamps` (currently PNG strips).
-
-### Still to decide
-
-- Whether a thin MCP server over these commands follows later. For now, no ([F38](#f38-agent-board-the-agent-shows-results-and-the-user-reviews-them), 2026-11-30).
-- How much of `link`, `orbit` and `recover` belongs in the public [Java API](API.md) and how much stays internal to the command line.
-- Whether results may contain the site's coordinates, or only its IAU code. They are needed for astrometry, but they are private.
+| Item | Remaining scope |
+|---|---|
+| `picture` | A PNG of a frame, stack or region with optional markings (findings, known objects, excluded areas, predicted path) for non-asteroid visual review. |
+| `masks` | Suggests excluded areas (hotspots where false detections pile up) and copies a session's drawn areas to other sessions from the same detector, written for review rather than applied silently. External survey mask downloads stay outside SpacePixels. |
+| Per-session lock | Advisory OS file lock (`FileChannel.tryLock()`, auto-released by the OS on crash) if concurrent CLI processes run against the same session. |
+| Extra `objects` flags | Additional artefact flags (saturated-star column, excluded-area proximity, registration-flagged zone) if real searches show recurring false candidates. |
+| `--progress json` | Structured progress stream if an external UI/orchestrator wraps `spacepixels-cli`. |
 
 ## F09. Consolidated super report for iterative runs
 
@@ -252,9 +233,11 @@ The saved Gaia star model (`SkyCatalogue.Star`) still contains source identity, 
 
 **Decision (made, 2026-11-30):** no MCP server for now: "Do we really need an Mcp server? With the cli and it's description you seem to be able to operate just fine." The command line ([F04](#f04-command-line-for-asteroid-searches-by-ai-agents), [CLI.md](CLI.md)) stays the interface for agents.
 
-**Implemented (Steps 1 & 2, 2026-12-01 and 2026-12-07).** File-based `boards/<name>.board.json` + separate `<name>.review.json` verdicts, the **Agent ▾ → Open board…** window (`BoardWindow`) with overview-first session-grouped cut-outs, manual stepping (no auto-play), integer zoom/pan, stretch sliders, structured panel summaries, prediction-uncertainty gating (`3′` searchable limit via `PredictionReach`), and `spacepixels-cli board`. See [MANUAL.md](MANUAL.md#7-other-tools) and [CLI.md](CLI.md#agent-boards).
+**Implemented (Steps 1 & 2, 2026-12-01 and 2026-12-07; Board drill-down, 2026-12-09).** File-based `boards/<name>.board.json` + separate `<name>.review.json` verdicts, the **Agent ▾ → Open board…** window (`BoardWindow`) with overview-first session-grouped cut-outs, manual stepping (no auto-play), integer zoom/pan, stretch sliders, structured panel summaries, prediction-uncertainty gating (`3′` searchable limit via `PredictionReach`), direct **Open report** / standalone **Asteroids & Comets…** launchers (leaving the main window untouched), and `spacepixels-cli board`. See [MANUAL.md](MANUAL.md#7-other-tools) and [CLI.md](CLI.md#agent-boards).
 
-### Later steps (proposed, not decided)
+**Decision (made, 2026-12-09):** Direct drill-down from `BoardWindow` into the HTML report and standalone `Asteroids & Comets` covers the board-to-GUI handoff cleanly without adding local IPC (`spacepixels-cli show`) now.
+
+### Later steps (deferred, not decided)
 
 - **Show from the agent.** A command (`spacepixels-cli show ...`) that brings the running SpacePixels to a board panel, a session or an object, through a small local connection.
 - **Blinks defined by an orbit.** A panel naming objects (`session/report#id`), from which SpacePixels predicts the positions itself, instead of the agent listing explicit `cutouts`.

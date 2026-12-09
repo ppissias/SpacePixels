@@ -452,6 +452,96 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         });
     }
 
+    /**
+     * Selects the object with {@code objectId} in the objects table, scrolling it into view. Returns true if found.
+     * EDT only.
+     */
+    boolean selectObject(String objectId) {
+        if (objectId == null || objectId.isBlank()) return false;
+        List<ReportedObjects.ReportedObject> objects = report.objects();
+        for (int i = 0; i < objects.size(); i++) {
+            if (objectId.equals(objects.get(i).id())) {
+                int viewRow = objectsTable.convertRowIndexToView(i);
+                if (viewRow >= 0) {
+                    objectsTable.setRowSelectionInterval(viewRow, viewRow);
+                    objectsTable.scrollRectToVisible(objectsTable.getCellRect(viewRow, 0, true));
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Loaded report and session sidecars for opening Asteroids &amp; Comets directly from disk. */
+    private record StandaloneData(ReportedObjects.Report report, FitsFileInformation[] files, WcsCoordinateTransformer header,
+                                  PlateSolutionCorrection correction, SkyCatalogue catalogue,
+                                  eu.startales.spacepixels.solarsystem.SolarSystemObjects solarSystem, ObservingSite site) { }
+
+    /**
+     * Opens Asteroids &amp; Comets directly on a report folder on disk without changing the main window's session.
+     * Reads frame headers and session sidecars on a worker; any predictions added by Identify all are saved back
+     * beside the session's frames through {@code storage}. EDT only.
+     */
+    static void openStandalone(Component parent, File reportFolder, String objectId, ApplicationSettings settings,
+                               ApplicationStorage storage, VisualizationSettings visualization) {
+        File folder = reportFolder.getAbsoluteFile();
+        File sessionFolder = folder.getParentFile();
+        AppConfig config = settings.getConfig().copy();
+        new SwingWorker<StandaloneData, Void>() {
+            @Override protected StandaloneData doInBackground() throws Exception {
+                ReportedObjects.Report loaded = ReportedObjects.load(folder);
+                if (sessionFolder == null || !sessionFolder.isDirectory()) {
+                    throw new java.io.IOException("The session folder for " + folder.getName() + " could not be found.");
+                }
+                File[] frameFiles = new File[loaded.frames().size()];
+                for (int i = 0; i < frameFiles.length; i++) {
+                    frameFiles[i] = new File(sessionFolder, loaded.frames().get(i).fileName());
+                    if (!frameFiles[i].isFile()) {
+                        throw new java.io.IOException("Frame " + loaded.frames().get(i).fileName() + " of "
+                                + folder.getName() + " is not in " + sessionFolder + ".");
+                    }
+                }
+                FitsInput.Input[] inputs = FitsInput.inspect(frameFiles, null, false);
+                FitsFileInformation[] files = new FitsFileInformation[inputs.length];
+                for (int i = 0; i < inputs.length; i++) files[i] = inputs[i].information();
+                var resolved = eu.startales.spacepixels.fits.WcsSolutionResolver.resolveUncorrected(null, files);
+                WcsCoordinateTransformer header = resolved == null ? null : resolved.getTransformer();
+                PlateSolutionCorrection correction = PlateSolutionCorrection.load(sessionFolder);
+                SkyCatalogue catalogue = eu.startales.spacepixels.skycatalog.SkyCatalogueStore.load(sessionFolder);
+                var solarSystem = eu.startales.spacepixels.solarsystem.SolarSystemStore.load(sessionFolder);
+                ObservingSite site = ObservingSite.resolve(files, config.siteLat, config.siteLong, config.siteAltitude);
+                return new StandaloneData(loaded, files, header, correction, catalogue, solarSystem, site);
+            }
+
+            @Override protected void done() {
+                StandaloneData data;
+                try {
+                    data = get();
+                } catch (Exception e) {
+                    Throwable cause = e.getCause() == null ? e : e.getCause();
+                    JOptionPane.showMessageDialog(parent, cause.getMessage(), "Asteroids & Comets", JOptionPane.WARNING_MESSAGE);
+                    return;
+                }
+                var predictions = new java.util.concurrent.atomic.AtomicReference<>(data.solarSystem());
+                java.util.function.Consumer<eu.startales.spacepixels.solarsystem.SolarSystemObjects> save = merged -> {
+                    predictions.set(merged);
+                    if (storage != null) {
+                        storage.submit(() -> {
+                            eu.startales.spacepixels.solarsystem.SolarSystemStore.save(sessionFolder, merged);
+                            return null;
+                        });
+                    }
+                };
+                Window owner = parent instanceof Window w ? w : SwingUtilities.getWindowAncestor(parent);
+                var window = new AsteroidsCometsWindow(owner, data.files(), data.report(), data.header(),
+                        () -> data.correction(), settings, storage, visualization, data.site(), data.catalogue(),
+                        predictions::get, save);
+                window.selectObject(objectId);
+                window.setVisible(true);
+            }
+        }.execute();
+    }
+
     /** The steps and where the report came from. */
     private JComponent header() {
         JPanel panel = new JPanel(new BorderLayout());

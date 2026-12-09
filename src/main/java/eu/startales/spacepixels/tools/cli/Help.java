@@ -109,14 +109,17 @@ final class Help {
                       linked object's detections and its measured places on other nights (see 'object'), each
                       weighted by its uncertainty, and lists how far each place lies from the orbit.""";
             case "object": return """
-                    object <name> [<session/report#id>...] [--board <name> --panel <id>] [--clear] [--workspace <folder>]
+                    object <name> [<session/report#id>...] [--board <name> --panel <id>] [--link-reports] [--clear]
+                           [--workspace <folder>]
                       A linked object kept as objects/<name>.object.json in the workspace: the detections that make it
                       and its measured places on nights without a detection, which orbit, coverage, recover and board
                       take with --object. Adds the detections named; with a board panel, the panel's objects, the
                       places the user clicked in its cut-outs and, in the other sessions where the path search found
                       the object, the place found, measured with the centroid a click uses (on the stack along the
                       orbit when there is one). Places taken from that panel before are replaced; a possible find is
-                      taken only when clicked. --clear empties the object first. Lists the object.""";
+                      taken only when clicked. --link-reports writes symmetric multi-night links (linked_nights.json)
+                      beside each detection report so the Asteroids & Comets window shows the same links. --clear
+                      empties the object first. Lists the object.""";
             case "coverage": return """
                     coverage [<session/report#id>...] [--object <name>] [--sessions <name,name,...>] [--workspace <folder>]
                       Fits one orbit to the named objects and says which frames of the sessions (all unless named)
@@ -179,6 +182,41 @@ final class Help {
                       uncertain for its circle to fit in a cut-out gets none and is only listed (tooUncertain).
                       With --picture, a picture panel. Without either, lists the panels with the user's marks (real,
                       artefact, unsure), comments and what cannot be shown; --remove and --title change the board.""";
+            case "quality": return """
+                    quality [<session>...] [--folder <dir>] [--profile <file>] [--workspace <folder>]
+                      Runs standalone per-frame quality control without detection: background median and noise, FWHM,
+                      elongation, star counts, uneven-sky structure, registration creep across 4x4 zones, and which
+                      frames would be rejected and why (honouring saved excluded areas and excluded frames). With
+                      --folder <dir>, runs directly on one aligned unsigned-16-bit monochrome folder without a workspace.""";
+            case "tune": return """
+                    tune [<session>...] [--folder <dir>] [--profile <file>] [--level low|medium|high|maximum]
+                         [--max-frames <n>] [--out <profile.json>] [--workspace <folder>]
+                      Runs calibrated Auto-Tune without detecting, returning measured star width, jitter, every profile
+                      level's trade-off (low, medium, high, maximum) and the chosen settings for --level (default: medium).
+                      --max-frames sets the candidate-frame cap; --out writes the tuned profile JSON (single session or
+                      --folder only).""";
+            case "profile": return """
+                    profile [get|set|defaults] [<name> [<value>]] [--file <profile.json>] [--all] [--out <profile.json>]
+                      Reads, validates or updates a detection profile file using SpacePixels' setting definitions and
+                      engine rules. Without an action (or with 'get [<name>]'), lists visible settings (or one named by
+                      field ID or GUI title; --all adds hidden engine fields) and any validation advisories.
+                      'set <name> <value>' or 'set <name>=<value>...' validates and saves changes (to --out if given,
+                      else --file or your saved profile). 'defaults' shows built-in defaults and writes them with --out.""";
+            case "sky": return """
+                    sky [<session>] [--folder <dir>] [--frame <n or file>] [--at <x,y[;x,y...]>] [--sky <ra,dec[;ra,dec...]>]
+                        [--radius <arcsec>] [--workspace <folder>]
+                      Converts pixel <-> RA/Dec on one frame (default: middle frame) through the session's Gaia-corrected
+                      plate solution, and lists what lies within --radius (default 15") in the saved sidecars: proper-motion-
+                      adjusted Gaia stars, VSX variable stars, SIMBAD deep-sky objects, predicted solar-system bodies at
+                      mid-exposure, excluded areas and frame-border distance.""";
+            case "sources": return """
+                    sources [<session>] [--folder <dir>] [--frame <n or file> | --stack] [--profile <file>]
+                            [--around <x,y>] [--radius <pixels>] [--limit <n>] [--workspace <folder>]
+                      Extracts sources from one frame (default: middle frame) or the session's median stack (--stack)
+                      using JTransient's extractor and saved excluded areas/frames. --around <x,y> with --radius (default
+                      100 px) filters to a region sorted nearest first; otherwise sorts brightest first and caps at
+                      --limit (default 200; 0 for all). Adds sky coordinates and nearest Gaia star match when WCS and
+                      sky_catalogue.json are present, plus peak ADU and saturation flags.""";
             default: break;
         }
         return """
@@ -205,9 +243,14 @@ final class Help {
                   export             MPC ADES observations of chosen objects
                   exclude            leave frames out of quality control, detection and Auto-Tune
                   board              a board for the user to review in SpacePixels, and the user's marks
+                  quality            standalone per-frame quality control and registration check
+                  tune               run calibrated Auto-Tune and optionally write a profile file
+                  profile            inspect, validate or update named settings in a detection profile
+                  sky                pixel <-> RA/Dec and nearby stars, variables, DSOs, asteroids and masks
+                  sources            extract sources in a frame or median stack (with optional region filter)
                   help <command>     the options of a command
 
                 Workspace commands find the workspace in the current folder or one above it, or use --workspace.
-                'detect --folder <dir>' runs on one folder directly without a workspace.""";
+                'detect', 'quality', 'tune', 'sky' and 'sources' accept --folder <dir> directly without a workspace.""";
     }
 }

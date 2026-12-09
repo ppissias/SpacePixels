@@ -29,7 +29,7 @@ public final class SpacePixelsCli {
     /** Version of the JSON output's layout. */
     static final int SCHEMA_VERSION = 1;
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().serializeNulls().create();
-    private static final Set<String> FLAGS = Set.of("html", "data-only", "again", "help", "keep-intermediates", "measure-faint-movers", "refresh", "all-pairs", "all-observations", "one-object", "no-stack", "no-search", "include", "clear", "whole-ellipse");
+    private static final Set<String> FLAGS = Set.of("html", "data-only", "again", "help", "keep-intermediates", "measure-faint-movers", "refresh", "all-pairs", "all-observations", "one-object", "no-stack", "no-search", "include", "clear", "whole-ellipse", "link-reports", "all", "stack");
 
     /** Not instantiated. */
     private SpacePixelsCli() { }
@@ -144,7 +144,7 @@ public final class SpacePixelsCli {
                     a.option("longitude"), a.option("altitude"), a.option("profile"), minimum);
             return inventory(workspace, document);
         }
-        Workspace workspace = isDirectDetect(a) ? null : Workspace.find(new File(a.option("workspace") == null ? "." : a.option("workspace")));
+        Workspace workspace = isDirectCommand(a) ? null : Workspace.find(new File(a.option("workspace") == null ? "." : a.option("workspace")));
         switch (a.command) {
             case "inventory":
                 return inventory(workspace, document);
@@ -257,7 +257,7 @@ public final class SpacePixelsCli {
                 if (a.positional.isEmpty()) throw new CliException(CliException.INVALID_INPUT, "object needs the object's name.");
                 File board = a.option("board") == null ? null : BoardSteps.file(workspace, a.option("board"));
                 document.putAll(LinkedObjects.object(workspace, a.positional.getFirst(), a.positional.subList(1, a.positional.size()),
-                        board, a.option("panel"), a.flag("clear"), log));
+                        board, a.option("panel"), a.flag("clear"), a.flag("link-reports"), log));
                 return CliException.OK;
             }
             case "export": {
@@ -331,15 +331,98 @@ public final class SpacePixelsCli {
                 document.putAll(read);
                 return ((List<?>) read.get("problems")).isEmpty() ? CliException.OK : CliException.INVALID_INPUT;
             }
+            case "quality": {
+                String folder = a.option("folder");
+                String profile = a.option("profile");
+                if (folder != null) {
+                    if (a.option("workspace") != null || !a.positional.isEmpty()) {
+                        throw new CliException(CliException.INVALID_INPUT,
+                                "--folder runs on one folder without a workspace: do not combine it with --workspace or session names.");
+                    }
+                    return InspectSteps.qualityFolder(new File(folder), profile, document, log);
+                }
+                return each(workspace, a, document, s -> InspectSteps.quality(s, workspace, profile, log));
+            }
+            case "tune": {
+                String folder = a.option("folder");
+                String profile = a.option("profile");
+                AutoTuneProfile level = tuneLevel(a.option("level"));
+                Integer maxFrames = a.integer("max-frames", null);
+                File outFile = a.option("out") == null ? null : new File(a.option("out"));
+                if (folder != null) {
+                    if (a.option("workspace") != null || !a.positional.isEmpty()) {
+                        throw new CliException(CliException.INVALID_INPUT,
+                                "--folder runs on one folder without a workspace: do not combine it with --workspace or session names.");
+                    }
+                    return InspectSteps.tuneFolder(new File(folder), profile, level, maxFrames, outFile, document, log);
+                }
+                List<WorkspaceSession> target = workspace.sessions(a.positional);
+                long active = target.stream().filter(s -> s.duplicateOf() == null || !a.positional.isEmpty()).count();
+                if (outFile != null && active > 1) {
+                    throw new CliException(CliException.INVALID_INPUT, "--out writes one profile file: name a single session or use --folder.");
+                }
+                return each(workspace, a, document, s -> InspectSteps.tune(s, workspace, profile, level, maxFrames, outFile, log));
+            }
+            case "profile": {
+                document.putAll(ProfileSteps.profile(a.positional, a.option("file"), a.option("out"), a.flag("all")));
+                return CliException.OK;
+            }
+            case "sky": {
+                File folder = resolveSingleTargetFolder(workspace, a, "sky", document);
+                double radius = a.number("radius", SkySourceSteps.DEFAULT_SKY_RADIUS_ARCSEC);
+                document.putAll(SkySourceSteps.sky(folder, a.option("frame"), a.option("at"), a.option("sky"), radius));
+                return CliException.OK;
+            }
+            case "sources": {
+                File folder = resolveSingleTargetFolder(workspace, a, "sources", document);
+                Double radius = a.number("radius", null);
+                int limit = a.integer("limit", SkySourceSteps.DEFAULT_SOURCES_LIMIT);
+                document.putAll(SkySourceSteps.sources(folder, a.option("frame"), a.flag("stack"), a.option("profile"),
+                        workspace, a.option("around"), radius, limit, log));
+                return CliException.OK;
+            }
             default:
                 throw new CliException(CliException.INVALID_INPUT, "Unknown command '" + a.command + "'. 'help' lists the commands.");
         }
     }
 
-    /** Direct single-folder detection, and exclusions on a folder or a board, run without a workspace file. */
-    private static boolean isDirectDetect(Arguments a) {
-        return ("detect".equals(a.command) && a.option("folder") != null)
-                || ("exclude".equals(a.command) && a.positional.isEmpty());
+    /** Commands that run directly on a folder, board or profile file without requiring a workspace file. */
+    private static boolean isDirectCommand(Arguments a) {
+        return "profile".equals(a.command)
+                || ("exclude".equals(a.command) && a.positional.isEmpty())
+                || (a.option("folder") != null && ("detect".equals(a.command) || "quality".equals(a.command)
+                        || "tune".equals(a.command) || "sky".equals(a.command) || "sources".equals(a.command)));
+    }
+
+    /** Resolves a single target folder from {@code --folder} or one named workspace session. */
+    private static File resolveSingleTargetFolder(Workspace workspace, Arguments a, String command, Map<String, Object> document) {
+        String folder = a.option("folder");
+        if (folder != null) {
+            if (a.option("workspace") != null || !a.positional.isEmpty()) {
+                throw new CliException(CliException.INVALID_INPUT,
+                        "--folder runs on one folder without a workspace: do not combine it with --workspace or session names.");
+            }
+            return new File(folder);
+        }
+        if (a.positional.size() != 1) {
+            throw new CliException(CliException.INVALID_INPUT, command + " needs one session name or --folder <dir>.");
+        }
+        WorkspaceSession session = workspace.sessions(a.positional).getFirst();
+        if (session.prepared() == null) {
+            throw new CliException(CliException.NEEDS_OPTION, "Session " + session.name() + " is not prepared yet: run 'prepare' first.");
+        }
+        document.put("workspace", workspace.root().getPath());
+        document.put("session", session.name());
+        return session.prepared();
+    }
+
+    private static AutoTuneProfile tuneLevel(String value) {
+        if (value == null) return AutoTuneProfile.MEDIUM;
+        try {
+            return AutoTuneProfile.valueOf(value.strip().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException bad) {
+            throw new CliException(CliException.INVALID_INPUT, "--level is low, medium, high or maximum, not " + value + ".");
+        }
     }
 
     private static int inventory(Workspace workspace, Map<String, Object> document) {

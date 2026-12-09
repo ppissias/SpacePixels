@@ -297,13 +297,15 @@ An example multi-night group, with the chance-link control on one session:
 ### `object`
 
 ```
-spacepixels-cli object <name> [<session/report#id>...] [--board <name> --panel <id>] [--clear] [--workspace <folder>]
+spacepixels-cli object <name> [<session/report#id>...] [--board <name> --panel <id>] [--link-reports] [--clear]
+                       [--workspace <folder>]
 ```
 
 Keeps a linked object as `objects/<name>.object.json` in the workspace: the detections that make it (`detections`, keys as `link` and `objects` give them) and its measured places on nights where it was not detected (`places`). `orbit`, `coverage`, `recover` and `board` take it with `--object <name>` and fit its orbit to the places as well as the detections, each weighted by its uncertainty, so a recovered short visit lengthens the arc.
 
 - Keys named are added to the detections.
 - `--board` with `--panel` takes in a board panel made by `board` with objects: its objects as detections; in each session without a detection, the places you clicked in its cut-outs in the Board window and, in sessions you did not click, where the path search found the object, measured with the same centroid a click uses in up to three sub-stacks of the frames of the panel's stack along the orbit (or of its cut-outs). The search's place is a whole pixel, so a centroid is kept within half a pixel on each axis plus three of its own errors; further away it has slid onto a neighbouring source. When no sub-stack shows the object clearly, the search's place is taken. A possible find is taken only when you click it, and a click on a night with a detection is left to the detection. Taking the same panel in again replaces the places taken from it before; `skipped` says what was left out and why.
+- `--link-reports` writes symmetric multi-night links (`linked_nights.json`) beside each of the object's detection reports (anchoring on the earliest detection), so the Asteroids & Comets window shows the same linked nights when you open any of those reports. Output lists `linkedReports` and any `linkNotes` (recovered/clicked `places` on sessions without a detection report stay in `objects/<name>.object.json`).
 - `--clear` empties the object before the rest.
 - Without changes, lists the object.
 
@@ -435,9 +437,66 @@ Writes and reads an [agent board](#agent-boards): `boards/<name>.board.json` in 
   "marksOfRemovedPanels": [], "problems": [] }
 ```
 
+### `quality`
+
+```
+spacepixels-cli quality [<session>...] [--folder <dir>] [--profile <file>] [--workspace <folder>]
+```
+
+Runs standalone per-frame quality control (`QualityControlService`) without detection or stacking, honouring saved `excluded_areas.json` and `excluded_frames.json`. With `--folder <dir>`, runs directly on one aligned unsigned 16-bit monochrome folder without a workspace (cannot be combined with `--workspace` or session names); otherwise runs on the named workspace sessions (or all prepared sessions). Returns kept/rejected counts, `tooFewFrames`, session limits (`thresholds`), the 4 × 4-zone `registrationCheck`, and per-frame measurements (background median/noise, FWHM, elongation, star counts, `skyStructure`, `unevenSky`, padding registration fit and rejection reason).
+
+### `tune`
+
+```
+spacepixels-cli tune [<session>...] [--folder <dir>] [--profile <file>] [--level low|medium|high|maximum]
+                     [--max-frames <n>] [--out <profile.json>] [--workspace <folder>]
+```
+
+Runs calibrated Auto-Tune (`AutoTuneStage`) without running detection, honouring saved excluded areas and excluded frames. Returns measured star width, jitter, crop/pool counts, the trade-off and tuned settings for all four levels (`low`, `medium`, `high`, `maximum`), and the chosen `settings` for `--level` (default: `medium`). `--max-frames` overrides the candidate-frame cap; `--out <profile.json>` writes the tuned profile atomically (allowed only for a single session or `--folder`).
+
+### `profile`
+
+```
+spacepixels-cli profile [get|set|defaults] [<name> [<value>]] [--file <profile.json>] [--all] [--out <profile.json>]
+```
+
+Reads, validates or updates a detection profile JSON file without requiring a workspace, using SpacePixels' setting definitions and JTransient's `DetectionConfigRules`:
+
+- `profile` or `profile get [<name>]`: lists visible settings (with field `id`, GUI `title`, `type`, `value`, `default`, `changed`, `unit`, `stage`, `domain`, `expert` and `description`) from `--file`, else your saved `spacepixels_detection_profile.json`, else built-in defaults, plus any validation advisories (`issues`). `<name>` matches by field ID or GUI title; `--all` also includes hidden engine fields.
+- `profile set <name> <value>` or `profile set <name>=<value>...`: parses and validates changes through `DetectionConfigRules`, writes the updated profile to `--out` (else `--file`, else your saved profile), and returns `changed` and any advisory `issues`. Also accepts `autoTuneMaxCandidateFrames`, `variableStarMaxCandidateCards` and `variableStarSortOrder`.
+- `profile defaults [--out <profile.json>]`: lists built-in defaults and optionally writes a fresh default profile to `--out`.
+
+### `sky`
+
+```
+spacepixels-cli sky [<session>] [--folder <dir>] [--frame <n or file>] [--at <x,y[;x,y...]>] [--sky <ra,dec[;ra,dec...]>]
+                    [--radius <arcsec>] [--workspace <folder>]
+```
+
+Converts pixel (`--at x,y`) and/or sky (`--sky ra,dec`, ICRS degrees; semicolon-separated for multiple positions) on one frame (by 1-based number or file name; default: the middle frame) through the session's Gaia-corrected plate solution, and inspects what lies within `--radius` (default `15` arcseconds) in the saved session sidecars:
+
+- frame-border distance and `excluded_areas.json` overlap/nearest rectangle;
+- nearby Gaia stars from `sky_catalogue.json` (moved to the frame's mid-exposure by proper motion), with designation, `g`, `bpRp`, and sky/pixel offset;
+- nearby AAVSO VSX variable stars and SIMBAD deep-sky objects (including extended DSOs whose radius covers the query point);
+- nearby predicted solar-system bodies from `solar_system.json` interpolated at the frame's mid-exposure.
+
+Without a plate solution, `--at` still reports pixel border distance and excluded-area overlap; `--sky` requires a plate solution (exit code 3).
+
+### `sources`
+
+```
+spacepixels-cli sources [<session>] [--folder <dir>] [--frame <n or file> | --stack] [--profile <file>]
+                        [--around <x,y>] [--radius <pixels>] [--limit <n>] [--workspace <folder>]
+```
+
+Extracts sources from one unsigned 16-bit monochrome frame (default: the middle frame) using JTransient's `SourceExtractor`, or builds the session's median stack (`--stack`) and extracts master stars via `MasterReferenceAnalyzer`, honouring saved excluded areas and excluded frames.
+
+- With `--around <x,y>` and optional `--radius` (default `100` px), filters to sources within that radius and sorts nearest first. Without `--around`, sorts brightest first (`totalFlux` descending) and caps output at `--limit` (default `200`; `0` for all), reporting `totalExtracted`, `matchingRegion` (when filtered) and `returned`.
+- Each source reports pixel position, sky `raDegrees`/`decDegrees` (when WCS is present), `totalFlux`, `peakSigma`, `integratedSigma`, `peakAdu` (and `saturated: true` at ≥ 65000 ADU), `pixelCount`, `fwhm`, `elongation`, `axisRatio`, extents, `fillFactor`, `angleDegrees`, `isStreak`, and nearest `gaiaMatch` when `sky_catalogue.json` and WCS are available.
+
 ## Agent boards
 
-A board is how an agent shows its results to the user in SpacePixels, and how the user's verdicts get back to the agent ([feature request F38](FEATURE-REQUESTS.md#f38-agent-board-the-agent-shows-results-and-the-user-reviews-them)). The agent writes the board file, with `board` or directly. The user opens it from **Agent ▾ → Open board…** in the main window, with no session open, and marks each panel. The marks are saved in a separate review file, so the agent never overwrites the user's marks and the user never changes the agent's panels. The window reads the board again whenever its file changes, so panels appear while the agent works.
+A board is how an agent shows its results to the user in SpacePixels, and how the user's verdicts get back to the agent ([feature request F38](FEATURE-REQUESTS.md#f38-agent-board-the-agent-shows-results-and-the-user-reviews-them)). The agent writes the board file, with `board` or directly. The user opens it from **Agent ▾ → Open board…** in the main window, with no session open, and marks each panel. On panels linked to detection reports (`objects`), **Open report** opens the HTML report in the browser and **Asteroids & Comets…** opens that report directly in the Asteroids & Comets window (pre-selecting the object) without changing the main window's session. The marks are saved in a separate review file, so the agent never overwrites the user's marks and the user never changes the agent's panels. The window reads the board again whenever its file changes, so panels appear while the agent works.
 
 ### The board file
 
