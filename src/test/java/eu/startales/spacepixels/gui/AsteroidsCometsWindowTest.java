@@ -1132,4 +1132,11 @@ public class AsteroidsCometsWindowTest {
                 AsteroidsCometsWindow.findingHeaderHtml(known));
         assertEquals(" ", AsteroidsCometsWindow.findingHeaderHtml(null));
     }
+
+    /** A cleared selection in the Linked nights table names no visit, so neither Open source nor Unlink acts on one. */
+    @Test public void clearedLinkedNightSelectionNamesNoVisit() {
+        assertFalse(AsteroidsCometsWindow.rowChosen(-1, 2));
+        assertFalse(AsteroidsCometsWindow.rowChosen(2, 2));
+        assertTrue(AsteroidsCometsWindow.rowChosen(0, 2));
+    }
 }

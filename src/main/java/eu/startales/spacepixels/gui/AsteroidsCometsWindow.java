@@ -4508,7 +4508,14 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         Object[] actions = {"Open source", "Unlink this night…", "Close"};
         int action = JOptionPane.showOptionDialog(this, content, "Linked nights", JOptionPane.DEFAULT_OPTION,
                 JOptionPane.PLAIN_MESSAGE, null, actions, actions[2]);
-        var selectedNight = group.nights().get(table.getSelectedRow());
+        if (action != 0 && action != 1) return;
+        int row = table.getSelectedRow();
+        if (!rowChosen(row, group.nights().size())) {
+            // Ctrl-click can clear the table's selection before a button is pressed.
+            JOptionPane.showMessageDialog(this, "Select a night in the table first.", "Linked nights", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        var selectedNight = group.nights().get(row);
         var source = new NightLinks.Ref(selectedNight.night().report().folder(), selectedNight.object().id());
         if (action == 0) {
             openStandalone(this, source.folder(), source.objectId(), settings, storage, visualization);
@@ -4523,6 +4530,11 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                 editFollowUpLinks(objectId, source, true, (outcome, problem) -> showLinkEditOutcome(objectId, outcome, problem));
             }
         }
+    }
+
+    /** Whether a table row names one of {@code count} visits; -1 when the selection was cleared. */
+    static boolean rowChosen(int row, int count) {
+        return row >= 0 && row < count;
     }
 
     /** Formats the measured range in UTC. */
