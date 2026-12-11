@@ -1005,7 +1005,7 @@ The **Follow-up planner** window opens on the first dark hours after the latest 
 
   ![Plan table with prediction rows, mosaic pointings and the Export button](docs/images/manual/ui-follow-up-plan.png)
 
-  The plan for the synthetic orbit lists the predicted positions first and the mosaic pointings below. **Export…** is at the top of the tab.
+  The plan for the synthetic orbit lists the predicted positions first and the mosaic pointings below. **Export…** is among the controls at the top of the tab. The controls wrap onto extra rows in a narrow window.
 
 The time line under the views runs from the latest observation to where the prediction stops being useful: where its 3σ uncertainty passes 2° or, at most, 60 days later. The end and its reason are written under the time line. Blue bands mark the dark hours (Sun at least 18° down) with the object at least 15° up. A strip under the time line shows how a night taken then could recover the object: **green** while the 3σ uncertainty is within 3′, so the targeted search can find it in the frames, even a few frames or a faint object; **amber** beyond, where only detection finds it (then **Link another night…**). The end of the green stretch is written under the time line. Drag or click on the time line, use the arrow keys (10 minutes) and Page Up/Page Down (a day), type a UTC time, or use **◀ Previous dark**, **Next dark ▶** and **Play**.
 

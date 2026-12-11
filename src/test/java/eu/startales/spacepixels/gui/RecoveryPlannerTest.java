@@ -26,6 +26,30 @@ public class RecoveryPlannerTest {
         return null;
     }
 
+    /** Every plan action remains fully inside its toolbar after resizing to a narrow tab. */
+    @Test public void keepsPlanActionsVisibleWhenControlsWrap() throws Exception {
+        var epoch = Instant.parse("2018-09-01T00:00:00Z");
+        SwingUtilities.invokeAndWait(() -> {
+            var panel = RecoveryPlanner.panel("T1", FollowUpPlannerTest.orbit(3), List.of(), 1,
+                    epoch.toEpochMilli(), null, null, null, text -> { });
+            for (int width : new int[]{1200, 420, 1200}) {
+                panel.setSize(width, 400);
+                panel.doLayout();
+                JButton export = find(panel, JButton.class, "Export…");
+                Container controls = export.getParent();
+                controls.doLayout();
+                for (String action : List.of("Next dark", "Update plan", "Copy plan", "Save plan…", "Export…")) {
+                    JButton button = find(controls, JButton.class, action);
+                    assertTrue(action + " fits at " + width + " px",
+                            button.getX() >= 0 && button.getY() >= 0
+                                    && button.getX() + button.getWidth() <= controls.getWidth()
+                                    && button.getY() + button.getHeight() <= controls.getHeight());
+                }
+                assertTrue(export.isEnabled());
+            }
+        });
+    }
+
     /** A saved plan follows the edited UTC and invalid input cannot save a stale plan. */
     @Test public void savesUpdatedPointingsAndKeepsItfOptional() throws Exception {
         var orbit = new FindOrb.Orbit("", 2458362.5, 3., null, .1, null, 11., null, 336., null,

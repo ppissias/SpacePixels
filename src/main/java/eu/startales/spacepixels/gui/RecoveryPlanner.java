@@ -83,7 +83,7 @@ final class RecoveryPlanner {
             save.setEnabled(false);
         }
 
-        JPanel controls = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 4));
+        JPanel controls = new WrappingControlsPanel(UiStyle.space(6), UiStyle.space(4));
         controls.add(new JLabel("Start UTC"));
         controls.add(start);
         controls.add(new JLabel("Step (min)"));
