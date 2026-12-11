@@ -982,17 +982,30 @@ The configured Find_Orb path is shown below the buttons, and the side panel summ
 The **Follow-up planner** window opens on the first dark hours after the latest observation and has four tabs:
 
 - **Sky from your site** shows the whole sky as you would see it looking up: the zenith in the middle, the horizon at the edge, north up and east to the left. It draws the bright stars, the Moon and its phase, the object with its possible positions, and its path across the night with hour marks (UTC). The sky's colour shows the twilight, and a red dotted circle marks 15° above the horizon.
+
+  ![Sky from your site with the Moon, predicted asteroid path and timeline](docs/images/manual/ui-follow-up-sky.png)
+
+  The orange path shows where the demo asteroid moves during the night. The blue bands below the sky mark the dark hours when it is high enough to observe. This example uses a synthetic orbit.
 - **Field chart** is a close-up around the predicted position, north up and east to the left:
   - the possible positions from the fitted orbit's ensemble, as dots, with the 3σ ellipse (solid) and about a third of it (dashed, roughly 1σ);
   - your camera's field, and the further fields along the uncertainty when one field does not cover it;
   - the night's path with hour marks, and your earlier observations when they are on the chart.
 
   The mouse wheel zooms. **Fetch Gaia stars** adds Gaia stars down to about a magnitude fainter than the object, for charts up to 1.5° across. They are shown while the prediction stays within the fetched area; fetch again for a later night elsewhere.
+
+  ![Field chart with the predicted position, orange uncertainty ellipse and blue camera fields](docs/images/manual/ui-follow-up-field.png)
+
+  The blue rectangles show the camera fields to try along the orange uncertainty ellipse for the same synthetic orbit.
+
 - **Search a session** searches a later session's frames for the object along its prediction, also where it was not detected: a short visit of a few frames, or an object too faint to be detected on its own. See [Searching a later session](#searching-a-later-session).
 - **Plan table** is the plan as text, starting at the chosen time; it follows the time line once the time rests, and keeps the step and rows you chose. It gives the rows of pointings, the exposure guide, the fields along the uncertainty and the ITF notes, with **Copy plan** and **Save plan…**.
-  - **Export…** saves the full plan's predictions as an ephemeris CSV or VOTable. Both include UTC, J2000 coordinates, sky motion, visibility and the uncertainty ellipse when available. They indicate whether the prediction used the observing site or Earth's center.
+  - Click **Export…** next to **Save plan…**, choose a format and pick where to save it. **Ephemeris CSV** and **VOTable** save the full plan at the displayed cadence. Both include UTC, J2000 coordinates, sky motion, visibility and the uncertainty ellipse when available. They indicate whether the prediction used the observing site or Earth's center.
   - Choose **DS9 regions** and a **Pointing UTC** to overlay the position, uncertainty ellipse and any mosaic centers on a plate-solved FITS image in DS9.
-  - Choose **N.I.N.A. / APT pointings (Telescopius CSV)** and a **Pointing UTC** to save fixed sky positions for the target or its mosaic panels. Use **Import Targets** in N.I.N.A.'s Simple Sequencer or **Object Browser → Custom → Import** in APT. Check your camera angle after import. If the observing time changes, export a new set of pointings for that time.
+  - Choose **N.I.N.A. / APT pointings (Telescopius CSV)** and a **Pointing UTC** to save fixed sky positions for the target or its mosaic panels. Use **Import Targets** in N.I.N.A.'s Simple Sequencer or **Object Browser → Custom → Import** in APT. The file sets the camera angle to 0°. Check the angle after import. If the observing time changes, export a new set of pointings for that time.
+
+  ![Plan table with prediction rows, mosaic pointings and the Export button](docs/images/manual/ui-follow-up-plan.png)
+
+  The plan for the synthetic orbit lists the predicted positions first and the mosaic pointings below. **Export…** is at the top of the tab.
 
 The time line under the views runs from the latest observation to where the prediction stops being useful: where its 3σ uncertainty passes 2° or, at most, 60 days later. The end and its reason are written under the time line. Blue bands mark the dark hours (Sun at least 18° down) with the object at least 15° up. A strip under the time line shows how a night taken then could recover the object: **green** while the 3σ uncertainty is within 3′, so the targeted search can find it in the frames, even a few frames or a faint object; **amber** beyond, where only detection finds it (then **Link another night…**). The end of the green stretch is written under the time line. Drag or click on the time line, use the arrow keys (10 minutes) and Page Up/Page Down (a day), type a UTC time, or use **◀ Previous dark**, **Next dark ▶** and **Play**.
 
