@@ -1035,6 +1035,10 @@ Under **Site & camera**, the pointing panel always shows the site planned for, w
 - **Camera field** lists this report's field, the linked nights' fields where they differ (from their plate solutions), and **Other…** to type a width and height in arcminutes. The planner opens on this report's field.
 - A saved site other than the one in use, and a typed site or camera field, are kept in your settings for every object. Choosing your site in use, or this report's camera field, goes back to the default. This report's and the linked nights' sites and fields are used for this object only.
 
+![Site & camera open: the site planned for, the Planning site list, the line naming each night's site, and the Camera field list](docs/images/manual/ui-follow-up-site-camera.png) ![The Planning site list dropped down: the saved site in use, another saved site, a linked night's site and Other…](docs/images/manual/ui-follow-up-site-list.png)
+
+On the left, the planner plans for the saved site in use; the line below the list shows that this report's night was fitted with that site and a linked night with its own, from its FITS header. On the right, the list offers the two saved sites, the linked night's site and **Other…**. This report's site is not listed again, being the saved site in use. All three are public observatories, used for the example.
+
 Without any site, the predictions are geocentric, without altitude or dark hours.
 
 With one night only, the possible positions come from that night's short arc. Their ellipse is usually larger than the real uncertainty, though the object may also lie outside it. The window says so, and draws them lighter.
