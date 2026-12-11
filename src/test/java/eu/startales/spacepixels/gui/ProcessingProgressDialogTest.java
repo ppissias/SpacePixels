@@ -229,9 +229,12 @@ public class ProcessingProgressDialogTest {
         String message = "Writing the report: measuring the brightness of every comparison star in pass 7 ".repeat(3);
         SwingUtilities.invokeAndWait(() -> {
             java.awt.Font original = javax.swing.UIManager.getFont("Label.font");
+            // The sizes are scaled once, before any font changes: a new Label.font changes the UI scale, so scaling
+            // each size after the previous one would compound (26 became 46 points) and fit only on a wide screen.
+            int[] sizes = {UiStyle.space(13), UiStyle.space(20), UiStyle.space(26)};
             try {
-                for (int size : new int[]{13, 20, 26}) {
-                    javax.swing.UIManager.put("Label.font", new java.awt.Font(java.awt.Font.SANS_SERIF, java.awt.Font.PLAIN, UiStyle.space(size)));
+                for (int size : sizes) {
+                    javax.swing.UIManager.put("Label.font", new java.awt.Font(java.awt.Font.SANS_SERIF, java.awt.Font.PLAIN, size));
                     ProcessingProgressDialog large = new ProcessingProgressDialog(null);
                     try {
                         large.beginPreview(true);
