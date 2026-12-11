@@ -184,6 +184,9 @@ public class AsteroidsCometsWindowTest {
             assertNotNull("the planner finds how far the prediction can be followed", onEdt(planner::limit));
             assertNotNull(onEdt(planner::scene));
             onEdt(() -> { planner.dispose(); return null; });
+            waitFor("T1's orbit saved beside the report",
+                    () -> eu.startales.spacepixels.mpc.SavedOrbits.load(reportFolder).containsKey("T1"));
+            assertTrue(onEdt(() -> labelContaining(window, "Preliminary orbit").getText()).contains("computed "));
 
             // The export shows the known object by its number; both status and PSV boxes are read-only, self-scrolling and fixed-height.
             JTextArea psv = onEdt(() -> areas(window).stream().filter(a -> !a.isEditable() && a.getFont().getFamily().equals(Font.MONOSPACED))
@@ -265,6 +268,18 @@ public class AsteroidsCometsWindowTest {
             assertEquals("https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html#/?sstr=2026%20AB1",
                     onEdt(() -> button(reopened, "JPL details: 2026 AB1 ↗").getToolTipText()));
             assertTrue(onEdt(() -> labels(reopened).stream().anyMatch(l -> l.getText().contains("made after the report"))));
+
+            // T1's orbit is shown again without a new fit, and the planner opens on it at once.
+            onEdt(() -> { objects.setRowSelectionInterval(0, 0); return null; });
+            waitFor("T1's saved orbit", () -> onEdt(() -> button(reopened, "Follow-up planner…").isEnabled()));
+            assertTrue(onEdt(() -> labelContaining(reopened, "Preliminary orbit").getText()).contains("computed "));
+            // Ticking the observation left out of the fit makes it stale; unticking it again shows it once more.
+            JTable observationsTable = onEdt(() -> tables(reopened).get(1));
+            onEdt(() -> { observationsTable.getModel().setValueAt(Boolean.TRUE, 0, 0); return null; });
+            assertFalse(onEdt(() -> button(reopened, "Follow-up planner…").isEnabled()));
+            assertTrue(onEdt(() -> labels(reopened).stream().anyMatch(l -> l.getText().contains("was fitted to other observations"))));
+            onEdt(() -> { observationsTable.getModel().setValueAt(Boolean.FALSE, 0, 0); return null; });
+            assertTrue(onEdt(() -> button(reopened, "Follow-up planner…").isEnabled()));
         } finally {
             onEdt(() -> { reopened.dispose(); return null; });
         }

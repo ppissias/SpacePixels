@@ -41,6 +41,7 @@ import eu.startales.spacepixels.mpc.ReportedObjects;
 import eu.startales.spacepixels.mpc.RecoveryEphemeris;
 import eu.startales.spacepixels.util.SkyMath;
 import eu.startales.spacepixels.mpc.SavedMeasurements;
+import eu.startales.spacepixels.mpc.SavedOrbits;
 import io.github.ppissias.jtransient.core.SubStackAstrometry;
 import eu.startales.spacepixels.platesolve.PlateSolutionCorrection;
 import eu.startales.spacepixels.session.ApplicationStorage;
@@ -187,6 +188,16 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
     /** How many nights each orbit in {@link #orbits} was fitted to. */
     private final Map<String, Integer> orbitNights = new HashMap<>();
     private final Map<String, FitVisits> orbitVisits = new HashMap<>();
+    /** The last orbit computed for each object, as saved beside the report; EDT only. */
+    private final Map<String, SavedOrbits.Entry> savedOrbits;
+    /** Objects whose saved orbit was fitted to other observations than those a fit would use now; EDT only. */
+    private final Set<String> staleSavedOrbits = new java.util.HashSet<>();
+    /** Why an object's orbit could not be saved beside the report, by object; EDT only. */
+    private final Map<String, String> orbitSaveProblems = new HashMap<>();
+    /** Orders the writes of the saved orbits: an older snapshot never replaces a newer one. */
+    private final java.util.concurrent.atomic.AtomicLong orbitSaveSequence = new java.util.concurrent.atomic.AtomicLong();
+    private long orbitSaveWritten;
+    private final Object orbitSaveLock = new Object();
 
     /** The observations submitted to a completed fit, including each contributing visit. */
     private record FitVisits(List<MpcObservation> own, List<LinkedExport.Night> linked) {
@@ -428,6 +439,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         this.catalogue = catalogue;
         this.predictions = predictions == null ? () -> null : predictions;
         restoreSavedChecks();
+        savedOrbits = SavedOrbits.load(report.folder());
         for (var object : report.objects()) {
             // A night already submitted is not offered again by default.
             var record = records.get(object.id());
@@ -2656,6 +2668,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                         orbitVisits.put(object.id(), new FitVisits(chosen, others));
                         if (fits[1] == null) singleNightOrbits.remove(object.id()); else singleNightOrbits.put(object.id(), fits[1].orbit());
                         orbitProblems.remove(object.id());
+                        saveOrbit(object.id());
                         updateOpenPlanner(object.id());
                     } catch (Exception e) {
                         Throwable cause = e.getCause() == null ? e : e.getCause();
@@ -2746,6 +2759,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                     orbitVisits.put(object.id(), new FitVisits(chosen, siteIssue == null ? others : List.of()));
                     if (fits[1] == null) singleNightOrbits.remove(object.id()); else singleNightOrbits.put(object.id(), fits[1]);
                     orbitProblems.remove(object.id());
+                    saveOrbit(object.id());
                     updateOpenPlanner(object.id());
                 } catch (Exception e) {
                     Throwable cause = e.getCause() == null ? e : e.getCause();
@@ -2788,6 +2802,93 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         orbitNights.remove(id);
         orbitVisits.remove(id);
         orbitProblems.remove(id);
+        orbitSaveProblems.remove(id);
+    }
+
+    /** The observations of each night a fit uses, with the site each was reduced for, as {@link SavedOrbits#inputs} reads them. */
+    private String fitInputs(List<MpcObservation> own, List<LinkedExport.Night> linked) {
+        ObservingSite thisSite = resolvedSite();
+        var nights = new ArrayList<SavedOrbits.NightInput>();
+        nights.add(new SavedOrbits.NightInput(thisSite, own));
+        for (var night : linked) {
+            if (night.chosen().isEmpty()) continue;
+            nights.add(new SavedOrbits.NightInput(night.night().site() != null ? night.night().site() : thisSite, night.chosen()));
+        }
+        return SavedOrbits.inputs(nights);
+    }
+
+    /** Saves the object's completed fit beside the report, so the window shows it again when reopened. */
+    private void saveOrbit(String id) {
+        var orbit = orbits.get(id);
+        var visits = orbitVisits.get(id);
+        if (orbit == null || visits == null) return;
+        var entry = new SavedOrbits.Entry(id, fitInputs(visits.own(), visits.linked()), Instant.now().toString(), orbit,
+                orbitSamples.getOrDefault(id, List.of()), orbitRecoverySamples.getOrDefault(id, List.of()),
+                singleNightOrbits.get(id), orbitSiteSources.get(id), orbitNights.getOrDefault(id, 1));
+        savedOrbits.put(id, entry);
+        staleSavedOrbits.remove(id);
+        var snapshot = new java.util.LinkedHashMap<>(savedOrbits);
+        long sequence = orbitSaveSequence.incrementAndGet();
+        File folder = report.folder();
+        writeOnWorker(() -> {
+            synchronized (orbitSaveLock) {
+                if (sequence < orbitSaveWritten) return null;
+                SavedOrbits.save(folder, snapshot);
+                orbitSaveWritten = sequence;
+            }
+            return null;
+        }, problem -> {
+            if (problem == null) orbitSaveProblems.remove(id); else orbitSaveProblems.put(id, problem);
+            if (shown != null && shown.id().equals(id)) updateOrbit();
+        });
+    }
+
+    /**
+     * The linked nights a fit of this saved orbit's kind would use now: Find_Orb leaves them out when they were
+     * observed from another site, as {@link #openFindOrb} does.
+     */
+    private List<LinkedExport.Night> fittedNights(String id, FindOrb.Orbit orbit) {
+        boolean builtIn = OrbitDetermination.SOLVER_TAG.equals(orbit.version());
+        return builtIn || siteProblem(id) == null ? nightsOf(id) : List.of();
+    }
+
+    /**
+     * Shows the object's saved orbit again when a new fit would use the same observations, linked nights and sites;
+     * otherwise marks it stale. Waits while the linked nights are read or changed.
+     */
+    private void restoreSavedOrbit(ReportedObjects.ReportedObject object) {
+        String id = object.id();
+        var saved = savedOrbits.get(id);
+        if (saved == null || orbits.containsKey(id) || id.equals(fittingObjectId) || nightsWorker != null
+                || editingLinkedNights.contains(id) || !observations.containsKey(id)) {
+            return;
+        }
+        var own = chosenObservations(object);
+        var linked = fittedNights(id, saved.orbit());
+        if (!saved.inputs().equals(fitInputs(own, linked))) {
+            staleSavedOrbits.add(id);
+            return;
+        }
+        staleSavedOrbits.remove(id);
+        orbits.put(id, saved.orbit());
+        orbitSamples.put(id, saved.samples());
+        orbitRecoverySamples.put(id, saved.recoverySamples());
+        if (saved.siteSource() == null) orbitSiteSources.remove(id); else orbitSiteSources.put(id, saved.siteSource());
+        orbitNights.put(id, saved.nights());
+        orbitVisits.put(id, new FitVisits(own, linked));
+        if (saved.thisNightAlone() == null) singleNightOrbits.remove(id); else singleNightOrbits.put(id, saved.thisNightAlone());
+        orbitProblems.remove(id);
+    }
+
+    /** "2026-12-11 14:02 UTC", when the object's saved orbit was computed; null without one. */
+    private String computedText(String id) {
+        var saved = savedOrbits.get(id);
+        if (saved == null || saved.computedUtc() == null) return null;
+        try {
+            return FollowUpSkyViews.TIME.format(Instant.parse(saved.computedUtc()));
+        } catch (java.time.format.DateTimeParseException unreadable) {
+            return null;
+        }
     }
 
     /** Lets the user point to fo64.exe / fo32.exe (Windows) or fo; kept in the settings with the other details. */
@@ -2954,6 +3055,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
     /** Shows a summary of the shown object's fitted orbit, why it could not be fitted, or how to fit one. */
     private void updateOrbit() {
         updateFindOrbPath();
+        if (shown != null) restoreSavedOrbit(shown);
         var orbit = shown == null ? null : orbits.get(shown.id());
         showOrbitButton.setEnabled(orbit != null);
         recoveryButton.setEnabled(orbit != null);
@@ -2974,6 +3076,13 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                 orbitLabel.setHtml(escape(problem));
                 return;
             }
+            if (staleSavedOrbits.contains(shown.id())) {
+                String computed = computedText(shown.id());
+                orbitLabel.setHtml(escape("The orbit computed" + (computed == null ? "" : " on " + computed)
+                        + " was fitted to other observations, linked nights or site than " + shown.id()
+                        + " has now: Compute orbit fits the current ones."));
+                return;
+            }
             if (useBuiltInOrbitSolver()) {
                 orbitLabel.setHtml(escape("Compute orbit fits the selected observations of " + shown.id()
                         + " with SpacePixels' built-in solver (no observatory code needed; location: "
@@ -2991,11 +3100,21 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         int nights = orbitNights.getOrDefault(shown.id(), 1);
         var alone = singleNightOrbits.get(shown.id());
         String solver = OrbitDetermination.SOLVER_TAG.equals(orbit.version()) ? "built-in" : "Find_Orb";
-        orbitLabel.setHtml(String.format(Locale.US, "<b>Preliminary orbit (%s%s)</b> · a %s AU · e %s · i %s° · residual RMS %s.%s",
+        orbitLabel.setHtml(String.format(Locale.US, "<b>Preliminary orbit (%s%s)</b> · a %s AU · e %s · i %s° · residual RMS %s%s.%s%s",
                 solver, nights > 1 ? ", " + nights + " nights" : "",
                 withSigma(orbit.a(), orbit.aSigma(), 3), withSigma(orbit.e(), orbit.eSigma(), 3), withSigma(orbit.i(), orbit.iSigma(), 1),
                 orbit.rmsArcsec() == null ? "?" : String.format(Locale.US, "%.2f″", orbit.rmsArcsec()),
-                alone == null ? "" : "<br>This night alone: " + elements(alone) + "."));
+                computedNote(shown.id(), orbit),
+                alone == null ? "" : "<br>This night alone: " + elements(alone) + ".",
+                !orbitSaveProblems.containsKey(shown.id()) ? "" : "<br>" + escape("Not saved beside the report, so it is not shown "
+                        + "when the window is reopened: " + orbitSaveProblems.get(shown.id()))));
+    }
+
+    /** " · computed 2026-12-11 14:02 UTC" when the shown orbit is the one saved beside the report; empty otherwise. */
+    private String computedNote(String id, FindOrb.Orbit orbit) {
+        var saved = savedOrbits.get(id);
+        String computed = computedText(id);
+        return saved == null || saved.orbit() != orbit || computed == null ? "" : " · computed " + computed;
     }
 
     /** "a 3.09 ± 1.31 AU · e 0.348 ± 0.131 · i 7.3 ± 6.0°". */
@@ -4107,6 +4226,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                 refreshObjects();
                 updateNights();
                 refreshExport();
+                updateOrbit();
             }
         };
         nightsWorker.execute();
@@ -4348,11 +4468,13 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                         if (bundle.alone() == null) singleNightOrbits.remove(objectId);
                         else singleNightOrbits.put(objectId, bundle.alone().orbit());
                         orbitProblems.remove(objectId);
+                        saveOrbit(objectId);
                     } else {
                         forgetOrbit(objectId);
                     }
-                    if (shown != null && shown.id().equals(objectId)) updateOrbit();
+                    // Read the changed links first: until then a saved orbit is not compared with the old ones.
                     readOtherNights();
+                    if (shown != null && shown.id().equals(objectId)) updateOrbit();
                     var outcome = new SessionSearchPanel.LinkOutcome(
                             bundle.fit() == null ? null : bundle.fit().orbit(),
                             bundle.fit() == null ? List.of() : bundle.fit().recoverySamples(),
