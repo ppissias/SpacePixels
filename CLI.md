@@ -234,7 +234,8 @@ Lists the objects of each session's latest covering reports (or of the single re
 
 - `satellite-trail line`: a short-trail faint mover sharing its direction (within 4°) with at least three others within 80 px across its line, that is, pieces of one trail;
 - `stationary`: a faint mover whose signal stacks better without motion than with it;
-- `edge`: within 25 px of the frame border.
+- `edge`: within 25 px of the frame border;
+- `weak signal`: not an artefact flag but a note: a faint mover scoring below 10 with no known-object match is close to the detection limit, so confirm it on another night before reporting. It blocks nothing.
 
 Tracks are measured frame by frame. A faint mover's path is fitted, not measured: its observations are the saved sub-stacks, if any, or are measured now with `--measure-faint-movers` (three sub-stacks along the path, read from the frames, so choose the objects with `--ids`). A measurement made now is saved beside the report (`mpc_measurements.json`), as the Asteroids & Comets window saves its own (`observationSource` is then `sub-stacks, saved`), so `link`, `orbit`, `coverage`, `board` and `export` use the measured places from then on instead of the fitted path, and the window shows them. Saved sub-stacks are never replaced: to measure again, measure in the window. `export` saves a measurement it makes in the same way. Close the object's report in the window first: the window keeps the measurements it opened with and would write them back.
 
