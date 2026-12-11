@@ -2955,7 +2955,24 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
             @Override public String camera() { return settings.getConfig().followUpCamera; }
             @Override public void saveSite(String site) { saveSetup(config -> config.followUpSite = site); }
             @Override public void saveCamera(String camera) { saveSetup(config -> config.followUpCamera = camera); }
+            @Override public List<PlannerSetup.SavedSite> savedSites() { return PlannerSetup.savedSites(settings.getConfig()); }
         };
+    }
+
+    /** This report's night, and the sites and camera fields of the object's linked nights that hold observations. */
+    private PlannerSetup.Nights plannerNights(String id) {
+        List<PlannerSetup.NightSite> sites = new ArrayList<>();
+        List<PlannerSetup.NightCamera> cameras = new ArrayList<>();
+        for (var linked : nightsOf(id)) {
+            if (linked.observations().isEmpty()) continue;
+            var night = linked.night();
+            String date = LinkedExport.NIGHT.format(Instant.ofEpochMilli(night.report().sessionStartMillis()));
+            sites.add(new PlannerSetup.NightSite(date, false, night.site()));
+            var reduced = night.reduction() == null ? null : night.reduction().reduction();
+            double[] field = reduced == null ? null : reduced.fieldArcmin();
+            if (field != null) cameras.add(new PlannerSetup.NightCamera(date, field[0], field[1]));
+        }
+        return new PlannerSetup.Nights(LinkedExport.NIGHT.format(Instant.ofEpochMilli(report.sessionStartMillis())), sites, cameras);
     }
 
     /** Changes the planner's setup in the application settings and writes them on the settings queue. */
@@ -2984,7 +3001,8 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                         .fetchStars(field, magnitude, appConfigSnapshot == null
                                 ? eu.startales.spacepixels.skycatalog.GaiaRelease.DEFAULT
                                 : appConfigSnapshot.skyCatalogueGaiaRelease()),
-                faintMover, recovered, plannerSetup(), settings == null ? null : settings::getConfig, cloudSpread);
+                faintMover, recovered, plannerSetup(), settings == null ? null : settings::getConfig, cloudSpread,
+                plannerNights(id));
         followUpPlanner = new FollowUpPlanner(this, inputs);
         followUpPlanner.addWindowListener(new java.awt.event.WindowAdapter() {
             @Override public void windowClosed(java.awt.event.WindowEvent e) {

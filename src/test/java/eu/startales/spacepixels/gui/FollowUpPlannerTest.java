@@ -112,7 +112,7 @@ public class FollowUpPlannerTest {
             window.awaitWork();
             window.awaitWork();
             assertEquals(-33.9, window.scene().site().latitudeDeg(), 1e-9);
-            assertEquals(FollowUpPlanner.OWN_SETUP, window.scene().site().source());
+            assertEquals(PlannerSetup.TYPED_SOURCE, window.scene().site().source());
 
             SwingUtilities.invokeAndWait(() -> window.tabs().setSelectedIndex(2));
             window.awaitWork();

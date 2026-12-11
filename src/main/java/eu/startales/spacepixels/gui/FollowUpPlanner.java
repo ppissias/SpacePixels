@@ -56,16 +56,33 @@ final class FollowUpPlanner extends JDialog {
      * Gaia stars, both possibly null. {@code faintMover}: the object was found only by the faint-mover search, so it
      * may be too faint to be detected on its own on another night. {@code recovered} links a recovery kept from the
      * Search a session tab to the object, fits again and checks the known objects near it (null where none can be
-     * kept, such as a trial orbit). {@code setup} keeps the planner's own site and camera for every object (null where
-     * they are not kept). {@code config} gives the application settings, for preparing and solving a few frames in
-     * the Search a session tab (null where frames cannot be prepared there).
+     * kept, such as a trial orbit). {@code setup} gives the saved sites and keeps the planner's choice of site and
+     * camera for every object (null where they are not kept). {@code config} gives the application settings, for
+     * preparing and solving a few frames in the Search a session tab (null where frames cannot be prepared there).
+     * {@code site} and {@code camera} are this report's; {@code linked} names this report's night and gives the linked
+     * nights' sites and camera fields, offered beside them.
      */
     record Inputs(String id, FindOrb.Orbit orbit, List<FindOrb.Orbit> samples, int nights, Instant latest,
                   ObservingSite site, RecoveryPlanner.CameraContext camera, List<FollowUpSkyViews.Observed> observed,
                   MpcItfCatalog.FindingMatches itf, Instant itfSnapshot, Consumer<String> savePlan,
                   Consumer<Instant> open3d, StarFetcher stars, boolean faintMover, SessionSearchPanel.Keeper recovered,
                   SetupStore setup, java.util.function.Supplier<eu.startales.spacepixels.config.AppConfig> config,
-                  java.util.function.DoubleSupplier cloudSpread) {
+                  java.util.function.DoubleSupplier cloudSpread, PlannerSetup.Nights linked) {
+        Inputs {
+            if (linked == null) linked = PlannerSetup.Nights.NONE;
+        }
+
+        /** Without other nights to offer. */
+        Inputs(String id, FindOrb.Orbit orbit, List<FindOrb.Orbit> samples, int nights, Instant latest,
+               ObservingSite site, RecoveryPlanner.CameraContext camera, List<FollowUpSkyViews.Observed> observed,
+               MpcItfCatalog.FindingMatches itf, Instant itfSnapshot, Consumer<String> savePlan,
+               Consumer<Instant> open3d, StarFetcher stars, boolean faintMover, SessionSearchPanel.Keeper recovered,
+               SetupStore setup, java.util.function.Supplier<eu.startales.spacepixels.config.AppConfig> config,
+               java.util.function.DoubleSupplier cloudSpread) {
+            this(id, orbit, samples, nights, latest, site, camera, observed, itf, itfSnapshot, savePlan, open3d,
+                    stars, faintMover, recovered, setup, config, cloudSpread, PlannerSetup.Nights.NONE);
+        }
+
         /** Convenience constructor reading {@code faintMoverCloudSpread} from the saved detection profile. */
         Inputs(String id, FindOrb.Orbit orbit, List<FindOrb.Orbit> samples, int nights, Instant latest,
                ObservingSite site, RecoveryPlanner.CameraContext camera, List<FollowUpSkyViews.Observed> observed,
@@ -73,62 +90,30 @@ final class FollowUpPlanner extends JDialog {
                Consumer<Instant> open3d, StarFetcher stars, boolean faintMover, SessionSearchPanel.Keeper recovered,
                SetupStore setup, java.util.function.Supplier<eu.startales.spacepixels.config.AppConfig> config) {
             this(id, orbit, samples, nights, latest, site, camera, observed, itf, itfSnapshot, savePlan, open3d,
-                    stars, faintMover, recovered, setup, config, SessionSearchPanel::savedProfileCloudSpread);
+                    stars, faintMover, recovered, setup, config, SessionSearchPanel::savedProfileCloudSpread, PlannerSetup.Nights.NONE);
         }
     }
 
     /**
-     * The planner's own site and camera, for planning with another telescope: the same for every object, so the
-     * Asteroids &amp; Comets window keeps them in the application settings. Site: "latitude longitude altitude";
-     * camera: "width height" in arcminutes; empty text: the report's own.
+     * The planner's choice of site and camera, kept for every object, and the saved sites of Astrometry Config, which
+     * the Asteroids &amp; Comets window keeps in the application settings. Site: empty text for the saved site in use,
+     * "saved:" and a saved site's name, or "latitude longitude altitude" typed in the planner; camera: empty text for
+     * this report's, or "width height" in arcminutes ({@link PlannerSetup}).
      */
     interface SetupStore {
         String site();
         String camera();
         void saveSite(String site);
         void saveCamera(String camera);
-    }
 
-    /** How the summary and the header name a site or camera set under Site &amp; camera. */
-    static final String OWN_SETUP = "Site & camera";
-
-    /** A site kept as "latitude longitude altitude"; null when the text is empty or not a site. */
-    static ObservingSite storedSite(String text) {
-        if (text == null || text.isBlank()) return null;
-        String[] parts = text.trim().split("\\s+");
-        if (parts.length != 3) return null;
-        try {
-            double latitude = Double.parseDouble(parts[0]), longitude = Double.parseDouble(parts[1]), altitude = Double.parseDouble(parts[2]);
-            if (!Double.isFinite(latitude) || !Double.isFinite(longitude) || !Double.isFinite(altitude)
-                    || Math.abs(latitude) > 90 || Math.abs(longitude) > 360) {
-                return null;
-            }
-            return new ObservingSite(latitude, SkyMath.normalizeSignedDegrees(longitude), altitude, OWN_SETUP);
-        } catch (NumberFormatException invalid) {
-            return null;
+        /** The sites saved in Astrometry Config, the one in use marked. */
+        default List<PlannerSetup.SavedSite> savedSites() {
+            return List.of();
         }
     }
 
-    /** A camera field kept as "width height" in arcminutes; null when the text is empty or not a field. */
-    static double[] storedCamera(String text) {
-        if (text == null || text.isBlank()) return null;
-        String[] parts = text.trim().split("\\s+");
-        if (parts.length != 2) return null;
-        try {
-            double width = Double.parseDouble(parts[0]), height = Double.parseDouble(parts[1]);
-            return width > 0 && height > 0 && Double.isFinite(width) && Double.isFinite(height) ? new double[]{width, height} : null;
-        } catch (NumberFormatException invalid) {
-            return null;
-        }
-    }
-
-    static String siteText(ObservingSite site) {
-        return String.format(Locale.ROOT, "%.6f %.6f %.1f", site.latitudeDeg(), site.longitudeDeg(), site.altitudeMeters());
-    }
-
-    static String cameraText(double width, double height) {
-        return String.format(Locale.ROOT, "%.2f %.2f", width, height);
-    }
+    /** The choice in the site and camera lists that opens the fields to type one. */
+    static final String OTHER = "Other…";
 
     /** The largest chart, in degrees across, for which Gaia stars are fetched. */
     static final double MAX_GAIA_WIDTH_DEGREES = 1.5;
@@ -174,8 +159,21 @@ final class FollowUpPlanner extends JDialog {
     private final JTextField fieldHeight = new JTextField(5);
     private final JToggleButton play = new JToggleButton("Play");
     private final JButton gaiaButton = new JButton("Fetch Gaia stars");
-    /** Whether the camera field is the one set under Site &amp; camera rather than the report's. */
-    private boolean ownCamera;
+    private List<PlannerSetup.SiteOption> siteOptions;
+    /** The site planned for; null: geocentric. */
+    private PlannerSetup.SiteOption siteChoice;
+    private List<PlannerSetup.CameraOption> cameraOptions;
+    /** The camera field planned with; null: none known. */
+    private PlannerSetup.CameraOption cameraChoice;
+    private final JComboBox<Object> siteList = new JComboBox<>();
+    private final JComboBox<Object> cameraList = new JComboBox<>();
+    private final JPanel typedSite = new JPanel();
+    private final JPanel typedCamera = new JPanel();
+    private final JButton applySiteButton = new JButton("Apply");
+    private final JButton applyCameraButton = new JButton("Apply");
+    private final JLabel fittedSites = panelText();
+    /** Set while the lists are refilled, so that their selection events change nothing. */
+    private boolean fillingLists;
     private final Timer player;
     private RecoveryPlanner.PlanPanel planPanel;
     private JSplitPane split;
@@ -211,18 +209,17 @@ final class FollowUpPlanner extends JDialog {
         this.activeNights = inputs.nights();
         this.activeLatest = inputs.latest();
         this.activeObserved = inputs.observed() == null ? List.of() : List.copyOf(inputs.observed());
-        ObservingSite ownSite = inputs.setup() == null ? null : storedSite(inputs.setup().site());
-        this.forecast = new FollowUpForecast(activeOrbit, activeSamples, ownSite != null ? ownSite : inputs.site(), activeLatest, activeNights);
+        PlannerSetup.Nights linked = inputs.linked();
+        siteOptions = PlannerSetup.siteOptions(inputs.setup() == null ? List.of() : inputs.setup().savedSites(),
+                reportNightSite(), linked.linkedSites());
+        siteChoice = PlannerSetup.openingSite(siteOptions, inputs.setup() == null ? null : inputs.setup().site());
+        this.forecast = new FollowUpForecast(activeOrbit, activeSamples, siteChoice == null ? null : siteChoice.site(),
+                activeLatest, activeNights);
         this.time = activeLatest;
-        var camera = inputs.camera();
-        cameraWidth = camera != null && camera.hasFov() ? camera.fovWidthArcmin() : Double.NaN;
-        cameraHeight = camera != null && camera.hasFov() ? camera.fovHeightArcmin() : Double.NaN;
-        double[] ownField = inputs.setup() == null ? null : storedCamera(inputs.setup().camera());
-        if (ownField != null) {
-            cameraWidth = ownField[0];
-            cameraHeight = ownField[1];
-            ownCamera = true;
-        }
+        cameraOptions = PlannerSetup.cameraOptions(linked.reportNight(), inputs.camera(), linked.linkedCameras());
+        cameraChoice = PlannerSetup.openingCamera(cameraOptions, inputs.setup() == null ? null : inputs.setup().camera());
+        cameraWidth = cameraChoice == null ? Double.NaN : cameraChoice.width();
+        cameraHeight = cameraChoice == null ? Double.NaN : cameraChoice.height();
         this.searchPanel = new SessionSearchPanel(() -> new TargetedSearch.Fitted(activeOrbit, activeSamples), () -> forecast.site(),
                 inputs.id(), inputs.recovered(), inputs.config(), this::installUpdatedFit, inputs.cloudSpread());
         searchPanel.onShowOnTimeline(when -> {
@@ -238,6 +235,7 @@ final class FollowUpPlanner extends JDialog {
         build();
         fillSite(forecast.site());
         fillCamera();
+        fillLists();
         pack();
         WindowSizing.install(this, 720, 480);
         setLocationRelativeTo(owner);
@@ -263,10 +261,14 @@ final class FollowUpPlanner extends JDialog {
         allNights.addActionListener(e -> timeline.focusNight(null));
         tabs.addTab("Sky from your site", view(dome, row(darkWindow, zoomNight, allNights)));
         JButton fitField = new JButton("Fit field");
+        fitField.setToolTipText("Zoom the chart back to the uncertainty ellipse and the camera fields");
         fitField.addActionListener(e -> chart.fitField());
         JCheckBox samples = new JCheckBox("Orbit samples", true);
+        samples.setToolTipText("Show the possible positions from the orbit's ensemble, as dots");
         JCheckBox history = new JCheckBox("Past observations", true);
+        history.setToolTipText("Show the object's earlier observations where they lie on the chart");
         JCheckBox path = new JCheckBox("Predicted path", true);
+        path.setToolTipText("Show the night's predicted path with its hour marks");
         for (var layer : List.of(samples, history, path)) {
             layer.addActionListener(e -> chart.layers(samples.isSelected(), history.isSelected(), path.isSelected()));
         }
@@ -290,6 +292,7 @@ final class FollowUpPlanner extends JDialog {
         side.add(section("Selected pointing"));
         side.add(details);
         JToggleButton extra = new JToggleButton("Pointing details");
+        extra.setToolTipText("Show the position in decimal degrees, the Moon, the azimuth, the Sun's altitude and the ellipse's angle");
         extra.setAlignmentX(LEFT_ALIGNMENT);
         side.add(extra);
         extraPointing.setAlignmentX(LEFT_ALIGNMENT);
@@ -310,6 +313,7 @@ final class FollowUpPlanner extends JDialog {
         gaiaButton.setEnabled(inputs.stars() != null);
         gaiaButton.addActionListener(e -> fetchGaia());
         JButton linked = new JButton("Linked nights…");
+        linked.setToolTipText("The other nights linked to this object, to open a night's report or unlink it");
         linked.setVisible(inputs.recovered() != null && inputs.recovered().canLinkTrack());
         linked.addActionListener(e -> inputs.recovered().showLinkedVisits());
         for (JButton button : List.of(copy, orbit3d, linked)) {
@@ -319,9 +323,12 @@ final class FollowUpPlanner extends JDialog {
         }
 
         JToggleButton setupToggle = new JToggleButton("Site & camera");
+        setupToggle.setToolTipText("Choose the site and camera field the plan is made for");
         setupToggle.setAlignmentX(LEFT_ALIGNMENT);
         side.add(setupToggle);
         setupSummary.setAlignmentX(LEFT_ALIGNMENT);
+        setupSummary.setToolTipText("Where, and with which camera field, the positions, altitudes, dark hours and pointings "
+                + "are worked out. The orbit fit is not affected.");
         side.add(setupSummary);
         JPanel setup = new JPanel();
         setup.setLayout(new BoxLayout(setup, BoxLayout.Y_AXIS));
@@ -329,36 +336,55 @@ final class FollowUpPlanner extends JDialog {
         setup.setVisible(false);
         setupToggle.addActionListener(e -> setup.setVisible(setupToggle.isSelected()));
         side.add(setup);
-        setup.add(section("Observing site"));
-        JPanel site = row(new JLabel("Lat"), latitudeField, new JLabel("Lon"), longitudeField, new JLabel("Alt m"), altitudeField);
-        setup.add(site);
+
+        setup.add(section("Planning site"));
+        listInPanel(siteList, "This report's site · 30.17° S, 70.81° W");
+        siteList.addActionListener(e -> {
+            if (!fillingLists) chooseSite(siteList.getSelectedItem());
+        });
+        setup.add(siteList);
+        typedSite.setLayout(new BoxLayout(typedSite, BoxLayout.Y_AXIS));
+        typedSite.setAlignmentX(LEFT_ALIGNMENT);
         latitudeField.setToolTipText("Latitude in degrees, north positive");
         longitudeField.setToolTipText("Longitude in degrees, east positive");
         altitudeField.setToolTipText("Height above sea level in metres");
-        JButton applySite = new JButton("Use this site");
-        applySite.addActionListener(e -> applySite());
-        JButton reportSite = new JButton("Report's site");
-        reportSite.setEnabled(inputs.site() != null);
-        reportSite.addActionListener(e -> {
-            fillSite(inputs.site());
-            applySite();
-        });
-        setup.add(row(applySite, reportSite));
+        applySiteButton.setToolTipText("Plan for the latitude, longitude and height typed here; kept for every object");
+        applySiteButton.addActionListener(e -> applySite());
+        typedSite.add(row(new JLabel("Lat"), latitudeField, new JLabel("Lon"), longitudeField, new JLabel("Alt m"), altitudeField));
+        typedSite.add(row(applySiteButton));
+        setup.add(typedSite);
+        fittedSites.setAlignmentX(LEFT_ALIGNMENT);
+        setup.add(fittedSites);
 
         setup.add(Box.createVerticalStrut(UiStyle.space(8)));
-        setup.add(section("Camera field (arcmin)"));
+        setup.add(section("Camera field"));
+        listInPanel(cameraList, "This report's camera · 32.0′ × 24.0′");
+        cameraList.addActionListener(e -> {
+            if (!fillingLists) chooseCamera(cameraList.getSelectedItem());
+        });
+        setup.add(cameraList);
+        typedCamera.setLayout(new BoxLayout(typedCamera, BoxLayout.Y_AXIS));
+        typedCamera.setAlignmentX(LEFT_ALIGNMENT);
         fieldWidth.setToolTipText("The field's width, in arcminutes, of the camera you will observe with");
         fieldHeight.setToolTipText("The field's height, in arcminutes");
-        JButton applyCamera = new JButton("Use");
-        applyCamera.addActionListener(e -> applyCamera());
-        JButton reportCamera = new JButton("Report's camera");
-        reportCamera.setEnabled(inputs.camera() != null && inputs.camera().hasFov());
-        reportCamera.addActionListener(e -> useReportCamera());
-        setup.add(row(fieldWidth, new JLabel("×"), fieldHeight, applyCamera, reportCamera));
+        applyCameraButton.setToolTipText("Plan with the camera field typed here; kept for every object");
+        applyCameraButton.addActionListener(e -> applyCamera());
+        typedCamera.add(row(fieldWidth, new JLabel("×"), fieldHeight, new JLabel("arcmin"), applyCameraButton));
+        setup.add(typedCamera);
+        javax.swing.event.DocumentListener typing = new javax.swing.event.DocumentListener() {
+            @Override public void insertUpdate(javax.swing.event.DocumentEvent e) { updateApplyButtons(); }
+            @Override public void removeUpdate(javax.swing.event.DocumentEvent e) { updateApplyButtons(); }
+            @Override public void changedUpdate(javax.swing.event.DocumentEvent e) { updateApplyButtons(); }
+        };
+        for (JTextField field : List.of(latitudeField, longitudeField, altitudeField, fieldWidth, fieldHeight)) {
+            field.getDocument().addDocumentListener(typing);
+        }
         if (inputs.setup() != null) {
             JLabel kept = panelText();
-            kept.setText("<html>A site or camera you set here is kept for every object, until you choose the report's again.</html>");
+            kept.setText("<html>A saved site other than the one in use, and a typed site or camera field, are kept for every "
+                    + "object. This report's and the linked nights' sites and fields are used for this object only.</html>");
             kept.setAlignmentX(LEFT_ALIGNMENT);
+            setup.add(Box.createVerticalStrut(UiStyle.space(4)));
             setup.add(kept);
         }
         side.add(Box.createVerticalGlue());
@@ -403,6 +429,7 @@ final class FollowUpPlanner extends JDialog {
         split.setToolTipText("Drag to make the pointing panel wider or narrower");
         content.add(split, BorderLayout.CENTER);
         JToggleButton inspector = new JToggleButton("Pointing panel", true);
+        inspector.setToolTipText("Show or hide the pointing panel on the right");
         inspector.addActionListener(e -> {
             sideScroll.setVisible(inspector.isSelected());
             if (inspector.isSelected()) split.setDividerLocation(split.getWidth() - split.getDividerSize() - pointingPanelWidth);
@@ -705,10 +732,23 @@ final class FollowUpPlanner extends JDialog {
                 + "Their ellipse is usually larger than the real uncertainty, though the object may also lie outside it.");
         if (!refitRequired) text.append(fieldReachHtml(fieldReach));
         header.setText(text.append("</html>").toString());
-        String siteText = forecast.site() == null ? "Geocentric" : forecast.site().source();
-        setupSummary.setText("<html>" + escape(siteText) + (Double.isFinite(cameraWidth)
-                ? String.format(Locale.ROOT, "<br>Camera %.1f′ × %.1f′", cameraWidth, cameraHeight) + (ownCamera ? " · " + escape(OWN_SETUP) : "")
-                : "<br>Camera field unavailable") + "</html>");
+        updateSetupSummary();
+    }
+
+    /** The site and camera field planned for, always shown under Site &amp; camera. */
+    private void updateSetupSummary() {
+        StringBuilder s = new StringBuilder("<html>");
+        if (siteChoice == null || forecast.site() == null) {
+            s.append("Planning for <b>the Earth's centre</b>: no site is set. Choose or type one under Site &amp; camera "
+                    + "for altitudes and dark hours.");
+        } else {
+            s.append("Planning for <b>").append(escape(siteChoice.title())).append("</b> · ").append(escape(siteChoice.origin()))
+                    .append("<br>").append(escape(PlannerSetup.coordinates(siteChoice.site())));
+        }
+        s.append("<br>Camera field ");
+        if (cameraChoice == null) s.append("unknown: type one under Site &amp; camera");
+        else s.append("<b>").append(PlannerSetup.field(cameraWidth, cameraHeight)).append("</b> · ").append(escape(cameraChoice.origin()));
+        setupSummary.setText(s.append("</html>").toString());
     }
 
     private String detailsHtml(FollowUpSkyViews.Scene shown) {
@@ -860,61 +900,192 @@ final class FollowUpPlanner extends JDialog {
         fieldHeight.setText(Double.isFinite(cameraHeight) ? String.format(Locale.ROOT, "%.1f", cameraHeight) : "");
     }
 
-    /** Predicts from the site in the fields, for another telescope; the report's own site is kept for "Report's site". */
+    /** This report's night and its site, the first of the nights offered. */
+    private PlannerSetup.NightSite reportNightSite() {
+        return new PlannerSetup.NightSite(inputs.linked().reportNight(), true, inputs.site());
+    }
+
+    /** A list that fills the pointing panel's width and names each choice's origin in its tooltip. */
+    private static void listInPanel(JComboBox<Object> list, String prototype) {
+        list.setPrototypeDisplayValue(prototype);
+        list.setAlignmentX(LEFT_ALIGNMENT);
+        list.setMaximumSize(new Dimension(Integer.MAX_VALUE, list.getPreferredSize().height));
+        list.setRenderer(new DefaultListCellRenderer() {
+            @Override public Component getListCellRendererComponent(JList<?> owner, Object value, int index,
+                                                                    boolean selected, boolean focused) {
+                super.getListCellRendererComponent(owner, choiceText(value), index, selected, focused);
+                setToolTipText(choiceTip(value));
+                return this;
+            }
+        });
+    }
+
+    private static String choiceText(Object value) {
+        if (value instanceof PlannerSetup.SiteOption site) return site.label();
+        if (value instanceof PlannerSetup.CameraOption camera) return camera.label();
+        return value == null ? " " : value.toString();
+    }
+
+    private static String choiceTip(Object value) {
+        if (value instanceof PlannerSetup.SiteOption site) {
+            return site.title() + " (" + site.origin() + "): " + PlannerSetup.coordinates(site.site());
+        }
+        if (value instanceof PlannerSetup.CameraOption camera) {
+            return camera.title() + " (" + camera.origin() + "): " + PlannerSetup.field(camera.width(), camera.height());
+        }
+        return OTHER.equals(value) ? "Type a site or camera field of your own" : null;
+    }
+
+    /** Puts the choices in the lists, the ones in use selected, and shows the typing fields where they are needed. */
+    private void fillLists() {
+        fillingLists = true;
+        try {
+            siteList.removeAllItems();
+            for (var option : siteOptions) siteList.addItem(option);
+            if (siteChoice != null && siteChoice.kind() == PlannerSetup.Kind.TYPED) siteList.addItem(siteChoice);
+            siteList.addItem(OTHER);
+            siteList.setSelectedItem(siteChoice == null ? OTHER : siteChoice);
+            siteList.setToolTipText(siteChoice == null
+                    ? "The site to plan for: a saved site of Astrometry Config, a night's site, or one you type"
+                    : "Planning for " + choiceTip(siteChoice));
+            typedSite.setVisible(siteChoice == null || siteChoice.kind() == PlannerSetup.Kind.TYPED);
+
+            cameraList.removeAllItems();
+            for (var option : cameraOptions) cameraList.addItem(option);
+            if (cameraChoice != null && cameraChoice.kind() == PlannerSetup.Kind.TYPED) cameraList.addItem(cameraChoice);
+            cameraList.addItem(OTHER);
+            cameraList.setSelectedItem(cameraChoice == null ? OTHER : cameraChoice);
+            cameraList.setToolTipText(cameraChoice == null
+                    ? "The camera field to plan with: this report's, a linked night's, or one you type"
+                    : "Planning with " + choiceTip(cameraChoice));
+            typedCamera.setVisible(cameraChoice == null || cameraChoice.kind() == PlannerSetup.Kind.TYPED);
+            fittedSites.setText("<html>" + escape(PlannerSetup.fittedSites(reportNightSite(), inputs.linked().linkedSites())) + "</html>");
+            fittedSites.setVisible(!PlannerSetup.fittedSites(reportNightSite(), inputs.linked().linkedSites()).isEmpty());
+        } finally {
+            fillingLists = false;
+        }
+        updateApplyButtons();
+    }
+
+    /** Apply is offered only for a valid site or field that differs from the one in use. */
+    private void updateApplyButtons() {
+        ObservingSite typed = typedSiteFromFields();
+        applySiteButton.setEnabled(typed != null && (forecast.site() == null
+                || !PlannerSetup.same(typed, forecast.site())
+                || Math.abs(typed.altitudeMeters() - forecast.site().altitudeMeters()) >= 1));
+        double[] field = typedCameraFromFields();
+        applyCameraButton.setEnabled(field != null && (cameraChoice == null || !cameraChoice.sameField(field[0], field[1])));
+    }
+
+    private void chooseSite(Object item) {
+        if (item instanceof PlannerSetup.SiteOption option) {
+            useSite(option);
+        } else if (OTHER.equals(item)) {
+            typedSite.setVisible(true);
+            fillSite(forecast.site());
+            typedSite.revalidate();
+            updateApplyButtons();
+            latitudeField.requestFocusInWindow();
+        }
+    }
+
+    private void chooseCamera(Object item) {
+        if (item instanceof PlannerSetup.CameraOption option) {
+            useCamera(option);
+        } else if (OTHER.equals(item)) {
+            typedCamera.setVisible(true);
+            fillCamera();
+            typedCamera.revalidate();
+            updateApplyButtons();
+            fieldWidth.requestFocusInWindow();
+        }
+    }
+
+    /** Plans for a site, and keeps the choice for other objects where it is kept ({@link PlannerSetup#keptAfter}). */
+    private void useSite(PlannerSetup.SiteOption option) {
+        siteChoice = option;
+        forecast = forecast.at(option.site());
+        status.setText(" ");
+        String kept = PlannerSetup.keptAfter(option, siteOptions);
+        if (kept != null && inputs.setup() != null) inputs.setup().saveSite(kept);
+        fillSite(option.site());
+        fillLists();
+        updateSetupSummary();
+        startForecast(time);
+        if (planPanel != null) fillTable();
+    }
+
+    /** Plans for the site typed in the fields; a site already in the list is chosen as that entry. */
     void applySite() {
-        ObservingSite site;
+        ObservingSite typed = typedSiteFromFields();
+        if (typed == null) {
+            status.setText("Enter the latitude and longitude in degrees (north and east positive).");
+            return;
+        }
+        for (var option : siteOptions) {
+            if (PlannerSetup.same(option.site(), typed) && Math.abs(option.site().altitudeMeters() - typed.altitudeMeters()) < 1) {
+                useSite(option);
+                return;
+            }
+        }
+        useSite(PlannerSetup.typed(typed));
+    }
+
+    private ObservingSite typedSiteFromFields() {
         try {
             double latitude = Double.parseDouble(latitudeField.getText().trim());
             double longitude = Double.parseDouble(longitudeField.getText().trim());
             String altitudeText = altitudeField.getText().trim();
             double altitude = altitudeText.isEmpty() ? 0 : Double.parseDouble(altitudeText);
-            if (Math.abs(latitude) > 90 || Math.abs(longitude) > 360) throw new NumberFormatException();
-            boolean reports = sameSite(inputs.site(), latitude, longitude);
-            site = reports ? inputs.site() : new ObservingSite(latitude, SkyMath.normalizeSignedDegrees(longitude), altitude, OWN_SETUP);
+            if (!Double.isFinite(latitude) || !Double.isFinite(longitude) || !Double.isFinite(altitude)
+                    || Math.abs(latitude) > 90 || Math.abs(longitude) > 360) {
+                return null;
+            }
+            return new ObservingSite(latitude, SkyMath.normalizeSignedDegrees(longitude), altitude, PlannerSetup.TYPED_SOURCE);
         } catch (NumberFormatException invalid) {
-            status.setText("Enter the latitude and longitude in degrees (north and east positive).");
-            return;
+            return null;
         }
-        forecast = forecast.at(site);
-        status.setText(" ");
-        if (inputs.setup() != null) inputs.setup().saveSite(site == inputs.site() ? "" : siteText(site));
-        startForecast(time);
-        if (planPanel != null) fillTable();
     }
 
-    private static boolean sameSite(ObservingSite site, double latitude, double longitude) {
-        return site != null && Math.abs(site.latitudeDeg() - latitude) < 1e-4
-                && Math.abs(SkyMath.normalizeSignedDegrees(site.longitudeDeg() - longitude)) < 1e-4;
-    }
-
-    /** Uses the camera field in the fields for the chart's frame, the mosaic and the level. */
-    void applyCamera() {
+    private double[] typedCameraFromFields() {
         try {
             double width = Double.parseDouble(fieldWidth.getText().trim());
             double height = Double.parseDouble(fieldHeight.getText().trim());
-            if (!(width > 0) || !(height > 0)) throw new NumberFormatException();
-            var reports = inputs.camera();
-            boolean same = reports != null && reports.hasFov() && Math.abs(reports.fovWidthArcmin() - width) < 0.05
-                    && Math.abs(reports.fovHeightArcmin() - height) < 0.05;
-            cameraWidth = same ? reports.fovWidthArcmin() : width;
-            cameraHeight = same ? reports.fovHeightArcmin() : height;
-            ownCamera = !same;
-            if (inputs.setup() != null) inputs.setup().saveCamera(same ? "" : cameraText(width, height));
-            cameraChanged();
+            return width > 0 && height > 0 && Double.isFinite(width) && Double.isFinite(height) ? new double[]{width, height} : null;
         } catch (NumberFormatException invalid) {
-            status.setText("Enter the camera's field in arcminutes, such as 60 × 40.");
+            return null;
         }
     }
 
-    /** Goes back to the report's camera field, for this and every other object. */
+    /** Plans with the camera field typed in the fields (this report's when it is the same field). */
+    void applyCamera() {
+        double[] field = typedCameraFromFields();
+        if (field == null) {
+            status.setText("Enter the camera's field in arcminutes, such as 60 × 40.");
+            return;
+        }
+        useCamera(PlannerSetup.typedCamera(field[0], field[1], cameraOptions));
+    }
+
+    /** Goes back to this report's camera field, for this and every other object. */
     void useReportCamera() {
-        var reports = inputs.camera();
-        if (reports == null || !reports.hasFov()) return;
-        cameraWidth = reports.fovWidthArcmin();
-        cameraHeight = reports.fovHeightArcmin();
-        ownCamera = false;
+        for (var option : cameraOptions) {
+            if (option.thisReport()) {
+                useCamera(option);
+                return;
+            }
+        }
+    }
+
+    /** Plans with a camera field, and keeps the choice for other objects where it is kept. */
+    private void useCamera(PlannerSetup.CameraOption option) {
+        cameraChoice = option;
+        cameraWidth = option.width();
+        cameraHeight = option.height();
+        String kept = PlannerSetup.keptAfter(option);
+        if (kept != null && inputs.setup() != null) inputs.setup().saveCamera(kept);
         fillCamera();
-        if (inputs.setup() != null) inputs.setup().saveCamera("");
+        fillLists();
         cameraChanged();
     }
 
@@ -1025,4 +1196,9 @@ final class FollowUpPlanner extends JDialog {
     JTextField longitudeField() { return longitudeField; }
     JTextField fieldWidthField() { return fieldWidth; }
     JTextField fieldHeightField() { return fieldHeight; }
+    JComboBox<Object> siteList() { return siteList; }
+    JComboBox<Object> cameraList() { return cameraList; }
+    String setupSummaryText() { return setupSummary.getText(); }
+    String fittedSitesText() { return fittedSites.getText(); }
+    boolean applySiteEnabled() { return applySiteButton.isEnabled(); }
 }

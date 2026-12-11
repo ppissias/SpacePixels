@@ -1026,13 +1026,16 @@ Under **Recovery** it says how frames taken at that time would recover the objec
 
 **Pointing details** opens the decimal coordinates, azimuth, Sun and Moon information and the uncertainty ellipse's angle. **Copy pointing** copies the position, time and uncertainty as one line. **Open 3D orbit** shows the orbit among the planets at the same time. Drag the divider between the chart and the side panel to make the panel wider: its text reflows, so a wider panel needs less scrolling. Toggle **Pointing panel** to give the chart more room.
 
-Open **Site & camera** to plan for another telescope:
-- The site and camera start as the report's.
-- **Use this site** predicts from the latitude, longitude and height you enter. **Report's site** goes back to the report's.
-- **Use** takes the camera field you enter. **Report's camera** goes back to the report's.
-- A site or camera you set here is kept in your settings and used for every object, until you choose the report's again. The summary under **Site & camera** marks it.
+The planning site is where you will observe from next. It decides the altitudes, dark hours, sky view and positions, the plan and its exports; the camera field decides the frame on the field chart, the mosaic and the exposure guide. Neither changes the orbit: the fit always uses each night's own site, from its FITS header or, without one, from Astrometry Config.
 
-Without a site, the predictions are geocentric, without altitude or dark hours.
+Under **Site & camera**, the pointing panel always shows the site planned for, with its coordinates and where it comes from, and the camera field. Open **Site & camera** to change them:
+- **Planning site** lists your saved sites from **Astrometry Config**, the one in use marked, then this report's site and the linked nights' sites where they are not one of your saved sites (nights at one place are one entry). **Other…** shows fields to type a latitude, longitude and height; **Apply** plans for them once they differ from the site in use.
+- The planner opens on your site in use in Astrometry Config, or on this report's site when that has no coordinates. Choosing a site here does not change the site in use in Astrometry Config.
+- Below the list, a line names the site each night of the fit used.
+- **Camera field** lists this report's field, the linked nights' fields where they differ (from their plate solutions), and **Other…** to type a width and height in arcminutes. The planner opens on this report's field.
+- A saved site other than the one in use, and a typed site or camera field, are kept in your settings for every object. Choosing your site in use, or this report's camera field, goes back to the default. This report's and the linked nights' sites and fields are used for this object only.
+
+Without any site, the predictions are geocentric, without altitude or dark hours.
 
 With one night only, the possible positions come from that night's short arc. Their ellipse is usually larger than the real uncertainty, though the object may also lie outside it. The window says so, and draws them lighter.
 

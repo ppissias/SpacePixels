@@ -110,6 +110,12 @@ public record ObservingSite(double latitudeDeg, double longitudeDeg, double alti
                 -lowest, describe(), FROM_HEADER.equals(source) ? "FITS header" : "Astrometry Config tab");
     }
 
+    /** The site as "30.17° S, 70.81° W", for labels. */
+    public String describeShort() {
+        return String.format(Locale.US, "%.2f° %s, %.2f° %s", Math.abs(latitudeDeg), latitudeDeg < 0 ? "S" : "N",
+                Math.abs(longitudeDeg), longitudeDeg < 0 ? "W" : "E");
+    }
+
     /** The site as "30.170° S, 70.807° W". */
     public String describe() {
         return String.format(Locale.US, "%.3f° %s, %.3f° %s", Math.abs(latitudeDeg), latitudeDeg < 0 ? "S" : "N",

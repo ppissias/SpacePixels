@@ -33,7 +33,6 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
-import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeFalse;
 
@@ -174,7 +173,7 @@ public class FollowUpGuiHardeningTest {
         }
     }
 
-    /** A site and camera set under Site & camera are kept for every object, until the report's are chosen again. */
+    /** A typed site and camera are kept for every object, until the default site and the report's camera are chosen again. */
     @Test
     public void siteAndCameraAreKeptForEveryObject() throws Exception {
         assumeFalse("needs a display", GraphicsEnvironment.isHeadless());
@@ -207,9 +206,9 @@ public class FollowUpGuiHardeningTest {
         } finally {
             SwingUtilities.invokeAndWait(planner::dispose);
         }
-        assertEquals(-24.6, FollowUpPlanner.storedSite(kept[0]).latitudeDeg(), 1e-6);
-        assertEquals(-70.4, FollowUpPlanner.storedSite(kept[0]).longitudeDeg(), 1e-6);
-        assertArrayEquals(new double[]{120, 80}, FollowUpPlanner.storedCamera(kept[1]), 1e-6);
+        assertEquals(-24.6, PlannerSetup.typedSite(kept[0]).latitudeDeg(), 1e-6);
+        assertEquals(-70.4, PlannerSetup.typedSite(kept[0]).longitudeDeg(), 1e-6);
+        assertArrayEquals(new double[]{120, 80}, PlannerSetup.typedCamera(kept[1]), 1e-6);
 
         // Another object's planner opens with them; choosing the report's again clears them.
         SwingUtilities.invokeAndWait(() -> plannerRef.set(new FollowUpPlanner(null, inputs.apply("T10"))));
@@ -217,7 +216,7 @@ public class FollowUpGuiHardeningTest {
         try {
             other.awaitWork();
             assertEquals(-24.6, other.site().latitudeDeg(), 1e-6);
-            assertEquals(FollowUpPlanner.OWN_SETUP, other.site().source());
+            assertEquals(PlannerSetup.TYPED_SOURCE, other.site().source());
             assertEquals(120, other.cameraWidth(), 1e-6);
             assertEquals(80, other.cameraHeight(), 1e-6);
             SwingUtilities.invokeAndWait(() -> {
@@ -227,15 +226,17 @@ public class FollowUpGuiHardeningTest {
                 other.useReportCamera();
             });
             other.awaitWork();
-            assertSame(FollowUpPlannerTest.ATHENS, other.site());
+            // Typing the report's own site chooses that entry: with no saved sites it is the default, so nothing is kept.
+            assertTrue(PlannerSetup.same(FollowUpPlannerTest.ATHENS, other.site()));
+            assertTrue(other.site().source(), other.site().source().startsWith("This report's site"));
             assertEquals(60, other.cameraWidth(), 1e-6);
         } finally {
             SwingUtilities.invokeAndWait(other::dispose);
         }
         assertEquals("", kept[0]);
         assertEquals("", kept[1]);
-        assertNull(FollowUpPlanner.storedSite("not a site"));
-        assertNull(FollowUpPlanner.storedCamera("0 40"));
+        assertNull(PlannerSetup.typedSite("not a site"));
+        assertNull(PlannerSetup.typedCamera("0 40"));
     }
 
     /** A nominal-only planner (empty ensemble, e.g. Find_Orb) states sky uncertainty is unavailable instead of "within 3′". */

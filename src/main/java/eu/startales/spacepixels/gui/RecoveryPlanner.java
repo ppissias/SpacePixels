@@ -68,8 +68,10 @@ final class RecoveryPlanner {
                 .truncatedTo(ChronoUnit.SECONDS).toString(), 22);
         JComboBox<Integer> stepMinutes = new JComboBox<>(new Integer[]{15, 30, 60});
         stepMinutes.setSelectedItem(30);
+        stepMinutes.setToolTipText("Minutes between the plan's rows");
         JComboBox<Integer> rowCount = new JComboBox<>(new Integer[]{3, 6, 12});
         rowCount.setSelectedItem(3);
+        rowCount.setToolTipText("How many rows the plan lists from Start UTC");
         JButton nextDark = new JButton("Next dark");
         nextDark.setEnabled(site != null);
         nextDark.setToolTipText(site == null
@@ -80,6 +82,11 @@ final class RecoveryPlanner {
         JButton save = new JButton("Save plan…");
         JButton export = new JButton("Export…");
         JButton planText = new JButton("View text plan…");
+        calculate.setToolTipText("Work out the plan again from Start UTC with the chosen step and rows");
+        copy.setToolTipText("Copy the plan as text, with the pointings, to the clipboard");
+        save.setToolTipText("Save the plan as text beside the report");
+        export.setToolTipText("Save the plan for another program: ephemeris CSV, VOTable, DS9 regions or N.I.N.A. / APT pointings");
+        planText.setToolTipText("Show the plan as text in a window");
         if (savePlan == null) {
             save.setVisible(false);
             save.setEnabled(false);
@@ -252,6 +259,7 @@ final class RecoveryPlanner {
         /** Adds the explicit transfer from the shared pointing time. */
         void addTimeTransfer(java.util.function.Supplier<Instant> pointingTime) {
             JButton transfer = new JButton("Start plan at selected time");
+            transfer.setToolTipText("Set Start UTC to the time chosen on the time line and work out the plan from there");
             transfer.addActionListener(e -> startAt(pointingTime.get()));
             controls.add(transfer);
         }

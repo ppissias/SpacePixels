@@ -71,6 +71,24 @@ public final class AstrometricReduction {
         return new Result(new AstrometricReduction(header, correction, files, median / MEDIAN_DISTANCE_PER_SIGMA), null);
     }
 
+    /**
+     * The first frame's field, {width, height} in arcminutes, from the plate solution's scale at its centre; null when
+     * the frame's size or scale is unknown.
+     */
+    public double[] fieldArcmin() {
+        FitsFileInformation file = files.length > 0 ? files[0] : null;
+        if (file == null || file.getSizeWidth() <= 0 || file.getSizeHeight() <= 0) return null;
+        int w = file.getSizeWidth(), h = file.getSizeHeight();
+        var center = header.pixelToSky(w * 0.5, h * 0.5);
+        var right = header.pixelToSky(w * 0.5 + 1.0, h * 0.5);
+        var down = header.pixelToSky(w * 0.5, h * 0.5 + 1.0);
+        if (center == null || right == null || down == null) return null;
+        double scaleX = SkyMath.separationArcsec(center.getRaDegrees(), center.getDecDegrees(), right.getRaDegrees(), right.getDecDegrees());
+        double scaleY = SkyMath.separationArcsec(center.getRaDegrees(), center.getDecDegrees(), down.getRaDegrees(), down.getDecDegrees());
+        if (!(scaleX > 0) || !(scaleY > 0) || !Double.isFinite(scaleX) || !Double.isFinite(scaleY)) return null;
+        return new double[]{w * scaleX / 60.0, h * scaleY / 60.0};
+    }
+
     /** The plate solution's random error along one axis, in pixels, from the Gaia stars. */
     public double plateSigmaPixels() {
         return platePixels;

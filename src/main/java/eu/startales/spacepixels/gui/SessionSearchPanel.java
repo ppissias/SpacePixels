@@ -340,6 +340,10 @@ final class SessionSearchPanel extends JPanel {
         });
         tracks.setPreferredSize(new Dimension(UiStyle.space(260), tracks.getPreferredSize().height));
         tracks.addActionListener(e -> showTrackEvidence());
+        tracks.setToolTipText("The session's tracks near the prediction; choose one to see how well it matches");
+        reviewTrack.setToolTipText("Open the chosen track in its report's Asteroids & Comets window");
+        linkTrack.setToolTipText("Link the chosen track to this object as another night and fit the orbit again");
+        showOnTimeline.setToolTipText("Show the session's middle time on the planner's time line, in the field chart");
         reviewTrack.addActionListener(e -> {
             var track = (SessionReportEvidence.Track) tracks.getSelectedItem();
             if (track != null && kept != null) kept.reviewTrack(track.source());
