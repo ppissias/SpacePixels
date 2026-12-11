@@ -81,6 +81,33 @@ public class FaintMoverReportTest {
         assertTrue(output.toPath().resolve("faint_movers/fm1_view.js").toFile().isFile());
     }
 
+    /** A candidate scoring below 10 with no catalogue match carries the weak-signal note in its card and the CSV. */
+    @Test public void lowScoreWithoutCatalogueMatchIsMarkedWeakSignal() throws Exception {
+        var files = files();
+        var tree = new com.google.gson.GsonBuilder().serializeSpecialFloatingPointValues().create()
+                .toJsonTree(candidate(files[0].getObservationTimestamp() + 60_000)).getAsJsonObject();
+        tree.addProperty("score", 9.0);
+        File output = export(files, new Gson().fromJson(tree, FaintMoverCandidate.class), telemetry(), ReportInclusion.all());
+        String html = Files.readString(output.toPath().resolve("detection_report.html"));
+        assertTrue(html.contains("Faint mover FM1 · Unverified · " + WeakSignal.LABEL));
+        assertTrue(html.contains(WeakSignal.EXPLANATION));
+        var csv = Files.readAllLines(output.toPath().resolve("faint_movers/faint_movers.csv"));
+        assertTrue(csv.get(1).endsWith(",true"));
+
+        String strong = Files.readString(export(files, candidate(files[0].getObservationTimestamp() + 60_000), telemetry(),
+                ReportInclusion.all()).toPath().resolve("detection_report.html"));
+        assertFalse(strong.contains(WeakSignal.EXPLANATION));
+    }
+
+    /** The note is for low scores without a known-object match; it never depends on anything else. */
+    @Test public void weakSignalRule() {
+        assertTrue(WeakSignal.applies(8.5, false));
+        assertFalse(WeakSignal.applies(8.5, true));
+        assertFalse(WeakSignal.applies(10.0, false));
+        assertFalse(WeakSignal.applies(null, false));
+        assertFalse(WeakSignal.applies(Double.NaN, false));
+    }
+
     /** Native source samples, engine frame identities and missing halves survive the offline review export. */
     @Test public void reviewExportsNativeSamplesAndActualMaskSupportWithoutEmbeddingPixelsInSummaryJson() throws Exception {
         var files = files();
@@ -133,9 +160,9 @@ public class FaintMoverReportTest {
         assertFalse(samples.get(0).getAsJsonObject().get("unmasked").getAsBoolean());
         assertEquals(1.25, samples.get(1).getAsJsonObject().get("processedSignal").getAsDouble(), 0);
         var csv = Files.readAllLines(output.toPath().resolve("faint_movers/faint_movers.csv"));
-        assertTrue(csv.getFirst().endsWith("scoring_sample_x,scoring_sample_y,centre_unmasked,processed_residual_signal"));
-        assertTrue(csv.get(1).endsWith(",50,50,false,-0.5"));
-        assertTrue(csv.get(2).endsWith(",50,50,true,1.25"));
+        assertTrue(csv.getFirst().endsWith("scoring_sample_x,scoring_sample_y,centre_unmasked,processed_residual_signal,weak_signal"));
+        assertTrue(csv.get(1).endsWith(",50,50,false,-0.5,false"));
+        assertTrue(csv.get(2).endsWith(",50,50,true,1.25,false"));
         String html = Files.readString(output.toPath().resolve("detection_report.html"));
         assertTrue(html.contains("First half: insufficient unmasked support"));
         assertTrue(html.contains("not a count of individual detections"));

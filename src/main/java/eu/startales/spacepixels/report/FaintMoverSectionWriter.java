@@ -88,7 +88,7 @@ final class FaintMoverSectionWriter {
             out.printf(Locale.US, "<p class='compact-note'>Showing the first %d of %d faint-mover candidate cards (limited by report configuration). All %d are recorded in the CSV and data.</p>%n", cardCount, total, total);
         }
         try (var csv = new PrintWriter(c.file(csvPath), java.nio.charset.StandardCharsets.UTF_8)) {
-            csv.println("id,reference_time_utc,x,y,vx_px_min,vy_px_min,score,first_half_score,second_half_score,stationary_score,camera_score,ra_deg,dec_deg,speed_arcsec_min,position_angle_deg,possible_catalogue_matches,frame,midpoint_utc,fitted_x,fitted_y,fitted_ra_deg,fitted_dec_deg,scoring_sample_x,scoring_sample_y,centre_unmasked,processed_residual_signal");
+            csv.println("id,reference_time_utc,x,y,vx_px_min,vy_px_min,score,first_half_score,second_half_score,stationary_score,camera_score,ra_deg,dec_deg,speed_arcsec_min,position_angle_deg,possible_catalogue_matches,frame,midpoint_utc,fitted_x,fitted_y,fitted_ra_deg,fitted_dec_deg,scoring_sample_x,scoring_sample_y,centre_unmasked,processed_residual_signal,weak_signal");
             c.progress.expect(findings.presentation().size());
             for (int i = 0; i < findings.presentation().size(); i++) {
                 c.progress.next();
@@ -96,6 +96,7 @@ final class FaintMoverSectionWriter {
                 var entry = findings.presentation().get(i);
                 var candidate = findings.candidates().get(i);
                 String comparisons = entry.catalogueComparisons().stream().map(FaintMoverPresentation.Match::name).collect(java.util.stream.Collectors.joining("; "));
+                boolean weak = WeakSignal.applies(entry.score(), !entry.catalogueComparisons().isEmpty());
                 if (i < cardCount) {
                     String anchor = c.findingAnchor(findings.category(), i + 1);
                     out.println("<div class='detection-card' id='" + anchor + "' style='border-left-color:var(--sp-finding-"
@@ -103,7 +104,9 @@ final class FaintMoverSectionWriter {
                     String title = entry.isTrailed()
                             ? "Trailed faint mover " + entry.id() + " · Unverified" + trailBadgeHtml(entry, c)
                             : "Faint mover " + entry.id() + " · Unverified";
+                    if (weak) title += " · " + WeakSignal.LABEL;
                     out.println("<div class='detection-title'>" + title + "</div>");
+                    if (weak) out.println("<p class='compact-note'>" + escape(WeakSignal.LABEL + ". " + WeakSignal.EXPLANATION) + "</p>");
                     KnownSolarSystemReport.writeFaintMoverIdentification(out, c, entry);
                     writeSummaryMetrics(out, c, entry);
                     if (entry.blink() != null) writeBlink(c, entry);
@@ -131,14 +134,14 @@ final class FaintMoverSectionWriter {
                 var positions = entry.fittedPositions().isEmpty() ? java.util.Collections.<FaintMoverPresentation.Position>singletonList(null) : entry.fittedPositions();
                 for (var p : positions) {
                     var sample = p == null ? null : entry.review().pathSamples().stream().filter(s -> s.frameNumber() == p.frameNumber()).findFirst().orElse(null);
-                    csv.printf(Locale.ROOT, "%s,%s,%.6f,%.6f,%.6f,%.6f,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s%n",
+                    csv.printf(Locale.ROOT, "%s,%s,%.6f,%.6f,%.6f,%.6f,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s%n",
                             entry.id(), Instant.ofEpochMilli(entry.referenceTimeMillis()), entry.x(), entry.y(), entry.vxPixelsPerMinute(), entry.vyPixelsPerMinute(),
                             cell(entry.score()), cell(entry.firstHalfScore()), cell(entry.secondHalfScore()), cell(entry.stationaryScore()), cell(entry.cameraScore()),
                             cell(entry.sky().raDegrees()), cell(entry.sky().decDegrees()), cell(entry.sky().speedArcsecPerMinute()), cell(entry.sky().positionAngleDegrees()),
                             "\"" + comparisons.replace("\"", "\"\"") + "\"", p == null ? "" : p.frameNumber(), p == null ? "" : Instant.ofEpochMilli(p.midpointMillis()),
                             p == null ? "" : cell(p.x()), p == null ? "" : cell(p.y()), p == null ? "" : cell(p.raDegrees()), p == null ? "" : cell(p.decDegrees()),
                             sample == null ? "" : sample.sampleX(), sample == null ? "" : sample.sampleY(), sample == null ? "" : sample.unmasked(),
-                            sample == null ? "" : cell(sample.processedSignal()));
+                            sample == null ? "" : cell(sample.processedSignal()), weak);
                 }
             }
         }

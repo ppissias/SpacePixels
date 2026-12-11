@@ -71,7 +71,7 @@ final class Help {
                             [--workspace <folder>]
                       Lists the objects of each session's latest point and short-trail reports (or the report named):
                       kind, known-object status and names, rate and direction, score, artefact flags (satellite-trail
-                      line, stationary, edge) and observations reduced against the Gaia-checked plate solution. Tracks
+                      line, stationary, edge), the weak-signal note and observations reduced against the Gaia-checked plate solution. Tracks
                       are measured frame by frame; faint movers are measured in sub-stacks with --measure-faint-movers
                       (this reads the frames, so name the ones you need with --ids) and the measurement is saved
                       beside the report, as the Asteroids & Comets window saves it, unless sub-stacks are saved.""";

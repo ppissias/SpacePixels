@@ -16,6 +16,7 @@ import eu.startales.spacepixels.mpc.NearbyKnown;
 import eu.startales.spacepixels.mpc.NightLinks;
 import eu.startales.spacepixels.mpc.RecoveryReport;
 import eu.startales.spacepixels.mpc.ReportedObjects;
+import eu.startales.spacepixels.report.WeakSignal;
 import eu.startales.spacepixels.mpc.SavedMeasurements;
 import eu.startales.spacepixels.mpc.TargetedSearch;
 import eu.startales.spacepixels.platesolve.PlateSolutionCorrection;
@@ -606,12 +607,17 @@ final class ObjectSteps {
      * Artefact flags: {@code satellite-trail line} (a short-trail faint mover sharing its direction, within 4°, with at
      * least three others lying within 80 px across its line: pieces of one trail), {@code stationary} (the faint
      * mover's signal stacks better without motion than with it) and {@code edge} (within {@value #EDGE_PIXELS} px of
-     * the frame border).
+     * the frame border), and the informational {@code weak signal} note (a faint mover scoring below
+     * {@link WeakSignal#SCORE_BELOW} with no known-object match).
      */
     static List<String> flags(ReportedObjects.ReportedObject o, double[] score, Set<String> trailLines, int width, int height) {
         List<String> flags = new ArrayList<>();
         if (trailLines.contains(o.id())) flags.add("satellite-trail line");
         if (score != null && score.length > 1 && score[1] > score[0]) flags.add("stationary");
+        if (o.faintMover() && score != null && WeakSignal.applies(score[0],
+                !o.names().isEmpty() || ReportedObjects.KNOWN.equals(o.status()))) {
+            flags.add("weak signal");
+        }
         if (width > 0 && !o.positions().isEmpty()) {
             double x = o.positions().stream().mapToDouble(ReportedObjects.Position::x).average().orElse(0);
             double y = o.positions().stream().mapToDouble(ReportedObjects.Position::y).average().orElse(0);

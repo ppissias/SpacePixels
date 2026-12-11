@@ -33,8 +33,19 @@ public class ObjectStepsTest {
     @Test public void stationaryAndEdgeFlags() {
         var inside = trailed("FM1", 500, 500, 1, 0);
         var edge = trailed("FM2", 10, 500, 1, 0);
-        assertEquals(List.of("stationary"), ObjectSteps.flags(inside, new double[]{8, 9}, Set.of(), 2046, 4094));
-        assertTrue(ObjectSteps.flags(inside, new double[]{9, 8}, Set.of(), 2046, 4094).isEmpty());
+        assertEquals(List.of("stationary"), ObjectSteps.flags(inside, new double[]{12, 13}, Set.of(), 2046, 4094));
+        assertTrue(ObjectSteps.flags(inside, new double[]{13, 12}, Set.of(), 2046, 4094).isEmpty());
         assertEquals(List.of("satellite-trail line", "edge"), ObjectSteps.flags(edge, null, Set.of("FM2"), 2046, 4094));
+    }
+
+    /** A faint mover scoring below 10 gets the weak-signal note unless it matches a known object. */
+    @Test public void weakSignalNoteOnlyWithoutKnownMatch() {
+        var unknown = trailed("FM1", 500, 500, 1, 0);
+        assertEquals(List.of("weak signal"), ObjectSteps.flags(unknown, new double[]{9.9, 2}, Set.of(), 2046, 4094));
+        assertTrue(ObjectSteps.flags(unknown, new double[]{10, 2}, Set.of(), 2046, 4094).isEmpty());
+        var known = new ReportedObjects.ReportedObject("FM2", ReportedObjects.FAINT_MOVER, ReportedObjects.KNOWN,
+                List.of("11579 Tsujitsuka"), null, List.of(new ReportedObjects.Position(1, 500, 500, null, null)), 100.0, 45.0,
+                new ReportedObjects.Motion(500, 500, 0, 1, 0));
+        assertTrue(ObjectSteps.flags(known, new double[]{8.5, 2}, Set.of(), 2046, 4094).isEmpty());
     }
 }

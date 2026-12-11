@@ -11,6 +11,7 @@ package eu.startales.spacepixels.gui;
 
 import eu.startales.spacepixels.mpc.RecoveryReport;
 import eu.startales.spacepixels.mpc.RecoveryTrackMatch;
+import eu.startales.spacepixels.report.WeakSignal;
 
 import eu.startales.spacepixels.config.AppConfig;
 import eu.startales.spacepixels.config.ApplicationSettings;
@@ -1515,7 +1516,8 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         rows.add(new String[]{"Object", object.id() + " · " + kindLabel});
         rows.add(new String[]{"Status", statusText(status(object))});
         if (object.score() != null && Double.isFinite(object.score())) {
-            rows.add(new String[]{"Score", String.format(Locale.US, "%.1f", object.score())});
+            rows.add(new String[]{"Score", String.format(Locale.US, "%.1f", object.score())
+                    + (weakSignal(object) ? " · " + WeakSignal.LABEL + ". " + WeakSignal.EXPLANATION : "")});
         }
         if (!object.names().isEmpty()) {
             rows.add(new String[]{"Known name", String.join(" or ", object.names()) + predictedMagnitudeSuffix(object)});
@@ -3896,6 +3898,15 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         return KnownObjectIdentification.describe(m);
     }
 
+    /**
+     * Whether a faint mover gets the informational weak-signal note: a score just above the search's minimum and no
+     * known-object match. Unlike the Weak status, it blocks nothing.
+     */
+    static boolean weakSignal(ReportedObjects.ReportedObject object) {
+        return object.faintMover() && WeakSignal.applies(object.score(),
+                !object.names().isEmpty() || ReportedObjects.KNOWN.equals(object.status()));
+    }
+
     /** The report's status, or Weak for a faint mover with a marginal sub-stack. */
     private String status(ReportedObjects.ReportedObject object) {
         var stacks = subStacks.get(object.id());
@@ -4906,7 +4917,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                         + linkedNightsSuffix(nightsOf(object.id()).size(), includedLinkedNightsCount(object));
                 case 5 -> objectKindLabel(object);
                 default -> object.score() != null && Double.isFinite(object.score())
-                        ? String.format(Locale.US, "%.1f", object.score()) : "";
+                        ? String.format(Locale.US, "%.1f", object.score()) + (weakSignal(object) ? " · " + WeakSignal.LABEL : "") : "";
             };
         }
 
