@@ -41,6 +41,23 @@ public class AdesValidationTest {
         assertTrue(AdesValidation.toXml("# version=2022\n# comment\n! line a < b & c\n").contains("<line>a &lt; b &amp; c</line>"));
     }
 
+    /** A file of several blocks becomes one obsBlock per context, each with its own observations. */
+    @Test
+    public void eachContextStartsABlock() {
+        long time = Instant.parse("2022-08-24T05:13:22.149Z").toEpochMilli();
+        var a = new AdesPsv.Context("W84", "A. Tester", List.of("A. Observer"), List.of("A. Tester"), "Reflector", 4.0, "CCD", "CCD", "");
+        var b = new AdesPsv.Context("W84", "A. Tester", List.of("B. Observer"), List.of("A. Tester"), "Reflector", 4.0, "CCD", "CCD", "");
+        var first = new MpcObservation(1, time, 120_000, 10, 20, 357.2, -1.8, 0.05, 0.05, "Gaia3", "");
+        var second = new MpcObservation(1, time + 86_400_000L, 120_000, 10, 20, 357.0, -1.9, 0.05, 0.05, "Gaia3", "");
+        String xml = AdesValidation.toXml(AdesPsv.write(List.of(
+                new AdesPsv.Block(a, List.of(new AdesPsv.Tracklet(null, null, "S082403", List.of(first)))),
+                new AdesPsv.Block(b, List.of(new AdesPsv.Tracklet(null, null, "S082403", List.of(second)))))));
+        assertEquals(xml, 2, xml.split("<obsBlock>", -1).length - 1);
+        int secondBlock = xml.lastIndexOf("<obsBlock>");
+        assertTrue(xml, xml.indexOf("A. Observer") < secondBlock && xml.indexOf("2022-08-24T") < secondBlock);
+        assertTrue(xml, xml.indexOf("B. Observer") > secondBlock && xml.indexOf("2022-08-25T") > secondBlock);
+    }
+
     /** A schema's complaints come back as text; a file it accepts gives none. */
     @Test
     public void validatesAgainstTheSchema() throws Exception {

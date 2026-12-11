@@ -36,10 +36,14 @@ public final class AdesValidation {
 
     private AdesValidation() { }
 
-    /** The PSV as ADES XML, one observation block, without validation. */
+    /**
+     * The PSV as ADES XML, without validation: one observation block per context, a context line after data lines
+     * starting the next block.
+     */
     public static String toXml(String psv) {
         var lines = psv.replace("\r", "").lines().toList();
         String version = "2022";
+        var blocks = new StringBuilder();
         var context = new StringBuilder();
         String open = null;
         List<String> columns = null;
@@ -50,6 +54,12 @@ public final class AdesValidation {
             if (line.startsWith("# version=")) {
                 version = line.substring("# version=".length()).strip();
             } else if (line.startsWith("#")) {
+                if (columns != null) {
+                    blocks.append(block(context, data));
+                    context.setLength(0);
+                    data.setLength(0);
+                    columns = null;
+                }
                 if (open != null) context.append("</").append(open).append('>');
                 open = line.substring(1).strip();
                 context.append('<').append(open).append('>');
@@ -74,8 +84,12 @@ public final class AdesValidation {
             }
         }
         if (open != null) context.append("</").append(open).append('>');
-        return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<ades version=\"" + escape(version) + "\"><obsBlock><obsContext>"
-                + context + "</obsContext><obsData>" + data + "</obsData></obsBlock></ades>\n";
+        blocks.append(block(context, data));
+        return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<ades version=\"" + escape(version) + "\">" + blocks + "</ades>\n";
+    }
+
+    private static String block(CharSequence context, CharSequence data) {
+        return "<obsBlock><obsContext>" + context + "</obsContext><obsData>" + data + "</obsData></obsBlock>";
     }
 
     /**
