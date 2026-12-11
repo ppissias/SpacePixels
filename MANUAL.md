@@ -981,7 +981,7 @@ The configured Find_Orb path is shown below the buttons, and the side panel summ
 
 The **Follow-up planner** window opens on the first dark hours after the latest observation and has four tabs:
 
-- **Sky from your site** shows the whole sky as you would see it looking up, with the zenith in the middle, the horizon at the edge, north up and east to the left. It draws the bright stars, the Moon, and the object's path through the night. The dark window is shown above the chart. **Fit tonight** focuses the timeline on that night. **Full forecast** restores the whole interval.
+- **Sky from your site** shows the whole sky as you would see it looking up, with the zenith in the middle, the horizon at the edge, north up and east to the left. It draws the bright stars, the Moon, and the object's path through the night. The dark window is shown above the chart. **Zoom to this night** shows only that night on the timeline. **Zoom to all nights** shows the whole forecast again.
 
   ![Sky from your site with the Moon, predicted asteroid path and timeline](docs/images/manual/ui-follow-up-sky.png)
 

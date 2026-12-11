@@ -145,6 +145,7 @@ final class FollowUpPlanner extends JDialog {
     private RecoveryEphemeris.Direction gaiaCentre;
     private double gaiaWidthDegrees;
     private FollowUpSkyViews.Scene scene;
+    private final JButton zoomNight = new JButton("Zoom to this night");
     private boolean refitRequired;
     private boolean resetPlanStart;
 
@@ -187,13 +188,24 @@ final class FollowUpPlanner extends JDialog {
         startForecast(null);
     }
 
+    private static final java.time.format.DateTimeFormatter NIGHT_DAY =
+            java.time.format.DateTimeFormatter.ofPattern("d MMM", java.util.Locale.ROOT).withZone(java.time.ZoneOffset.UTC);
+
+    /** The tooltip naming the night the time line zooms to, by its UTC dates. */
+    static String zoomNightTip(FollowUpForecast.Window night) {
+        if (night == null) return "Show only the selected night on the time line";
+        String start = NIGHT_DAY.format(night.start()), end = NIGHT_DAY.format(night.end());
+        return "Show only the night of " + (start.equals(end) ? start : start + " – " + end) + " (UTC) on the time line";
+    }
+
     private void build() {
         header.setBorder(BorderFactory.createEmptyBorder(UiStyle.space(6), UiStyle.space(8), UiStyle.space(4), UiStyle.space(8)));
-        JButton fitTonight = new JButton("Fit tonight");
-        fitTonight.addActionListener(e -> timeline.focusNight(scene == null ? null : scene.night()));
-        JButton fullRange = new JButton("Full forecast");
-        fullRange.addActionListener(e -> timeline.focusNight(null));
-        tabs.addTab("Sky from your site", view(dome, row(darkWindow, fitTonight, fullRange)));
+        zoomNight.setToolTipText(zoomNightTip(null));
+        zoomNight.addActionListener(e -> timeline.focusNight(scene == null ? null : scene.night()));
+        JButton allNights = new JButton("Zoom to all nights");
+        allNights.setToolTipText("Show every night of the forecast on the time line");
+        allNights.addActionListener(e -> timeline.focusNight(null));
+        tabs.addTab("Sky from your site", view(dome, row(darkWindow, zoomNight, allNights)));
         JButton fitField = new JButton("Fit field");
         fitField.addActionListener(e -> chart.fitField());
         JCheckBox samples = new JCheckBox("Orbit samples", true);
@@ -633,6 +645,7 @@ final class FollowUpPlanner extends JDialog {
             SwingUtilities.invokeLater(() -> {
                 if (sceneGeneration.get() != generation) return;
                 scene = next;
+                zoomNight.setToolTipText(zoomNightTip(next.night()));
                 dome.show(next);
                 chart.show(next);
                 details.setText(detailsHtml(next));

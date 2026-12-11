@@ -200,4 +200,12 @@ public class FollowUpPlannerTest {
         String until = FollowUpPlanner.fieldReachHtml(new eu.startales.spacepixels.mpc.FollowUpForecast.FieldReach(night, false));
         assertTrue(until, until.contains("Observe by the night ending " + FollowUpSkyViews.TIME.format(night.end())));
     }
+
+    /** The zoom button's tooltip names the night by its UTC dates. */
+    @Test public void zoomTooltipNamesTheNight() {
+        var night = new eu.startales.spacepixels.mpc.FollowUpForecast.Window(Instant.parse("2026-12-14T19:00:00Z"),
+                Instant.parse("2026-12-15T03:10:00Z"));
+        assertEquals("Show only the night of 14 Dec – 15 Dec (UTC) on the time line", FollowUpPlanner.zoomNightTip(night));
+        assertEquals("Show only the selected night on the time line", FollowUpPlanner.zoomNightTip(null));
+    }
 }
