@@ -969,6 +969,8 @@ What you enter under **At the MPC** is saved beside the report as `mpc_records.j
 
 **Follow-up planner…** shows where the fitted object will be on the following nights and how uncertain that is, to plan your next observations: select its measured observations, choose **Compute orbit**, then **Follow-up planner…**. See [Follow-up planner](#follow-up-planner).
 
+The last orbit computed for each object is saved beside the report (`orbits.json`, with the possible orbits behind its uncertainty). When you open **Asteroids & Comets** again, the orbit is shown with the time it was computed, and **Follow-up planner…** opens on it at once, with no new fit. It is shown only while a new fit would use the same observations: if you tick or untick an observation, link or unlink a night (also from the command line), measure the sub-stacks again or change the site, the window says the orbit was fitted to other observations and asks you to compute it again. A trial orbit with an ITF tracklet is not saved.
+
 Predictions use N-body propagation (Sun plus Venus, Earth–Moon, Mars, Jupiter and Saturn) with iterated light travel time. For built-in fits, the 3σ LOV ellipse encloses the posterior-weighted recovery orbit ensemble (99.5% credible region on short arcs) along its sky major and minor axes. When a plate solution is available, SpacePixels compares the LOV against your camera’s field of view and prints **multi-panel LOV mosaic pointings** (with 20% overlap) whenever the uncertainty exceeds a single frame, alongside an **Exposure guide** showing the maximum exposure to stay point-like versus short-trail search range. **Check MPC ITF…** adds same-night and nearby-night candidates to the plan table; you can also select any ITF row in the **Nearby & MPC ITF matches** table (or double-click it) and click **Test orbit with ITF…** to run a **read-only trial orbit** combining your observations with the ITF tracklet (treated geocentrically), check the RMS link verdict, view it in 3D, or open the **Follow-up planner for the trial orbit…** without ever exporting the ITF observations as your own. After observing, use **Link another night…** to compare measured objects against the fitted orbit at their observation time and site — showing position offset, whether the candidate lies inside the LOV ellipse, and sky rate/PA differences (`Δv`, `ΔPA`). Review the motion and images, save the link and fit again to include the new night.
 
 The configured Find_Orb path is shown below the buttons, and the side panel summarises the fitted orbit in one line. A resizable **Orbit** window (**Show orbit** reopens it) shows the elements with their 1σ uncertainties, orbital period, residual RMS, near-Earth orbit probability and Earth MOID, alongside an interactive 3D view of the orbit, the Sun and the planets (Mercury through Neptune on inclined 3D orbits). Drag to rotate, scroll (or use **−**, **+** and **Fit orbit**) to zoom from close Earth encounters to the outer Solar System, Shift-drag or right-drag to pan, and switch between **3D**, **Top**, **Edge-on**, **Reset** and **Center** (**Sun**, **Object** or **Earth**, with a 1 LD lunar ring around Earth during close near-Earth flybys). Portions of the orbit above the ecliptic are drawn solid and portions below are dashed, with optional ecliptic grid and vertical height stems, planet and node labels, an Earth–object sightline, a motion trail and (for built-in fits) the **Uncertainty cloud**. Use **Play** / **Pause**, **Rev**, the speed selector, the timeline slider and **Epoch** to animate the object and planets in time; when the object is linked to other nights, **Compare this night alone** animates the single-night preliminary orbit (dashed violet) alongside the revised multi-night orbit so their divergence can be seen in 3D. **Save picture…** saves the current 3D view as a high-resolution PNG. Changing the selected observations drops the fit. An orbit from one night is very uncertain (on one test night, a = 2.36 ± 1.09 AU for an inner main-belt asteroid), and a good fit does not prove an object is real. With the object linked to other nights, the fit uses them too (see [Objects seen on more than one night](#objects-seen-on-more-than-one-night)). For a known object, its JPL object-details link opens JPL's own orbit viewer.
@@ -1027,7 +1029,8 @@ Under **Recovery** it says how frames taken at that time would recover the objec
 Open **Site & camera** to plan for another telescope:
 - The site and camera start as the report's.
 - **Use this site** predicts from the latitude, longitude and height you enter. **Report's site** goes back to the report's.
-- **Use** takes the camera field you enter.
+- **Use** takes the camera field you enter. **Report's camera** goes back to the report's.
+- A site or camera you set here is kept in your settings and used for every object, until you choose the report's again. The summary under **Site & camera** marks it.
 
 Without a site, the predictions are geocentric, without altitude or dark hours.
 
@@ -1073,21 +1076,7 @@ The bright stars are the 119,625 stars of the HYG database (Hipparcos, Yale Brig
 
 Open **Linked nights…** in the planner or Asteroids & Comets to review each visit's UTC range, source report, track ID, identification and the number of measurements used in the fit. The table distinguishes a detection track, a faint mover and a targeted recovery. **Open source** shows the original report.
 
-Select a row and choose **Unlink this night…** to remove that visit from the object's linked group. The confirmation lists the visits that will stay linked. The source report stays available. A successful built-in refit updates the timeline, observing windows and any saved follow-up entry from the newest observation still used. If the remaining data need a manual refit, **Refit required** appears until you compute the orbit again.
-
-##### Follow-up list
-
-**Add to follow-up list** in the planner's side panel puts the object on your follow-up list; **Remove from follow-up list** takes it off. Nothing is added by itself. The list is kept in one file in your settings folder (`spacepixels_follow_up_list.json`), with the orbit, site, camera and observations the planner needs.
-
-**Follow-up list**, at the top right of the main window beside **Agent ▾**, opens the list without a report or session. For each object it gives:
-- the latest observation;
-- the next dark window in which the object is 15° or more up;
-- until when the prediction is usable (2° or 60 days, as in the planner);
-- when it was added.
-
-**Open planner** (or a double-click) opens the planner on the object without its report. Opened this way, the planner has no **Open 3D orbit**, no MPC ITF lines, and cannot keep a recovered night. Open the report for those. **Remove** takes the object off the list.
-
-An entry keeps the orbit as it was when added. Opening the object's planner from its report again updates the entry, for example with a newly linked night, and so do a refit after linking or unlinking a night and **Compute orbit** in Asteroids & Comets. An entry also remembers which linked nights its orbit was fitted on. When they change afterwards, for example when a night is linked from the command line or another report, the list shows **Out of date** and opens the planner only after the orbit is computed again. A planner opened from the list saves its site and camera only while the entry still holds the orbit it shows, so it cannot overwrite a newer fit.
+Select a row and choose **Unlink this night…** to remove that visit from the object's linked group. The confirmation lists the visits that will stay linked. The source report stays available. A successful built-in refit updates the timeline and observing windows from the newest observation still used, and saves the new orbit beside the report. If the remaining data need a manual refit, **Refit required** appears until you compute the orbit again.
 
 #### Light curves of moving objects
 
