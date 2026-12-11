@@ -34,6 +34,8 @@ public class AppConfig {
         copy.mpcComment = mpcComment;
         copy.mpcEmail = mpcEmail;
         copy.findOrbExecutable = findOrbExecutable;
+        copy.followUpSite = followUpSite;
+        copy.followUpCamera = followUpCamera;
         copy.gpuMode = gpuMode;
         copy.gpuDeviceId = gpuDeviceId;
         return copy;
@@ -86,6 +88,13 @@ public class AppConfig {
     public String mpcEmail = "";
     /** Bill Gray's command-line Find_Orb (fo64.exe on Windows), in the folder of the console Find_Orb; empty when not installed. */
     public String findOrbExecutable = "";
+    /**
+     * The Follow-up planner's own observing site, for planning with another telescope, as "latitude longitude altitude"
+     * (degrees north and east, metres); empty: each report's site. The same for every object.
+     */
+    public String followUpSite = "";
+    /** The Follow-up planner's own camera field, "width height" in arcminutes; empty: each report's camera. */
+    public String followUpCamera = "";
     /** Default GPU compute mode when absent or invalid. */
     public static final String DEFAULT_GPU_MODE = "AUTO";
     /** Compute policy for the faint-mover first pass: AUTO, GPU, or CPU. */

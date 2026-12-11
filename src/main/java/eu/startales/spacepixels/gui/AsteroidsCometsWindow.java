@@ -1833,7 +1833,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         if (choice == 0) {
             openFollowUpPlanner(object.id() + " (ITF trial " + tr.label() + ")", orbit, trial.solution().recoverySamples(), 2,
                     latest, observedPositions(chosenObservations(object), List.of()), itfMatches.get(object.id()), camera,
-                    object.id() + "_itf_trial", object.faintMover(), null, null, null);
+                    object.id() + "_itf_trial", object.faintMover(), null, null);
         } else if (choice == 1) {
             var dialog = new OrbitViewerDialog(this, report.folder(),
                     (action, done) -> writeOnWorker(action::write, done),
@@ -2930,8 +2930,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         var recoveryEnsemble = orbitRecoverySamples.getOrDefault(id, orbitSamples.getOrDefault(id, List.of()));
         openFollowUpPlanner(id, orbit, recoveryEnsemble, orbitNights.getOrDefault(id, 1), latest,
                 visitFit.positions(), itfMatches.get(id), recoveryCameraContext(shown), id,
-                shown.faintMover(), recoveryKeeper(id), new FollowUpList.Listing(FollowUpList.standard(), report.folder(), id,
-                        id + " · " + NIGHT.format(Instant.ofEpochMilli(report.sessionStartMillis())) + " · " + report.folder().getName(), true), jd -> {
+                shown.faintMover(), recoveryKeeper(id), jd -> {
                     showOrbitWindow();
                     if (orbitWindow != null) orbitWindow.showTime(jd);
                 });
@@ -2946,28 +2945,36 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                 orbitNights.getOrDefault(id, 1), Instant.ofEpochMilli(visitFit.latest(report.sessionStartMillis())),
                 visitFit.positions(), null);
         if (followUpPlanner != null && followUpPlanner.plans(id)) followUpPlanner.installUpdatedFit(outcome);
-        saveListedFit(id, outcome);
     }
 
-    /** Updates a saved follow-up entry even if the corresponding planner is closed. */
-    private void saveListedFit(String id, SessionSearchPanel.LinkOutcome outcome) {
-        File folder = report.folder();
-        writeOnWorker(() -> {
-            var list = FollowUpList.standard();
-            if (outcome.orbit() == null) list.requireRefit(FollowUpList.key(folder, id));
-            else list.updateFit(folder, id, outcome.orbit(), outcome.samples(), outcome.nights(), outcome.latest(), outcome.observed());
+    /** The planner's own site and camera, kept in the application settings for every object; null without settings. */
+    private FollowUpPlanner.SetupStore plannerSetup() {
+        if (settings == null) return null;
+        return new FollowUpPlanner.SetupStore() {
+            @Override public String site() { return settings.getConfig().followUpSite; }
+            @Override public String camera() { return settings.getConfig().followUpCamera; }
+            @Override public void saveSite(String site) { saveSetup(config -> config.followUpSite = site); }
+            @Override public void saveCamera(String camera) { saveSetup(config -> config.followUpCamera = camera); }
+        };
+    }
+
+    /** Changes the planner's setup in the application settings and writes them on the settings queue. */
+    private void saveSetup(java.util.function.Consumer<AppConfig> change) {
+        change.accept(settings.getConfig());
+        AppConfig snapshot = settings.getConfig().copy();
+        storage.submit("Application defaults", () -> {
+            settings.save(snapshot);
             return null;
-        }, problem -> {
-            if (problem != null) nightsLabel.setHtml(escape("The follow-up list was not refreshed: " + problem));
-        });
+        }).whenComplete((ignored, failure) -> EventQueue.invokeLater(() -> {
+            if (!closed && failure != null) problemsArea.setText("The planner's site and camera were not saved: " + failure.getMessage());
+        }));
     }
 
     /** Opens the Follow-up planner for an orbit, replacing one already open. */
     private void openFollowUpPlanner(String id, FindOrb.Orbit orbit, List<FindOrb.Orbit> ensemble, int nights, long latest,
                                      List<FollowUpSkyViews.Observed> observed, MpcItfCatalog.FindingMatches itf,
                                      RecoveryPlanner.CameraContext camera, String saveId, boolean faintMover,
-                                     SessionSearchPanel.Keeper recovered, FollowUpList.Listing listing,
-                                     java.util.function.DoubleConsumer open3dAtJd) {
+                                     SessionSearchPanel.Keeper recovered, java.util.function.DoubleConsumer open3dAtJd) {
         if (followUpPlanner != null) followUpPlanner.dispose();
         var appConfigSnapshot = settings == null ? null : settings.getConfig().copy();
         var inputs = new FollowUpPlanner.Inputs(id, orbit, ensemble, nights, Instant.ofEpochMilli(latest), resolvedSite(), camera,
@@ -2977,7 +2984,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                         .fetchStars(field, magnitude, appConfigSnapshot == null
                                 ? eu.startales.spacepixels.skycatalog.GaiaRelease.DEFAULT
                                 : appConfigSnapshot.skyCatalogueGaiaRelease()),
-                faintMover, recovered, listing, settings == null ? null : settings::getConfig, cloudSpread);
+                faintMover, recovered, plannerSetup(), settings == null ? null : settings::getConfig, cloudSpread);
         followUpPlanner = new FollowUpPlanner(this, inputs);
         followUpPlanner.addWindowListener(new java.awt.event.WindowAdapter() {
             @Override public void windowClosed(java.awt.event.WindowEvent e) {
@@ -4483,7 +4490,6 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                             bundle.visits().positions(),
                             bundle.note());
                     onComplete.accept(outcome, null);
-                    saveListedFit(objectId, outcome);
                 } catch (Exception e) {
                     Throwable cause = e.getCause() == null ? e : e.getCause();
                     String problem = cause.getMessage() == null ? cause.getClass().getSimpleName() : cause.getMessage();

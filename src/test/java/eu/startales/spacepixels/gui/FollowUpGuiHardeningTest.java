@@ -28,17 +28,19 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeFalse;
 
 /**
  * Verifies F53 GUI hardening fixes: safe {@code Save plan…} when {@code savePlan} is null, clearing {@code keptFolder}
- * on session switch/re-search, honest async link failure/retry + refit installation into {@link FollowUpPlanner} and
- * {@link FollowUpList}, custom site/camera persistence to {@link FollowUpList}, and nominal-only uncertainty messaging.
+ * on session switch/re-search, honest async link failure/retry + refit installation into {@link FollowUpPlanner},
+ * site and camera kept for every object, and nominal-only uncertainty messaging.
  */
 public class FollowUpGuiHardeningTest {
 
@@ -100,19 +102,16 @@ public class FollowUpGuiHardeningTest {
         }
     }
 
-    /** Async link failure reports error with Retry linking; retry success installs the refitted orbit into planner and list. */
+    /** Async link failure reports error with Retry linking; retry success installs the refitted orbit into the planner. */
     @Test
-    public void asyncLinkFailureOffersRetryAndSuccessUpdatesPlannerAndList() throws Exception {
+    public void asyncLinkFailureOffersRetryAndSuccessUpdatesPlanner() throws Exception {
         assumeFalse("needs a display", GraphicsEnvironment.isHeadless());
         var solution = TargetedSearchTest.solution(0.0066);
         File session = temporary.newFolder("session_link");
         TargetedSearchTest.writeSession(session, solution, TargetedSearchTest.EPOCH.plus(Duration.ofDays(3)), 12,
                 Duration.ofMinutes(5), 12, solution.recoverySamples().getLast());
 
-        var list = new FollowUpList(new File(temporary.getRoot(), FollowUpList.FILE_NAME));
-        File report = temporary.newFolder("detections_link");
         Instant latest = FollowUpPlannerTest.EPOCH.plus(Duration.ofDays(80));
-        var listing = new FollowUpList.Listing(list, report, "T1", "T1", true);
 
         AtomicInteger attempts = new AtomicInteger();
         var updatedOrbit = FollowUpPlannerTest.orbit(3.05);
@@ -139,15 +138,11 @@ public class FollowUpGuiHardeningTest {
 
         var inputs = new FollowUpPlanner.Inputs("T1", solution.orbit(), solution.recoverySamples(), 1, latest,
                 TargetedSearchTest.SITE, new RecoveryPlanner.CameraContext(60, 40, 2.5),
-                List.of(), null, null, null, null, null, false, keeper, listing, null);
+                List.of(), null, null, null, null, null, false, keeper, null, null);
         var plannerRef = new AtomicReference<FollowUpPlanner>();
         SwingUtilities.invokeAndWait(() -> plannerRef.set(new FollowUpPlanner(null, inputs)));
         FollowUpPlanner planner = plannerRef.get();
         try {
-            // Put object on follow-up list so we verify refit propagates there too.
-            SwingUtilities.invokeAndWait(() -> planner.listButton().doClick());
-            assertEquals(1, list.entries().getFirst().nights());
-
             SessionSearchPanel tab = planner.searchPanel();
             SwingUtilities.invokeAndWait(() -> tab.open(session));
             tab.awaitWork();
@@ -174,31 +169,32 @@ public class FollowUpGuiHardeningTest {
                     tab.verdictText().contains("Orbit refitted (2 nights)"));
             assertEquals(2, planner.activeNights());
             assertEquals(updatedOrbit, planner.activeOrbit());
-            assertEquals("Follow-up list entry must update with refitted orbit", 2, list.entries().getFirst().nights());
-            assertEquals(updatedOrbit, list.entries().getFirst().orbit());
         } finally {
             SwingUtilities.invokeAndWait(planner::dispose);
         }
     }
 
-    /** Custom site and camera edits in {@link FollowUpPlanner} are persisted when adding or updating {@link FollowUpList}. */
+    /** A site and camera set under Site & camera are kept for every object, until the report's are chosen again. */
     @Test
-    public void customSiteAndCameraEditsPersistToFollowUpList() throws Exception {
+    public void siteAndCameraAreKeptForEveryObject() throws Exception {
         assumeFalse("needs a display", GraphicsEnvironment.isHeadless());
-        var list = new FollowUpList(new File(temporary.getRoot(), FollowUpList.FILE_NAME));
-        File report = temporary.newFolder("detections_custom");
+        var kept = new String[]{"", ""};
+        var store = new FollowUpPlanner.SetupStore() {
+            @Override public String site() { return kept[0]; }
+            @Override public String camera() { return kept[1]; }
+            @Override public void saveSite(String site) { kept[0] = site; }
+            @Override public void saveCamera(String camera) { kept[1] = camera; }
+        };
         Instant latest = FollowUpPlannerTest.EPOCH.plus(Duration.ofDays(80));
-        var listing = new FollowUpList.Listing(list, report, "T9", "T9", true);
-        var inputs = new FollowUpPlanner.Inputs("T9", FollowUpPlannerTest.orbit(3.0), FollowUpPlannerTest.ensemble(), 1,
-                latest, FollowUpPlannerTest.ATHENS, new RecoveryPlanner.CameraContext(60, 40, 2.5),
-                List.of(), null, null, null, null, null, false, null, listing, null);
+        java.util.function.Function<String, FollowUpPlanner.Inputs> inputs = id -> new FollowUpPlanner.Inputs(id,
+                FollowUpPlannerTest.orbit(3.0), FollowUpPlannerTest.ensemble(), 1, latest, FollowUpPlannerTest.ATHENS,
+                new RecoveryPlanner.CameraContext(60, 40, 2.5), List.of(), null, null, null, null, null, false, null, store, null);
 
         var plannerRef = new AtomicReference<FollowUpPlanner>();
-        SwingUtilities.invokeAndWait(() -> plannerRef.set(new FollowUpPlanner(null, inputs)));
+        SwingUtilities.invokeAndWait(() -> plannerRef.set(new FollowUpPlanner(null, inputs.apply("T9"))));
         FollowUpPlanner planner = plannerRef.get();
         try {
             planner.awaitWork();
-            // Edit site & camera BEFORE adding to list.
             SwingUtilities.invokeAndWait(() -> {
                 planner.latitudeField().setText("-24.6");
                 planner.longitudeField().setText("-70.4");
@@ -206,35 +202,40 @@ public class FollowUpGuiHardeningTest {
                 planner.fieldWidthField().setText("120");
                 planner.fieldHeightField().setText("80");
                 planner.applyCamera();
-                planner.listButton().doClick();
             });
             planner.awaitWork();
-
-            FollowUpList.Entry first = list.entries().getFirst();
-            assertEquals(-24.6, first.site().latitudeDeg(), 1e-6);
-            assertEquals(-70.4, first.site().longitudeDeg(), 1e-6);
-            assertEquals(120.0, first.camera().fovWidthArcmin(), 1e-6);
-            assertEquals(80.0, first.camera().fovHeightArcmin(), 1e-6);
-
-            // Edit site & camera AFTER adding to list: existing entry updates automatically.
-            SwingUtilities.invokeAndWait(() -> {
-                planner.latitudeField().setText("28.76");
-                planner.longitudeField().setText("-17.89");
-                planner.applySite();
-                planner.fieldWidthField().setText("45");
-                planner.fieldHeightField().setText("30");
-                planner.applyCamera();
-            });
-            planner.awaitWork();
-
-            FollowUpList.Entry updated = list.entries().getFirst();
-            assertEquals(28.76, updated.site().latitudeDeg(), 1e-6);
-            assertEquals(-17.89, updated.site().longitudeDeg(), 1e-6);
-            assertEquals(45.0, updated.camera().fovWidthArcmin(), 1e-6);
-            assertEquals(30.0, updated.camera().fovHeightArcmin(), 1e-6);
         } finally {
             SwingUtilities.invokeAndWait(planner::dispose);
         }
+        assertEquals(-24.6, FollowUpPlanner.storedSite(kept[0]).latitudeDeg(), 1e-6);
+        assertEquals(-70.4, FollowUpPlanner.storedSite(kept[0]).longitudeDeg(), 1e-6);
+        assertArrayEquals(new double[]{120, 80}, FollowUpPlanner.storedCamera(kept[1]), 1e-6);
+
+        // Another object's planner opens with them; choosing the report's again clears them.
+        SwingUtilities.invokeAndWait(() -> plannerRef.set(new FollowUpPlanner(null, inputs.apply("T10"))));
+        FollowUpPlanner other = plannerRef.get();
+        try {
+            other.awaitWork();
+            assertEquals(-24.6, other.site().latitudeDeg(), 1e-6);
+            assertEquals(FollowUpPlanner.OWN_SETUP, other.site().source());
+            assertEquals(120, other.cameraWidth(), 1e-6);
+            assertEquals(80, other.cameraHeight(), 1e-6);
+            SwingUtilities.invokeAndWait(() -> {
+                other.latitudeField().setText(String.valueOf(FollowUpPlannerTest.ATHENS.latitudeDeg()));
+                other.longitudeField().setText(String.valueOf(FollowUpPlannerTest.ATHENS.longitudeDeg()));
+                other.applySite();
+                other.useReportCamera();
+            });
+            other.awaitWork();
+            assertSame(FollowUpPlannerTest.ATHENS, other.site());
+            assertEquals(60, other.cameraWidth(), 1e-6);
+        } finally {
+            SwingUtilities.invokeAndWait(other::dispose);
+        }
+        assertEquals("", kept[0]);
+        assertEquals("", kept[1]);
+        assertNull(FollowUpPlanner.storedSite("not a site"));
+        assertNull(FollowUpPlanner.storedCamera("0 40"));
     }
 
     /** A nominal-only planner (empty ensemble, e.g. Find_Orb) states sky uncertainty is unavailable instead of "within 3′". */
