@@ -22,6 +22,9 @@ import eu.startales.spacepixels.fits.WcsSolutionResolver;
 import eu.startales.spacepixels.platesolve.PlateSolveService;
 import eu.startales.spacepixels.platesolve.SessionSolving;
 import eu.startales.spacepixels.mpc.FindOrb;
+import eu.startales.spacepixels.mpc.NightLinks;
+import eu.startales.spacepixels.mpc.ReportedObjects;
+import eu.startales.spacepixels.platesolve.PlateSolutionCorrection;
 import eu.startales.spacepixels.mpc.PredictionReach;
 import eu.startales.spacepixels.mpc.RecoveryReport;
 import eu.startales.spacepixels.mpc.TargetedSearch;
@@ -36,9 +39,11 @@ import java.awt.*;
 import java.awt.geom.Ellipse2D;
 import java.awt.image.BufferedImage;
 import java.io.File;
+import java.io.IOException;
 import java.io.Reader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -110,6 +115,21 @@ final class SessionSearchPanel extends JPanel {
         /** Convenience synchronous hook for callers/tests that do not need async completion or refitting. */
         default void link(File folder) { }
 
+        /** Whether the caller can open and link a saved report track. */
+        default boolean canLinkTrack() { return false; }
+
+        /** Opens the linked visits for the object, when the caller owns its report. */
+        default void showLinkedVisits() { }
+
+        /** Report label for the last selected measurement used by the active orbit. */
+        default String latestObservationSource() { return null; }
+
+        /** Opens the saved source report on the event thread. */
+        default void reviewTrack(NightLinks.Ref source) { }
+
+        /** Links a reviewed detection track and refits the active orbit. */
+        default void linkTrack(NightLinks.Ref source, BiConsumer<LinkOutcome, String> onComplete) { }
+
         /** Asks the known-object services about the find and records the answer; on the search thread, may take a minute. */
         RecoveryReport.Info checkKnown(File folder) throws Exception;
     }
@@ -121,7 +141,7 @@ final class SessionSearchPanel extends JPanel {
     private final JLabel folderLabel = new JLabel("No session chosen.");
     private final JLabel planLabel = new JLabel(" ");
     private final JButton choose = new JButton("Choose session…");
-    private final JButton search = new JButton("Search");
+    private final JButton search = new JButton("Run targeted search");
     private final JButton wide = new JButton("Search the whole ellipse anyway");
     private final JButton cancel = new JButton("Stop");
     private final Supplier<AppConfig> config;
@@ -173,8 +193,23 @@ final class SessionSearchPanel extends JPanel {
     SearchStep searchStep = TargetedSearch::search;
 
     private final JLabel verdictLabel = new JLabel(" ");
-    private final JPanel pictures = new JPanel(new FlowLayout(FlowLayout.LEFT, UiStyle.space(8), UiStyle.space(4)));
+    private final JPanel pictures = new WrappingControlsPanel(UiStyle.space(8), UiStyle.space(4));
     private final JLabel measuredLabel = new JLabel(" ");
+    private final JLabel stage = new JLabel("Choose a session");
+    private final JLabel reportStatus = new JLabel(" ");
+    private final JLabel trackDetails = new JLabel(" ");
+    private final JLabel sessionDetails = new JLabel(" ");
+    private final JButton showOnTimeline = new JButton("Show on timeline");
+    private Instant sessionMidpoint;
+    private final JComboBox<String> reports = new JComboBox<>();
+    private final JComboBox<SessionReportEvidence.Track> tracks = new JComboBox<>();
+    private final JButton reviewTrack = new JButton("Review track");
+    private final JButton linkTrack = new JButton("Link this track…");
+    private List<File> availableReports = List.of();
+    private File selectedReport;
+    private boolean fillingReports;
+    private boolean selectingReport;
+    private NightLinks.Ref linkedTrack;
 
     private File prepared;
     private TargetedSearch.SessionPath path;
@@ -187,8 +222,10 @@ final class SessionSearchPanel extends JPanel {
     private boolean linking;
     private boolean linkFailed;
     private boolean runningCanStop;
+    private boolean fitAvailable = true;
     private volatile AtomicBoolean running;
     private volatile Future<?> currentTask;
+    private volatile AtomicBoolean taskStarted;
 
     /**
      * @param fit    the orbit and ensemble searched for (asked for when a session is chosen)
@@ -265,10 +302,16 @@ final class SessionSearchPanel extends JPanel {
                 + "detected there: a few frames, or an object too faint to be detected on its own. The session's frames "
                 + "must be prepared and plate-solved, as for detection.</div></html>")));
         top.add(left(row(choose, folderLabel)));
+        top.add(left(row(sessionDetails, showOnTimeline)));
+        top.add(left(row(reports)));
+        top.add(left(reportStatus));
+        top.add(left(row(tracks, reviewTrack, linkTrack)));
+        top.add(left(trackDetails));
+        top.add(left(row(stage, cancel)));
         top.add(left(planLabel));
         top.add(left(row(prepareButton, solverLabel, solverChoice)));
         top.add(left(progressRow));
-        top.add(left(row(search, wide, cancel)));
+        top.add(left(row(search, wide)));
         top.add(Box.createVerticalStrut(UiStyle.space(6)));
         top.add(left(verdictLabel));
         top.add(left(row(keep, retryLink, checkKnown)));
@@ -277,13 +320,31 @@ final class SessionSearchPanel extends JPanel {
         JPanel body = new JPanel(new BorderLayout());
         body.add(pictures, BorderLayout.NORTH);
         body.add(measuredLabel, BorderLayout.CENTER);
-        JPanel holder = new JPanel(new BorderLayout());
-        holder.add(body, BorderLayout.NORTH);
+        JPanel holder = new WidthTrackingPanel();
+        holder.add(top, BorderLayout.NORTH);
+        holder.add(body, BorderLayout.CENTER);
 
-        add(top, BorderLayout.NORTH);
         JScrollPane scroll = new JScrollPane(holder);
         scroll.setBorder(BorderFactory.createEmptyBorder());
         add(scroll, BorderLayout.CENTER);
+        reports.setPrototypeDisplayValue("detections_00000000_000000");
+        reports.setToolTipText("Detection report and its exposure set");
+        reports.addActionListener(e -> {
+            if (fillingReports || reports.getSelectedIndex() < 0) return;
+            selectingReport = true;
+            try {
+                open(availableReports.get(reports.getSelectedIndex()));
+            } finally {
+                selectingReport = false;
+            }
+        });
+        tracks.setPreferredSize(new Dimension(UiStyle.space(260), tracks.getPreferredSize().height));
+        tracks.addActionListener(e -> showTrackEvidence());
+        reviewTrack.addActionListener(e -> {
+            var track = (SessionReportEvidence.Track) tracks.getSelectedItem();
+            if (track != null && kept != null) kept.reviewTrack(track.source());
+        });
+        linkTrack.addActionListener(e -> linkSelectedTrack());
         showState();
     }
 
@@ -293,7 +354,7 @@ final class SessionSearchPanel extends JPanel {
     }
 
     private static JPanel row(JComponent... components) {
-        JPanel row = new JPanel(new FlowLayout(FlowLayout.LEFT, UiStyle.space(4), UiStyle.space(2)));
+        JPanel row = new WrappingControlsPanel(UiStyle.space(4), UiStyle.space(2));
         for (JComponent component : components) row.add(component);
         row.setMaximumSize(new Dimension(Integer.MAX_VALUE, row.getPreferredSize().height));
         return row;
@@ -304,7 +365,9 @@ final class SessionSearchPanel extends JPanel {
         AtomicBoolean current = running;
         if (current != null) current.set(true);
         Future<?> task = currentTask;
-        if (task != null) task.cancel(true);
+        AtomicBoolean started = taskStarted;
+        // A queued task still has to enter its completion path to release the controls.
+        if (task != null && started != null && started.get()) task.cancel(true);
     }
 
     /** Stops the search thread; the planner calls this when it closes. */
@@ -320,6 +383,20 @@ final class SessionSearchPanel extends JPanel {
         chooser.setDialogTitle("Choose the session folder to search (or a report folder in it)");
         if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) return;
         open(chooser.getSelectedFile());
+    }
+
+    /** Keeps completed review evidence visible when a changed set of links requires a new orbit. */
+    void fitAvailable(boolean available) {
+        fitAvailable = available;
+        plan = null;
+        widePlan = null;
+        if (path != null) planLabel.setText("Choose the session again to plan a search with the updated orbit.");
+        showState();
+    }
+
+    /** Connects the session midpoint to the planner's UTC cursor. */
+    void onShowOnTimeline(Consumer<Instant> showTime) {
+        showOnTimeline.addActionListener(e -> { if (sessionMidpoint != null) showTime.accept(sessionMidpoint); });
     }
 
     /** The prepared frames of a chosen folder: a session folder, its prepared folder, or a report folder in it; null for none. */
@@ -346,8 +423,16 @@ final class SessionSearchPanel extends JPanel {
     }
 
     private void open(File chosen, String carriedNote) {
-        File frames = preparedFolder(chosen);
+        File explicit = chosen.getName().startsWith("detections_") && new File(chosen, "report-data.json").isFile() ? chosen : null;
+        File frames = explicit == null ? preparedFolder(chosen) : chosen.getAbsoluteFile().getParentFile();
+        List<File> previousOptions = selectingReport ? availableReports : List.of();
         clearResult();
+        linkedTrack = null;
+        replaceReports(List.of(), null);
+        tracks.removeAllItems();
+        reportStatus.setText(" ");
+        sessionDetails.setText(" ");
+        sessionMidpoint = null;
         prepNote = carriedNote;
         path = null;
         plan = null;
@@ -378,11 +463,44 @@ final class SessionSearchPanel extends JPanel {
         TargetedSearch.Fitted fitted = fit.get();
         ObservingSite fallback = site.get();
         planLabel.setText("Finding the object's path in the frames…");
-        run(token -> {
-            var onPath = TargetedSearch.path(fitted, frames, null, null, null, fallback);
+        run("Checking session and report…", token -> {
+            var options = previousOptions.isEmpty() ? reportOptions(frames) : previousOptions;
+            File source = explicit != null ? explicit : options.isEmpty() ? null : options.getFirst();
+            TargetedSearch.SessionPath foundPath;
+            String reportProblem = null;
+            SessionReportEvidence evidence = null;
+            if (source == null) {
+                foundPath = TargetedSearch.path(fitted, frames, null, null, null, fallback);
+            } else {
+                try {
+                    var report = ReportedObjects.load(source);
+                    foundPath = TargetedSearch.path(fitted, report, fallback);
+                } catch (IOException unreadable) {
+                    foundPath = explicit == null ? TargetedSearch.path(fitted, frames, null, null, null, fallback) : null;
+                    reportProblem = "Cannot read the report's exposures: " + unreadable.getMessage();
+                }
+                if (foundPath != null && reportProblem == null) {
+                    try {
+                        evidence = SessionReportEvidence.load(source, fitted, foundPath.site());
+                    } catch (InterruptedException | CancellationException stopped) {
+                        throw stopped;
+                    } catch (Exception unreadable) {
+                        reportProblem = "Saved astrometry unavailable: " + unreadable.getMessage();
+                    }
+                }
+            }
+            var onPath = foundPath;
+            var reportEvidence = evidence;
+            var problem = reportProblem;
+            boolean corrected = PlateSolutionCorrection.load(frames) != null;
             if (onPath == null) {
                 return (Runnable) () -> {
+                    showSessionEvidence(options, source, reportEvidence, problem, null, corrected);
                     searchAfterOpen = false;
+                    if (problem != null) {
+                        planLabel.setText("Choose the prepared session to search its available frames.");
+                        return;
+                    }
                     if (config != null) {
                         toPrepare = frames;
                         needsPreparation = false;
@@ -397,6 +515,7 @@ final class SessionSearchPanel extends JPanel {
             var beyond = standard.refusal() != null && standard.uncertaintyArcsec() > PredictionReach.SEARCHABLE_ARCSEC
                     ? TargetedSearch.plan(onPath, fitted, null, true) : null;
             return () -> {
+                showSessionEvidence(options, source, reportEvidence, problem, onPath, corrected);
                 path = onPath;
                 plan = standard;
                 widePlan = beyond != null && beyond.refusal() == null ? beyond : null;
@@ -412,6 +531,85 @@ final class SessionSearchPanel extends JPanel {
                     verdictLabel.setText("<html>" + escape(prepNote) + "</html>");
                 }
             };
+        });
+    }
+
+    /** Lists completed detection reports next to the prepared exposures, newest name first. */
+    private static List<File> reportOptions(File frames) {
+        File[] children = frames.listFiles(f -> f.getName().startsWith("detections_") && new File(f, "report-data.json").isFile());
+        return children == null ? List.of() : java.util.Arrays.stream(children)
+                .sorted(java.util.Comparator.comparing(File::getName).reversed()).toList();
+    }
+
+    /** Installs the current report choices without triggering another open. */
+    private void replaceReports(List<File> options, File source) {
+        availableReports = options;
+        selectedReport = source;
+        fillingReports = true;
+        reports.setModel(new DefaultComboBoxModel<>(options.stream().map(File::getName).toArray(String[]::new)));
+        if (source != null) {
+            for (int i = 0; i < options.size(); i++) {
+                if (options.get(i).getAbsoluteFile().equals(source.getAbsoluteFile())) reports.setSelectedIndex(i);
+            }
+        }
+        fillingReports = false;
+    }
+
+    /** Shows provenance and report tracks for the exposures used by this search. */
+    private void showSessionEvidence(List<File> options, File source, SessionReportEvidence evidence, String problem,
+                                     TargetedSearch.SessionPath session, boolean corrected) {
+        replaceReports(options, source);
+        if (session != null) {
+            var starts = java.util.Arrays.stream(session.files()).filter(f -> f.getObservationTimestamp() > 0)
+                    .mapToLong(f -> f.getObservationTimestamp() + f.getExposureDurationMillis() / 2).summaryStatistics();
+            String range = starts.getCount() == 0 ? "Exposure times unavailable"
+                    : Instant.ofEpochMilli(starts.getMin()) + " to " + Instant.ofEpochMilli(starts.getMax());
+            sessionMidpoint = starts.getCount() == 0 ? null
+                    : Instant.ofEpochMilli(starts.getMin() + (starts.getMax() - starts.getMin()) / 2);
+            sessionDetails.setText("<html>" + range + " · " + (session.site() == null ? "Geocentric" : escape(session.site().source()))
+                    + "<br>Plate solved · " + (corrected ? "Saved Gaia correction" : "Gaia correction unavailable") + "</html>");
+        }
+        reportStatus.setText("<html>" + (problem != null ? escape(problem) : source == null ? "No detection report available"
+                : evidence == null ? "Selected report · Astrometry unavailable"
+                : (evidence.measuredTracks() == 0 ? "No usable measured astrometry in "
+                : evidence.tracks().isEmpty() ? "No matching measured track in " : "Existing detections in ")
+                + escape(source.getName()) + "<br>" + escape(evidence.catalogue())) + "</html>");
+        tracks.setModel(new DefaultComboBoxModel<>(evidence == null ? new SessionReportEvidence.Track[0]
+                : evidence.tracks().toArray(SessionReportEvidence.Track[]::new)));
+        showTrackEvidence();
+    }
+
+    /** Describes the selected track and its comparison with an available targeted result. */
+    private void showTrackEvidence() {
+        var track = (SessionReportEvidence.Track) tracks.getSelectedItem();
+        if (track == null) {
+            trackDetails.setText(" ");
+        } else {
+            String comparison = track.comparison(path, review == null ? null : review.result());
+            trackDetails.setText("<html>" + escape(track.details()) + "<br>" + escape(track.catalogue())
+                    + (comparison.isEmpty() ? "" : "<br>" + escape(comparison)) + "</html>");
+        }
+        showState();
+    }
+
+    /** Explicitly links a selected report track, using the same refit callback as a targeted recovery. */
+    private void linkSelectedTrack() {
+        var track = (SessionReportEvidence.Track) tracks.getSelectedItem();
+        if (track == null || kept == null || linking || running != null) return;
+        if (JOptionPane.showConfirmDialog(this, "Use measurements from " + track.source().objectId() + " in "
+                + track.source().folder().getName() + "?", "Link this track", JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) return;
+        linking = true;
+        showState();
+        kept.linkTrack(track.source(), (outcome, error) -> {
+            linking = false;
+            if (error == null) {
+                linkedTrack = track.source();
+                verdictLabel.setText("Track linked." + (outcome != null && outcome.note() != null ? " " + outcome.note() : ""));
+                if (outcome != null && onFitUpdated != null) onFitUpdated.accept(outcome);
+            } else {
+                verdictLabel.setText("Track could not be linked: " + error);
+            }
+            showState();
         });
     }
 
@@ -477,7 +675,7 @@ final class SessionSearchPanel extends JPanel {
         verdictLabel.setText(String.format(Locale.ROOT, "Searching %,d places in %d frames…", chosen.offsets(), onPath.frames().size()));
         double configured = cloudSpread.getAsDouble();
         double admittedCloudSpread = Double.isFinite(configured) ? configured : new DetectionConfig().faintMoverCloudSpread;
-        run(token -> {
+        run("Searching recorded frames…", token -> {
             var result = searchStep.search(onPath, chosen, admittedCloudSpread);
             Review built = review(onPath, frames, result);
             return () -> showReview(built);
@@ -593,14 +791,19 @@ final class SessionSearchPanel extends JPanel {
         verdictLabel.setText(html);
         pictures.removeAll();
         if (built.stack() != null) {
-            pictures.add(picture(Cutouts.render(built.stack()), STACK_ZOOM, "Along the motion found"));
-            for (int k = 0; k < built.controlStacks().size(); k++) {
-                pictures.add(picture(Cutouts.render(built.controlStacks().get(k)), STACK_ZOOM,
+            var stretch = Cutouts.Levels.of(built.stack());
+            pictures.add(picture(Cutouts.render(built.stack(), stretch, Cutouts.Stretch.FIXED), STACK_ZOOM,
+                    r.snr() == null ? "Along the motion found" : String.format(Locale.ROOT, "Target stack (S/N %.1f)", r.snr())));
+            var order = java.util.stream.IntStream.range(0, built.controlStacks().size()).boxed()
+                    .sorted(java.util.Comparator.comparingDouble((Integer k) -> r.controlSnr().get(k)).reversed()).toList();
+            for (int k : order) {
+                pictures.add(picture(Cutouts.render(built.controlStacks().get(k), stretch, Cutouts.Stretch.FIXED), STACK_ZOOM,
                         String.format(Locale.ROOT, "Control %d (%.1f)", k + 1, r.controlSnr().get(k))));
             }
         }
         if (built.map() != null) pictures.add(picture(built.map(), 1, "Signal over the searched places"));
         measuredLabel.setText(measuredHtml(built.measured()));
+        showTrackEvidence();
         pictures.revalidate();
         pictures.repaint();
     }
@@ -682,7 +885,7 @@ final class SessionSearchPanel extends JPanel {
     void keepNow(Review current, List<RecoveryReport.SubStack> measured) {
         TargetedSearch.SessionPath onPath = path;
         File frames = prepared;
-        run(false, token -> {
+        run("Saving recovered night…", false, token -> {
             File folder = RecoveryReport.write(frames, onPath, object, current.result(), measured, java.time.Instant.now());
             return () -> {
                 keptFolder = folder;
@@ -703,7 +906,7 @@ final class SessionSearchPanel extends JPanel {
     private void linkKeptFolder(File folder) {
         linking = true;
         linkFailed = false;
-        keptText = "Kept in " + folder.getName() + ". Linking to " + object + " and refitting…";
+        keptText = "Kept in " + folder.getName() + ".\nLinking to " + object + " and refitting…";
         showKept(null);
         showState();
         kept.link(folder, (outcome, error) -> {
@@ -711,20 +914,20 @@ final class SessionSearchPanel extends JPanel {
             linking = false;
             if (error != null) {
                 linkFailed = true;
-                keptText = "Kept in " + folder.getName() + ", but linking failed: " + error;
+                keptText = "Kept in " + folder.getName() + ".\nNight linking failed: " + error;
                 showKept(null);
                 showState();
                 return;
             }
             linkFailed = false;
-            if (outcome != null && outcome.orbit() != null && onFitUpdated != null) {
+            if (outcome != null && onFitUpdated != null) {
                 onFitUpdated.accept(outcome);
             }
             String extra = outcome != null && outcome.note() != null && !outcome.note().isBlank()
                     ? " " + outcome.note() : "";
             keptText = (outcome != null && outcome.orbit() != null)
-                    ? "Kept in " + folder.getName() + ", linked to " + object + " and orbit refitted (" + outcome.nights() + " nights)." + extra
-                    : "Kept in " + folder.getName() + " and linked to " + object + "." + extra;
+                    ? "Kept in " + folder.getName() + ".\nNight linked to " + object + ".\nOrbit refitted (" + outcome.nights() + " nights)." + extra
+                    : "Kept in " + folder.getName() + ".\nNight linked to " + object + "." + extra;
             showKept(null);
             showState();
             SwingUtilities.invokeLater(this::checkKnownObjects);
@@ -737,9 +940,9 @@ final class SessionSearchPanel extends JPanel {
         Review current = review;
         if (folder == null || current == null || kept == null || running != null || linking) return;
         TargetedSearch.Result result = current.result();
-        verdictLabel.setText(verdictHtml(result).replace("</html>", "<br>" + escape(keptText)
+        verdictLabel.setText(verdictHtml(result).replace("</html>", "<br>" + escape(keptText).replace("\n", "<br>")
                 + "<br>Asking JPL and SkyBoT about the known objects near the find…</html>"));
-        run(token -> {
+        run("Checking known objects…", token -> {
             RecoveryReport.Info info;
             try {
                 info = kept.checkKnown(folder);
@@ -758,7 +961,7 @@ final class SessionSearchPanel extends JPanel {
             return;
         }
         TargetedSearch.Result result = current.result();
-        verdictLabel.setText(verdictHtml(result).replace("</html>", "<br>" + escape(keptText)
+        verdictLabel.setText(verdictHtml(result).replace("</html>", "<br>" + escape(keptText).replace("\n", "<br>")
                 + (known == null ? "" : "<br>" + escape(known)) + "</html>"));
         knownInfo = RecoveryReport.load(keptFolder);
     }
@@ -783,6 +986,7 @@ final class SessionSearchPanel extends JPanel {
         File folder = toPrepare;
         if (folder == null || config == null) return;
         boolean prepare = needsPreparation;
+        File requestedReport = selectedReport;
         AppConfig settings = config.get().copy();
         PlateSolveService.Solver solver = (PlateSolveService.Solver) solverChoice.getSelectedItem();
         if (solver == null) solver = PlateSolveService.Solver.ASTROMETRY_NET;
@@ -791,7 +995,7 @@ final class SessionSearchPanel extends JPanel {
         prepNote = null;
         preparing = true;
         progress(0, prepare ? "Preparing the frames…" : "Plate solving…");
-        run(token -> {
+        run("Preparing the session…", token -> {
             File publishedFrames = prepare ? null : folder;
             boolean solvedFrames = false;
             try {
@@ -862,7 +1066,7 @@ final class SessionSearchPanel extends JPanel {
                 return () -> {
                     preparing = false;
                     searchAfterOpen = true;
-                    open(ready, gaiaProblem);
+                    open(requestedReport != null && !prepare ? requestedReport : ready, gaiaProblem);
                 };
             } catch (CancellationException | InterruptedException stopped) {
                 File kept = publishedFrames;
@@ -937,21 +1141,26 @@ final class SessionSearchPanel extends JPanel {
     }
 
     /** Starts cancellable work from the event thread. */
-    private void run(Work work) {
-        run(true, work);
+    private void run(String task, Work work) {
+        run(task, true, work);
     }
 
     /** Starts work from the event thread and controls whether Stop can interrupt it. */
-    private void run(boolean canStop, Work work) {
+    private void run(String task, boolean canStop, Work work) {
         AtomicBoolean cancelled = new AtomicBoolean();
         stopRunning();
         running = cancelled;
+        AtomicBoolean started = new AtomicBoolean();
+        taskStarted = started;
         runningCanStop = canStop;
+        stage.setText(task);
         showState();
         try {
             currentTask = searcher.submit(() -> {
                 Runnable show;
+                started.set(true);
                 try (CancellationScope ignored = CancellationScope.open(cancelled::get)) {
+                    CancellationScope.check();
                     show = work.run(cancelled);
                 } catch (CancellationException | InterruptedException stopped) {
                     show = () -> {
@@ -973,6 +1182,7 @@ final class SessionSearchPanel extends JPanel {
                     if (running != cancelled) return;
                     running = null;
                     currentTask = null;
+                    taskStarted = null;
                     shown.run();
                     showState();
                 });
@@ -980,27 +1190,42 @@ final class SessionSearchPanel extends JPanel {
         } catch (java.util.concurrent.RejectedExecutionException closed) {
             running = null;
             currentTask = null;
+            taskStarted = null;
             showState();
         }
     }
 
     private void showState() {
         boolean busy = running != null || linking;
+        if (linking) stage.setText("Linking and refitting…");
+        else if (!busy) stage.setText(review != null ? "Review the search result"
+                : plan != null ? "Review coverage and choose a search" : toPrepare != null ? "Prepare the session" : "Choose a session");
+        reports.setVisible(!availableReports.isEmpty());
+        showOnTimeline.setVisible(sessionMidpoint != null);
+        reports.setEnabled(!busy && availableReports.size() > 1);
+        boolean hasTracks = tracks.getItemCount() > 0;
+        tracks.setVisible(hasTracks);
+        tracks.setEnabled(!busy && hasTracks);
+        reviewTrack.setVisible(hasTracks && kept != null && kept.canLinkTrack());
+        reviewTrack.setEnabled(!busy);
+        linkTrack.setVisible(reviewTrack.isVisible());
+        linkTrack.setEnabled(!busy && linkedTrack == null && keptFolder == null);
         keep.setVisible(kept != null);
-        keep.setEnabled(!busy && review != null && TargetedSearch.FOUND.equals(review.result().verdict()) && keptFolder == null);
+        keep.setEnabled(!busy && review != null && TargetedSearch.FOUND.equals(review.result().verdict())
+                && keptFolder == null && linkedTrack == null);
         retryLink.setVisible(kept != null && keptFolder != null && linkFailed);
         retryLink.setEnabled(!busy && keptFolder != null && linkFailed);
         checkKnown.setVisible(kept != null && keptFolder != null && review != null);
         checkKnown.setEnabled(!busy && keptFolder != null && review != null && (knownInfo == null || !knownInfo.knownObjectsChecked()));
-        choose.setEnabled(!busy);
-        search.setEnabled(!busy && plan != null && plan.refusal() == null);
+        choose.setEnabled(!busy && fitAvailable);
+        search.setEnabled(!busy && fitAvailable && plan != null && plan.refusal() == null);
         wide.setVisible(widePlan != null);
-        wide.setEnabled(!busy && widePlan != null);
+        wide.setEnabled(!busy && fitAvailable && widePlan != null);
         cancel.setEnabled(running != null && runningCanStop);
         boolean canPrepare = toPrepare != null && config != null;
         prepareButton.setText(needsPreparation ? "Prepare and search" : "Solve and search");
         prepareButton.setVisible(canPrepare);
-        prepareButton.setEnabled(canPrepare && !busy);
+        prepareButton.setEnabled(canPrepare && !busy && fitAvailable);
         solverLabel.setVisible(canPrepare);
         solverChoice.setVisible(canPrepare);
         solverChoice.setEnabled(canPrepare && !busy);

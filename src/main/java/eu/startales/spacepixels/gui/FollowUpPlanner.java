@@ -80,8 +80,6 @@ final class FollowUpPlanner extends JDialog {
     /** The largest chart, in degrees across, for which Gaia stars are fetched. */
     static final double MAX_GAIA_WIDTH_DEGREES = 1.5;
     private static final Duration PLAY_STEP = Duration.ofMinutes(10);
-    /** How long the time must rest before the plan table follows it. */
-    private static final int TABLE_DELAY_MILLIS = 300;
 
     private final Inputs inputs;
     private final ExecutorService worker = Executors.newSingleThreadExecutor(task -> {
@@ -107,6 +105,9 @@ final class FollowUpPlanner extends JDialog {
     private final JLabel header = new JLabel();
     private final JLabel details = new JLabel();
     private final JLabel status = new JLabel(" ");
+    private final JLabel darkWindow = new JLabel(" ");
+    private final JLabel setupSummary = new JLabel(" ");
+    private final JLabel extraPointing = new JLabel(" ");
     private final JTextField timeField = new JTextField(17);
     private final JTextField latitudeField = new JTextField(7);
     private final JTextField longitudeField = new JTextField(7);
@@ -117,7 +118,6 @@ final class FollowUpPlanner extends JDialog {
     private final JButton gaiaButton = new JButton("Fetch Gaia stars");
     private final JButton listButton = new JButton("Add to follow-up list");
     private final Timer player;
-    private final Timer tableDelay;
     private RecoveryPlanner.PlanPanel planPanel;
 
     private FindOrb.Orbit activeOrbit;
@@ -137,6 +137,8 @@ final class FollowUpPlanner extends JDialog {
     private RecoveryEphemeris.Direction gaiaCentre;
     private double gaiaWidthDegrees;
     private FollowUpSkyViews.Scene scene;
+    private boolean refitRequired;
+    private boolean resetPlanStart;
 
     FollowUpPlanner(Window owner, Inputs inputs) {
         super(owner, "Follow-up planner · " + inputs.id(), ModalityType.MODELESS);
@@ -158,30 +160,49 @@ final class FollowUpPlanner extends JDialog {
         }
         this.searchPanel = new SessionSearchPanel(() -> new TargetedSearch.Fitted(activeOrbit, activeSamples), () -> forecast.site(),
                 inputs.id(), inputs.recovered(), inputs.config(), this::installUpdatedFit, inputs.cloudSpread());
+        searchPanel.onShowOnTimeline(when -> {
+            if (refitRequired || when.isBefore(activeLatest) || limit == null || when.isAfter(limit.end())) {
+                status.setText("The session midpoint is outside the current forecast.");
+                return;
+            }
+            showTime(when);
+            tabs.setSelectedIndex(1);
+        });
         player = new Timer(150, e -> step());
-        tableDelay = new Timer(TABLE_DELAY_MILLIS, e -> fillTable());
-        tableDelay.setRepeats(false);
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
         build();
         fillSite(inputs.site());
         fillCamera();
         pack();
+        WindowSizing.install(this, 720, 480);
         setLocationRelativeTo(owner);
         startForecast(null);
     }
 
     private void build() {
         header.setBorder(BorderFactory.createEmptyBorder(UiStyle.space(6), UiStyle.space(8), UiStyle.space(4), UiStyle.space(8)));
-        tabs.addTab("Sky from your site", dome);
-        tabs.addTab("Field chart", chart);
+        JButton fitTonight = new JButton("Fit tonight");
+        fitTonight.addActionListener(e -> timeline.focusNight(scene == null ? null : scene.night()));
+        JButton fullRange = new JButton("Full forecast");
+        fullRange.addActionListener(e -> timeline.focusNight(null));
+        tabs.addTab("Sky from your site", view(dome, row(darkWindow, fitTonight, fullRange)));
+        JButton fitField = new JButton("Fit field");
+        fitField.addActionListener(e -> chart.fitField());
+        JCheckBox samples = new JCheckBox("Orbit samples", true);
+        JCheckBox history = new JCheckBox("Past observations", true);
+        JCheckBox path = new JCheckBox("Predicted path", true);
+        for (var layer : List.of(samples, history, path)) {
+            layer.addActionListener(e -> chart.layers(samples.isSelected(), history.isSelected(), path.isSelected()));
+        }
+        tabs.addTab("Field chart", view(chart, row(fitField, gaiaButton, samples, history, path)));
         tabs.addTab("Plan table", tablePanel);
         tabs.addTab("Search a session", searchPanel);
         tabs.setToolTipTextAt(0, "The whole sky from the observing site at the chosen time: zenith in the middle, north up, east left");
         tabs.setToolTipTextAt(1, "Around the prediction: the possible positions, the 3σ ellipse, the camera's field and the night's path; the mouse wheel zooms");
-        tabs.setToolTipTextAt(2, "The pointings as text, to copy or save, from the chosen time");
+        tabs.setToolTipTextAt(2, "Select a pointing for its exposure guide, mosaic and exports");
         tabs.setToolTipTextAt(3, "Search a later session's frames for the object along its prediction, also where it was not detected");
         tabs.addChangeListener(e -> {
-            if (tabs.getSelectedComponent() == tablePanel) fillTable();
+            if (tabs.getSelectedComponent() == tablePanel && planPanel == null) fillTable();
         });
 
         details.setVerticalAlignment(SwingConstants.TOP);
@@ -189,7 +210,15 @@ final class FollowUpPlanner extends JDialog {
         side.setLayout(new BoxLayout(side, BoxLayout.Y_AXIS));
         side.setBorder(BorderFactory.createEmptyBorder(UiStyle.space(4), UiStyle.space(8), UiStyle.space(4), UiStyle.space(8)));
         details.setAlignmentX(LEFT_ALIGNMENT);
+        side.add(section("Selected pointing"));
         side.add(details);
+        JToggleButton extra = new JToggleButton("Pointing details");
+        extra.setAlignmentX(LEFT_ALIGNMENT);
+        side.add(extra);
+        extraPointing.setAlignmentX(LEFT_ALIGNMENT);
+        extraPointing.setVisible(false);
+        extra.addActionListener(e -> extraPointing.setVisible(extra.isSelected()));
+        side.add(extraPointing);
         side.add(Box.createVerticalStrut(UiStyle.space(8)));
 
         JButton copy = new JButton("Copy pointing");
@@ -206,16 +235,29 @@ final class FollowUpPlanner extends JDialog {
         listButton.setVisible(inputs.listing() != null);
         listButton.addActionListener(e -> toggleListed());
         showListed();
-        for (JButton button : List.of(copy, orbit3d, gaiaButton, listButton)) {
+        JButton linked = new JButton("Linked nights…");
+        linked.setVisible(inputs.recovered() != null && inputs.recovered().canLinkTrack());
+        linked.addActionListener(e -> inputs.recovered().showLinkedVisits());
+        for (JButton button : List.of(copy, orbit3d, linked, listButton)) {
             button.setAlignmentX(LEFT_ALIGNMENT);
             side.add(button);
             side.add(Box.createVerticalStrut(UiStyle.space(4)));
         }
 
-        side.add(Box.createVerticalStrut(UiStyle.space(8)));
-        side.add(section("Observing site"));
+        JToggleButton setupToggle = new JToggleButton("Site & camera");
+        setupToggle.setAlignmentX(LEFT_ALIGNMENT);
+        side.add(setupToggle);
+        setupSummary.setAlignmentX(LEFT_ALIGNMENT);
+        side.add(setupSummary);
+        JPanel setup = new JPanel();
+        setup.setLayout(new BoxLayout(setup, BoxLayout.Y_AXIS));
+        setup.setAlignmentX(LEFT_ALIGNMENT);
+        setup.setVisible(false);
+        setupToggle.addActionListener(e -> setup.setVisible(setupToggle.isSelected()));
+        side.add(setup);
+        setup.add(section("Observing site"));
         JPanel site = row(new JLabel("Lat"), latitudeField, new JLabel("Lon"), longitudeField, new JLabel("Alt m"), altitudeField);
-        side.add(site);
+        setup.add(site);
         latitudeField.setToolTipText("Latitude in degrees, north positive");
         longitudeField.setToolTipText("Longitude in degrees, east positive");
         altitudeField.setToolTipText("Height above sea level in metres");
@@ -227,15 +269,15 @@ final class FollowUpPlanner extends JDialog {
             fillSite(inputs.site());
             applySite();
         });
-        side.add(row(applySite, reportSite));
+        setup.add(row(applySite, reportSite));
 
-        side.add(Box.createVerticalStrut(UiStyle.space(8)));
-        side.add(section("Camera field (arcmin)"));
+        setup.add(Box.createVerticalStrut(UiStyle.space(8)));
+        setup.add(section("Camera field (arcmin)"));
         fieldWidth.setToolTipText("The field's width, in arcminutes, of the camera you will observe with");
         fieldHeight.setToolTipText("The field's height, in arcminutes");
         JButton applyCamera = new JButton("Use");
         applyCamera.addActionListener(e -> applyCamera());
-        side.add(row(fieldWidth, new JLabel("×"), fieldHeight, applyCamera));
+        setup.add(row(fieldWidth, new JLabel("×"), fieldHeight, applyCamera));
         side.add(Box.createVerticalGlue());
 
         JButton previous = new JButton("◀ Previous dark");
@@ -264,15 +306,28 @@ final class FollowUpPlanner extends JDialog {
         south.setBorder(BorderFactory.createEmptyBorder(0, UiStyle.space(4), UiStyle.space(4), UiStyle.space(4)));
 
         JPanel content = new JPanel(new BorderLayout());
-        content.add(header, BorderLayout.NORTH);
         content.add(tabs, BorderLayout.CENTER);
         JScrollPane sideScroll = new JScrollPane(side);
         sideScroll.setBorder(BorderFactory.createEmptyBorder());
         sideScroll.setPreferredSize(new Dimension(UiStyle.space(330), 10));
         content.add(sideScroll, BorderLayout.EAST);
+        JToggleButton inspector = new JToggleButton("Pointing panel", true);
+        inspector.addActionListener(e -> sideScroll.setVisible(inspector.isSelected()));
+        JPanel top = new JPanel(new BorderLayout());
+        top.add(header, BorderLayout.CENTER);
+        top.add(inspector, BorderLayout.EAST);
+        content.add(top, BorderLayout.NORTH);
         content.add(south, BorderLayout.SOUTH);
         setContentPane(content);
         updateHeader();
+    }
+
+    /** Places view-specific controls directly above their chart. */
+    private static JPanel view(JComponent chart, JPanel controls) {
+        JPanel view = new JPanel(new BorderLayout());
+        view.add(controls, BorderLayout.NORTH);
+        view.add(chart, BorderLayout.CENTER);
+        return view;
     }
 
     private static JLabel section(String text) {
@@ -283,7 +338,7 @@ final class FollowUpPlanner extends JDialog {
     }
 
     private static JPanel row(JComponent... components) {
-        JPanel row = new JPanel(new FlowLayout(FlowLayout.LEFT, UiStyle.space(4), UiStyle.space(2)));
+        JPanel row = new WrappingControlsPanel(UiStyle.space(4), UiStyle.space(2));
         row.setAlignmentX(LEFT_ALIGNMENT);
         for (JComponent component : components) row.add(component);
         row.setMaximumSize(new Dimension(Integer.MAX_VALUE, row.getPreferredSize().height));
@@ -298,6 +353,7 @@ final class FollowUpPlanner extends JDialog {
 
     /** Adds the object to the follow-up list (with active site, camera and orbit), or removes it. */
     private void toggleListed() {
+        if (refitRequired && !listed()) return;
         var listing = inputs.listing();
         if (listing == null) return;
         try {
@@ -326,6 +382,7 @@ final class FollowUpPlanner extends JDialog {
 
     /** Updates an existing follow-up list entry with the planner's current state without adding unlisted objects. */
     private void syncListedEntry() {
+        if (refitRequired) return;
         var listing = inputs.listing();
         if (listing == null) return;
         try {
@@ -337,18 +394,50 @@ final class FollowUpPlanner extends JDialog {
 
     /** Replaces the active orbit and ensemble after a linked recovery refits, refreshing forecast, table and list entry. */
     void installUpdatedFit(SessionSearchPanel.LinkOutcome outcome) {
-        if (outcome == null || outcome.orbit() == null) return;
+        if (outcome == null) return;
+        if (outcome.orbit() == null) {
+            requireRefit(outcome.note());
+            return;
+        }
+        refitRequired = false;
+        tabs.setEnabledAt(2, true);
+        searchPanel.fitAvailable(true);
         activeOrbit = outcome.orbit();
         activeSamples = outcome.samples();
         activeNights = outcome.nights();
         if (outcome.latest() != null) activeLatest = outcome.latest();
-        if (!outcome.observed().isEmpty()) activeObserved = outcome.observed();
+        resetPlanStart = planPanel != null && planPanel.startsBefore(activeLatest);
+        activeObserved = outcome.observed();
         forecast = new FollowUpForecast(activeOrbit, activeSamples, forecast.site(), activeLatest, activeNights);
-        planPanel = null;
+        if (planPanel != null) fillTable();
         syncListedEntry();
         updateHeader();
         startForecast(time != null && !time.isBefore(activeLatest) ? time : null);
-        if (tabs.getSelectedComponent() == tablePanel) fillTable();
+    }
+
+    /** Identifies the report-bound planner, irrespective of the selected object in the parent window. */
+    boolean plans(String id) { return inputs.id().equals(id) && inputs.recovered() != null; }
+
+    /** Prevents predictions from an orbit fitted before the link edit being used. */
+    void requireRefit(String reason) {
+        refitRequired = true;
+        forecastGeneration.incrementAndGet();
+        sceneGeneration.incrementAndGet();
+        scene = null;
+        windows = List.of();
+        limit = null;
+        extraPointing.setText(" ");
+        dome.show(null);
+        chart.show(null);
+        timeline.span(null, null, List.of(), "");
+        player.stop();
+        play.setSelected(false);
+        details.setText("Refit required");
+        if (tabs.getSelectedComponent() == tablePanel) tabs.setSelectedIndex(0);
+        tabs.setEnabledAt(2, false);
+        searchPanel.fitAvailable(false);
+        header.setText(inputs.id() + " · Refit required");
+        status.setText(reason == null ? "Compute orbit again to refresh the forecast." : reason);
     }
 
     private void showListed() {
@@ -362,7 +451,6 @@ final class FollowUpPlanner extends JDialog {
 
     @Override public void dispose() {
         player.stop();
-        tableDelay.stop();
         worker.shutdownNow();
         fetcher.shutdownNow();
         searchPanel.close();
@@ -374,6 +462,7 @@ final class FollowUpPlanner extends JDialog {
      * {@code keep} (or, when null, the start of the first dark window after the latest observation).
      */
     private void startForecast(Instant keep) {
+        if (refitRequired) return;
         long generation = forecastGeneration.incrementAndGet();
         FollowUpForecast current = forecast;
         status.setText("Finding how far the prediction can be followed…");
@@ -393,6 +482,8 @@ final class FollowUpPlanner extends JDialog {
                 status.setText(" ");
                 updateHeader();
                 showTime(keep != null ? keep : firstDark(current.latest().plus(Duration.ofHours(1))));
+                if (resetPlanStart && planPanel != null) planPanel.startAt(time);
+                resetPlanStart = false;
             });
         });
     }
@@ -433,11 +524,14 @@ final class FollowUpPlanner extends JDialog {
 
     /** Shows a time, within the time line, and computes its picture on the worker. */
     void showTime(Instant requested) {
-        time = timeline.clamp(requested).truncatedTo(ChronoUnit.MINUTES);
+        if (refitRequired) return;
+        time = timeline.clamp(timeline.clamp(requested).truncatedTo(ChronoUnit.MINUTES));
         timeline.time(time);
-        // The plan table follows once the time rests, keeping its step and rows.
-        if (tabs.getSelectedComponent() == tablePanel) tableDelay.restart();
         timeField.setText(time.truncatedTo(ChronoUnit.SECONDS).toString());
+        var upcoming = windows.stream().filter(window -> window.end().isAfter(time)).findFirst().orElse(null);
+        darkWindow.setText(upcoming != null
+                ? "Dark window  " + FollowUpSkyViews.TIME.format(upcoming.start()) + " – " + FollowUpSkyViews.TIME.format(upcoming.end())
+                : forecast.site() == null ? "Set a site to find dark windows" : "No further usable dark window");
         long generation = sceneGeneration.incrementAndGet();
         FollowUpForecast current = forecast;
         Instant at = time;
@@ -465,6 +559,7 @@ final class FollowUpPlanner extends JDialog {
                 dome.show(next);
                 chart.show(next);
                 details.setText(detailsHtml(next));
+                extraPointing.setText(extraPointingHtml(next));
             });
         });
     }
@@ -505,32 +600,38 @@ final class FollowUpPlanner extends JDialog {
         StringBuilder text = new StringBuilder("<html><b>").append(escape(inputs.id())).append("</b> · ")
                 .append(activeNights).append(activeNights == 1 ? " night" : " nights").append(" in the fit · latest observation ")
                 .append(FollowUpSkyViews.TIME.format(activeLatest));
+        if (inputs.recovered() != null) {
+            String source = inputs.recovered().latestObservationSource();
+            if (source != null) text.append(" · ").append(escape(source));
+        }
         if (limit != null) text.append(" · followed until ").append(FollowUpSkyViews.TIME.format(limit.end()))
                 .append(" (").append(escape(limit.reason())).append(")");
         if (!forecast.hasUncertainty()) text.append("<br>Sky uncertainty unavailable for this fit: only nominal positions are shown.");
         else if (forecast.oneNight()) text.append("<br>One night only: the possible positions come from that night's short arc. "
                 + "Their ellipse is usually larger than the real uncertainty, though the object may also lie outside it.");
         header.setText(text.append("</html>").toString());
+        String siteText = forecast.site() == null ? "Geocentric" : forecast.site().source();
+        setupSummary.setText("<html>" + escape(siteText) + (Double.isFinite(cameraWidth)
+                ? String.format(Locale.ROOT, "<br>Camera %.1f′ × %.1f′", cameraWidth, cameraHeight) : "<br>Camera field unavailable") + "</html>");
     }
 
     private String detailsHtml(FollowUpSkyViews.Scene shown) {
         var point = shown.point();
-        StringBuilder s = new StringBuilder("<html><b>").append(FollowUpSkyViews.TIME.format(shown.time())).append("</b><br>");
-        if (point == null) return s.append("The orbit cannot be propagated to this time.</html>").toString();
+        StringBuilder s = new StringBuilder("<html><div style='width:").append(UiStyle.space(285)).append("px'><b>")
+                .append(FollowUpSkyViews.TIME.format(shown.time())).append("</b><br>");
+        if (point == null) return s.append("The orbit cannot be propagated to this time.</div></html>").toString();
         var d = point.direction();
-        s.append(String.format(Locale.ROOT, "RA %s · Dec %s (J2000)<br>%.5f° %+.5f°<br>",
-                WcsCoordinateTransformer.formatRa(d.ra()), WcsCoordinateTransformer.formatDec(d.dec()), d.ra(), d.dec()));
+        s.append(String.format(Locale.ROOT, "RA %s · Dec %s (J2000)<br>",
+                WcsCoordinateTransformer.formatRa(d.ra()), WcsCoordinateTransformer.formatDec(d.dec())));
         s.append(String.format(Locale.ROOT, "Motion %.2f″/min toward PA %.0f°<br>", point.motion(), point.pa()));
         if (point.altitude() != null) {
             boolean up = forecast.observable(shown.time(), d);
-            s.append(String.format(Locale.ROOT, "Altitude %+.0f°, azimuth %.0f°%s<br>", point.altitude(), point.azimuth(),
+            s.append(String.format(Locale.ROOT, "Altitude %+.0f° · %s%s<br>", point.altitude(),
+                    RecoveryEphemeris.twilightLabel(point.sunAltitude()),
                     up ? " · <b>observable</b>" : ""));
-            s.append("Sun ").append(String.format(Locale.ROOT, "%+.0f° ", point.sunAltitude()))
-                    .append(RecoveryEphemeris.twilightLabel(point.sunAltitude()).toLowerCase(Locale.ROOT)).append("<br>");
         } else {
             s.append("Geocentric: no site for altitude and darkness<br>");
         }
-        s.append(String.format(Locale.ROOT, "Moon %.0f° away, %.0f %% lit<br>", point.moonSeparationDeg(), point.moonIlluminationPercent()));
         if (point.predictedMagnitude() != null && Double.isFinite(point.predictedMagnitude())) {
             s.append(String.format(Locale.ROOT, "Predicted V %.1f<br>", point.predictedMagnitude()));
         } else if (point.deltaMagnitude() != null && Double.isFinite(point.deltaMagnitude())) {
@@ -539,8 +640,7 @@ final class FollowUpPlanner extends JDialog {
         var ellipse = point.ellipse();
         if (ellipse != null) {
             s.append("<br><b>Uncertainty (3σ)</b><br>");
-            s.append(String.format(Locale.ROOT, "±%s × ±%s, long axis at PA %.0f°<br>",
-                    arc(ellipse.semiMajorArcmin()), arc(ellipse.semiMinorArcmin()), ellipse.paDegrees()));
+            s.append(String.format(Locale.ROOT, "±%s × ±%s<br>", arc(ellipse.semiMajorArcmin()), arc(ellipse.semiMinorArcmin())));
             s.append("Prediction ").append(shown.level().description()).append("<br>");
             if (shown.hasField()) {
                 var mosaic = RecoveryEphemeris.mosaicPlan(d, ellipse, Math.min(shown.fieldWidthArcmin(), shown.fieldHeightArcmin()));
@@ -552,7 +652,18 @@ final class FollowUpPlanner extends JDialog {
             s.append("<br><b>Uncertainty (3σ)</b><br>Sky uncertainty unavailable (nominal positions only)<br>");
         }
         s.append("<br>").append(recoveryHtml(point));
-        return s.append("</html>").toString();
+        return s.append("</div></html>").toString();
+    }
+
+    /** Formats the secondary coordinates and illumination values for the selected pointing. */
+    private static String extraPointingHtml(FollowUpSkyViews.Scene shown) {
+        var point = shown.point();
+        if (point == null) return " ";
+        StringBuilder text = new StringBuilder(String.format(Locale.ROOT, "<html>RA %.6f° · Dec %+.6f°<br>Moon %.0f° away · %.0f%% lit",
+                point.direction().ra(), point.direction().dec(), point.moonSeparationDeg(), point.moonIlluminationPercent()));
+        if (point.altitude() != null) text.append(String.format(Locale.ROOT, "<br>Azimuth %.0f° · Sun %+.0f°", point.azimuth(), point.sunAltitude()));
+        if (point.ellipse() != null) text.append(String.format(Locale.ROOT, "<br>Ellipse PA %.0f°", point.ellipse().paDegrees()));
+        return text.append("</html>").toString();
     }
 
     /**
@@ -612,6 +723,7 @@ final class FollowUpPlanner extends JDialog {
     }
 
     private void copyPointing(JButton button) {
+        if (refitRequired) return;
         String text = pointingText();
         if (text == null) return;
         try {
@@ -625,16 +737,9 @@ final class FollowUpPlanner extends JDialog {
         }
     }
 
-    /**
-     * Shows the plan from the chosen time. The table is built once per site and camera; a new time only moves its start,
-     * so the step and rows the user chose stay.
-     */
+    /** Builds the table for the current fit, retaining its independently edited start and cadence. */
     private void fillTable() {
-        tableDelay.stop();
-        if (planPanel != null) {
-            planPanel.startAt(time);
-            return;
-        }
+        var previous = planPanel;
         tablePanel.removeAll();
         var camera = Double.isFinite(cameraWidth)
                 ? new RecoveryPlanner.CameraContext(cameraWidth, cameraHeight,
@@ -642,6 +747,8 @@ final class FollowUpPlanner extends JDialog {
         planPanel = RecoveryPlanner.panel(inputs.id(), activeOrbit, activeSamples, activeNights,
                 activeLatest.toEpochMilli(), forecast.site(), inputs.itf(), inputs.itfSnapshot(), camera, time,
                 inputs.savePlan());
+        planPanel.addTimeTransfer(() -> time);
+        if (previous != null) planPanel.restoreSettings(previous);
         tablePanel.add(planPanel, BorderLayout.CENTER);
         tablePanel.revalidate();
         tablePanel.repaint();
@@ -674,11 +781,10 @@ final class FollowUpPlanner extends JDialog {
             return;
         }
         forecast = forecast.at(site);
-        planPanel = null;
         status.setText(" ");
         syncListedEntry();
         startForecast(time);
-        if (tabs.getSelectedComponent() == tablePanel) fillTable();
+        if (planPanel != null) fillTable();
     }
 
     private static boolean sameSite(ObservingSite site, double latitude, double longitude) {
@@ -694,11 +800,11 @@ final class FollowUpPlanner extends JDialog {
             if (!(width > 0) || !(height > 0)) throw new NumberFormatException();
             cameraWidth = width;
             cameraHeight = height;
-            planPanel = null;
+            updateHeader();
             status.setText(" ");
             syncListedEntry();
             showTime(time);
-            if (tabs.getSelectedComponent() == tablePanel) fillTable();
+            if (planPanel != null) fillTable();
         } catch (NumberFormatException invalid) {
             status.setText("Enter the camera's field in arcminutes, such as 60 × 40.");
         }

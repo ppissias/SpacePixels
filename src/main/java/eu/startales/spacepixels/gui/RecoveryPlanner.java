@@ -6,6 +6,7 @@ import eu.startales.spacepixels.mpc.FindOrb;
 import eu.startales.spacepixels.mpc.MpcItfCatalog;
 import eu.startales.spacepixels.mpc.RecoveryEphemeris;
 import javax.swing.*;
+import javax.swing.table.AbstractTableModel;
 import java.awt.*;
 import java.awt.datatransfer.StringSelection;
 import java.time.Instant;
@@ -78,6 +79,7 @@ final class RecoveryPlanner {
         JButton copy = new JButton("Copy plan");
         JButton save = new JButton("Save plan…");
         JButton export = new JButton("Export…");
+        JButton planText = new JButton("View text plan…");
         if (savePlan == null) {
             save.setVisible(false);
             save.setEnabled(false);
@@ -95,30 +97,67 @@ final class RecoveryPlanner {
         controls.add(copy);
         controls.add(save);
         controls.add(export);
+        controls.add(planText);
 
-        JTextArea output = new JTextArea(24, 126);
+        JTextArea output = new JTextArea(18, 82);
         output.setEditable(false);
         output.setFont(new Font(Font.MONOSPACED, Font.PLAIN, output.getFont().getSize()));
 
-        List<RecoveryPlanExport.Row> rows = new ArrayList<>();
+        var model = new EphemerisTable();
+        JTable table = new JTable(model);
+        table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        table.setFillsViewportHeight(true);
+        table.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
+        table.setPreferredScrollableViewportSize(new Dimension(UiStyle.space(770), 6 * table.getRowHeight()));
+        int[] widths = {190, 110, 110, 105, 80, 200};
+        for (int i = 0; i < widths.length; i++) table.getColumnModel().getColumn(i).setPreferredWidth(UiStyle.space(widths[i]));
+        JTextArea selected = new JTextArea(7, 40);
+        selected.setEditable(false);
+        selected.setFont(output.getFont());
+        JLabel context = new JLabel(site == null ? "Geocentric · Altitude unavailable" : "Observing site · " + site.source());
+        context.setBorder(BorderFactory.createEmptyBorder(4, 6, 4, 6));
+        Runnable showSelection = () -> {
+            int index = table.getSelectedRow();
+            if (index < 0 || index >= model.rows.size()) return;
+            var row = model.rows.get(index);
+            var p = row.point();
+            if (p == null) {
+                selected.setText(row.utc() + "\nOrbit cannot be propagated.");
+            } else {
+                StringBuilder details = new StringBuilder(row.utc().toString()).append(" · ")
+                        .append(RecoveryEphemeris.twilightLabel(p.sunAltitude())).append('\n');
+                details.append(String.format(Locale.ROOT, "RA %.6f°  Dec %+.6f°  ·  Motion PA %.1f°  ·  Moon %.0f° (%.0f%% lit)  ·  %s%n",
+                        p.direction().ra(), p.direction().dec(), p.pa(), p.moonSeparationDeg(), p.moonIlluminationPercent(), formatMag(p)));
+                appendExposureGuide(details, p, camera);
+                appendMosaicSection(details, p, row.utc(), camera);
+                selected.setText(details.toString());
+            }
+            selected.setCaretPosition(0);
+        };
+        table.getSelectionModel().addListSelectionListener(e -> { if (!e.getValueIsAdjusting()) showSelection.run(); });
         Runnable refresh = () -> {
+            int previous = table.getSelectedRow();
             try {
                 save.setEnabled(false);
                 copy.setEnabled(false);
                 export.setEnabled(false);
-                rows.clear();
                 Instant time = Instant.parse(start.getText().trim());
                 int step = (Integer) stepMinutes.getSelectedItem();
                 int count = (Integer) rowCount.getSelectedItem();
-                rows.addAll(predictRows(orbit, samples, referenceUtc, time, step, count, site));
-                String planText = buildPlanText(id, nights, referenceUtc, site, itf, snapshot, camera, rows,
+                var rows = predictRows(orbit, samples, referenceUtc, time, step, count, site);
+                model.replace(rows);
+                String text = buildPlanText(id, nights, referenceUtc, site, itf, snapshot, camera, rows,
                         samples == null ? 0 : samples.size());
-                output.setText(planText);
+                output.setText(text);
+                int index = Math.clamp(previous, 0, rows.size() - 1);
+                table.setRowSelectionInterval(index, index);
                 save.setEnabled(savePlan != null);
                 copy.setEnabled(true);
                 export.setEnabled(rows.stream().anyMatch(row -> row.point() != null));
             } catch (java.time.DateTimeException | ArithmeticException invalid) {
+                model.replace(List.of());
                 output.setText("Enter a UTC instant such as 2026-11-30T21:30:00Z.");
+                selected.setText(output.getText());
             }
             output.setCaretPosition(0);
         };
@@ -138,6 +177,8 @@ final class RecoveryPlanner {
                 save.setEnabled(false);
                 copy.setEnabled(false);
                 export.setEnabled(false);
+                model.replace(List.of());
+                selected.setText(output.getText());
                 return;
             }
             start.setText(dark.truncatedTo(ChronoUnit.SECONDS).toString());
@@ -167,13 +208,27 @@ final class RecoveryPlanner {
         });
         export.addActionListener(e -> {
             refresh.run();
-            if (export.isEnabled()) RecoveryPlanExportDialog.show(output, id, site, camera, List.copyOf(rows));
+            if (export.isEnabled()) RecoveryPlanExportDialog.show(table, id, site, camera,
+                    List.copyOf(model.rows), model.rows.get(table.getSelectedRow()).utc());
+        });
+        planText.addActionListener(e -> {
+            refresh.run();
+            JTextArea preview = new JTextArea(output.getText(), 18, 82);
+            preview.setEditable(false);
+            preview.setFont(output.getFont());
+            preview.setCaretPosition(0);
+            JOptionPane.showMessageDialog(table, new JScrollPane(preview), "Follow-up plan", JOptionPane.PLAIN_MESSAGE);
         });
         start.addActionListener(e -> refresh.run());
 
-        PlanPanel panel = new PlanPanel(start, refresh);
+        PlanPanel panel = new PlanPanel(start, stepMinutes, rowCount, refresh, controls);
         panel.add(controls, BorderLayout.NORTH);
-        panel.add(new JScrollPane(output), BorderLayout.CENTER);
+        JPanel predictions = new JPanel(new BorderLayout());
+        predictions.add(context, BorderLayout.NORTH);
+        predictions.add(new JScrollPane(table), BorderLayout.CENTER);
+        JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, predictions, new JScrollPane(selected));
+        split.setResizeWeight(0.35);
+        panel.add(split, BorderLayout.CENTER);
         refresh.run();
         return panel;
     }
@@ -181,12 +236,41 @@ final class RecoveryPlanner {
     /** The plan's panel; its start can be moved without rebuilding it, so the chosen step and rows stay. */
     static final class PlanPanel extends JPanel {
         private final JTextField start;
+        private final JComboBox<Integer> step, count;
         private final Runnable refresh;
+        private final JPanel controls;
 
-        private PlanPanel(JTextField start, Runnable refresh) {
+        private PlanPanel(JTextField start, JComboBox<Integer> step, JComboBox<Integer> count, Runnable refresh, JPanel controls) {
             super(new BorderLayout());
             this.start = start;
+            this.step = step;
+            this.count = count;
             this.refresh = refresh;
+            this.controls = controls;
+        }
+
+        /** Adds the explicit transfer from the shared pointing time. */
+        void addTimeTransfer(java.util.function.Supplier<Instant> pointingTime) {
+            JButton transfer = new JButton("Start plan at selected time");
+            transfer.addActionListener(e -> startAt(pointingTime.get()));
+            controls.add(transfer);
+        }
+
+        /** Carries the editable plan settings across changes of orbit, site or camera. */
+        void restoreSettings(PlanPanel previous) {
+            start.setText(previous.start.getText());
+            step.setSelectedItem(previous.step.getSelectedItem());
+            count.setSelectedItem(previous.count.getSelectedItem());
+            refresh.run();
+        }
+
+        /** Whether a new fitted observation falls after this plan begins. */
+        boolean startsBefore(Instant latest) {
+            try {
+                return Instant.parse(start.getText().trim()).isBefore(latest);
+            } catch (java.time.DateTimeException invalid) {
+                return false;
+            }
         }
 
         /** Starts the plan at another time and recomputes it. */
@@ -195,6 +279,37 @@ final class RecoveryPlanner {
             if (text.equals(start.getText().trim())) return;
             start.setText(text);
             refresh.run();
+        }
+    }
+
+    /** Read-only table of the same predictions used in text and file exports. */
+    private static final class EphemerisTable extends AbstractTableModel {
+        private static final String[] HEADINGS = {"UTC", "RA (J2000)", "Dec (J2000)", "Motion (″/min)", "Altitude", "Uncertainty (3σ)"};
+        private List<RecoveryPlanExport.Row> rows = List.of();
+
+        /** Replaces the predictions on the event thread. */
+        void replace(List<RecoveryPlanExport.Row> predictions) {
+            rows = predictions;
+            fireTableDataChanged();
+        }
+
+        @Override public int getRowCount() { return rows.size(); }
+        @Override public int getColumnCount() { return HEADINGS.length; }
+        @Override public String getColumnName(int column) { return HEADINGS[column]; }
+
+        @Override public Object getValueAt(int index, int column) {
+            var row = rows.get(index);
+            if (column == 0) return row.utc().toString();
+            var point = row.point();
+            if (point == null) return column == 5 ? "Propagation failed" : "—";
+            return switch (column) {
+                case 1 -> WcsCoordinateTransformer.formatRa(point.direction().ra());
+                case 2 -> WcsCoordinateTransformer.formatDec(point.direction().dec());
+                case 3 -> String.format(Locale.ROOT, "%.2f", point.motion());
+                case 4 -> point.altitude() == null ? "—" : String.format(Locale.ROOT, "%+.0f°", point.altitude());
+                default -> point.ellipse() == null ? "Unavailable" : String.format(Locale.ROOT, "±%.2f′ × ±%.2f′ @ %.0f°",
+                        point.ellipse().semiMajorArcmin(), point.ellipse().semiMinorArcmin(), point.ellipse().paDegrees());
+            };
         }
     }
 

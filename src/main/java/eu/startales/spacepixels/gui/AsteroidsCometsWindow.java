@@ -9,6 +9,9 @@
  */
 package eu.startales.spacepixels.gui;
 
+import eu.startales.spacepixels.mpc.RecoveryReport;
+import eu.startales.spacepixels.mpc.RecoveryTrackMatch;
+
 import eu.startales.spacepixels.config.AppConfig;
 import eu.startales.spacepixels.config.ApplicationSettings;
 import eu.startales.spacepixels.config.VisualizationSettings;
@@ -182,6 +185,26 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
     private final Map<String, String> orbitSiteSources = new HashMap<>();
     /** How many nights each orbit in {@link #orbits} was fitted to. */
     private final Map<String, Integer> orbitNights = new HashMap<>();
+    private final Map<String, FitVisits> orbitVisits = new HashMap<>();
+
+    /** The observations submitted to a completed fit, including each contributing visit. */
+    private record FitVisits(List<MpcObservation> own, List<LinkedExport.Night> linked) {
+        FitVisits {
+            own = List.copyOf(own);
+            linked = linked.stream().filter(night -> !night.chosen().isEmpty()).toList();
+        }
+
+        /** The last measurement midpoint in this fit, in UTC milliseconds. */
+        long latest(long fallback) {
+            return java.util.stream.Stream.concat(own.stream(), linked.stream().flatMap(night -> night.chosen().stream()))
+                    .mapToLong(MpcObservation::midpointMillis).max().orElse(fallback);
+        }
+
+        /** Returns the fit's contributing observations as chart positions. */
+        List<FollowUpSkyViews.Observed> positions() {
+            return observedPositions(own, linked.stream().map(LinkedExport.Night::chosen).toList());
+        }
+    }
     private final JComboBox<String> orbitSolverCombo = new JComboBox<>(new String[]{"Built-in (SpacePixels)", "Find_Orb (external)"});
     /** This report as one night of a link: its objects, reduction and observing site. */
     private final NightLinks.Night thisNight;
@@ -191,7 +214,9 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
     private final Map<String, NightLinks.Night> openedNights = new java.util.concurrent.ConcurrentHashMap<>();
     private final WrappingHelpLabel nightsLabel = new WrappingHelpLabel(" ", 320);
     private final JButton linkButton = new JButton("Link another night…");
-    private final JButton unlinkButton = new JButton("Unlink");
+    private final JButton unlinkButton = new JButton("Unlink all…");
+    private final JButton visitsButton = new JButton("Linked nights…");
+    private final Set<String> editingLinkedNights = new java.util.HashSet<>();
     /** The running read of the linked nights; null otherwise. EDT only. */
     private SwingWorker<?, ?> nightsWorker;
     /** The running Find_Orb fit, ITF trial fit or JPL station check; null otherwise. EDT only. */
@@ -1118,10 +1143,12 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         linkButton.setToolTipText("Choose the report of another night and the object there that is this one; the link is kept "
                 + "beside both reports (" + NightLinks.FILE_NAME + ")");
         linkButton.addActionListener(e -> linkAnotherNight());
+        visitsButton.addActionListener(e -> { if (shown != null) showLinkedVisits(shown.id()); });
         unlinkButton.setToolTipText("Removes this object's links to other nights, here and beside the other reports");
         unlinkButton.addActionListener(e -> unlinkNights());
         JPanel nightButtons = new JPanel(new FlowLayout(FlowLayout.LEFT, UiStyle.space(6), 0));
         nightButtons.add(linkButton);
+        nightButtons.add(visitsButton);
         nightButtons.add(unlinkButton);
         nightButtons.setAlignmentX(LEFT_ALIGNMENT);
         panel.add(nightButtons);
@@ -2541,6 +2568,10 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
      */
     private void openFindOrb() {
         if (shown == null) return;
+        if (editingLinkedNights.contains(shown.id())) {
+            orbitLabel.setText("Wait for the linked-night update to finish.");
+            return;
+        }
         var chosen = chosenObservations(shown);
         var others = nightsOf(shown.id());
         var object = shown;
@@ -2594,8 +2625,10 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                         orbitRecoverySamples.put(object.id(), fits[0].recoverySamples());
                         orbitSiteSources.put(object.id(), siteNote);
                         orbitNights.put(object.id(), totalNights);
+                        orbitVisits.put(object.id(), new FitVisits(chosen, others));
                         if (fits[1] == null) singleNightOrbits.remove(object.id()); else singleNightOrbits.put(object.id(), fits[1].orbit());
                         orbitProblems.remove(object.id());
+                        updateOpenPlanner(object.id());
                     } catch (Exception e) {
                         Throwable cause = e.getCause() == null ? e : e.getCause();
                         orbits.remove(object.id());
@@ -2682,8 +2715,10 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                     orbitRecoverySamples.remove(object.id());
                     orbitSiteSources.put(object.id(), "station " + context.stationCode().trim());
                     orbitNights.put(object.id(), nights);
+                    orbitVisits.put(object.id(), new FitVisits(chosen, siteIssue == null ? others : List.of()));
                     if (fits[1] == null) singleNightOrbits.remove(object.id()); else singleNightOrbits.put(object.id(), fits[1]);
                     orbitProblems.remove(object.id());
+                    updateOpenPlanner(object.id());
                 } catch (Exception e) {
                     Throwable cause = e.getCause() == null ? e : e.getCause();
                     orbits.remove(object.id());
@@ -2723,6 +2758,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         orbitSiteSources.remove(id);
         singleNightOrbits.remove(id);
         orbitNights.remove(id);
+        orbitVisits.remove(id);
         orbitProblems.remove(id);
     }
 
@@ -2760,24 +2796,41 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         if (shown == null || !orbits.containsKey(shown.id())) return;
         var id = shown.id();
         var orbit = orbits.get(id);
-        long latest = chosenObservations(shown).stream().mapToLong(MpcObservation::midpointMillis)
-                .max().orElse(report.sessionStartMillis());
-        if (orbitNights.getOrDefault(id, 1) > 1) {
-            for (var other : nightsOf(id)) {
-                var selectedOther = other.chosen();
-                latest = Math.max(latest, selectedOther.stream().mapToLong(MpcObservation::midpointMillis).max().orElse(latest));
-            }
-        }
+        var visitFit = orbitVisits.getOrDefault(id, new FitVisits(chosenObservations(shown), List.of()));
+        long latest = visitFit.latest(report.sessionStartMillis());
         var recoveryEnsemble = orbitRecoverySamples.getOrDefault(id, orbitSamples.getOrDefault(id, List.of()));
-        List<List<MpcObservation>> others = new ArrayList<>();
-        if (orbitNights.getOrDefault(id, 1) > 1) for (var other : nightsOf(id)) others.add(other.chosen());
         openFollowUpPlanner(id, orbit, recoveryEnsemble, orbitNights.getOrDefault(id, 1), latest,
-                observedPositions(chosenObservations(shown), others), itfMatches.get(id), recoveryCameraContext(shown), id,
+                visitFit.positions(), itfMatches.get(id), recoveryCameraContext(shown), id,
                 shown.faintMover(), recoveryKeeper(id), new FollowUpList.Listing(FollowUpList.standard(), report.folder(), id,
                         id + " · " + NIGHT.format(Instant.ofEpochMilli(report.sessionStartMillis())) + " · " + report.folder().getName(), true), jd -> {
                     showOrbitWindow();
                     if (orbitWindow != null) orbitWindow.showTime(jd);
                 });
+    }
+
+    /** Refreshes a planner already open on this object's completed fit. */
+    private void updateOpenPlanner(String id) {
+        var visitFit = orbitVisits.get(id);
+        if (visitFit == null) return;
+        var outcome = new SessionSearchPanel.LinkOutcome(orbits.get(id),
+                orbitRecoverySamples.getOrDefault(id, orbitSamples.getOrDefault(id, List.of())),
+                orbitNights.getOrDefault(id, 1), Instant.ofEpochMilli(visitFit.latest(report.sessionStartMillis())),
+                visitFit.positions(), null);
+        if (followUpPlanner != null && followUpPlanner.plans(id)) followUpPlanner.installUpdatedFit(outcome);
+        saveListedFit(id, outcome);
+    }
+
+    /** Updates a saved follow-up entry even if the corresponding planner is closed. */
+    private void saveListedFit(String id, SessionSearchPanel.LinkOutcome outcome) {
+        File folder = report.folder();
+        writeOnWorker(() -> {
+            var list = FollowUpList.standard();
+            if (outcome.orbit() == null) list.requireRefit(FollowUpList.key(folder, id));
+            else list.updateFit(folder, id, outcome.orbit(), outcome.samples(), outcome.nights(), outcome.latest(), outcome.observed());
+            return null;
+        }, problem -> {
+            if (problem != null) nightsLabel.setHtml(escape("The follow-up list was not refreshed: " + problem));
+        });
     }
 
     /** Opens the Follow-up planner for an orbit, replacing one already open. */
@@ -4026,8 +4079,10 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
     private void updateNights() {
         updateRecord();
         var object = shown;
-        linkButton.setEnabled(object != null && !observations.get(object.id()).isEmpty());
-        unlinkButton.setEnabled(object != null && otherNights.containsKey(object.id()));
+        boolean editable = object != null && !editingLinkedNights.contains(object.id());
+        linkButton.setEnabled(editable && !observations.get(object.id()).isEmpty());
+        visitsButton.setEnabled(editable && otherNights.containsKey(object.id()));
+        unlinkButton.setEnabled(editable && otherNights.containsKey(object.id()));
         if (object == null) {
             nightsLabel.setText(" ");
             return;
@@ -4072,37 +4127,71 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         String latitude = config.siteLat, longitude = config.siteLong, altitude = config.siteAltitude;
         linkButton.setEnabled(false);
         nightsLabel.setHtml(escape("Reading " + chosen.getName() + "…"));
-        new SwingWorker<NightLinks.Night, Void>() {
-            @Override protected NightLinks.Night doInBackground() throws Exception {
-                return openNight(chosen, latitude, longitude, altitude);
+        var fitted = orbits.get(object.id());
+        var ensemble = orbitRecoverySamples.getOrDefault(object.id(), orbitSamples.getOrDefault(object.id(), List.of()));
+        record CandidateNight(NightLinks.Night night, Map<String, RecoveryTrackMatch> matches) { }
+        new SwingWorker<CandidateNight, Void>() {
+            @Override protected CandidateNight doInBackground() throws Exception {
+                var night = openNight(chosen, latitude, longitude, altitude);
+                var matches = new HashMap<String, RecoveryTrackMatch>();
+                var predictions = new HashMap<Long, RecoveryEphemeris.Point>();
+                if (fitted != null) {
+                    for (var candidate : night.report().objects()) {
+                        var match = RecoveryTrackMatch.compare(fitted, ensemble, night.site(), night.observations(candidate), predictions);
+                        if (match != null) matches.put(candidate.id(), match);
+                    }
+                }
+                return new CandidateNight(night, matches);
             }
 
             @Override protected void done() {
                 if (closed) return;
-                NightLinks.Night other;
+                CandidateNight result;
                 try {
-                    other = get();
+                    result = get();
                 } catch (Exception e) {
                     updateNights();
                     nightsLabel.setHtml(escape(chosen.getName() + " cannot be read: " + message(e)));
                     return;
                 }
                 updateNights();
-                if (other.report().sessionStartMillis() == report.sessionStartMillis()) {
-                    nightsLabel.setHtml(escape("That report is of this night. Choose the report of another night."));
+                if (result.night().report().folder().equals(report.folder())) {
+                    nightsLabel.setHtml(escape("Choose a different report to link another visit."));
                     return;
                 }
-                if (shown == object) chooseLinkedObject(object, other);
+                if (shown == object) chooseLinkedObject(object, result.night(), result.matches());
             }
         }.execute();
     }
 
-    /** What keeping a recovery of the object does: links it here, refits the orbit, and checks known objects near it. */
+    /** Connects the planner's search and linked-visit actions to the report. */
     private SessionSearchPanel.Keeper recoveryKeeper(String objectId) {
         return new SessionSearchPanel.Keeper() {
             @Override public void link(File folder,
                                        java.util.function.BiConsumer<SessionSearchPanel.LinkOutcome, String> onComplete) {
-                linkRecovery(objectId, folder, onComplete);
+                editFollowUpLinks(objectId, new NightLinks.Ref(folder, RecoveryReport.OBJECT_ID), false, onComplete);
+            }
+
+            @Override public boolean canLinkTrack() { return true; }
+
+            @Override public void showLinkedVisits() { AsteroidsCometsWindow.this.showLinkedVisits(objectId); }
+
+            @Override public String latestObservationSource() {
+                var fit = orbitVisits.get(objectId);
+                if (fit == null) return null;
+                long latest = fit.latest(report.sessionStartMillis());
+                return fit.linked().stream().filter(night -> night.chosen().stream().anyMatch(o -> o.midpointMillis() == latest))
+                        .findFirst().map(night -> night.object().id() + " in " + night.night().report().folder().getName())
+                        .orElse(objectId + " in " + report.folder().getName());
+            }
+
+            @Override public void reviewTrack(NightLinks.Ref source) {
+                openStandalone(AsteroidsCometsWindow.this, source.folder(), source.objectId(), settings, storage, visualization);
+            }
+
+            @Override public void linkTrack(NightLinks.Ref source,
+                    java.util.function.BiConsumer<SessionSearchPanel.LinkOutcome, String> onComplete) {
+                editFollowUpLinks(objectId, source, false, onComplete);
             }
 
             @Override public eu.startales.spacepixels.mpc.RecoveryReport.Info checkKnown(File folder) throws Exception {
@@ -4113,13 +4202,19 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         };
     }
 
-    /**
-     * Links a recovery kept in the Follow-up planner (a report holding only the recovered object) to the object,
-     * refits its orbit with the built-in solver on all linked nights, installs the updated orbit, and reports the
-     * outcome (or failure) back to the planner on the EDT.
-     */
-    private void linkRecovery(String objectId, File recoveryFolder,
-                              java.util.function.BiConsumer<SessionSearchPanel.LinkOutcome, String> onComplete) {
+    /** Links or unlinks a visit and refits the selected measurements on a worker. Completion runs on the event thread. */
+    private void editFollowUpLinks(String objectId, NightLinks.Ref visit, boolean remove,
+                                   java.util.function.BiConsumer<SessionSearchPanel.LinkOutcome, String> onComplete) {
+        if (!editingLinkedNights.add(objectId)) {
+            onComplete.accept(null, "A linked-night edit is in progress.");
+            return;
+        }
+        if (objectId.equals(fittingObjectId) && findOrbWorker != null) {
+            findOrbWorker.cancel(true);
+            findOrbWorker = null;
+            fittingObjectId = null;
+        }
+        updateNights();
         var object = report.objects().stream().filter(o -> o.id().equals(objectId)).findFirst().orElse(null);
         List<MpcObservation> ownChosen = object == null ? List.of() : List.copyOf(chosenObservations(object));
         ObservingSite thisSite = resolvedSite();
@@ -4128,14 +4223,21 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         String latitude = config.siteLat, longitude = config.siteLong, altitude = config.siteAltitude;
         File reportFolder = report.folder();
         long sessionStart = report.sessionStartMillis();
+        NightLinks.Night ownNight = new NightLinks.Night(report, reduction, thisSite);
 
         record RefitBundle(OrbitDetermination.Solution fit, OrbitDetermination.Solution alone, int totalNights,
-                           long latestMillis, String siteNote, List<FollowUpSkyViews.Observed> observed, String note) { }
+                           FitVisits visits, String siteNote, String note) { }
 
         new SwingWorker<RefitBundle, Void>() {
             @Override protected RefitBundle doInBackground() throws Exception {
-                NightLinks.Night other = openNight(recoveryFolder, latitude, longitude, altitude);
-                NightLinks.link(thisNight, objectId, other, eu.startales.spacepixels.mpc.RecoveryReport.OBJECT_ID);
+                if (remove) {
+                    if (visit == null) NightLinks.unlink(reportFolder, objectId);
+                    else NightLinks.unlinkVisit(new NightLinks.Ref(reportFolder, objectId), visit);
+                } else {
+                    NightLinks.Night other = openNight(visit.folder(), latitude, longitude, altitude);
+                    checkExposureOverlap(ownNight, objectId, visit, other, latitude, longitude, altitude);
+                    NightLinks.link(ownNight, objectId, other, visit.objectId());
+                }
 
                 // Reload all linked nights (including the newly linked recovery) to refit consistently.
                 var linked = NightLinks.linked(reportFolder, objectId);
@@ -4157,28 +4259,24 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                 }
                 List<OrbitDetermination.SitedObservation> allSited = new ArrayList<>();
                 for (var o : ownChosen) allSited.add(new OrbitDetermination.SitedObservation(o, thisSite));
-                long latest = ownChosen.stream().mapToLong(MpcObservation::midpointMillis).max().orElse(sessionStart);
-                List<List<MpcObservation>> otherObsLists = new ArrayList<>();
                 int totalNights = 1;
                 for (var night : linkedNights) {
                     var picked = night.chosen();
                     if (picked.isEmpty()) continue;
                     totalNights++;
-                    otherObsLists.add(picked);
                     ObservingSite nightSite = night.night().site() != null ? night.night().site() : thisSite;
                     for (var o : picked) {
                         allSited.add(new OrbitDetermination.SitedObservation(o, nightSite));
-                        if (o.midpointMillis() > latest) latest = o.midpointMillis();
                     }
                 }
-                List<FollowUpSkyViews.Observed> observed = observedPositions(ownChosen, otherObsLists);
+                var visits = new FitVisits(ownChosen, linkedNights);
                 String siteNote = totalNights > 1 ? combinedSiteSourceLabel(thisSite, linkedNights) : siteSourceLabel(thisSite);
                 if (!builtIn) {
-                    return new RefitBundle(null, null, totalNights, latest, siteNote, observed,
-                            "Re-run Find_Orb in Asteroids & Comets to refit with the new night.");
+                    return new RefitBundle(null, null, totalNights, visits, siteNote,
+                            "Re-run Find_Orb in Asteroids & Comets to refit the linked nights.");
                 }
                 if (allSited.size() < 3) {
-                    return new RefitBundle(null, null, totalNights, latest, siteNote, observed,
+                    return new RefitBundle(null, null, totalNights, visits, siteNote,
                             "Fewer than three observations are available to refit the orbit.");
                 }
                 try {
@@ -4191,14 +4289,15 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                             // Single-night comparison is optional.
                         }
                     }
-                    return new RefitBundle(fit, alone, totalNights, latest, siteNote, observed, null);
+                    return new RefitBundle(fit, alone, totalNights, visits, siteNote, null);
                 } catch (RuntimeException refitFailed) {
-                    return new RefitBundle(null, null, totalNights, latest, siteNote, observed,
+                    return new RefitBundle(null, null, totalNights, visits, siteNote,
                             "Orbit refit failed (" + refitFailed.getMessage() + "); refit in Asteroids & Comets.");
                 }
             }
 
             @Override protected void done() {
+                editingLinkedNights.remove(objectId);
                 if (closed) return;
                 try {
                     RefitBundle bundle = get();
@@ -4208,6 +4307,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                         orbitRecoverySamples.put(objectId, bundle.fit().recoverySamples());
                         orbitSiteSources.put(objectId, bundle.siteNote());
                         orbitNights.put(objectId, bundle.totalNights());
+                        orbitVisits.put(objectId, bundle.visits());
                         if (bundle.alone() == null) singleNightOrbits.remove(objectId);
                         else singleNightOrbits.put(objectId, bundle.alone().orbit());
                         orbitProblems.remove(objectId);
@@ -4216,28 +4316,45 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                     }
                     if (shown != null && shown.id().equals(objectId)) updateOrbit();
                     readOtherNights();
-                    if (onComplete != null) {
-                        var outcome = new SessionSearchPanel.LinkOutcome(
-                                bundle.fit() == null ? null : bundle.fit().orbit(),
-                                bundle.fit() == null ? List.of() : bundle.fit().recoverySamples(),
-                                bundle.totalNights(),
-                                Instant.ofEpochMilli(bundle.latestMillis()),
-                                bundle.observed(),
-                                bundle.note());
-                        onComplete.accept(outcome, null);
-                    }
+                    var outcome = new SessionSearchPanel.LinkOutcome(
+                            bundle.fit() == null ? null : bundle.fit().orbit(),
+                            bundle.fit() == null ? List.of() : bundle.fit().recoverySamples(),
+                            bundle.totalNights(),
+                            Instant.ofEpochMilli(bundle.visits().latest(sessionStart)),
+                            bundle.visits().positions(),
+                            bundle.note());
+                    onComplete.accept(outcome, null);
+                    saveListedFit(objectId, outcome);
                 } catch (Exception e) {
                     Throwable cause = e.getCause() == null ? e : e.getCause();
                     String problem = cause.getMessage() == null ? cause.getClass().getSimpleName() : cause.getMessage();
-                    nightsLabel.setHtml(escape("The recovered night was kept in " + recoveryFolder.getName() + " but not linked: " + problem));
+                    updateNights();
+                    nightsLabel.setHtml(escape("The linked nights could not be updated: " + problem));
                     if (onComplete != null) onComplete.accept(null, problem);
                 }
             }
         }.execute();
     }
 
+    /** Refuses overlapping exposure sets before writing links. Repeating an exact link is safe. */
+    private void checkExposureOverlap(NightLinks.Night own, String objectId, NightLinks.Ref visit,
+            NightLinks.Night other, String latitude, String longitude, String altitude) throws Exception {
+        if (NightLinks.sharesExposures(own, other)) {
+            throw new java.io.IOException("This report shares exposures with the current visit.");
+        }
+        for (var ref : NightLinks.linked(own.report().folder(), objectId).nights()) {
+            if (ref.folder().getCanonicalFile().equals(visit.folder().getCanonicalFile()) && ref.objectId().equals(visit.objectId())) continue;
+            var linked = openNight(ref.folder(), latitude, longitude, altitude);
+            if (NightLinks.sharesExposures(linked, other)) {
+                throw new java.io.IOException("This report shares exposures with " + ref.objectId() + " in "
+                        + ref.folder().getName() + ". Unlink that visit before choosing different measurements.");
+            }
+        }
+    }
+
     /** Lets the user pick the other night's object that is this one, then writes the link beside both reports. */
-    private void chooseLinkedObject(ReportedObjects.ReportedObject object, NightLinks.Night other) {
+    private void chooseLinkedObject(ReportedObjects.ReportedObject object, NightLinks.Night other,
+                                    Map<String, RecoveryTrackMatch> matches) {
         String otherName = NIGHT.format(Instant.ofEpochMilli(other.report().sessionStartMillis()));
         var own = observations.get(object.id());
         var candidates = other.report().objects().stream().filter(o -> !other.observations(o).isEmpty()).toList();
@@ -4250,49 +4367,24 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         int suggested = -1;
         double bestRank = Double.MAX_VALUE;
         var fit = orbits.get(object.id());
-        var recoveryEnsemble = orbitRecoverySamples.getOrDefault(object.id(), orbitSamples.getOrDefault(object.id(), List.of()));
         for (int k = 0; k < candidates.size(); k++) {
             var candidate = candidates.get(k);
             var list = other.observations(candidate);
-            var middle = list.get(list.size() / 2);
-            var predicted = fit == null ? null : RecoveryEphemeris.predict(
-                    fit, recoveryEnsemble, Instant.ofEpochMilli(middle.midpointMillis()), other.site());
-            Double miss = null;
-            boolean insideLov = false;
+            var match = matches.get(candidate.id());
+            Double miss = match == null ? (fit == null ? NightLinks.extrapolationMissArcmin(own, list) : null)
+                    : Double.valueOf(match.offsetArcsec() / 60.0);
             String motionDiffNote = "";
-            boolean motionAgrees = true;
-            if (predicted != null) {
-                var targetDir = new RecoveryEphemeris.Direction(middle.raDegrees(), middle.decDegrees());
-                miss = 60.0 * SkyMath.separationDegrees(predicted.direction().ra(), predicted.direction().dec(),
-                        targetDir.ra(), targetDir.dec());
-                if (predicted.ellipse() != null) {
-                    insideLov = predicted.ellipse().contains(predicted.direction(), targetDir);
-                }
-                if (list.size() >= 2) {
-                    var firstObs = list.getFirst();
-                    var lastObs = list.getLast();
-                    double dtMin = (lastObs.midpointMillis() - firstObs.midpointMillis()) / 60_000.0;
-                    if (dtMin > 0) {
-                        double obsRate = SkyMath.separationArcsec(firstObs.raDegrees(), firstObs.decDegrees(),
-                                lastObs.raDegrees(), lastObs.decDegrees()) / dtMin;
-                        double obsPa = SkyMath.positionAngleDegrees(firstObs.raDegrees(), firstObs.decDegrees(),
-                                lastObs.raDegrees(), lastObs.decDegrees());
-                        double dRate = Math.abs(obsRate - predicted.motion());
-                        double dPa = Math.abs(SkyMath.normalizeSignedDegrees(obsPa - predicted.pa()));
-                        motionAgrees = dRate <= Math.max(0.25, 0.35 * predicted.motion()) && dPa <= 25.0;
-                        motionDiffNote = String.format(Locale.US, " · Δv %.2f″/min, ΔPA %.0f°", dRate, dPa);
-                    }
-                }
-            } else if (fit == null) {
-                miss = NightLinks.extrapolationMissArcmin(own, list);
+            boolean motionAgrees = match == null || match.speedDifference() == null || match.motionAgrees();
+            if (match != null && match.speedDifference() != null) {
+                motionDiffNote = String.format(Locale.US, " · Δv %.2f″/min", match.speedDifference());
+                if (match.angleDifference() != null) motionDiffNote += String.format(Locale.US, ", ΔPA %.0f°", match.angleDifference());
             }
-            String lovNote = predicted != null && predicted.ellipse() != null && insideLov
-                    ? String.format(Locale.US, " (inside ±%.1f′ LOV)", predicted.ellipse().semiMajorArcmin()) : "";
+            String lovNote = match != null && match.hasEllipse() ? " (" + match.inside() + "/" + match.compared() + " inside 3σ)" : "";
             labels[k] = candidate.id() + " · " + statusText(candidate.status())
                     + (candidate.names().isEmpty() ? "" : " · " + String.join(" or ", candidate.names()))
                     + " · " + list.size() + " observations"
                     + (miss == null ? "" : String.format(Locale.US, " · %.1f′ from %s%s", miss,
-                            predicted == null ? "linear prediction" : "fitted orbit", lovNote))
+                            match == null ? "linear prediction" : "fitted orbit", lovNote))
                     + motionDiffNote;
             boolean sameName = !object.names().isEmpty() && candidate.names().stream().anyMatch(object.names()::contains);
             if (sameName) {
@@ -4317,18 +4409,95 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         if (JOptionPane.showConfirmDialog(this, content, "Link another night", JOptionPane.OK_CANCEL_OPTION,
                 JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) return;
         var target = candidates.get(choice.getSelectedIndex());
-        writeOnWorker(() -> {
-            NightLinks.link(thisNight, object.id(), other, target.id());
-            return null;
-        }, problem -> {
-            if (problem != null) {
-                nightsLabel.setHtml(escape("The link was not saved: " + problem));
-                return;
-            }
-            forgetOrbit(object.id());
-            if (shown == object) updateOrbit();
-            readOtherNights();
+        editFollowUpLinks(object.id(), new NightLinks.Ref(other.report().folder(), target.id()), false,
+                (outcome, problem) -> showLinkEditOutcome(object.id(), outcome, problem));
+    }
+
+    /** Shows visit provenance and offers source review or a scoped unlink. EDT only. */
+    private void showLinkedVisits(String objectId) {
+        if (editingLinkedNights.contains(objectId)) return;
+        var group = otherNights.get(objectId);
+        if (group == null) {
+            JOptionPane.showMessageDialog(this, "No other visits are linked.", "Linked nights", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        var fit = orbitVisits.get(objectId);
+        long latest = fit == null ? Long.MIN_VALUE : fit.latest(report.sessionStartMillis());
+        var columns = new String[]{"UTC measurement span", "Session / report", "Track", "Identification", "Source", "Used in fit"};
+        var values = new Object[group.nights().size()][columns.length];
+        for (int i = 0; i < group.nights().size(); i++) {
+            var night = group.nights().get(i);
+            var source = night.night().report();
+            var used = fit == null ? List.<MpcObservation>of() : fit.linked().stream()
+                    .filter(n -> n.night().report().folder().equals(source.folder()) && n.object().id().equals(night.object().id()))
+                    .findFirst().map(LinkedExport.Night::chosen).orElse(List.of());
+            String range = night.observations().isEmpty() ? night.name() : utcSpan(night.observations());
+            boolean recovery = source.folder().getName().startsWith(RecoveryReport.PREFIX);
+            boolean subStacks = night.object().positions().size() > 1;
+            values[i] = new Object[]{range, source.folder().getParentFile().getName() + " / " + source.folder().getName(),
+                    night.object().id(), String.join(" / ", night.object().names()),
+                    recovery ? "Targeted recovery · " + source.frames().size() + " frames · " + (subStacks ? "Sub-stacks" : "Whole stack")
+                            : night.object().faintMover() ? "Faint mover" : "Detection track",
+                    fit == null ? "Refit required" : used.size() + (used.stream().anyMatch(o -> o.midpointMillis() == latest) ? " · Latest" : "")};
+        }
+        JTable table = new JTable(new javax.swing.table.DefaultTableModel(values, columns) {
+            @Override public boolean isCellEditable(int row, int column) { return false; }
         });
+        table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        int[] widths = {290, 245, 55, 120, 210, 105};
+        table.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
+        for (int i = 0; i < widths.length; i++) table.getColumnModel().getColumn(i).setPreferredWidth(UiStyle.space(widths[i]));
+        var scroll = new JScrollPane(table);
+        scroll.setPreferredSize(new Dimension(Math.min(UiStyle.space(1010), WindowSizing.usableBounds(this).width - 100),
+                UiStyle.space(170)));
+        JPanel content = new JPanel(new BorderLayout(0, UiStyle.space(6)));
+        content.add(new JLabel("Current report: " + report.folder().getName() + " · " + objectId
+                + (fit == null ? " · Refit required" : " · " + fit.own().size() + " measurements in fit")), BorderLayout.NORTH);
+        content.add(scroll, BorderLayout.CENTER);
+        if (!group.problems().isEmpty()) {
+            content.add(new JLabel(UiStyle.htmlWrappedTo(600, escape(String.join(" ", group.problems())))), BorderLayout.SOUTH);
+        }
+        if (table.getRowCount() == 0) {
+            JOptionPane.showMessageDialog(this, content, "Linked nights", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        table.setRowSelectionInterval(0, 0);
+        Object[] actions = {"Open source", "Unlink this night…", "Close"};
+        int action = JOptionPane.showOptionDialog(this, content, "Linked nights", JOptionPane.DEFAULT_OPTION,
+                JOptionPane.PLAIN_MESSAGE, null, actions, actions[2]);
+        var selectedNight = group.nights().get(table.getSelectedRow());
+        var source = new NightLinks.Ref(selectedNight.night().report().folder(), selectedNight.object().id());
+        if (action == 0) {
+            openStandalone(this, source.folder(), source.objectId(), settings, storage, visualization);
+        } else if (action == 1) {
+            String remain = group.nights().stream().filter(night -> night != selectedNight)
+                    .map(night -> night.name() + " " + night.object().id() + " (" + night.night().report().folder().getName() + ")")
+                    .collect(java.util.stream.Collectors.joining(", "));
+            String question = "Unlink " + selectedNight.name() + " " + source.objectId() + " (" + source.folder().getName() + ")?";
+            if (JOptionPane.showConfirmDialog(this, UiStyle.htmlWrappedTo(440, escape(question) + "<br>Staying linked: "
+                    + (remain.isEmpty() ? "current report only" : "current report, " + escape(remain))),
+                    "Unlink this night", JOptionPane.OK_CANCEL_OPTION, JOptionPane.QUESTION_MESSAGE) == JOptionPane.OK_OPTION) {
+                editFollowUpLinks(objectId, source, true, (outcome, problem) -> showLinkEditOutcome(objectId, outcome, problem));
+            }
+        }
+    }
+
+    /** Formats the measured range in UTC. */
+    private static String utcSpan(List<MpcObservation> observations) {
+        return FollowUpSkyViews.TIME.format(Instant.ofEpochMilli(observations.getFirst().midpointMillis())) + " – "
+                + FollowUpSkyViews.TIME.format(Instant.ofEpochMilli(observations.getLast().midpointMillis()));
+    }
+
+    /** Updates the open planner after a link edit launched from a report or the linked-night table. */
+    private void showLinkEditOutcome(String objectId, SessionSearchPanel.LinkOutcome outcome, String problem) {
+        if (problem != null) {
+            JOptionPane.showMessageDialog(this, problem, "Linked nights", JOptionPane.ERROR_MESSAGE);
+            return;
+        }
+        if (followUpPlanner != null && followUpPlanner.plans(objectId)) followUpPlanner.installUpdatedFit(outcome);
+        if (shown != null && shown.id().equals(objectId) && outcome != null && outcome.note() != null) {
+            orbitLabel.setHtml(escape(outcome.note()));
+        }
     }
 
     /** After the user agrees, removes the shown object's links here and beside the other reports. */
@@ -4338,20 +4507,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         if (JOptionPane.showConfirmDialog(this, UiStyle.htmlWrappedTo(420, "Remove the links of " + escapeHtml(object.id())
                         + " to other nights? They are removed here and beside the other reports."),
                 "Unlink", JOptionPane.OK_CANCEL_OPTION, JOptionPane.QUESTION_MESSAGE) != JOptionPane.OK_OPTION) return;
-        File folder = report.folder();
-        writeOnWorker(() -> {
-            NightLinks.unlink(folder, object.id());
-            return null;
-        }, problem -> {
-            if (problem != null) {
-                nightsLabel.setHtml(escape("The links were not removed: " + problem));
-                return;
-            }
-            forgetOrbit(object.id());
-            if (shown == object) updateOrbit();
-            otherNights.remove(object.id());
-            readOtherNights();
-        });
+        editFollowUpLinks(object.id(), null, true, (outcome, problem) -> showLinkEditOutcome(object.id(), outcome, problem));
     }
 
     /**

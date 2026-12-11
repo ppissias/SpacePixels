@@ -40,18 +40,28 @@ final class RecoveryPlanExportDialog {
 
     /** Shows export options and saves the predictions captured when the dialog opened. */
     static void show(Component parent, String id, ObservingSite site, RecoveryPlanner.CameraContext camera,
-                     List<RecoveryPlanExport.Row> rows) {
+                     List<RecoveryPlanExport.Row> rows, Instant selectedUtc) {
         var usable = rows.stream().filter(row -> row.point() != null).toList();
         JComboBox<Format> formats = new JComboBox<>(Format.values());
         JComboBox<Instant> times = new JComboBox<>(usable.stream().map(RecoveryPlanExport.Row::utc)
                 .toArray(Instant[]::new));
-        times.setEnabled(false);
-        JLabel note = new JLabel(" ");
-        formats.addActionListener(event -> {
+        int selectedIndex = usable.stream().map(RecoveryPlanExport.Row::utc).toList().indexOf(selectedUtc);
+        if (selectedIndex >= 0) times.setSelectedIndex(selectedIndex);
+        JLabel note = new JLabel();
+        Runnable describe = () -> {
             Format format = (Format) formats.getSelectedItem();
             times.setEnabled(format.singleTime);
-            note.setText(format == Format.POINTINGS ? "Fixed pointings at the selected UTC, with camera angle 0°." : " ");
-        });
+            if (format.singleTime) {
+                var row = usable.get(times.getSelectedIndex());
+                note.setText(RecoveryPlanExport.pointingCount(row, camera) + " pointing(s) · " + row.utc()
+                        + (format == Format.POINTINGS ? " · Fixed sky positions, angle 0°" : ""));
+            } else {
+                note.setText(rows.size() + " rows · " + rows.getFirst().utc() + " to " + rows.getLast().utc());
+            }
+        };
+        formats.addActionListener(event -> describe.run());
+        times.addActionListener(event -> describe.run());
+        describe.run();
         JPanel options = new JPanel(new GridLayout(0, 1, 0, 4));
         options.add(new JLabel("Format"));
         options.add(formats);

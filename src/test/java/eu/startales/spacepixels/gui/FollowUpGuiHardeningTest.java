@@ -171,7 +171,7 @@ public class FollowUpGuiHardeningTest {
 
             assertFalse("Retry button hides after success", tab.retryLinkButton().isVisible());
             assertTrue("Success message reports refitted nights: " + tab.verdictText(),
-                    tab.verdictText().contains("orbit refitted (2 nights)"));
+                    tab.verdictText().contains("Orbit refitted (2 nights)"));
             assertEquals(2, planner.activeNights());
             assertEquals(updatedOrbit, planner.activeOrbit());
             assertEquals("Follow-up list entry must update with refitted orbit", 2, list.entries().getFirst().nights());

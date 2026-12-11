@@ -165,7 +165,30 @@ public final class TargetedSearch {
                                    String altitude, ObservingSite fallback) throws Exception {
         FitsFileInformation[] files;
         try (FitsImportService importer = new FitsImportService(prepared, null)) { files = importer.readHeaders(); }
-        var resolved = WcsSolutionResolver.resolve(null, files, PlateSolutionCorrection.load(prepared));
+        return path(solution, prepared, files, latitude, longitude, altitude, fallback, false);
+    }
+
+    /** Searches exactly the exposures of a chosen report in the report's frame order. */
+    public static SessionPath path(Fitted solution, ReportedObjects.Report report, ObservingSite fallback) throws Exception {
+        File prepared = report.folder().getAbsoluteFile().getParentFile();
+        File[] frameFiles = report.frames().stream().map(frame -> new File(prepared, frame.fileName())).toArray(File[]::new);
+        if (frameFiles.length == 0) throw new IOException("The report contains no frame list.");
+        var scanned = FitsInput.inspect(frameFiles, null, false);
+        FitsFileInformation[] files = new FitsFileInformation[scanned.length];
+        for (int i = 0; i < scanned.length; i++) files[i] = scanned[i].information();
+        return path(solution, prepared, files, null, null, null, fallback, true);
+    }
+
+    /** Projects the orbit into the admitted frames, preserving their order and the matching WCS. */
+    private static SessionPath path(Fitted solution, File prepared, FitsFileInformation[] files, String latitude, String longitude,
+                                    String altitude, ObservingSite fallback, boolean useSessionWcs) throws Exception {
+        var correction = PlateSolutionCorrection.load(prepared);
+        var resolved = WcsSolutionResolver.resolve(null, files, correction);
+        if (resolved == null && useSessionWcs) {
+            try (FitsImportService importer = new FitsImportService(prepared, null)) {
+                resolved = WcsSolutionResolver.resolve(null, importer.readHeaders(), correction);
+            }
+        }
         if (resolved == null) return null;
         var wcs = resolved.getTransformer();
         ObservingSite resolvedSite = ObservingSite.resolve(files, latitude, longitude, altitude);

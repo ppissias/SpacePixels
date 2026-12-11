@@ -12,21 +12,24 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonParseException;
 import eu.startales.spacepixels.fits.FitsFileInformation;
 import eu.startales.spacepixels.fits.FitsInput;
+import eu.startales.spacepixels.fits.FitsImportService;
 import eu.startales.spacepixels.fits.ObservingSite;
 import eu.startales.spacepixels.fits.WcsSolutionResolver;
 import eu.startales.spacepixels.platesolve.PlateSolutionCorrection;
 import eu.startales.spacepixels.util.SkyMath;
+import eu.startales.spacepixels.util.StagedFile;
 
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.List;
 import java.util.Set;
 
@@ -111,18 +114,33 @@ public final class NightLinks {
 
     /** The links saved beside a report; empty when there is no file or it cannot be read. */
     public static List<Link> load(File reportFolder) {
+        try {
+            return readLinks(reportFolder, false);
+        } catch (IOException unreadable) {
+            return new ArrayList<>();
+        }
+    }
+
+    /** Reads links for a mutation, where an unreadable file must stop the edit. */
+    private static List<Link> readLinks(File reportFolder, boolean strict) throws IOException {
         File file = new File(reportFolder, FILE_NAME);
         var links = new ArrayList<Link>();
-        if (!file.isFile()) return links;
+        if (!Files.exists(file.toPath())) return links;
         try {
             Link[] read = GSON.fromJson(Files.readString(file.toPath(), StandardCharsets.UTF_8), Link[].class);
-            if (read != null) {
-                for (Link link : read) {
-                    if (link != null && link.object != null && link.report != null && link.otherObject != null) links.add(link);
-                }
+            if (read == null) {
+                if (strict) throw new IOException("Empty link file in " + reportFolder.getName());
+                return links;
             }
-        } catch (IOException | JsonParseException unreadable) {
-            return new ArrayList<>();
+            for (Link link : read) {
+                if (link == null || link.object == null || link.report == null || link.otherObject == null) {
+                    if (strict) throw new IOException("Invalid link in " + reportFolder.getName());
+                    continue;
+                }
+                links.add(link);
+            }
+        } catch (JsonParseException unreadable) {
+            throw new IOException("Cannot read links in " + reportFolder.getName(), unreadable);
         }
         return links;
     }
@@ -134,31 +152,30 @@ public final class NightLinks {
             Files.deleteIfExists(file.toPath());
             return;
         }
-        File partial = new File(reportFolder, FILE_NAME + ".part");
-        Files.writeString(partial.toPath(), GSON.toJson(links.toArray(new Link[0])), StandardCharsets.UTF_8);
-        Files.move(partial.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        StagedFile.write(file, partial -> Files.writeString(partial, GSON.toJson(links.toArray(new Link[0])), StandardCharsets.UTF_8));
     }
 
     /**
      * Links an object of one report to an object of another, in both report folders. An earlier link of either object
      * to the other report is replaced: an object is one object on each night.
      */
-    public static void link(Night one, String oneObject, Night other, String otherObject) throws IOException {
+    public static synchronized void link(Night one, String oneObject, Night other, String otherObject) throws IOException {
         File a = one.report().folder(), b = other.report().folder();
         if (same(a, b)) throw new IOException("Both objects are in the same report.");
         String time = Instant.now().toString();
-        var linksA = load(a);
+        var savedA = readLinks(a, true);
+        var savedB = readLinks(b, true);
+        var linksA = new ArrayList<>(savedA);
         linksA.removeIf(l -> l.object.equals(oneObject) && same(resolve(a, l.report), b));
         linksA.add(link(oneObject, path(a, b), otherObject, other.report().sessionStartMillis(), time));
-        var linksB = load(b);
+        var linksB = new ArrayList<>(savedB);
         linksB.removeIf(l -> l.object.equals(otherObject) && same(resolve(b, l.report), a));
         linksB.add(link(otherObject, path(b, a), oneObject, one.report().sessionStartMillis(), time));
-        save(a, linksA);
-        save(b, linksB);
+        replaceGroup(Map.of(a, savedA, b, savedB), Map.of(a, linksA, b, linksB));
     }
 
     /** Removes every link of an object, here and the matching link in each other report that is still where it was. */
-    public static void unlink(File reportFolder, String object) throws IOException {
+    public static synchronized void unlink(File reportFolder, String object) throws IOException {
         var links = load(reportFolder);
         for (Link link : links) {
             if (!link.object.equals(object)) continue;
@@ -168,6 +185,103 @@ public final class NightLinks {
             if (back.removeIf(l -> l.object.equals(link.otherObject) && same(resolve(other, l.report), reportFolder))) save(other, back);
         }
         if (links.removeIf(l -> l.object.equals(object))) save(reportFolder, links);
+    }
+
+    /**
+     * Removes one exact report/object from a linked group. Where it was a bridge, adds the minimum links needed
+     * to retain the remaining visits. On a write failure, restores the link files already written.
+     */
+    public static synchronized void unlinkVisit(Ref source, Ref removed) throws IOException {
+        source = canonical(source);
+        removed = canonical(removed);
+        if (source.equals(removed)) throw new IOException("Choose another visit to unlink.");
+        Map<File, List<Link>> before = new LinkedHashMap<>();
+        Map<Ref, Long> group = new LinkedHashMap<>();
+        group.put(source, ReportedObjects.load(source.folder()).sessionStartMillis());
+        var queue = new ArrayDeque<Ref>();
+        queue.add(source);
+        while (!queue.isEmpty()) {
+            Ref from = queue.removeFirst();
+            if (!from.folder().isDirectory()) throw new IOException("Linked report is unavailable: " + from.folder().getName());
+            if (!before.containsKey(from.folder())) before.put(from.folder(), readLinks(from.folder(), true));
+            else if (group.keySet().stream().anyMatch(visit -> visit.folder().equals(from.folder()) && !visit.equals(from))) {
+                throw new IOException("Multiple linked objects in " + from.folder().getName() + " need review before unlinking.");
+            }
+            for (Link link : before.get(from.folder())) {
+                if (!link.object.equals(from.objectId())) continue;
+                Ref next = canonical(new Ref(resolve(from.folder(), link.report), link.otherObject));
+                if (group.putIfAbsent(next, link.otherSessionStartMillis) == null) queue.add(next);
+            }
+        }
+        if (!group.containsKey(removed)) throw new IOException("The selected visit is no longer linked.");
+        Map<File, List<Link>> after = new LinkedHashMap<>();
+        for (var entry : before.entrySet()) after.put(entry.getKey(), new ArrayList<>(entry.getValue()));
+        for (Ref member : group.keySet()) {
+            var links = after.get(member.folder());
+            if (member.equals(removed)) {
+                links.removeIf(link -> link.object.equals(member.objectId()));
+            } else {
+                Ref target = removed;
+                links.removeIf(link -> link.object.equals(member.objectId()) && link.otherObject.equals(target.objectId())
+                        && same(resolve(member.folder(), link.report), target.folder()));
+            }
+        }
+        group.remove(removed);
+        Set<Ref> reachable = new HashSet<>();
+        follow(source, after, reachable);
+        for (var entry : group.entrySet()) {
+            Ref visit = entry.getKey();
+            if (reachable.contains(visit)) continue;
+            String now = Instant.now().toString();
+            after.get(source.folder()).add(link(source.objectId(), path(source.folder(), visit.folder()),
+                    visit.objectId(), entry.getValue(), now));
+            after.get(visit.folder()).add(link(visit.objectId(), path(visit.folder(), source.folder()),
+                    source.objectId(), group.get(source), now));
+            follow(visit, after, reachable);
+        }
+        replaceGroup(before, after);
+    }
+
+    /** Follows edges through the in-memory files after a proposed edit. */
+    private static void follow(Ref root, Map<File, List<Link>> links, Set<Ref> seen) throws IOException {
+        var queue = new ArrayDeque<Ref>();
+        queue.add(root);
+        while (!queue.isEmpty()) {
+            Ref from = queue.removeFirst();
+            if (!seen.add(from)) continue;
+            for (Link link : links.getOrDefault(from.folder(), List.of())) {
+                if (link.object.equals(from.objectId())) {
+                    queue.add(canonical(new Ref(resolve(from.folder(), link.report), link.otherObject)));
+                }
+            }
+        }
+    }
+
+    /** Writes changed link files and restores earlier ones when a later write fails. */
+    private static void replaceGroup(Map<File, List<Link>> before, Map<File, List<Link>> after) throws IOException {
+        var written = new ArrayList<File>();
+        try {
+            for (var entry : after.entrySet()) {
+                if (entry.getValue().equals(before.get(entry.getKey()))) continue;
+                save(entry.getKey(), entry.getValue());
+                written.add(entry.getKey());
+            }
+        } catch (IOException failed) {
+            for (File folder : written.reversed()) {
+                try {
+                    save(folder, before.get(folder));
+                } catch (IOException restoreFailed) {
+                    failed.addSuppressed(restoreFailed);
+                }
+            }
+            if (failed.getSuppressed().length != 0) throw new IOException("Could not restore every link file after a failed edit.", failed);
+            throw failed;
+        }
+    }
+
+    /** Uses one identity for links written with different relative paths. */
+    private static Ref canonical(Ref ref) throws IOException {
+        return new Ref(ref.folder().getCanonicalFile(), ref.objectId());
     }
 
     /**
@@ -224,6 +338,11 @@ public final class NightLinks {
         FitsFileInformation[] files = new FitsFileInformation[inputs.length];
         for (int i = 0; i < inputs.length; i++) files[i] = inputs[i].information();
         var resolved = WcsSolutionResolver.resolveUncorrected(null, files);
+        if (resolved == null && files.length > 0) {
+            try (FitsImportService importer = new FitsImportService(session, null)) {
+                resolved = WcsSolutionResolver.resolveUncorrected(null, importer.readHeaders());
+            }
+        }
         var reduction = AstrometricReduction.create(resolved == null ? null : resolved.getTransformer(),
                 PlateSolutionCorrection.load(session), files);
         ObservingSite headerSite = ObservingSite.fromHeaders(files, fallbackAltitude);
@@ -264,6 +383,33 @@ public final class NightLinks {
         double dLat = lat2 - lat1, dLon = Math.toRadians(other.longitudeDeg() - one.longitudeDeg());
         double a = Math.sin(dLat / 2) * Math.sin(dLat / 2) + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
         return 2 * 6371 * Math.asin(Math.min(1, Math.sqrt(a))) <= AdesPsv.STATION_TOLERANCE_KM;
+    }
+
+    /**
+     * Whether two visits draw on a shared exposure. Uses the report's frame times, dimensions and duration;
+     * a known different site rules out a match. Filenames also agree when either site is unknown.
+     */
+    public static boolean sharesExposures(Night a, Night b) {
+        if (!sameSite(a.site(), b.site())) return false;
+        boolean compareNames = a.site() == null || b.site() == null;
+        if (same(a.report().folder().getAbsoluteFile().getParentFile(), b.report().folder().getAbsoluteFile().getParentFile())) {
+            compareNames = false;
+        }
+        Set<Exposure> first = new HashSet<>();
+        for (var frame : a.report().frames()) if (frame.timestampMillis() > 0) first.add(Exposure.of(frame, compareNames));
+        for (var frame : b.report().frames()) {
+            if (frame.timestampMillis() > 0 && first.contains(Exposure.of(frame, compareNames))) return true;
+        }
+        return false;
+    }
+
+    /** Frame provenance used to recognize exposures copied into another report. */
+    private record Exposure(long utcMillis, long durationMillis, int width, int height, String name) {
+        /** Takes the persisted timing and detector geometry. */
+        static Exposure of(ReportedObjects.Frame frame, boolean compareNames) {
+            return new Exposure(frame.timestampMillis(), frame.exposureMillis(), frame.width(), frame.height(),
+                    compareNames ? frame.fileName() : "");
+        }
     }
 
     /** The observations at the indexes {@link MpcExport#spreadSelection} picks by default, as a linked night contributes them. */

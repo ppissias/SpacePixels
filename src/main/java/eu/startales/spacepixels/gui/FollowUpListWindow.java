@@ -146,6 +146,7 @@ final class FollowUpListWindow extends JDialog {
 
     /** The next dark window from {@code from} and the limit, worded for the table. */
     static String[] cells(FollowUpList.Entry e, Instant from, AtomicBoolean cancelled) {
+        if (e.refitRequired()) return new String[]{"Refit required", "Recompute orbit in Asteroids & Comets"};
         if (e.site() == null) return new String[]{"no observing site", "no observing site"};
         try {
             var forecast = new FollowUpForecast(e.orbit(), e.samples(), e.site(), e.latest(), e.nights());
@@ -184,7 +185,7 @@ final class FollowUpListWindow extends JDialog {
 
     private void openPlanner() {
         var entry = chosen();
-        if (entry == null) return;
+        if (entry == null || entry.refitRequired()) return;
         if (planner != null) planner.dispose();
         planner = new FollowUpPlanner(this, list.inputs(entry, stars, config, cloudSpread));
         planner.addWindowListener(new java.awt.event.WindowAdapter() {
@@ -215,9 +216,9 @@ final class FollowUpListWindow extends JDialog {
     }
 
     private void showState() {
-        boolean one = chosen() != null;
-        open.setEnabled(one);
-        remove.setEnabled(one);
+        var entry = chosen();
+        open.setEnabled(entry != null && !entry.refitRequired());
+        remove.setEnabled(entry != null);
     }
 
     @Override public void dispose() {

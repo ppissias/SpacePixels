@@ -45,7 +45,7 @@ final class FollowUpList {
      */
     record Entry(String key, String label, String reportFolder, String objectId, String addedUtc, String updatedUtc,
                  FindOrb.Orbit orbit, List<FindOrb.Orbit> samples, int nights, long latestMillis, ObservingSite site,
-                 RecoveryPlanner.CameraContext camera, List<Point> observed, boolean faintMover) {
+                 RecoveryPlanner.CameraContext camera, List<Point> observed, boolean faintMover, boolean refitRequired) {
         Entry {
             samples = samples == null ? List.of() : samples;
             observed = observed == null ? List.of() : observed;
@@ -114,7 +114,7 @@ final class FollowUpList {
             Entry old = list.get(at);
             list.set(at, new Entry(entry.key(), entry.label(), entry.reportFolder(), entry.objectId(), old.addedUtc(), entry.updatedUtc(),
                     entry.orbit(), entry.samples(), entry.nights(), entry.latestMillis(), entry.site(), entry.camera(), entry.observed(),
-                    entry.faintMover()));
+                    entry.faintMover(), entry.refitRequired()));
         }
         save(list);
     }
@@ -122,6 +122,25 @@ final class FollowUpList {
     /** Replaces an entry already on the list; does nothing for an object that is not on it. */
     synchronized void update(Entry entry) throws IOException {
         if (contains(entry.key())) put(entry);
+    }
+
+    /** Keeps the object listed but withholds its forecast until a fit using its current links is available. */
+    synchronized void requireRefit(String key) throws IOException {
+        var entry = entries().stream().filter(e -> e.key().equals(key)).findFirst().orElse(null);
+        if (entry == null || entry.refitRequired()) return;
+        put(new Entry(entry.key(), entry.label(), entry.reportFolder(), entry.objectId(), entry.addedUtc(), Instant.now().toString(),
+                entry.orbit(), entry.samples(), entry.nights(), entry.latestMillis(), entry.site(), entry.camera(), entry.observed(),
+                entry.faintMover(), true));
+    }
+
+    /** Updates an existing entry with the new fit while retaining that observer's planning site and camera. */
+    synchronized void updateFit(File report, String object, FindOrb.Orbit orbit, List<FindOrb.Orbit> samples, int nights,
+                                Instant latest, List<FollowUpSkyViews.Observed> observations) throws IOException {
+        String key = key(report, object);
+        var current = entries().stream().filter(e -> e.key().equals(key)).findFirst().orElse(null);
+        if (current == null) return;
+        var listing = new Listing(this, report, object, current.label(), true);
+        put(entry(listing, orbit, samples, nights, latest, current.site(), current.camera(), observations, current.faintMover(), Instant.now()));
     }
 
     synchronized void remove(String key) throws IOException {
@@ -153,7 +172,7 @@ final class FollowUpList {
                 : samples.stream().map(FollowUpList::withoutResiduals).toList();
         return new Entry(listing.key(), listing.label(), listing.reportFolder().getAbsolutePath(), listing.objectId(),
                 now.toString(), now.toString(), orbit, compactSamples, nights,
-                latest.toEpochMilli(), site, camera, observed, faintMover);
+                latest.toEpochMilli(), site, camera, observed, faintMover, false);
     }
 
     private static FindOrb.Orbit withoutResiduals(FindOrb.Orbit o) {

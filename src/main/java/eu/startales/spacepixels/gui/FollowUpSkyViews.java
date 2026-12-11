@@ -17,6 +17,7 @@ import eu.startales.spacepixels.skycatalog.SkyCatalogue;
 import eu.startales.spacepixels.util.SkyMath;
 
 import javax.swing.JComponent;
+import javax.swing.UIManager;
 import java.awt.BasicStroke;
 import java.awt.Color;
 import java.awt.Dimension;
@@ -350,6 +351,7 @@ final class FollowUpSkyViews {
     static final class Chart extends JComponent {
         private Scene scene;
         private double zoom = 1;
+        private boolean samples = true, history = true, path = true;
 
         Chart() {
             setPreferredSize(new Dimension(620, 620));
@@ -365,14 +367,29 @@ final class FollowUpSkyViews {
             repaint();
         }
 
+        /** Restores the automatic field scale. */
+        void fitField() {
+            zoom = 1;
+            repaint();
+        }
+
+        /** Sets the optional chart layers without changing the predicted field. */
+        void layers(boolean samples, boolean history, boolean path) {
+            this.samples = samples;
+            this.history = history;
+            this.path = path;
+            repaint();
+        }
+
         /** The width of the chart, in degrees, at the current zoom: wide enough for the ellipse and the camera's field. */
         double widthDegrees() {
             if (scene == null) return 1;
             double width = 0.25;
             var ellipse = scene.ellipse();
-            if (ellipse != null) width = Math.max(width, 4 * ellipse.semiMajorArcmin() / 60);
-            if (scene.hasField()) width = Math.max(width, 1.8 * Math.max(scene.fieldWidthArcmin(), scene.fieldHeightArcmin()) / 60);
-            return Math.min(30, Math.min(6, width) * zoom);
+            if (ellipse != null) width = Math.max(width, 2.5 * ellipse.semiMajorArcmin() / 60);
+            if (scene.hasField()) width += 1.5 * Math.max(scene.fieldWidthArcmin(), scene.fieldHeightArcmin()) / 60;
+            double aspect = getHeight() > 0 ? Math.max(1, getWidth() / (double) getHeight()) : 1;
+            return Math.clamp(width * aspect * zoom, 0.02, 30);
         }
 
         /** The chart's centre, the predicted position; null without one. */
@@ -426,9 +443,9 @@ final class FollowUpSkyViews {
                 }
             }
 
-            drawField(g, projection);
-            drawPath(g, projection);
-            drawObserved(g, projection);
+            var mosaic = drawField(g, projection);
+            if (path) drawPath(g, projection);
+            if (history) drawObserved(g, projection);
             drawUncertainty(g, projection, scale);
 
             Point2D p = projection.apply(centre.ra(), centre.dec());
@@ -448,6 +465,10 @@ final class FollowUpSkyViews {
             List<String> lines = new java.util.ArrayList<>(List.of(
                     String.format(Locale.ROOT, "%s · %s across · %s", TIME.format(scene.time()), angle(width), stars)));
             if (level != null) lines.add("Prediction " + level.description());
+            if (mosaic != null && mosaic.totalPanels() > mosaic.panels().size()) {
+                lines.add("Showing the middle " + mosaic.panels().size() + " of " + mosaic.totalPanels() + " camera fields");
+            }
+            lines.add("Cross: prediction   ·   Amber: 3σ uncertainty   ·   Cyan: camera field");
             if (scene.oneNight()) lines.add("One night: the object may lie outside the ellipse");
             caption(g, lines, g.getFontMetrics().getHeight() / 2, g.getFontMetrics().getAscent() + 2, Color.LIGHT_GRAY);
             g.setColor(Color.GRAY);
@@ -503,8 +524,9 @@ final class FollowUpSkyViews {
             g.draw(path);
         }
 
-        private void drawField(Graphics2D g, Projection projection) {
-            if (!scene.hasField()) return;
+        /** Draws the camera footprints and returns their mosaic, if any, for the chart caption. */
+        private RecoveryEphemeris.MosaicPlan drawField(Graphics2D g, Projection projection) {
+            if (!scene.hasField()) return null;
             var centre = centre();
             var ellipse = scene.ellipse();
             var mosaic = ellipse == null ? null
@@ -531,15 +553,13 @@ final class FollowUpSkyViews {
                 if (drawn < 2) continue;
                 frame.closePath();
                 g.draw(frame);
-            }
-            if (mosaic != null && mosaic.totalPanels() > 1) {
-                Point2D p = projection.apply(centre.ra(), centre.dec());
-                g.setColor(CAMERA);
-                g.drawString(mosaic.totalPanels() + " fields along the line of variation"
-                                + (mosaic.totalPanels() > mosaic.panels().size() ? " (the middle " + mosaic.panels().size() + " drawn)" : ""),
-                        (float) p.getX() + 14, (float) p.getY() + 22);
+                var location = projection.apply(pointing.ra(), pointing.dec());
+                if (location != null && mosaic != null && mosaic.totalPanels() > 1 && i > 0) {
+                    g.drawString(mosaic.panels().get(i).label(), (float) location.getX() + 8, (float) location.getY() - 8);
+                }
             }
             g.setStroke(new BasicStroke(1f));
+            return mosaic;
         }
 
         private void drawPath(Graphics2D g, Projection projection) {
@@ -585,7 +605,7 @@ final class FollowUpSkyViews {
             var prediction = scene.prediction();
             int alpha = scene.oneNight() ? 90 : 160;
             g.setColor(new Color(OBJECT.getRed(), OBJECT.getGreen(), OBJECT.getBlue(), alpha));
-            for (var sample : prediction.samples()) {
+            for (var sample : samples ? prediction.samples() : List.<RecoveryEphemeris.Direction>of()) {
                 Point2D p = projection.apply(sample.ra(), sample.dec());
                 if (p != null) g.fill(new Ellipse2D.Double(p.getX() - 1.5, p.getY() - 1.5, 3, 3));
             }
@@ -659,6 +679,7 @@ final class FollowUpSkyViews {
         private Instant start;
         private Instant end;
         private Instant time;
+        private FollowUpForecast.Window focus;
         private List<FollowUpForecast.Window> windows = List.of();
         private String note = "";
         private Instant searchable;
@@ -712,11 +733,20 @@ final class FollowUpSkyViews {
             end = to;
             windows = darkWindows == null ? List.of() : darkWindows;
             note = endNote == null ? "" : endNote;
+            focus = null;
             repaint();
         }
 
         void time(Instant chosenTime) {
             time = chosenTime;
+            if (focus != null && (time.isBefore(focus.start()) || time.isAfter(focus.end()))) focus = null;
+            repaint();
+        }
+
+        /** Shows one night within the forecast, or restores the full forecast when null. */
+        void focusNight(FollowUpForecast.Window night) {
+            focus = night == null || start == null ? null : new FollowUpForecast.Window(clamp(night.start()), clamp(night.end()));
+            if (focus != null && !focus.start().isBefore(focus.end())) focus = null;
             repaint();
         }
 
@@ -729,18 +759,25 @@ final class FollowUpSkyViews {
 
         private void choose(int x) {
             if (start == null) return;
-            double f = Math.max(0, Math.min(1, (x - inset()) / (double) Math.max(1, getWidth() - 2 * inset())));
-            long millis = Duration.between(start, end).toMillis();
-            chosen.accept(start.plusMillis(Math.round(f * millis)));
+            double f = Math.max(0, Math.min(1, (x - inset()) / (double) Math.max(1, getWidth() - inset() - 12)));
+            long millis = Duration.between(viewStart(), viewEnd()).toMillis();
+            chosen.accept(viewStart().plusMillis(Math.round(f * millis)));
         }
 
         private int inset() {
-            return 8;
+            Font font = getFont() == null ? UIManager.getFont("Label.font") : getFont();
+            return getFontMetrics(font).stringWidth("Recovery method") + 16;
         }
 
+        /** The left edge of the displayed range. */
+        private Instant viewStart() { return focus == null ? start : focus.start(); }
+
+        /** The right edge of the displayed range. */
+        private Instant viewEnd() { return focus == null ? end : focus.end(); }
+
         private double x(Instant t) {
-            double f = Duration.between(start, t).toMillis() / (double) Math.max(1, Duration.between(start, end).toMillis());
-            return inset() + f * (getWidth() - 2 * inset());
+            double f = Duration.between(viewStart(), t).toMillis() / (double) Math.max(1, Duration.between(viewStart(), viewEnd()).toMillis());
+            return inset() + Math.clamp(f, 0, 1) * Math.max(1, getWidth() - inset() - 12);
         }
 
         @Override protected void paintComponent(Graphics graphics) {
@@ -750,51 +787,62 @@ final class FollowUpSkyViews {
                 g.setColor(getBackground());
                 g.fillRect(0, 0, getWidth(), getHeight());
                 if (start == null) return;
-                int top = 4, bar = 16;
+                FontMetrics metrics = g.getFontMetrics();
+                int top = 4, bar = metrics.getHeight(), width = Math.max(1, getWidth() - inset() - 12);
+                int second = top + bar + 3;
+                g.setColor(getForeground());
+                g.drawString("Dark windows", 8, top + metrics.getAscent());
+                g.drawString("Recovery method", 8, second + metrics.getAscent());
                 g.setColor(new Color(120, 140, 170, 60));
-                g.fillRect(inset(), top, getWidth() - 2 * inset(), bar);
+                g.fillRect(inset(), top, width, bar);
+                g.fillRect(inset(), second, width, bar);
                 g.setColor(new Color(40, 70, 150));
                 for (var window : windows) {
+                    if (!window.end().isAfter(viewStart()) || !window.start().isBefore(viewEnd())) continue;
                     double a = x(window.start()), b = x(window.end());
                     g.fill(new java.awt.geom.Rectangle2D.Double(a, top, Math.max(1, b - a), bar));
                 }
-                FontMetrics metrics = g.getFontMetrics();
                 if (searchable != null) {
                     // The two ways of recovery: the targeted search up to 3′, detection beyond.
                     double s = Math.min(x(end), x(searchable));
                     g.setColor(SEARCHABLE);
-                    g.fill(new java.awt.geom.Rectangle2D.Double(inset(), top + bar + 1, Math.max(0, s - inset()), 3));
+                    g.fill(new java.awt.geom.Rectangle2D.Double(inset(), second, Math.max(0, s - inset()), bar));
                     g.setColor(DETECTION_ONLY);
-                    g.fill(new java.awt.geom.Rectangle2D.Double(s, top + bar + 1, Math.max(0, x(end) - s), 3));
+                    g.fill(new java.awt.geom.Rectangle2D.Double(s, second, Math.max(0, x(end) - s), bar));
                     String stretch = !searchable.isAfter(start) ? "only if detected: beyond the targeted search's 3′ throughout"
                             : searchable.isBefore(end)
                             ? "targeted search possible until " + TIME.format(searchable) + " · only if detected after"
                             : "targeted search possible throughout";
                     g.setColor(getForeground());
-                    g.drawString(stretch, inset(), top + bar + 2 * metrics.getHeight());
+                    g.drawString(stretch, 8, second + bar + 2 * metrics.getHeight());
                 }
                 g.setColor(getForeground());
-                long days = Duration.between(start, end).toDays();
+                long days = Duration.between(viewStart(), viewEnd()).toDays();
                 int every = days > 30 ? 7 : days > 12 ? 2 : 1;
-                Instant day = start.truncatedTo(java.time.temporal.ChronoUnit.DAYS).plus(Duration.ofDays(1));
-                for (int d = 1; !day.isAfter(end); d++, day = day.plus(Duration.ofDays(1))) {
+                Duration tick = focus == null ? Duration.ofDays(every) : Duration.ofHours(2);
+                Instant day = focus == null ? viewStart().truncatedTo(java.time.temporal.ChronoUnit.DAYS).plus(Duration.ofDays(1))
+                        : viewStart().truncatedTo(java.time.temporal.ChronoUnit.HOURS).plus(Duration.ofHours(1));
+                for (; day.isBefore(viewEnd()); day = day.plus(tick)) {
                     double xd = x(day);
-                    g.draw(new Line2D.Double(xd, top + bar, xd, top + bar + 4));
-                    if (d % every == 0) g.drawString(DAY.format(day), (float) xd + 2, top + bar + metrics.getAscent() + 2);
+                    g.draw(new Line2D.Double(xd, second + bar, xd, second + bar + 4));
+                    String label = (focus == null ? DAY : HOUR).format(day);
+                    if (xd + metrics.stringWidth(label) < getWidth()) {
+                        g.drawString(label, (float) xd + 2, second + bar + metrics.getAscent() + 3);
+                    }
                 }
                 if (!note.isEmpty()) {
-                    g.drawString(note, getWidth() - inset() - metrics.stringWidth(note), top + bar + 2 * metrics.getHeight());
+                    g.drawString(note, 8, second + bar + 3 * metrics.getHeight());
                 }
                 if (time != null) {
                     double xt = x(time);
                     g.setColor(OBJECT);
                     g.setStroke(new BasicStroke(2f));
-                    g.draw(new Line2D.Double(xt, top - 2, xt, top + bar + 2));
+                    g.draw(new Line2D.Double(xt, top - 2, xt, second + bar + 2));
                     g.setStroke(new BasicStroke(1f));
                 }
                 if (isFocusOwner()) {
                     g.setColor(new Color(OBJECT.getRed(), OBJECT.getGreen(), OBJECT.getBlue(), 90));
-                    g.drawRect(inset() - 2, top - 2, getWidth() - 2 * inset() + 3, bar + 3);
+                    g.drawRect(inset() - 2, top - 2, width + 3, second + bar - top + 3);
                 }
             } finally {
                 g.dispose();
@@ -803,7 +851,7 @@ final class FollowUpSkyViews {
 
         @Override public Dimension getPreferredSize() {
             FontMetrics metrics = getFontMetrics(getFont());
-            return new Dimension(600, 24 + 2 * metrics.getHeight());
+            return new Dimension(600, 10 + 5 * metrics.getHeight());
         }
     }
 }

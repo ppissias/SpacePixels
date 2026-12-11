@@ -36,6 +36,11 @@ final class RecoveryPlanExport {
 
     private RecoveryPlanExport() { }
 
+    /** Returns the number of pointings represented at the selected UTC, including the nominal position. */
+    static int pointingCount(Row row, RecoveryPlanner.CameraContext camera) {
+        return Math.max(1, mosaic(row.point(), camera).size());
+    }
+
     /** Writes one CSV record per plan instant, with blank values for unavailable quantities. */
     static String csv(String id, ObservingSite site, List<Row> rows) {
         StringBuilder out = new StringBuilder();

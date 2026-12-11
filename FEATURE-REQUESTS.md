@@ -16,7 +16,6 @@ A request is a proposal until the maintainer decides on it. A settled choice is 
 | [F38](#f38-agent-board-the-agent-shows-results-and-the-user-reviews-them) | Agent board: the agent shows results and the user reviews them | Steps 1–2 and Board drill-down into HTML report & standalone Asteroids & Comets implemented (2026-12-09); later steps deferred |
 | [F40](#f40-sessions-with-changing-transparency-and-seeing) | Sessions with changing transparency and seeing | Report & Asteroids & Comets frame evening-out implemented (2026-12-07); main-window blink, cloudy tracks, seeing-adaptive mask and main-window chip remain |
 | [F45](#f45-faster-and-more-resilient-solar-system-predictions) | Faster and more resilient solar-system predictions | Stage 1 and within-session Horizons reuse implemented (2026-12-03, 2026-12-05); stages 2–4 remain |
-| [F56](#f56-follow-up-planner-usability-and-searching-processed-sessions) | Follow-up planner usability and searching processed sessions | Proposed |
 
 Registration quality is owned by JTransient: [registration quality](../JTransient/FEATURE-REQUESTS.md#pt-5-registration-quality-and-shared-jitter-tolerances). ST-7 is closed: the maintainer confirmed that the [existing single faint-streak retention](../JTransient/ALGORITHM.md#135-faint-streak-search), using the shared elongation/size and shape checks, meets the request; no separate threshold is needed. The requested [plain-English scientific photometry overview](../JTransient/ALGORITHM.md#photometry-in-plain-english) is now in the algorithm reference. Application settings, reports and callers must follow any agreed engine changes in the same work.
 
@@ -45,6 +44,7 @@ The engine's [XC-3 background proposal](../JTransient/FEATURE-REQUESTS.md#xc-3-l
 <a id="f52-follow-up-planner-recovery-search-in-the-window-and-a-follow-up-list"></a>
 <a id="f53-close-the-follow-up-planning-and-recovery-review"></a>
 <a id="f55-restore-identification-check-evidence-in-asteroids--comets"></a>
+<a id="f56-follow-up-planner-usability-and-searching-processed-sessions"></a>
 
 ## F04. Command line for asteroid searches by AI agents
 
@@ -310,78 +310,3 @@ The saved Gaia star model (`SkyCatalogue.Star`) still contains source identity, 
 - Whether SkyBoT fallback is automatic (recorded in `problems` and `fetchSteps`) or opt-in policy, and whether a "SkyBoT first" fast mode is wanted.
 - Time and sky-separation thresholds for grouping sessions into one field search.
 - For Stage 4: MPC vs JPL elements, and the epoch gap beyond which local predictions defer to SkyBoT and JPL.
-
-## F56. Follow-up planner usability and searching processed sessions
-
-**Request (2026-12-11).** Make the recovery planner easier to read and operate across all four tabs. When explicitly searching a session already processed in SpacePixels, show whether an existing measured track agrees with the expected orbit and let the observer run the targeted search on those frames.
-
-The [current planner and screenshots](MANUAL.md#follow-up-planner) show the observing timeline, sky, camera coverage, text plan and session search. The proposal keeps those four tabs and gives each a clear question to answer.
-
-![Field chart concept with a large chart, selected-pointing panel, separate timeline tracks and a camera mosaic](docs/images/proposals/f56-follow-up-field-chart.png)
-
-*Field chart concept generated for this proposal. The demo coordinates, camera fields and timeline values illustrate the layout.*
-
-### Shared layout and time controls
-
-- Give the header a short object name and orbit context, including the number of nights fitted and when the last observation was taken. Keep a short-arc uncertainty message visible when it affects the decision to observe. Move site and camera editing into **Site & camera**, with the active sources summarized nearby. Keep geocentric mode visible when the site is unavailable.
-- Give charts more width and use a compact selected-pointing panel for UTC, J2000 RA/Dec, sky motion, visibility and uncertainty. Put secondary values such as decimal coordinates, Moon conditions and the ellipse axes under a details disclosure. Keep **Copy pointing** near the coordinates and show other actions where they apply.
-- Draw two labeled timeline tracks, **Dark windows** and **Recovery method**. Give each band a text or tooltip description so it can be read without distinguishing colours. Keep UTC entry, previous and next dark-window navigation, playback, keyboard stepping and the reason the forecast ends.
-- Use one selected UTC to inspect the sky and field. Give the plan its own start and cadence, with **Start plan at selected time** to transfer the shared time explicitly. Search results show the session's actual exposure times and site. An explicit **Show on timeline** action can take the planner to the session midpoint.
-- Use a low-glare dark theme, legible numeric columns, consistent spacing and a restrained palette for the chart overlays and selected controls. On narrow windows, wrap actions and allow the details panel to collapse. Preserve keyboard access, visible focus and scrolling for the remaining detail.
-
-### Sky from your site
-
-**When can I observe?** Put the next usable window's start and end in UTC above the sky, with the selected-time altitude and darkness status. Keep the sky dome, Moon and target path prominent. Add **Fit tonight** to focus the timeline on the chosen night and reduce hour-label collisions on the path. Give the altitude limit, twilight and orientation a compact legend. Selecting a time updates the view and details. With no observing site, explain which view requires a site and offer **Site & camera**.
-
-### Field chart
-
-**Where should I point?** Add **Fit field** to restore a useful zoom around the prediction, uncertainty and available camera fields. Give the nominal point, 3σ ellipse and panel outlines a fixed legend. Number the planned panels in the chart and use the same labels in the plan's mosaic and pointing exports. Show when the chart draws only the middle fields of a larger mosaic. Put **Fetch Gaia stars** and its status beside chart controls for toggling samples, past observations and the predicted path. Show the field size, orientation and star source at the edge of the chart.
-
-### Plan table
-
-**What should I take to the telescope?** Use a selectable table for UTC, J2000 RA/Dec, sky speed, altitude and uncertainty. Show motion angle, twilight, Moon and brightness details on demand. A selected row supplies the exposure guide and mosaic view for that UTC. Indicate the observer origin, units and any failed or incomplete predictions. Keep **Copy plan** and **Save plan…** for the complete text plan and give **Export…** a stable place in the toolbar.
-
-For CSV ephemeris and VOTable, show the full date range and row count before saving. For DS9 and N.I.N.A. / APT, default the export time to the selected valid row and show the exact UTC and intended pointing count. Retain the ability to select a different row in the export dialog.
-
-### Search a session
-
-**What is in the recorded frames?** Show the selected session, its site source and exposure span, then the state of preparation, plate solution, Gaia correction and report evidence. Give the next action a clear label, such as **Prepare and search**, **Solve and search**, or **Run targeted search**. Put progress and **Stop** together when the task can be stopped. Explain the ordinary and wide-ellipse searches with coverage and search size before starting.
-
-In the result review, show the target stack beside the strongest control at the same scale and stretch, with their signal-to-noise values. Keep the signal map, other controls and sub-stack measurements available for inspection. After keeping a recovery, show the outcome of saving, linking, refitting and checking for known objects on separate lines, with retry actions next to the step that needs attention.
-
-#### When the session was already processed
-
-**Recommended workflow.** Accept a session folder or a specific detection report. Honour the selected report and its frame set. If a folder contains several compatible reports, show which run is being inspected and let the observer choose another. Reuse prepared frames, their plate solution and valid Gaia correction. Read saved report tracks, identifications and any available known-object evidence locally. Offer the targeted search as its own action whether a report track is suggested, several tracks compete, or the report has no candidate. Preparation, solving and catalogue fetching should only be needed for missing inputs or an explicit refresh.
-
-The [current session search](src/main/java/eu/startales/spacepixels/gui/SessionSearchPanel.java) resolves the selection to prepared frames for the image search. [`NightLinks.open`](src/main/java/eu/startales/spacepixels/mpc/NightLinks.java) already reads report measurements, saved astrometry, the plate correction and later identifications. [`Link another night…`](src/main/java/eu/startales/spacepixels/gui/AsteroidsCometsWindow.java) already compares measured positions and motion against an orbit. Reuse the report reading and astrometric reduction and share the orbit comparison between the planner and the existing link workflow, while preserving the latter's behaviour.
-
-**Show the evidence before searching.** In an **Existing detections** section, list plausible measured tracks from the selected report, including usable faint-mover measurements. Compare the orbit at each available observation midpoint and at the session's actual observing site. Show the report and track ID, any saved designation, measurement count and time span, offset from the nominal orbit, consistency with the uncertainty ellipse, and motion differences. A name match supports the association alongside the measured trajectory. Keep position-only hints and conflicting motion visibly qualified. Show multiple plausible tracks for review. Distinguish **No matching track in this report** from **No usable report or astrometry**. Either case can still lead to an image search when the frames support it.
-
-An example row could read **Possible match · T7 · 12 measurements · inside 3σ · motion agrees**, with **Review track** on the row and **Run targeted search** still available below it. A track with a conflicting identification or motion shows the conflict and remains available for review.
-
-**Present catalogue context alongside measured tracks.** Show whether a known asteroid was predicted in the field, identified with a measured track, or close enough and moving similarly enough to explain the target signal. Show coverage, provenance and any missing check. Reuse saved checks for export decisions only if they satisfy the existing check's site, time, sky coverage and completeness criteria. The presence of some known asteroids in a report leaves the usual recovery check in place wherever the saved evidence is insufficient.
-
-**Review and link once.** Offer **Review track** to inspect the original measurements and **Run targeted search** to look directly in the frames. When both results are available, compare their positions and motion at common times and show agreement or disagreement. A track and stack from the same exposures are correlated evidence. Ask the observer to choose the measurements to link, either the existing track through the usual linking path or the reviewed targeted recovery through **Keep as a recovered night…**. Show when the exposures already contribute to the active orbit. Use exposure provenance and time to prevent duplicate contributions across reports, reprocessed copies and targeted recoveries while allowing non-overlapping visits on the same UTC date. Preserve the existing review and MPC export checks.
-
-### Linked nights and the active orbit
-
-**See the source of each visit.** Provide a **Linked nights** table from the planner's fit summary and the **Other nights** section in Asteroids & Comets. Give each visit a row with its UTC observation span, session and report, local object or track ID, saved designation if present, provenance, and number of measurements used in the active fit. Mark the current report and the latest observation used. Show unreadable or excluded visits with a reason, and offer **Open source** when the report is available. Use a session label or observatory code for the site when available.
-
-Use provenance labels such as **Detection track** and **Targeted recovery**. For a detection track, show its original track ID and report alongside any saved identification. For a targeted recovery, show the recovery report, frame count, and whether it contributed measured sub-stacks or a position from the whole stack. Show **Detection not run** only when session history establishes that fact. With older evidence, say **No detection report available** when appropriate.
-
-**Unlink one visit.** Add a row action **Unlink this night…** that identifies the exact report and object, including when several visits share a UTC date. Confirm which visit will be removed and list the visits that will remain. Remove that visit from the object's linked group in both directions. Keep its original report, measurements and submission record. Retain the current all-links operation as a clearly named **Unlink all…** action.
-
-[`NightLinks`](src/main/java/eu/startales/spacepixels/mpc/NightLinks.java) follows indirect links as well as direct ones. If the selected visit connects two other visits, removing a single link can leave the selected visit reachable or drop a visit the observer meant to retain. Resolve the resulting membership before writing and show it in the confirmation. Preserve the other visits' membership explicitly, leave unrelated objects' links intact, and surface any unreadable link or partial save so the edit can be safely retried.
-
-**Forecast from the latest observation used in the fit.** The current planner starts its timeline at the latest selected observation used by the active orbit and shows observing opportunities after that point. A successful built-in refit after keeping a recovery updates the orbit, its uncertainty and that starting time. Make the provenance visible by naming the visit that supplied the timestamp. A newly linked visit can change the orbit even if it is older than the current latest observation.
-
-After unlinking, refit from the remaining selected measurements using their respective observing sites, then update the planner, its observing windows and any saved follow-up entry from the same successful fit. If the removed night supplied the latest observation, the starting time moves back to the latest observation still used. If a new fit is unavailable or needs a manual rerun with Find_Orb, show **Refit required** and disable export and search from the stale prediction until the refit succeeds.
-
-### Proposed delivery and acceptance
-
-1. **Shared layout, sky and field.** Verify that UTC, active site and selected pointing remain coherent when switching tabs, changing camera or site, and navigating dark windows. Check keyboard navigation and a narrow display with larger fonts. Check chart coverage for one field, a mosaic and truncated panel lists.
-2. **Plan table and export.** Verify that browsing the shared timeline leaves the plan start stable and that selecting an export row produces the displayed UTC and the corresponding camera panels. Compare ephemeris and pointing outputs with the existing exports for identical inputs.
-3. **Session review and report evidence.** Verify a processed dataset with an agreeing track, a closer unrelated mover, competing tracks, and no match. Include cases with an existing identification, partial catalogue coverage, an older or missing report, several runs from the same frames, and an already linked exposure set. The user can explicitly run the search in each supported session. Comparing results on the same frames leaves a single astrometric contribution. Confirm raw and unsolved sessions still reach preparation or solving, and that cancelling a search or catalogue lookup leaves each completed recovery step visible.
-4. **Linked-night management.** Verify a linked detection track and a targeted recovery from a short visit, including legacy and missing reports. Unlink the latest visit, an older visit, and a visit that connects other visits indirectly. Check that the selected visit disappears from either side, the other intended visits remain, and the original evidence is still available. Cover two visits on the same date, a failed link-file update, and a refit that needs more observations or a manual solver rerun. Check that the timeline start and prediction match the exact observation set used by the resulting fit.
-
-**Decision points before implementation.** Agree the comparison criteria for candidate ranking with representative processed sessions, including short arcs with broad uncertainties and tracks with too few points to establish motion. Confirm what to show when several compatible reports exist and what evidence counts as sufficient to reuse a saved known-object check.

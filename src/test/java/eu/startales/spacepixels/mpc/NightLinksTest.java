@@ -13,6 +13,7 @@ import java.util.List;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -156,6 +157,50 @@ public class NightLinksTest {
                 new ReportedObjects.Report(reportDir, frames, List.of(fm), null),
                 new AstrometricReduction.Result(null, "no plate solution"), null);
         assertTrue(nightWithout.observations(fm).isEmpty());
+    }
+
+    /** Removing an intermediate visit preserves its other neighbours and unrelated object links. */
+    @Test
+    public void unlinkVisitPreservesOtherVisitsAcrossBridge() throws Exception {
+        var a = night("a/r", START, "T1", "T2");
+        var b = night("b/r", START + DAY, "T3");
+        var c = night("c/r", START + 2 * DAY, "T4", "T5");
+        NightLinks.link(a, "T1", b, "T3");
+        NightLinks.link(b, "T3", c, "T4");
+        NightLinks.link(a, "T2", c, "T5");
+        var aRef = new NightLinks.Ref(a.report().folder(), "T1");
+        var bRef = new NightLinks.Ref(b.report().folder(), "T3");
+        var cRef = new NightLinks.Ref(c.report().folder(), "T4");
+        NightLinks.unlinkVisit(aRef, bRef);
+        assertEquals(List.of(cRef), NightLinks.linked(aRef.folder(), aRef.objectId()).nights());
+        assertEquals(List.of(aRef), NightLinks.linked(cRef.folder(), cRef.objectId()).nights());
+        assertTrue(NightLinks.load(bRef.folder()).isEmpty());
+        assertEquals("T5", NightLinks.linked(aRef.folder(), "T2").nights().getFirst().objectId());
+        assertTrue(new File(bRef.folder(), "report-data.json").isFile());
+    }
+
+    /** An unreadable link file fails before any reciprocal links are modified. */
+    @Test
+    public void unlinkVisitLeavesGroupIntactWhenLinkFileCannotBeRead() throws Exception {
+        var a = night("a/r", START, "T1");
+        var b = night("b/r", START + DAY, "T2");
+        NightLinks.link(a, "T1", b, "T2");
+        var bad = new File(b.report().folder(), NightLinks.FILE_NAME).toPath();
+        Files.writeString(bad, "{ damaged");
+        assertThrows(java.io.IOException.class, () -> NightLinks.unlinkVisit(
+                new NightLinks.Ref(a.report().folder(), "T1"), new NightLinks.Ref(b.report().folder(), "T2")));
+        assertEquals("T2", NightLinks.load(a.report().folder()).getFirst().otherObject);
+        assertEquals("{ damaged", Files.readString(bad));
+    }
+
+    /** A later visit on the same UTC date is distinct, while reports of copied exposures overlap. */
+    @Test
+    public void detectsCopiedExposuresAcrossReports() throws Exception {
+        var a = night("a/r", START, "T1");
+        var copy = night("copy/r", START, "T3");
+        var later = night("later/r", START + 3_600_000, "T4");
+        assertTrue(NightLinks.sharesExposures(a, copy));
+        assertFalse(NightLinks.sharesExposures(a, later));
     }
 
     /** A report folder with a placeholder report-data.json, and a night holding these tracks. */

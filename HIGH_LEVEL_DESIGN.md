@@ -932,6 +932,14 @@ Use [DESIGN-IMPROVEMENTS.md](DESIGN-IMPROVEMENTS.md) for pending design and refa
 
 Detail on single features and classes, by area. The [developer guide](DEVELOPER.md) keeps the rules, the patterns and the flows a change must respect; these notes record how the individual parts currently work.
 
+### Follow-up planning and linked visits
+
+`FollowUpPlanner` owns the shared pointing cursor and `RecoveryPlanner` owns the independently editable plan start and cadence. The plan table and its file writers consume the same prediction rows. The selected row supplies the exposure and mosaic details and the default instant for a one-time export.
+
+`SessionSearchPanel` reads prepared FITS and optional report evidence on its search worker. When a report is selected, `TargetedSearch` uses that report's ordered input frame list. It can reuse WCS from the prepared session. `SessionReportEvidence` borrows the astrometric reduction from `NightLinks.open`. It shares `RecoveryTrackMatch` with the ordinary link dialog. Report matches are suggestions and saved catalogue results give context. Keeping a targeted recovery retains its separate export checks.
+
+The report window keeps the selected measurements submitted to each fit, including the other visits. The planner's latest time comes from that set. `NightLinks` persists reciprocal report/object references. Removing a visit resolves the group first and reconnects only surviving parts that would otherwise be detached. The write restores files already changed when a later write fails. The window refits after link edits and refreshes the planner and any saved follow-up entry from the resulting fit. The planner and list withhold the prediction when a refit is required.
+
 ### Input, preparation and plate solving
 
 `FitsInput` owns discovery, image-HDU selection, format/readiness inspection and sequence validation. Its `Input` facts come from one inspection per file, on the importer's optional owned executor. Strict headless loading checks readiness before cohort consistency; interactive import preserves its sequence checks before conversion offers. `FitsPreparation` writes prepared copies through `FitsPixelConverter`; `XisfImageConverter` remains separate. These are static helpers; `FitsImportService` and `FitsBatchService` retain their instance-owned work.

@@ -51,6 +51,64 @@ public class SessionSearchPanelTest {
         return panel.get();
     }
 
+    /** A specified report supplies the exact set of searched frames and a measured track appears as evidence. */
+    @Test public void opensExactReportAndFindsSavedTrack() throws Exception {
+        var solution = TargetedSearchTest.solution(0.0066);
+        File session = temporary.newFolder("processed");
+        TargetedSearchTest.writeSession(session, solution, TargetedSearchTest.EPOCH.plus(Duration.ofDays(3)), 8,
+                Duration.ofMinutes(5), 12, solution.orbit());
+        var fitted = TargetedSearch.Fitted.of(solution);
+        var all = TargetedSearch.path(fitted, session, null, null, null, TargetedSearchTest.SITE);
+        var correction = new eu.startales.spacepixels.platesolve.PlateSolutionCorrection();
+        correction.solutionKey = all.wcs().solutionKey();
+        correction.beforeMedianPx = 0.1;
+        eu.startales.spacepixels.platesolve.PlateSolutionCorrection.save(session, correction);
+        File report = new File(session, "detections_20260411_000000");
+        assertTrue(report.mkdir());
+        var frames = new com.google.gson.JsonArray();
+        var measurements = new com.google.gson.JsonArray();
+        for (int i = 0; i < 4; i++) {
+            var sample = all.frames().get(i);
+            var file = sample.file();
+            var frame = new com.google.gson.JsonObject();
+            frame.addProperty("fileName", file.getFileName());
+            frame.addProperty("timestampMillis", file.getObservationTimestamp());
+            frame.addProperty("exposureMillis", file.getExposureDurationMillis());
+            frame.addProperty("width", file.getSizeWidth());
+            frame.addProperty("height", file.getSizeHeight());
+            frames.add(frame);
+            var measurement = new com.google.gson.JsonObject();
+            measurement.addProperty("frameNumber", i + 1);
+            measurement.addProperty("x", sample.x());
+            measurement.addProperty("y", sample.y());
+            measurements.add(measurement);
+        }
+        var finding = new com.google.gson.JsonObject();
+        finding.addProperty("id", "T21");
+        finding.add("positions", measurements);
+        var findings = new com.google.gson.JsonArray();
+        findings.add(finding);
+        var data = new com.google.gson.JsonObject();
+        data.add("inputFrames", frames);
+        data.add("findings", findings);
+        java.nio.file.Files.writeString(new File(report, "report-data.json").toPath(), data.toString());
+
+        var evidence = SessionReportEvidence.load(report, fitted, TargetedSearchTest.SITE);
+        assertEquals(1, evidence.tracks().size());
+        assertEquals("T21", evidence.tracks().getFirst().source().objectId());
+        assertTrue(evidence.tracks().getFirst().match().agrees());
+
+        var tab = panel(solution);
+        try {
+            SwingUtilities.invokeAndWait(() -> tab.open(report));
+            tab.awaitWork();
+            assertTrue(tab.planText(), tab.planText().contains("4 frames on the predicted path"));
+            assertTrue(tab.searchButton().isEnabled());
+        } finally {
+            tab.close();
+        }
+    }
+
     /** A short visit with a faint object on a possible orbit: the tab plans the search, finds it and shows its review. */
     @Test public void findsTheObjectAndShowsItsReview() throws Exception {
         var solution = TargetedSearchTest.solution(0.0066);

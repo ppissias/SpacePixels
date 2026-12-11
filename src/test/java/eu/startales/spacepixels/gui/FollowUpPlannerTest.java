@@ -116,17 +116,21 @@ public class FollowUpPlannerTest {
 
             SwingUtilities.invokeAndWait(() -> window.tabs().setSelectedIndex(2));
             window.awaitWork();
-            // The table keeps the rows chosen when the time moves.
+            // Browsing pointings leaves the plan start and cadence stable until explicitly transferred.
             SwingUtilities.invokeAndWait(() -> rows(window.tablePanel()).setSelectedItem(6));
+            SwingUtilities.invokeAndWait(() -> find(window.tablePanel(), "Save plan…").doClick());
+            String original = saved.get();
             Instant earlier = window.time().minus(Duration.ofDays(1));
             SwingUtilities.invokeAndWait(() -> window.showTime(earlier));
             window.awaitWork();
-            Thread.sleep(600);
-            SwingUtilities.invokeAndWait(() -> { });
             assertEquals("rows kept", 6, rows(window.tablePanel()).getSelectedItem());
+            SwingUtilities.invokeAndWait(() -> find(window.tablePanel(), "Save plan…").doClick());
+            assertEquals("the moving cursor must not regenerate the plan", original, saved.get());
+            SwingUtilities.invokeAndWait(() -> find(window.tablePanel(), "Start plan at selected time").doClick());
             SwingUtilities.invokeAndWait(() -> find(window.tablePanel(), "Save plan…").doClick());
             assertNotNull(saved.get());
             assertTrue(saved.get().startsWith("T1"));
+            assertNotEquals("the explicit transfer must change plan time", original, saved.get());
         } finally {
             SwingUtilities.invokeAndWait(window::dispose);
         }

@@ -947,7 +947,7 @@ Reports written before version 2026.11-03 lack each detection's size and signal-
 
 When you have observed an object on another night too, with its own session and report, link the two: **Link another night…** under **Other nights** asks for the other night's report folder (a `detections_…` folder), reads it and asks which of its objects is the selected one. Each choice shows its position offset from the fitted orbit (or from this night's straight motion when no orbit has been computed), whether it lies inside the LOV uncertainty ellipse, and its sky rate/PA differences (`Δv`, `ΔPA`); an object identified by the same name is suggested first, otherwise the best motion-agreeing match. Both tracks and faint movers with saved sub-stack measurements (`mpc_measurements.json`) can be linked across nights. Link only when you are sure.
 
-- The link is saved beside both reports as `linked_nights.json`, so the window shows it from either night, and the nights of a third report linked to either are found as well. The other night's positions are reduced from its own report folder: its frames' headers, plate solution and Gaia plate correction, in the session folder above it. **Unlink** removes the object's links on both sides. The list shows how many other nights an object has (*+1 night*), and **Other nights** lists each one.
+- The link is saved beside both reports as `linked_nights.json`, so the window shows it from either night, and the nights of a third report linked to either are found as well. The other night's positions are reduced from its own report folder: its frames' headers, plate solution and Gaia plate correction, in the session folder above it. **Other nights** shows the visits. **Linked nights…** opens the visit table and **Unlink all…** removes this object's links to the group.
 - **Compute orbit** then fits all the nights together: this night's selected observations and six spread over each other night. It also fits this night alone and shows both, the one-night orbit dashed in the **Orbit** window, so you see what the other nights add. On the test asteroid (a main-belt asteroid, *a* = 3.17 AU, *i* = 11.5° by JPL), one night of 2.5 hours gave *a* = 2.95 ± 0.98 AU and *i* = 8.7 ± 6.0°, and two nights three days apart gave *a* = 3.27 ± 0.20 AU and *i* = 10.9 ± 2.9°. Three days still leave the eccentricity open (0.35 ± 0.14 against JPL's 0.14): a few nights narrow an orbit, they do not settle it.
 - In the export, an object without a known identification takes its linked nights in one tracklet, named with the tracklet ID of its first night, as the MPC asks for one object's nights. Each night's report must have the detection sizes and signal-to-noise (version 2026.11-03 or later). **This night only** leaves the linked nights out of the file. An identified object is still exported night by night, by its number or designation; an object that has no identification on this night but is Known on a linked night is reported by that night's designation.
 
@@ -981,7 +981,7 @@ The configured Find_Orb path is shown below the buttons, and the side panel summ
 
 The **Follow-up planner** window opens on the first dark hours after the latest observation and has four tabs:
 
-- **Sky from your site** shows the whole sky as you would see it looking up: the zenith in the middle, the horizon at the edge, north up and east to the left. It draws the bright stars, the Moon and its phase, the object with its possible positions, and its path across the night with hour marks (UTC). The sky's colour shows the twilight, and a red dotted circle marks 15° above the horizon.
+- **Sky from your site** shows the whole sky as you would see it looking up, with the zenith in the middle, the horizon at the edge, north up and east to the left. It draws the bright stars, the Moon, and the object's path through the night. The dark window is shown above the chart. **Fit tonight** focuses the timeline on that night. **Full forecast** restores the whole interval.
 
   ![Sky from your site with the Moon, predicted asteroid path and timeline](docs/images/manual/ui-follow-up-sky.png)
 
@@ -991,15 +991,15 @@ The **Follow-up planner** window opens on the first dark hours after the latest 
   - your camera's field, and the further fields along the uncertainty when one field does not cover it;
   - the night's path with hour marks, and your earlier observations when they are on the chart.
 
-  The mouse wheel zooms. **Fetch Gaia stars** adds Gaia stars down to about a magnitude fainter than the object, for charts up to 1.5° across. They are shown while the prediction stays within the fetched area; fetch again for a later night elsewhere.
+  The mouse wheel zooms. **Fit field** restores the automatic scale around the uncertainty and camera fields. The camera field labels follow the mosaic pointings in the plan. Use the layer checkboxes to control which points and paths are drawn. **Fetch Gaia stars** adds Gaia stars down to about a magnitude fainter than the object, for charts up to 1.5° across. They are shown while the prediction stays within the fetched area. Fetch again for a later night elsewhere.
 
   ![Field chart with the predicted position, orange uncertainty ellipse and blue camera fields](docs/images/manual/ui-follow-up-field.png)
 
   The blue rectangles show the camera fields to try along the orange uncertainty ellipse for the same synthetic orbit.
 
 - **Search a session** searches a later session's frames for the object along its prediction, also where it was not detected: a short visit of a few frames, or an object too faint to be detected on its own. See [Searching a later session](#searching-a-later-session).
-- **Plan table** is the plan as text, starting at the chosen time; it follows the time line once the time rests, and keeps the step and rows you chose. It gives the rows of pointings, the exposure guide, the fields along the uncertainty and the ITF notes, with **Copy plan** and **Save plan…**.
-  - Click **Export…** next to **Save plan…**, choose a format and pick where to save it. **Ephemeris CSV** and **VOTable** save the full plan at the displayed cadence. Both include UTC, J2000 coordinates, sky motion, visibility and the uncertainty ellipse when available. They indicate whether the prediction used the observing site or Earth's center.
+- **Plan table** shows one pointing per row at the selected cadence. Select a row to see its exposure guide and mosaic below the table. Enter **Start UTC** or click **Start plan at selected time** to use the timeline's cursor. You can browse the timeline while keeping your plan start. **View text plan…**, **Copy plan** and **Save plan…** give the full text, including the ITF notes.
+  - Click **Export…** next to **Save plan…**, choose a format and pick where to save it. **Ephemeris CSV** and **VOTable** show the row count and time span before saving the full plan. Both include UTC, J2000 coordinates, sky motion, visibility and the uncertainty ellipse when available. They indicate whether the prediction used the observing site or Earth's center. Single-time exports start at the selected valid row, and you can choose a different time in the dialog.
   - Choose **DS9 regions** and a **Pointing UTC** to overlay the position, uncertainty ellipse and any mosaic centers on a plate-solved FITS image in DS9.
   - Choose **N.I.N.A. / APT pointings (Telescopius CSV)** and a **Pointing UTC** to save fixed sky positions for the target or its mosaic panels. Use **Import Targets** in N.I.N.A.'s Simple Sequencer or **Object Browser → Custom → Import** in APT. The file sets the camera angle to 0°. Check the angle after import. If the observing time changes, export a new set of pointings for that time.
 
@@ -1007,11 +1007,11 @@ The **Follow-up planner** window opens on the first dark hours after the latest 
 
   The plan for the synthetic orbit lists the predicted positions first and the mosaic pointings below. **Export…** is among the controls at the top of the tab. The controls wrap onto extra rows in a narrow window.
 
-The time line under the views runs from the latest observation to where the prediction stops being useful: where its 3σ uncertainty passes 2° or, at most, 60 days later. The end and its reason are written under the time line. Blue bands mark the dark hours (Sun at least 18° down) with the object at least 15° up. A strip under the time line shows how a night taken then could recover the object: **green** while the 3σ uncertainty is within 3′, so the targeted search can find it in the frames, even a few frames or a faint object; **amber** beyond, where only detection finds it (then **Link another night…**). The end of the green stretch is written under the time line. Drag or click on the time line, use the arrow keys (10 minutes) and Page Up/Page Down (a day), type a UTC time, or use **◀ Previous dark**, **Next dark ▶** and **Play**.
+The timeline runs from the latest observation used in the fit until the 3σ uncertainty passes 2° or at most 60 days have elapsed. Its end and reason appear below the tracks. **Dark windows** marks the hours with the Sun at least 18° down and the target at least 15° up. **Recovery method** shows how frames taken then could recover the target. Green marks times when the 3σ uncertainty is within 3′ and the targeted search applies. Amber indicates where to run detection and use **Link another night…**. Drag or click the timeline, use the arrow keys (10 minutes) and Page Up/Page Down (a day), type a UTC time, or use **◀ Previous dark**, **Next dark ▶** and **Play**.
 
 The side panel gives, for the chosen time:
-- the position in sexagesimal and decimal degrees, and the motion;
-- the altitude and azimuth (**observable** when it is dark and the object is 15° or more up), the Sun and the Moon;
+- the position in sexagesimal coordinates and the motion;
+- the altitude and darkness (**observable** when it is dark and the object is 15° or more up);
 - the predicted magnitude;
 - the 3σ uncertainty, and how many camera fields cover it.
 
@@ -1019,9 +1019,9 @@ It also says how far the prediction can be used, the same levels as in the comma
 
 Under **Recovery** it says how frames taken at that time would recover the object: **targeted search possible** within 3′, or **only if detected** beyond. For an object found only as a faint mover, which may be too faint to be detected on its own, it advises planning a night in the green stretch.
 
-**Copy pointing** copies the position, time and uncertainty as one line. **Open 3D orbit** shows the orbit among the planets at the same time.
+**Pointing details** opens the decimal coordinates, azimuth, Sun and Moon information and the uncertainty ellipse's angle. **Copy pointing** copies the position, time and uncertainty as one line. **Open 3D orbit** shows the orbit among the planets at the same time. Toggle **Pointing panel** to give the chart more room.
 
-Under **Observing site** and **Camera field (arcmin)** you can plan for another telescope:
+Open **Site & camera** to plan for another telescope:
 - The site and camera start as the report's.
 - **Use this site** predicts from the latitude, longitude and height you enter. **Report's site** goes back to the report's.
 - **Use** takes the camera field you enter.
@@ -1037,20 +1037,24 @@ With one night only, the possible positions come from that night's short arc. Th
 - the motions it follows: several when the possible orbits move apart during the session, up to 20;
 - the number of places tried.
 
-**Search** adds the frames along the path at every place in the ellipse, as `spacepixels-cli recover` does, and runs the same search at up to four control places beside the region. The result is:
+If you select a detection report, SpacePixels uses that report's exposure set. In a session with several reports you can choose a run. **Existing detections** shows nearby measured tracks and any saved designations or catalogue checks. Select a track to compare the sky position, motion and uncertainty against the fitted orbit at the visit's observation times. Use **Review track** to inspect its original report. **Show on timeline** takes you to the session midpoint when it falls within the forecast.
+
+**Run targeted search** adds the frames along the path at every place in the ellipse, as `spacepixels-cli recover` does, and runs the same search at up to four control places beside the region. You can run it whether or not a report track is present. The result is:
 - **found** at a signal-to-noise of 5 or more and 2 above every control;
 - **possibly found** at 4 and 1 above;
 - else **not found**.
 
 The review shows:
-- the frames stacked along the motion found;
-- the same stack at each control place, with its signal-to-noise;
+- the frames stacked along the motion found, alongside the strongest control at the same scale and stretch;
+- the other control stacks with their signal-to-noise;
 - the signal over all the searched places, with the best place circled;
 - the object measured in up to three sub-stacks along the motion.
 
 **Keep as a recovered night…** keeps a find: a small recovery report (`recovery_<time>`) is written beside the session's frames, holding only this object, and existing reports are not changed. The night is linked to the object, and the orbit is fitted again with it; linking, the planner and the export then treat it like any other night. Its places are the sub-stacks that show the object at a signal-to-noise of 5 or more, when at least two do; else the whole stack's place at the middle frame. After keeping, the tab asks JPL and SkyBoT which known objects lie within 1′ of the find, with no magnitude limit. This can take a minute or two. If the services do not answer, **Check known objects** asks again.
 
 **Stop** is disabled while SpacePixels saves, links and refits the recovered night. It becomes available during the known-object check, which you can stop and retry with **Check known objects**.
+
+Use **Link this track…** to contribute a reviewed report track. When both a track and a targeted candidate are available, the tab gives their positional separation at shared measurement times. Choose the track or the targeted recovery for the fit. SpacePixels checks for overlapping exposures when linking another visit.
 
 The export to the MPC needs:
 - at least two such sub-stacks: a night seen only in the whole stack refines the orbit, but is not sent;
@@ -1061,6 +1065,12 @@ A night that does not meet this is left out of the file, with the reason. A poss
 When the prediction is uncertain by more than 3′, the tab refuses with the same words as the command line: run detection on that session and link the object found. **Search the whole ellipse anyway** then searches the whole ellipse, cut to the frames, and says how many places that is. With more places tried the noise peaks are higher, so only a brighter object stands out. When no control place fits beside a region that fills the frames, the best other peak of the same search, away from the find, stands in for the controls.
 
 The bright stars are the 119,625 stars of the HYG database (Hipparcos, Yale Bright Star and Gliese catalogues), bundled with SpacePixels under CC BY-SA 4.0. They are complete to about magnitude 8.
+
+##### Linked nights
+
+Open **Linked nights…** in the planner or Asteroids & Comets to review each visit's UTC range, source report, track ID, identification and the number of measurements used in the fit. The table distinguishes a detection track, a faint mover and a targeted recovery. **Open source** shows the original report.
+
+Select a row and choose **Unlink this night…** to remove that visit from the object's linked group. The confirmation lists the visits that will stay linked. The source report stays available. A successful built-in refit updates the timeline, observing windows and any saved follow-up entry from the newest observation still used. If the remaining data need a manual refit, **Refit required** appears until you compute the orbit again.
 
 ##### Follow-up list
 
