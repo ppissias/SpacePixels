@@ -36,7 +36,7 @@ public class AdesPsvTest {
         assertEquals("2022-08-24T05:13:22.149Z", first[5].trim());
         assertEquals("357.2070830", first[6].trim());
         assertEquals("-1.8051390", first[7].trim());
-        assertEquals("0.123", first[8].trim());
+        assertEquals("the measured 0.123\" with the unmodelled 0.1\" added in quadrature", "0.159", first[8].trim());
         assertEquals("Gaia3", first[10].trim());
         assertEquals("120", first[11].trim());
         String[] second = lines[lines.length - 1].split("\\|", -1);
@@ -44,6 +44,21 @@ public class AdesPsvTest {
         assertEquals("", second[2].trim());
         // The ADES default widths line the columns up.
         assertEquals(keywords.indexOf("|obsTime"), lines[lines.length - 1].indexOf("|2022-"));
+    }
+
+    /** Blocks with their own contexts in one file: the version once, each block's context before its observations. */
+    @Test
+    public void writesOneContextPerBlock() {
+        var a = new MpcObservation(1, TIME, 120_000, 10, 20, 357.2, -1.8, 0.05, 0.05, "Gaia3", "");
+        var b = new MpcObservation(1, TIME + 86_400_000L, 120_000, 10, 20, 357.0, -1.9, 0.05, 0.05, "Gaia3", "");
+        var other = new AdesPsv.Context("W84", "P. Smith", List.of("B. Observer"), List.of("P. Smith"), "Reflector", 4.0, "CCD", "CCD", "");
+        String psv = AdesPsv.write(List.of(new AdesPsv.Block(CONTEXT, List.of(new AdesPsv.Tracklet(null, null, "S082403", List.of(a)))),
+                new AdesPsv.Block(other, List.of(new AdesPsv.Tracklet(null, null, "S082403", List.of(b))))));
+        assertEquals(psv, 1, psv.split("# version=", -1).length - 1);
+        assertEquals(psv, 2, psv.split("permID", -1).length - 1);
+        assertTrue(psv, psv.indexOf("! name A. Observer") < psv.indexOf("2022-08-24T05:13")
+                && psv.indexOf("2022-08-24T05:13") < psv.indexOf("! name B. Observer") && psv.indexOf("! name B. Observer") < psv.indexOf("2022-08-25T05:13"));
+        assertEquals(0.112, AdesPsv.reported(0.05), 0.0005);
     }
 
     /** For an orbit program, only the station and the observations: no submitter, observers, measurers or comment. */

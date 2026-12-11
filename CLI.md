@@ -387,7 +387,19 @@ With `--one-object` the keys are the nights of one object, as for `orbit` and `c
 
 `--object <name>` exports a linked object (see [`object`](#object)): its detections as the nights of one object, as `--one-object` does, and its recovered visits on other nights under the same export eligibility rules as `recovery_…` reports. A recovered visit's places go into the file only when they come from a confirmed recovery (`found`) at the same observing site, with at least two clear measured centroids of signal-to-noise 5 or more, and a completed known-object check (`spacepixels-cli identify --object <name>`) with no agreeing unrelated known object within 1′. Legacy places without recorded visit evidence, user clicks without a confirmed check, whole-pixel fallbacks, single clear centroids, and unchecked or conflicting visits stay usable for `orbit`, `coverage` and `board`, and are omitted from the ADES file with an explicit reason in `placesLeftOut`. A place on a stack is noted `K`.
 
-The submitter, observers, measurers and telescope come from your SpacePixels settings; `notes` says how the objects were named and grouped, `problems` lists what the MPC's checks would reject (for example a missing submitter), and the file is written as it is. `problems` also names an object that goes to the MPC as a new one (not Known, no designation from the MPC) when `identify` or `itf` (or **Identify all…** or **Check MPC ITF…** in the window) has not covered it, or when the last `identify` could not ask about every known object: a faint known object below the report's magnitude limit, or a tracklet others already reported, could otherwise be sent as a discovery.
+Places from a board stay out where they would repeat others: a stack, when two or more single frames of the same visit go in (it is made of those frames), and a second position of the same time. `placesLeftOut` gives the reason.
+
+Every uncertainty in the file has 0.1″ added in quadrature to the measured one, which counts only the centroid and the plate fit (see [Reporting to the MPC](MANUAL.md#reporting-to-the-minor-planet-center)).
+
+The submitter, observers, measurers and telescope come from your SpacePixels settings, which describe your own telescope. For frames others took, such as archive data, put `mpc_context.json` in the workspace folder: its telescope, mode and comment replace the settings', and its observers are chosen by session, the first group whose pattern (`*` for any text) matches the session's name; a session no group matches keeps the settings' observers. The submitter and measurers stay yours. When the sessions have different observers, the file holds one observation block per set, each with its own context, and an object keeps one tracklet ID across them; `blocks` lists each block's observers and observations.
+
+```json
+{ "telescope": { "design": "Reflector", "aperture": 4.0, "detector": "CCD" },
+  "observers": [ { "sessions": ["2026-08-22_*", "2026-08-24_*"], "names": ["A. Observer"] },
+                 { "sessions": ["2026-08-2*"], "names": ["B. Observer", "C. Observer"] } ] }
+```
+
+`notes` says how the objects were named and grouped, `problems` lists what the MPC's checks would reject (for example a missing submitter), and the file is written as it is. `problems` also names an object that goes to the MPC as a new one (not Known, no designation from the MPC) when `identify` or `itf` (or **Identify all…** or **Check MPC ITF…** in the window) has not covered it, or when the last `identify` could not ask about every known object: a faint known object below the report's magnitude limit, or a tracklet others already reported, could otherwise be sent as a discovery.
 
 ```json
 { "file": "candidates.psv",

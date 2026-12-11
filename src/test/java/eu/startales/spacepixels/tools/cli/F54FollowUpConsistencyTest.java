@@ -228,6 +228,39 @@ public class F54FollowUpConsistencyTest {
             assertEquals(2, expClean.json.getAsJsonArray("objects").get(0).getAsJsonObject().get("places").getAsInt());
             String psvText = Files.readString(psv.toPath(), StandardCharsets.UTF_8);
             assertTrue("ADES PSV contains recovered night2 observations", psvText.contains("2026-04-10"));
+
+            // 8) A stack over frames whose own positions go in, and a second position of one time, stay out.
+            LinkedObjects.Place single1 = makeRecoveredPlace("night2", "frame_01.fit", t2.plusSeconds(15), MAIN_BELT_ORBIT, site, 9.5);
+            LinkedObjects.Place single2 = makeRecoveredPlace("night2", "frame_03.fit", t2.plusSeconds(375), MAIN_BELT_ORBIT, site, 8.8);
+            LinkedObjects.Place again = makeRecoveredPlace("night2", "frame_01.fit", t2.plusSeconds(15), MAIN_BELT_ORBIT, site, 9.0);
+            LinkedObjects.Place stacked = makeRecoveredPlace("night2", "frame_02.fit", t2.plusSeconds(195), MAIN_BELT_ORBIT, site, 12.0);
+            single1.stack = single2.stack = again.stack = false;
+            var checked = LinkedObjects.read(workspace, "cand");
+            checked.places = new ArrayList<>(List.of(stacked, single1, single2, again));
+            LinkedObjects.write(workspace, checked);
+            CliRun expOverlap = cli("export", "--object", "cand", "--out", psv.getPath(), "--workspace", root.getPath());
+            assertEquals(expOverlap.log + expOverlap.json, 0, expOverlap.exitCode);
+            String leftOut = expOverlap.json.getAsJsonArray("placesLeftOut").toString();
+            assertEquals(leftOut, 2, expOverlap.json.getAsJsonArray("placesLeftOut").size());
+            assertTrue(leftOut, leftOut.contains("a stack of frames whose own positions go in"));
+            assertTrue(leftOut, leftOut.contains("another position of the same time goes in"));
+            assertEquals(2, expOverlap.json.getAsJsonArray("objects").get(0).getAsJsonObject().get("places").getAsInt());
+
+            // 9) The workspace's mpc_context.json: its telescope, and one block per set of observers, one tracklet ID.
+            Files.writeString(root.toPath().resolve("mpc_context.json"), "{ \"telescope\": { \"design\": \"Reflector\", "
+                    + "\"aperture\": 4.0, \"detector\": \"CCD\" }, \"observers\": [ { \"sessions\": [\"night1\"], \"names\": [\"A. First\"] }, "
+                    + "{ \"sessions\": [\"night*\"], \"names\": [\"B. Second\"] } ] }", StandardCharsets.UTF_8);
+            CliRun expBlocks = cli("export", "--object", "cand", "--out", psv.getPath(), "--workspace", root.getPath());
+            assertEquals(expBlocks.log + expBlocks.json, 0, expBlocks.exitCode);
+            assertEquals(expBlocks.json.toString(), 2, expBlocks.json.getAsJsonArray("blocks").size());
+            String blocks = Files.readString(psv.toPath(), StandardCharsets.UTF_8);
+            assertEquals(blocks, 1, blocks.split("# version=", -1).length - 1);
+            assertEquals(blocks, 2, blocks.split("# observers\n", -1).length - 1);
+            assertTrue(blocks, blocks.indexOf("! name A. First") < blocks.indexOf("! name B. Second"));
+            assertTrue(blocks, blocks.contains("! aperture 4.0\n! detector CCD"));
+            assertFalse(blocks, blocks.contains("A. Observer"));
+            var ids = blocks.lines().filter(line -> line.contains("Gaia3")).map(line -> line.split("\\|")[2].trim()).distinct().toList();
+            assertEquals(blocks, 1, ids.size());
         } finally {
             System.setProperty("user.home", oldHome);
         }

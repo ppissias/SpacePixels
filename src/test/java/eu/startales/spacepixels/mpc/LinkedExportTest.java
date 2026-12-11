@@ -39,6 +39,22 @@ public class LinkedExportTest {
         for (int i = 1; i < times.length; i++) assertTrue(times[i] > times[i - 1]);
     }
 
+    /** The note counts observing nights, not reports: the r and i visits of one night are one night. */
+    @Test
+    public void theNoteCountsNightsNotReports() {
+        var r = night(START, "T9", ReportedObjects.NO_KNOWN_MATCH, List.of(), null);
+        var i = night(START + 3_600_000L, "FM5", ReportedObjects.NO_KNOWN_MATCH, List.of(), null);
+        var later = night(START + 2 * DAY, "T6", ReportedObjects.NO_KNOWN_MATCH, List.of(), null);
+        var three = LinkedExport.object(List.of("r#T9", "i#FM5", "later#T6"), List.of(r, i, later));
+        assertTrue(three.getFirst().notes().toString(), three.getFirst().notes().getLast().contains(": 2 nights (3 reports) in one tracklet"));
+        // A place on a night without a report adds a night to the count and goes into the one tracklet.
+        var place = new MpcObservation(0, START + DAY, 180_000, 10, 10, 337.5, -20.9, 0.2, 0.2, "Gaia3", "");
+        var withPlace = LinkedExport.object(List.of("r#T9", "i#FM5", "later#T6"), List.of(r, i, later), List.of(place));
+        assertTrue(withPlace.getFirst().notes().toString(), withPlace.getFirst().notes().getLast().contains(": 3 nights in one tracklet"));
+        assertEquals(10, withPlace.getFirst().tracklet().observations().size());
+        assertEquals(1, LinkedExport.nights(r.observations(), SITE));
+    }
+
     @Test
     public void aSubmittedNightIsLeftOutAndTheNextKeepsItsOwnId() {
         var first = night(START, "T9", ReportedObjects.NO_KNOWN_MATCH, List.of(), submitted(null));

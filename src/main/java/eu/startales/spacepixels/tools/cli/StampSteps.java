@@ -22,7 +22,10 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -117,6 +120,8 @@ final class StampSteps {
         List<LinkedExport.Night> nights = new ArrayList<>();
         List<String> problems = new ArrayList<>();
         List<String> notes = new ArrayList<>();
+        // The session of each observation, for the workspace's observers by session (mpc_context.json).
+        Map<MpcObservation, String> sessionOf = new HashMap<>();
         for (String key : keys) {
             int slash = key.indexOf('/'), hash = key.indexOf('#');
             if (slash < 0 || hash < slash) throw new CliException(CliException.INVALID_INPUT, "Not an object key (session/report#id): " + key);
@@ -144,6 +149,8 @@ final class StampSteps {
             List<MpcObservation> chosen = allObservations ? observations
                     : SavedMeasurements.selectedOrDefault(observations, night.savedMeasurements().get(o.id()));
             nights.add(new LinkedExport.Night(night, o, observations, chosen, MpcRecords.load(folder).get(o.id())));
+            for (MpcObservation observation : observations) sessionOf.put(observation, key.substring(0, slash));
+            for (MpcObservation observation : chosen) sessionOf.put(observation, key.substring(0, slash));
             int linked = NightLinks.linked(folder, o.id()).nights().size();
             if (!oneObject && linked > 0) {
                 notes.add(key + " is linked to " + linked + (linked == 1 ? " other night" : " other nights")
@@ -176,6 +183,8 @@ final class StampSteps {
         }
         List<MpcObservation> extra = new ArrayList<>();
         List<Map<String, Object>> leftOut = new ArrayList<>();
+        // Why each place stays out of the file (null: it goes in), by the export rules.
+        Map<LinkedObjects.Place, String> reasons = new LinkedHashMap<>();
         for (LinkedObjects.Place p : places) {
             String key = LinkedObjects.visitKey(p.session, p.from);
             LinkedObjects.Visit visit = visitByKey.get(key);
@@ -192,15 +201,37 @@ final class StampSteps {
             } else {
                 why = visit.exportBlock(eligibleClearPerVisit.getOrDefault(key, 0));
             }
+            reasons.put(p, why);
+        }
+        // A stack covers frames of its night: where two or more single frames of that visit go in, it would repeat
+        // them, so it stays out. Single frames are taken first, and no two positions of one time go in.
+        Map<String, Integer> singles = new HashMap<>();
+        reasons.forEach((p, why) -> {
+            if (why == null && !p.stack) singles.merge(LinkedObjects.visitKey(p.session, p.from), 1, Integer::sum);
+        });
+        var times = new HashSet<Long>();
+        for (var night : nights) for (MpcObservation o : night.chosen()) times.add(o.midpointMillis() / 1000);
+        var ordered = new ArrayList<>(places);
+        ordered.sort(java.util.Comparator.comparing((LinkedObjects.Place p) -> p.stack));
+        for (LinkedObjects.Place p : ordered) {
+            String why = reasons.get(p);
+            MpcObservation observation = why == null ? p.observation() : null;
+            if (why == null && p.stack && singles.getOrDefault(LinkedObjects.visitKey(p.session, p.from), 0) >= 2) {
+                why = "a stack of frames whose own positions go in";
+            } else if (why == null && !times.add(observation.midpointMillis() / 1000)) {
+                why = "another position of the same time goes in";
+            }
             if (why != null) {
                 Map<String, Object> m = new LinkedHashMap<>();
                 m.put("session", p.session);
                 m.put("time", p.time);
+                if (p.stack) m.put("stack", true);
                 m.put("reason", why);
                 leftOut.add(m);
                 continue;
             }
-            extra.add(p.observation());
+            extra.add(observation);
+            sessionOf.put(observation, p.session);
         }
         List<LinkedExport.Tracklet> exported = new ArrayList<>();
         if (oneObject) {
@@ -248,12 +279,28 @@ final class StampSteps {
                             + ", until the MPC defines an accepted DR4 astCat code. Run 'solve --gaia dr3' on the "
                             + "session to refit its plate correction before exporting for the MPC.");
         }
-        AdesPsv.Context context = MpcExport.context(workspace.config());
-        problems.addAll(AdesPsv.problems(context, tracklets));
-        Files.writeString(out.toPath(), AdesPsv.write(context, tracklets), StandardCharsets.UTF_8);
+        AdesPsv.Context settings = MpcExport.context(workspace.config());
+        MpcContextFile contextFile = MpcContextFile.read(workspace);
+        List<AdesPsv.Block> blocks = contextFile == null ? List.of(new AdesPsv.Block(settings, tracklets))
+                : MpcContextFile.blocks(tracklets, o -> contextFile.context(settings, sessionOf.get(o)));
+        var contextProblems = new LinkedHashSet<String>();
+        for (AdesPsv.Block block : blocks) contextProblems.addAll(AdesPsv.contextProblems(block.context()));
+        problems.addAll(contextProblems);
+        problems.addAll(AdesPsv.trackletProblems(tracklets));
+        Files.writeString(out.toPath(), AdesPsv.write(blocks), StandardCharsets.UTF_8);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("file", out.getPath());
         result.put("objects", objects);
+        if (contextFile != null) {
+            List<Map<String, Object>> described = new ArrayList<>();
+            for (AdesPsv.Block block : blocks) {
+                Map<String, Object> b = new LinkedHashMap<>();
+                b.put("observers", block.context().observers());
+                b.put("observations", block.tracklets().stream().mapToInt(t -> t.observations().size()).sum());
+                described.add(b);
+            }
+            result.put("blocks", described);
+        }
         result.put("notes", notes);
         if (!places.isEmpty()) result.put("placesLeftOut", leftOut);
         result.put("problems", problems);

@@ -506,7 +506,7 @@ public class SpacePixelsCliTest {
         assertEquals(one.json.toString(), 1, objects.size());
         assertEquals(2, objects.get(0).getAsJsonObject().getAsJsonArray("keys").size());
         assertEquals(6, objects.get(0).getAsJsonObject().get("observations").getAsInt());
-        assertTrue(one.json.toString(), one.json.getAsJsonArray("notes").toString().contains("2 nights in one tracklet"));
+        assertTrue(one.json.toString(), one.json.getAsJsonArray("notes").toString().contains("one night (2 reports) in one tracklet"));
         var trkSubs = Files.readAllLines(psv.toPath(), StandardCharsets.UTF_8).stream()
                 .filter(line -> line.contains("Gaia3")).map(line -> line.split(java.util.regex.Pattern.quote("|"))[2].trim()).distinct().toList();
         assertEquals(psvText, 1, trkSubs.size());

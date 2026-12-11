@@ -146,6 +146,15 @@ public final class LinkedExport {
      * {@code label} names the object in notes and problems.
      */
     public static Tracklet tracklet(String label, Night own, List<MpcObservation> chosen, List<Night> others, boolean thisNightOnly) {
+        return tracklet(label, own, chosen, others, thisNightOnly, List.of());
+    }
+
+    /**
+     * As {@link #tracklet(String, Night, List, List, boolean)}, with further measured observations of an unidentified
+     * object on nights without a report ({@code extra}) in its one tracklet, unless {@code thisNightOnly}.
+     */
+    static Tracklet tracklet(String label, Night own, List<MpcObservation> chosen, List<Night> others, boolean thisNightOnly,
+                             List<MpcObservation> extra) {
         var notes = new ArrayList<String>();
         var problems = new ArrayList<String>();
         String ownBlock = own.exportBlock();
@@ -190,8 +199,9 @@ public final class LinkedExport {
                         + " and is left out; the MPC links separately sent nights itself.");
             }
         }
-        if (unidentified && !unsent.isEmpty() && !thisNightOnly) {
+        if (unidentified && (!unsent.isEmpty() || !extra.isEmpty()) && !thisNightOnly) {
             var all = new ArrayList<>(chosen);
+            all.addAll(extra);
             for (var other : unsent) {
                 all.addAll(other.chosen());
                 if (other.night().lacksMeasurements(other.object())) {
@@ -205,8 +215,13 @@ public final class LinkedExport {
             all.sort(Comparator.comparingLong(MpcObservation::midpointMillis));
             String trkSub = trkSub(own, others, false);
             tracklet = new AdesPsv.Tracklet(null, null, trkSub, all);
-            notes.add(label + ": " + (unsent.size() + 1) + " nights in one tracklet, " + trkSub
-                    + ". The MPC gives the nights of one unidentified object one designation only within one submission.");
+            int nights = nights(all, own.night().site());
+            int reports = unsent.size() + 1;
+            if (nights > 1 || reports > 1) {
+                notes.add(label + ": " + (nights == 1 ? "one night" : nights + " nights")
+                        + (reports > nights ? " (" + reports + " reports)" : "") + " in one tracklet, " + trkSub
+                        + ". The MPC gives the nights of one unidentified object one designation only within one submission.");
+            }
         }
         return new Tracklet(tracklet, notes, problems);
     }
@@ -236,15 +251,7 @@ public final class LinkedExport {
         var others = new ArrayList<Night>();
         for (int i : order) if (i != ownIndex) others.add(nights.get(i));
         String all = String.join(", ", labels);
-        if (unidentified(own, others)) {
-            Tracklet one = tracklet(labels.get(ownIndex), own, own.chosen(), others, false);
-            if (extra.isEmpty() || one.tracklet() == null) return List.of(one);
-            var merged = new ArrayList<>(one.tracklet().observations());
-            merged.addAll(extra);
-            merged.sort(Comparator.comparingLong(MpcObservation::midpointMillis));
-            String trkSub = one.tracklet().trkSub() != null ? one.tracklet().trkSub() : own.own(own.object(), List.of()).trkSub();
-            return List.of(new Tracklet(new AdesPsv.Tracklet(null, null, trkSub, merged), one.notes(), one.problems()));
-        }
+        if (unidentified(own, others)) return List.of(tracklet(labels.get(ownIndex), own, own.chosen(), others, false, extra));
 
         var result = new ArrayList<Tracklet>();
         String designation = designation(own, others);
@@ -285,6 +292,17 @@ public final class LinkedExport {
             result.add(new Tracklet(tracklet, List.of(), List.of()));
         }
         return result;
+    }
+
+    /**
+     * How many observing nights these observations span at this site: nights are told apart at local noon (by the
+     * site's longitude; Greenwich without a site), so the r and i visits of one night count once.
+     */
+    static int nights(List<MpcObservation> observations, ObservingSite site) {
+        double longitude = site == null || Double.isNaN(site.longitudeDeg()) ? 0 : site.longitudeDeg();
+        return (int) observations.stream()
+                .mapToLong(o -> (long) Math.floor(o.midpointMillis() / 86_400_000.0 + longitude / 360 - 0.5))
+                .distinct().count();
     }
 
     /** The note that the other nights are not in this file. */

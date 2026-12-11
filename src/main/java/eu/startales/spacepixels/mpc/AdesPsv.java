@@ -13,7 +13,8 @@ import java.util.regex.Pattern;
  * {@code # version} line, the observation context ({@code #} elements with {@code !} children), one keyword line and
  * one data line per observation, padded to the ADES default columns. The rules follow the ADES description (PSV,
  * chapter 5) and the submission schema; {@link #problems} lists what would make a file unacceptable before it is
- * written.
+ * written. A file may hold several observation blocks, each with its own context ({@link #write(List)}), for example
+ * when different people took the nights of one object.
  */
 public final class AdesPsv {
     /** The ADES version written on the first line. */
@@ -22,6 +23,14 @@ public final class AdesPsv {
     public static final List<String> MODES = List.of("CCD", "CMO");
     private static final Pattern TRK_SUB = Pattern.compile("[A-Za-z0-9]{1,7}");
     private static final Pattern STATION = Pattern.compile("[A-Za-z0-9]{3,4}");
+    /**
+     * A random error added in quadrature to every position written, in arcseconds. The uncertainty SpacePixels
+     * measures counts the centroid and the plate fit; positions of one object on different nights still scatter by
+     * about this much more about its orbit (0.1-0.3" with the Blanco telescope's camera, where the measured
+     * uncertainty is 0.02-0.06"), for example from faint images, the atmosphere and colour. Catalogue systematics stay
+     * out, as ADES asks: this is error the measurement does not see, not a property of the catalogue.
+     */
+    public static final double UNMODELLED_ARCSEC = 0.1;
     private static final DateTimeFormatter OBS_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
             .withZone(ZoneOffset.UTC);
 
@@ -48,10 +57,20 @@ public final class AdesPsv {
      */
     public record Tracklet(String permID, String provID, String trkSub, List<MpcObservation> observations) { }
 
+    /** One observation block: a context and the observations it covers (parts of tracklets, which may span blocks). */
+    public record Block(Context context, List<Tracklet> tracklets) { }
+
     private AdesPsv() { }
 
     /** Why these observations cannot be written as an acceptable submission; empty when they can. */
     public static List<String> problems(Context context, List<Tracklet> tracklets) {
+        var problems = new ArrayList<>(contextProblems(context));
+        problems.addAll(trackletProblems(tracklets));
+        return problems;
+    }
+
+    /** Why this context cannot be written as an acceptable submission; empty when it can. */
+    public static List<String> contextProblems(Context context) {
         var problems = new ArrayList<String>();
         if (context.stationCode() == null || !STATION.matcher(context.stationCode().trim()).matches()) {
             problems.add("Set the IAU observatory code of the site where the frames were taken (Astrometry Config).");
@@ -68,6 +87,15 @@ public final class AdesPsv {
         for (String text : texts(context)) {
             if (text.contains("|")) problems.add("The details must not contain the character |.");
         }
+        return problems;
+    }
+
+    /**
+     * Why these tracklets cannot be submitted together; empty when they can. Give each object's whole tracklet, before
+     * it is divided into blocks.
+     */
+    public static List<String> trackletProblems(List<Tracklet> tracklets) {
+        var problems = new ArrayList<String>();
         if (tracklets.isEmpty()) problems.add("Select at least one object with observations.");
         var ids = new java.util.HashSet<String>();
         for (Tracklet t : tracklets) {
@@ -121,7 +149,20 @@ public final class AdesPsv {
 
     /** The PSV text. Call {@link #problems} first: this writes what it is given. */
     public static String write(Context context, List<Tracklet> tracklets) {
+        return write(List.of(new Block(context, tracklets)));
+    }
+
+    /**
+     * The PSV text of several observation blocks: the version once, then each block's context, keyword line and data
+     * lines. A tracklet ID may appear in several blocks: within one submission it names one object.
+     */
+    public static String write(List<Block> blocks) {
         var out = new StringBuilder("# version=").append(VERSION).append('\n');
+        for (Block block : blocks) appendBlock(out, block.context(), block.tracklets());
+        return out.toString();
+    }
+
+    private static void appendBlock(StringBuilder out, Context context, List<Tracklet> tracklets) {
         out.append("# observatory\n! mpcCode ").append(context.stationCode().trim()).append('\n');
         out.append("# submitter\n! name ").append(context.submitter().trim()).append('\n');
         names(out, "observers", context.observers());
@@ -132,7 +173,6 @@ public final class AdesPsv {
         out.append("# software\n! astrometry SpacePixels\n");
         if (!blank(context.comment())) out.append("# comment\n! line ").append(context.comment().trim().replace('\n', ' ')).append('\n');
         appendData(out, context, tracklets, false);
-        return out.toString();
     }
 
     /**
@@ -158,12 +198,17 @@ public final class AdesPsv {
                 out.append(row(text(t.permID()), text(t.provID()), blank(t.permID()) && blank(t.provID()) ? t.trkSub() : text(t.trkSub()),
                         context.mode(), context.stationCode().trim(), OBS_TIME.format(Instant.ofEpochMilli(o.midpointMillis())),
                         ra(o.raDegrees()), String.format(Locale.US, "%+.7f", o.decDegrees()),
-                        String.format(Locale.US, "%.3f", o.rmsRaArcsec()), String.format(Locale.US, "%.3f", o.rmsDecArcsec()),
+                        String.format(Locale.US, "%.3f", reported(o.rmsRaArcsec())), String.format(Locale.US, "%.3f", reported(o.rmsDecArcsec())),
                         astCat, o.exposureMillis() >= 1000 ? Long.toString(Math.round(o.exposureMillis() / 1000.0))
                                 : o.exposureMillis() > 0 ? String.format(Locale.US, "%.3f", o.exposureMillis() / 1000.0) : "",
                         text(o.notes()))).append('\n');
             }
         }
+    }
+
+    /** The uncertainty written for a measured one: with {@link #UNMODELLED_ARCSEC} added in quadrature. */
+    public static double reported(double measuredArcsec) {
+        return Math.hypot(measuredArcsec, UNMODELLED_ARCSEC);
     }
 
     /** The ADES default PSV widths of these fields (chapter 5.1); values are padded, never cut. */

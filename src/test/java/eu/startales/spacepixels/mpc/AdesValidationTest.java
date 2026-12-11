@@ -34,7 +34,7 @@ public class AdesValidationTest {
                 + "<submitter><name>A. Tester</name></submitter><observers><name>A. Observer</name><name>B. Observer</name></observers>"));
         assertTrue(xml, xml.contains("<telescope><design>Reflector</design><aperture>4.0</aperture><detector>CCD</detector></telescope>"));
         assertTrue(xml, xml.contains("<optical><trkSub>S082403</trkSub><mode>CCD</mode><stn>W84</stn><obsTime>2022-08-24T05:13:22.149Z</obsTime>"
-                + "<ra>357.2070830</ra><dec>-1.8051390</dec><rmsRA>0.123</rmsRA><rmsDec>0.130</rmsDec><astCat>Gaia3</astCat><exp>120</exp>"
+                + "<ra>357.2070830</ra><dec>-1.8051390</dec><rmsRA>0.159</rmsRA><rmsDec>0.164</rmsDec><astCat>Gaia3</astCat><exp>120</exp>"
                 + "<notes>K</notes></optical>"));
         assertFalse("empty columns are left out", xml.contains("<permID>"));
         assertEquals(2, xml.split("<optical>", -1).length - 1);
