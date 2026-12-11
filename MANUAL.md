@@ -1050,6 +1050,8 @@ The review shows:
 
 **Keep as a recovered night…** keeps a find: a small recovery report (`recovery_<time>`) is written beside the session's frames, holding only this object, and existing reports are not changed. The night is linked to the object, and the orbit is fitted again with it; linking, the planner and the export then treat it like any other night. Its places are the sub-stacks that show the object at a signal-to-noise of 5 or more, when at least two do; else the whole stack's place at the middle frame. After keeping, the tab asks JPL and SkyBoT which known objects lie within 1′ of the find, with no magnitude limit. This can take a minute or two. If the services do not answer, **Check known objects** asks again.
 
+**Stop** is disabled while SpacePixels saves, links and refits the recovered night. It becomes available during the known-object check, which you can stop and retry with **Check known objects**.
+
 The export to the MPC needs:
 - at least two such sub-stacks: a night seen only in the whole stack refines the orbit, but is not sent;
 - the known objects checked, with none within 1′ moving as the find does. The find might be that object instead. A match with the object's own identification confirms the find and does not count.

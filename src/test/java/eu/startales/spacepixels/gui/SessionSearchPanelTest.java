@@ -26,6 +26,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiConsumer;
 import java.util.function.Supplier;
 
 import static org.junit.Assert.*;
@@ -63,11 +64,20 @@ public class SessionSearchPanelTest {
 
         var handed = new AtomicReference<File>();
         var asked = new AtomicReference<File>();
+        var linkComplete = new AtomicReference<BiConsumer<SessionSearchPanel.LinkOutcome, String>>();
+        var checkingKnown = new CountDownLatch(1);
+        var finishKnownCheck = new CountDownLatch(1);
         var tab = panel(solution, new SessionSearchPanel.Keeper() {
-            @Override public void link(File folder) { handed.set(folder); }
+            @Override
+            public void link(File folder, BiConsumer<SessionSearchPanel.LinkOutcome, String> onComplete) {
+                handed.set(folder);
+                linkComplete.set(onComplete);
+            }
 
             @Override public RecoveryReport.Info checkKnown(File folder) throws Exception {
                 asked.set(folder);
+                checkingKnown.countDown();
+                finishKnownCheck.await();
                 throw new java.io.IOException("JPL did not answer.");
             }
         });
@@ -96,10 +106,23 @@ public class SessionSearchPanelTest {
             assertFalse("measured in sub-stacks", review.measured().isEmpty());
             // A found night can be kept: a recovery report beside the frames, handed on to be linked.
             assertTrue(tab.keepButton().isVisible() && tab.keepButton().isEnabled());
-            SwingUtilities.invokeAndWait(tab::keepShown);
+            SwingUtilities.invokeAndWait(() -> {
+                assertFalse("Stop is disabled after the search", tab.stopButton().isEnabled());
+                tab.keepShown();
+                assertFalse("Stop is disabled while saving the recovered night", tab.stopButton().isEnabled());
+            });
             tab.awaitWork();
-            SwingUtilities.invokeAndWait(() -> { });
+            SwingUtilities.invokeAndWait(() -> {
+                assertNotNull("The saved night is handed off for linking", linkComplete.get());
+                assertFalse("Stop is disabled during linking", tab.stopButton().isEnabled());
+                linkComplete.get().accept(null, null);
+            });
+            assertTrue("The automatic known-object check started", checkingKnown.await(10, TimeUnit.SECONDS));
+            SwingUtilities.invokeAndWait(() ->
+                    assertTrue("Stop is enabled during the known-object check", tab.stopButton().isEnabled()));
+            finishKnownCheck.countDown();
             tab.awaitWork();
+            assertFalse("Stop is disabled once the check finishes", tab.stopButton().isEnabled());
             assertNotNull(handed.get());
             assertEquals("the known objects are asked about next", handed.get(), asked.get());
             assertTrue(tab.verdictText(), tab.verdictText().contains("were not checked: JPL did not answer."));
@@ -132,6 +155,7 @@ public class SessionSearchPanelTest {
                 javax.imageio.ImageIO.write(picture.get(), "png", new File(System.getenv("SPACEPIXELS_PLANNER_PICTURES"), "search.png"));
             }
         } finally {
+            finishKnownCheck.countDown();
             tab.close();
         }
     }

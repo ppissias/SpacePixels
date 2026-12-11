@@ -186,6 +186,7 @@ final class SessionSearchPanel extends JPanel {
     private RecoveryReport.Info knownInfo;
     private boolean linking;
     private boolean linkFailed;
+    private boolean runningCanStop;
     private volatile AtomicBoolean running;
     private volatile Future<?> currentTask;
 
@@ -249,7 +250,7 @@ final class SessionSearchPanel extends JPanel {
         search.addActionListener(e -> runSearch(plan));
         wide.setToolTipText("Search the whole ellipse beyond 3′, where it lies on the frames: slower, and only a brighter object stands out");
         wide.addActionListener(e -> runSearch(widePlan));
-        cancel.setToolTipText("Stop the preparation or the search");
+        cancel.setToolTipText("Stop the preparation, search or known-object check");
         cancel.addActionListener(e -> {
             stopRunning();
             if (preparing) progressLabel.setText("Stopping…");
@@ -681,7 +682,7 @@ final class SessionSearchPanel extends JPanel {
     void keepNow(Review current, List<RecoveryReport.SubStack> measured) {
         TargetedSearch.SessionPath onPath = path;
         File frames = prepared;
-        run(token -> {
+        run(false, token -> {
             File folder = RecoveryReport.write(frames, onPath, object, current.result(), measured, java.time.Instant.now());
             return () -> {
                 keptFolder = folder;
@@ -930,15 +931,22 @@ final class SessionSearchPanel extends JPanel {
         pictures.repaint();
     }
 
-    /** Work on the search thread, stopped by <b>Stop</b>; it gives what to show on the event thread. */
+    /** Work on the search thread that returns what to show on the event thread. */
     private interface Work {
         Runnable run(AtomicBoolean cancelled) throws Exception;
     }
 
+    /** Starts cancellable work from the event thread. */
     private void run(Work work) {
+        run(true, work);
+    }
+
+    /** Starts work from the event thread and controls whether Stop can interrupt it. */
+    private void run(boolean canStop, Work work) {
         AtomicBoolean cancelled = new AtomicBoolean();
         stopRunning();
         running = cancelled;
+        runningCanStop = canStop;
         showState();
         try {
             currentTask = searcher.submit(() -> {
@@ -972,6 +980,7 @@ final class SessionSearchPanel extends JPanel {
         } catch (java.util.concurrent.RejectedExecutionException closed) {
             running = null;
             currentTask = null;
+            showState();
         }
     }
 
@@ -987,7 +996,7 @@ final class SessionSearchPanel extends JPanel {
         search.setEnabled(!busy && plan != null && plan.refusal() == null);
         wide.setVisible(widePlan != null);
         wide.setEnabled(!busy && widePlan != null);
-        cancel.setEnabled(busy);
+        cancel.setEnabled(running != null && runningCanStop);
         boolean canPrepare = toPrepare != null && config != null;
         prepareButton.setText(needsPreparation ? "Prepare and search" : "Solve and search");
         prepareButton.setVisible(canPrepare);
