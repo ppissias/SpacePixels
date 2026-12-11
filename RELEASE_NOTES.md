@@ -17,6 +17,7 @@
   - [Faint movers and trailed faint movers](#faint-movers-and-trailed-faint-movers)
   - [Animations and live progress](#animations-and-live-progress)
   - [Fixes](#fixes)
+  - [Libraries](#libraries)
 - [2026.11-05](#202611-05)
   - [Built-in orbit solver and 3D orbit viewer](#built-in-orbit-solver-and-3d-orbit-viewer)
   - [Asteroids & Comets review and links](#asteroids--comets-review-and-links)
@@ -193,6 +194,10 @@
 - **A few stray positions no longer hide a known asteroid.** A track was **Known** only when every one of its frames agreed with the prediction, so on a long track one or two centroids pulled by a nearby star made a known asteroid unidentified (on a test session, a 62-frame track with two frames 3.4 and 3.6 pixels off against a 3.1-pixel tolerance). Now up to a tenth of a track's frames may lie outside the tolerance, none beyond twice it, with the RMS within it; tracks under ten frames must still agree in every frame.
 - **Import no longer reports misaligned frames as aligned.** The check compares stars of the first, middle and last frames. When their stars could not be matched, it reported a shift of 0 pixels, so frames shifted by up to 220 pixels (on survey frames with saturated stars and bad columns) were imported without the warning or the offer to align with Siril. Saturated star cores and bad columns are no longer taken for stars, each frame's stars are looked for among more stars of the other frames, and frames with their own plate solutions are compared through them. When alignment still cannot be checked, import asks **Alignment Not Checked**, with **Import As Is** or **Align with Siril**.
 - **Prepare Frames no longer waits after Siril on Windows.** When no D-Bus session was running, Siril started its helper `gdbus.exe`, which keeps running after Siril ends. Preparation waited for it too, up to its 24-hour time limit, after Siril had already finished. The helper is no longer treated as part of the preparation, so it is neither waited for nor stopped.
+
+### Libraries
+
+- **Libraries.** This release uses **JTransient 1.1.4** (the bounded detection memory, the path search over several motions and the live pictures above) and **JPlateSolve 1.0.3**.
 
 ## 2026.11-05
 
