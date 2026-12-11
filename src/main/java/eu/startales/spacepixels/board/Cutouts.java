@@ -24,18 +24,22 @@ public final class Cutouts {
      * outside the frame is NaN. Unsigned 16-bit frames give their unsigned values.
      */
     public static float[][] cut(File frame, int cx, int cy, int size) throws Exception {
+        try (Fits fits = new Fits(frame)) {
+            return cut(FitsInput.getImageHDU(fits).getKernel(), cx, cy, size);
+        }
+    }
+
+    /**
+     * As {@link #cut(File, int, int, int)}, from a frame's pixels already read (its image kernel: a 2-D array of
+     * {@code short}, {@code float}, {@code int}, {@code double} or {@code byte}), so several cut-outs of one frame read
+     * it once.
+     */
+    public static float[][] cut(Object kernel, int cx, int cy, int size) {
         int half = size / 2;
         float[][] out = new float[size][size];
-        for (float[] row : out) Arrays.fill(row, Float.NaN);
-        try (Fits fits = new Fits(frame)) {
-            Object kernel = FitsInput.getImageHDU(fits).getKernel();
-            for (int y = 0; y < size; y++) {
-                int fy = cy - half + y;
-                for (int x = 0; x < size; x++) {
-                    int fx = cx - half + x;
-                    out[y][x] = value(kernel, fx, fy);
-                }
-            }
+        for (int y = 0; y < size; y++) {
+            int fy = cy - half + y;
+            for (int x = 0; x < size; x++) out[y][x] = value(kernel, cx - half + x, fy);
         }
         return out;
     }

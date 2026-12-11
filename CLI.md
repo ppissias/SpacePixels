@@ -377,8 +377,8 @@ Writes a PNG per object into the prepared session's `stamps` folder: cut-outs of
 ### `export`
 
 ```
-spacepixels-cli export [<session/report#id>...] --out <file.psv> [--one-object] [--object <name>]
-                       [--all-observations] [--workspace <folder>]
+spacepixels-cli export [<session/report#id>...] --out <file.psv> [--one-object] [--object <name,...>]
+                       [--all-observations] [--check-schema] [--test-mpc <e-mail>] [--workspace <folder>]
 ```
 
 Writes the objects' observations as an MPC ADES PSV file: the observations ticked in the Asteroids & Comets window, else six spread over each object's arc as the window chooses them, or all with `--all-observations`. Faint movers are measured in sub-stacks when the window has not measured them. A known numbered or provisionally designated object is named so; any other gets its tracklet ID, the same the window gives it. A designation you entered under **At the MPC** in the window names the object, and a night marked submitted there is noted.
@@ -386,6 +386,8 @@ Writes the objects' observations as an MPC ADES PSV file: the observations ticke
 With `--one-object` the keys are the nights of one object, as for `orbit` and `coverage`, and they go into the file by the window's rule: an unidentified object's nights go into one tracklet under the earliest night's tracklet ID, because the MPC links the nights of one object by a temporary designation only within one submission; nights marked submitted are left out. A night recovered in the Follow-up planner's **Search a session** tab (a `recovery_…` report) is exported only when at least two sub-stacks show the object at a signal-to-noise of 5, and the known objects near the find were checked in that tab with none moving as it does, other than the object itself as identified. Otherwise it is left out, and `notes` says why. An object with a designation from the MPC, or identified on one of its nights, is reported by that name, each night on its own. Without `--one-object` each key is an object of its own; `notes` says when one is linked to other nights in the window.
 
 `--object <name>` exports a linked object (see [`object`](#object)): its detections as the nights of one object, as `--one-object` does, and its recovered visits on other nights under the same export eligibility rules as `recovery_…` reports. A recovered visit's places go into the file only when they come from a confirmed recovery (`found`) at the same observing site, with at least two clear measured centroids of signal-to-noise 5 or more, and a completed known-object check (`spacepixels-cli identify --object <name>`) with no agreeing unrelated known object within 1′. Legacy places without recorded visit evidence, user clicks without a confirmed check, whole-pixel fallbacks, single clear centroids, and unchecked or conflicting visits stay usable for `orbit`, `coverage` and `board`, and are omitted from the ADES file with an explicit reason in `placesLeftOut`. A place on a stack is noted `K`.
+
+Several linked objects, `--object A01,A03,B02`, go into one file, each as `--object` would export it alone, with one header; keys on the command line go with a single `--object` only.
 
 Places from a board stay out where they would repeat others: a stack, when two or more single frames of the same visit go in (it is made of those frames), and a second position of the same time. `placesLeftOut` gives the reason.
 
@@ -395,9 +397,11 @@ The submitter, observers, measurers and telescope come from your SpacePixels set
 
 ```json
 { "telescope": { "design": "Reflector", "aperture": 4.0, "detector": "CCD" },
-  "observers": [ { "sessions": ["2026-08-22_*", "2026-08-24_*"], "names": ["A. Observer"] },
+  "observers": [ { "sessions": ["2026-08-22_*", "2026-08-24_*"], "names": ["A. Observer"], "program": "2026A-0001" },
                  { "sessions": ["2026-08-2*"], "names": ["B. Observer", "C. Observer"] } ] }
 ```
+
+A group's optional `program`, the observing program the frames belong to, is not part of the ADES file; [`evidence`](#evidence) shows it for each night.
 
 `notes` says how the objects were named and grouped, `problems` lists what the MPC's checks would reject (for example a missing submitter), and the file is written as it is. `problems` also names an object that goes to the MPC as a new one (not Known, no designation from the MPC) when `identify` or `itf` (or **Identify all…** or **Check MPC ITF…** in the window) has not covered it, or when the last `identify` could not ask about every known object: a faint known object below the report's magnitude limit, or a tracklet others already reported, could otherwise be sent as a discovery.
 
@@ -407,6 +411,37 @@ The submitter, observers, measurers and telescope come from your SpacePixels set
                  "observations": 12, "named": "T9 · S082100 · 12 observations over 98.12 h" } ],
   "notes": ["night1/detections_1#T9: 2 nights in one tracklet, S082100. The MPC gives the nights of one unidentified object one designation only within one submission."],
   "problems": [] }
+```
+
+`--check-schema` checks the file against the official ADES submission schema, fetched once from the IAU's ADES repository into your home folder as the window does, and adds `schema` (`valid` and the schema's `problems`). `--test-mpc <e-mail>` also sends a file that passes to the MPC's test service, which checks it as a real submission would be checked and never processes it; the e-mail address goes with it. `mpcTest` gives the HTTP `status`, the `submissionId` the MPC answered with and its `reply`; with `--object`, the test is kept in each object's file, and [`evidence`](#evidence) lists it. The command never sends anything to the real MPC service: submitting stays your step.
+
+### `evidence`
+
+```
+spacepixels-cli evidence --object <name,...> --out <folder> [--title <text>] [--subtitle <text>] [--by <text>]
+                         [--about <file.txt>] [--frames <n>] [--ffmpeg <program>] [--browser <program>]
+                         [--no-video] [--no-pdf] [--check-schema] [--test-mpc <e-mail>] [--workspace <folder>]
+```
+
+Writes an evidence pack of linked objects (see [`object`](#object)) into the folder: what the people whose data the objects were found in, or anyone checking a report, need to judge them. Every file's name starts with the folder's name:
+
+- `<folder>_summary.html`, a page with everything in it (the pictures inside it), and `<folder>_summary.pdf`, the same printed by Edge or Chrome without a window when one is installed (or named with `--browser`). Without one the PDF is left out and `leftOut` says so; open the HTML page and print it. It lists the objects with their orbits and the largest offset of a reported position from the orbit; how they were found and measured; the checks; then, for each object, every night with its program and observers (from `mpc_context.json`), detector and filter, the frames used, how the object was found (`detected` by the night's own search, or `found along the orbit` predicted from the other nights), its signal-to-noise ratio in the stack along the motion and its motion; the object on each night; its reported positions with their offsets from the orbit; and its evidence picture.
+- `<folder>_astrometry_ADES.psv`, the file `export --object <name,...>` writes, and `<folder>_positions.csv`, its positions with the program, the observers and each one's offset from the orbit (RA times cos Dec, and Dec, in arcseconds).
+- `images/<object>/`: `<object>_evidence.png`, every night's frames three ways (stacked on the stars, where a moving object smears out or disappears; stacked along the motion, where it is a point and the stars trail; and along the motion with the night's static sky subtracted, where only the object is left); `<object>_nights.png`, the object on each night; and an animated GIF per night, whose steps each stack about a third of the frames along the motion, stars removed, in one fixed window of sky, so the object moves between the marks while the field stays still.
+- `video/<object>.mp4`, every night's animation in turn at 1920×1080, when ffmpeg is on the PATH or named with `--ffmpeg`; otherwise `leftOut` says why there is none. `--no-video` leaves the videos out, `--no-pdf` the PDF.
+- `README.txt`, and two zips: `<folder>_datapack.zip` with everything, and `<folder>_summary_and_astrometry.zip` with the summary, the ADES file, the positions and the README, small enough for an e-mail.
+
+The pictures follow the orbit fitted to the object's detections and places, through each session's plate solution, on up to `--frames` frames a night (40, spread evenly). Each frame is shifted by whole pixels; each stack leaves out every pixel's highest and lowest value from five frames on, so cosmic-ray hits do not show, and shows the cores of bright stars, which do not subtract cleanly, as background. The static sky is each pixel's median over the frames; when the object moves less than four star widths over them, or there are fewer than three, that median would hold the object too, so the third picture is left out with the reason, and the animation shows the frames as they are. A path longer than 800 pixels gets no animation. Pictures are 101 pixels across, with two ticks beside the object, a scale bar, and north and east.
+
+The checks come from what the workspace holds: the known-object checks of each detection's report (`identify`) and of the object's recovered visits (`identify --object`), with any known object that passes near but moves differently; the Isolated Tracklet File checks (`itf`); and the latest MPC test of each object (`export --test-mpc`). `--check-schema` and `--test-mpc` work as for `export`, on the pack's ADES file. `--title`, `--subtitle` and `--by` (default: the submitter in your settings) head the summary; `--about` adds paragraphs about the data from a text file, separated by blank lines.
+
+```json
+{ "schema": { "valid": true, "problems": [] },
+  "folder": "packs/program1",
+  "datapack": "packs/program1/program1_datapack.zip",
+  "summaryAndAstrometry": "packs/program1/program1_summary_and_astrometry.zip",
+  "objects": [ { "object": "A03", "nights": ["2026-08-24", "2026-08-28"], "positions": 9 } ],
+  "leftOut": ["Videos: ffmpeg was not found (put it on the PATH or name it with --ffmpeg)."] }
 ```
 
 ### `exclude`
@@ -610,8 +645,9 @@ spacepixels-cli board candidates --workspace sessions
 spacepixels-cli object <name> --board candidates --panel <id> --workspace sessions
 spacepixels-cli orbit --object <name> --workspace sessions
 spacepixels-cli export <session/report#id>... --one-object --out candidate.psv --workspace sessions
+spacepixels-cli evidence --object <name> --out pack --check-schema --workspace sessions
 ```
 
-`link` finds the objects seen on several nights; `itf` says which of them the MPC already has as unidentified tracklets, and the status says which are known asteroids; `coverage` shows where a linked object's orbit falls in other sessions, for example a short visit where it was too faint to be detected on its own; `stamps` gives pictures to judge a candidate by eye; `board` puts the candidates in front of the user as blinks that follow each orbit, and reads back the user's verdicts; `object` keeps a candidate with the places found or clicked on the board, which `orbit --object` fits; `export --one-object` writes one linked object's nights to report, in one tracklet.
+`link` finds the objects seen on several nights; `itf` says which of them the MPC already has as unidentified tracklets, and the status says which are known asteroids; `coverage` shows where a linked object's orbit falls in other sessions, for example a short visit where it was too faint to be detected on its own; `stamps` gives pictures to judge a candidate by eye; `board` puts the candidates in front of the user as blinks that follow each orbit, and reads back the user's verdicts; `object` keeps a candidate with the places found or clicked on the board, which `orbit --object` fits; `export --one-object` writes one linked object's nights to report, in one tracklet; `evidence` puts the report, the pictures and the checks together for others to judge.
 
 Run one command at a time per workspace: detection uses a lot of memory, and two commands writing the same session would compete. With the Gradle task, set a fixed JVM heap with `-PcliMaxHeap=8g` (see [README.md](README.md#headless-command-line-spacepixels-cli)).

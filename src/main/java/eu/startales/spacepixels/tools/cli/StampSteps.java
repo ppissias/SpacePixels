@@ -4,12 +4,14 @@ import eu.startales.spacepixels.board.Cutouts;
 import eu.startales.spacepixels.fits.FitsFileInformation;
 import eu.startales.spacepixels.fits.FitsImportService;
 import eu.startales.spacepixels.mpc.AdesPsv;
+import eu.startales.spacepixels.mpc.AdesValidation;
 import eu.startales.spacepixels.mpc.FaintMoverSubStacks;
 import eu.startales.spacepixels.mpc.IdentificationChecks;
 import eu.startales.spacepixels.mpc.LinkedExport;
 import eu.startales.spacepixels.mpc.MpcExport;
 import eu.startales.spacepixels.mpc.MpcObservation;
 import eu.startales.spacepixels.mpc.MpcRecords;
+import eu.startales.spacepixels.mpc.MpcTestSubmission;
 import eu.startales.spacepixels.mpc.NightLinks;
 import eu.startales.spacepixels.mpc.RecoveryReport;
 import eu.startales.spacepixels.mpc.ReportedObjects;
@@ -114,6 +116,21 @@ final class StampSteps {
     /** As {@link #export(Workspace, List, File, boolean, boolean, List, PrintStream)}, checking visit-level recovery evidence. */
     static Map<String, Object> export(Workspace workspace, List<String> keys, File out, boolean allObservations, boolean oneObject,
                                       List<LinkedObjects.Place> places, List<LinkedObjects.Visit> visits, PrintStream log) throws Exception {
+        return write(workspace, List.of(part(workspace, keys, allObservations, oneObject, places, visits, log)), out);
+    }
+
+    /**
+     * One part of an export (the nights of one object, or objects named by key), before the file is written: its
+     * tracklets, the session of each of their observations (for the observers by session), the objects as the result
+     * lists them, its notes and problems, and the places left out with their reasons ({@code withPlaces}: the part had
+     * places to choose from).
+     */
+    record Part(List<AdesPsv.Tracklet> tracklets, Map<MpcObservation, String> sessionOf, List<Map<String, Object>> objects,
+                List<String> notes, List<String> problems, List<Map<String, Object>> leftOut, boolean withPlaces) { }
+
+    /** Works out one part of an export, as {@link #export(Workspace, List, File, boolean, boolean, List, List, PrintStream)} writes it. */
+    static Part part(Workspace workspace, List<String> keys, boolean allObservations, boolean oneObject,
+                     List<LinkedObjects.Place> places, List<LinkedObjects.Visit> visits, PrintStream log) throws Exception {
         if (keys.isEmpty()) throw new CliException(CliException.INVALID_INPUT, "Name the objects as session/report#id.");
         if (keys.stream().distinct().count() < keys.size()) throw new CliException(CliException.INVALID_INPUT, "An object is named twice.");
         var s = workspace.settings();
@@ -279,6 +296,58 @@ final class StampSteps {
                             + ", until the MPC defines an accepted DR4 astCat code. Run 'solve --gaia dr3' on the "
                             + "session to refit its plate correction before exporting for the MPC.");
         }
+        return new Part(tracklets, sessionOf, objects, notes, problems, leftOut, !places.isEmpty());
+    }
+
+    /**
+     * Checks an ADES PSV file against the ADES submission schema (fetched once from the IAU's ADES repository into the
+     * user's home folder, as the window does): {@code valid} and the schema's {@code problems}.
+     */
+    static Map<String, Object> checkSchema(String psv) throws Exception {
+        var folder = AdesValidation.schemaFolder(java.nio.file.Path.of(System.getProperty("user.home")));
+        List<String> problems = AdesValidation.validate(psv, folder);
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("valid", problems.isEmpty());
+        m.put("problems", problems);
+        return m;
+    }
+
+    /**
+     * Sends an ADES PSV file to the MPC's test service ({@link MpcTestSubmission#TEST_URL}), which checks it as a real
+     * submission would be checked and never processes it: the HTTP {@code status}, the {@code submissionId} the MPC
+     * gives, and its {@code reply}. The e-mail address goes to the MPC with the test, as the window sends it.
+     */
+    static Map<String, Object> testWithMpc(String psv, String email) throws Exception {
+        if (email == null || !email.contains("@")) throw new CliException(CliException.INVALID_INPUT, "--test-mpc needs an e-mail address.");
+        MpcTestSubmission.Reply reply = MpcTestSubmission.send(psv, "SpacePixels test", email, null);
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("status", reply.status());
+        if (reply.submissionId() != null) m.put("submissionId", reply.submissionId());
+        m.put("reply", reply.text().strip());
+        m.put("atUtc", java.time.Instant.now().toString());
+        return m;
+    }
+
+    /**
+     * Writes the parts of an export as one ADES file: their tracklets under the submission details of the SpacePixels
+     * settings, or of the workspace's {@code mpc_context.json} (one block per set of observers), and lists what the
+     * MPC's checks would object to (among them a tracklet ID given twice).
+     */
+    static Map<String, Object> write(Workspace workspace, List<Part> parts, File out) throws Exception {
+        List<AdesPsv.Tracklet> tracklets = new ArrayList<>();
+        Map<MpcObservation, String> sessionOf = new HashMap<>();
+        List<Map<String, Object>> objects = new ArrayList<>(), leftOut = new ArrayList<>();
+        List<String> notes = new ArrayList<>(), problems = new ArrayList<>();
+        boolean withPlaces = false;
+        for (Part part : parts) {
+            tracklets.addAll(part.tracklets());
+            sessionOf.putAll(part.sessionOf());
+            objects.addAll(part.objects());
+            notes.addAll(part.notes());
+            problems.addAll(part.problems());
+            leftOut.addAll(part.leftOut());
+            withPlaces |= part.withPlaces();
+        }
         AdesPsv.Context settings = MpcExport.context(workspace.config());
         MpcContextFile contextFile = MpcContextFile.read(workspace);
         List<AdesPsv.Block> blocks = contextFile == null ? List.of(new AdesPsv.Block(settings, tracklets))
@@ -302,7 +371,7 @@ final class StampSteps {
             result.put("blocks", described);
         }
         result.put("notes", notes);
-        if (!places.isEmpty()) result.put("placesLeftOut", leftOut);
+        if (withPlaces) result.put("placesLeftOut", leftOut);
         result.put("problems", problems);
         return result;
     }

@@ -29,11 +29,12 @@ import java.util.regex.Pattern;
  * the user's own; the submitter and measurers stay the settings'. For data taken by others, such as archive frames:
  * <pre>
  * { "telescope": { "design": "Reflector", "aperture": 4.0, "detector": "CCD" },
- *   "observers": [ { "sessions": ["2022-08-22_*", "2022-08-24_*"], "names": ["A. Observer"] },
+ *   "observers": [ { "sessions": ["2022-08-22_*", "2022-08-24_*"], "names": ["A. Observer"], "program": "2019A-0001" },
  *                  { "sessions": ["*"], "names": ["B. Observer"] } ] }
  * </pre>
  * A session takes the first group whose pattern ({@code *} for any text) matches its name; a session no group matches
- * keeps the settings' observers. Every element may be left out.
+ * keeps the settings' observers. A group's {@code program} is shown in evidence packs ({@code evidence}). Every element
+ * may be left out.
  */
 final class MpcContextFile {
     /** The file's name in the workspace folder. */
@@ -46,10 +47,14 @@ final class MpcContextFile {
         String detector;
     }
 
-    /** Session name patterns and the people who took them. */
+    /**
+     * Session name patterns, the people who took them and, for an evidence pack, the observing program they belong to
+     * (optional).
+     */
     static final class Observers {
         List<String> sessions;
         List<String> names;
+        String program;
     }
 
     Telescope telescope;
@@ -78,20 +83,24 @@ final class MpcContextFile {
      * observers of the session's group.
      */
     AdesPsv.Context context(AdesPsv.Context settings, String session) {
-        List<String> people = settings.observers();
-        for (Observers group : observers) {
-            if (group == null || group.sessions == null || group.names == null) continue;
-            if (group.sessions.stream().anyMatch(pattern -> matches(pattern, session))) {
-                people = group.names.stream().filter(n -> n != null && !n.isBlank()).map(String::trim).toList();
-                break;
-            }
-        }
+        Observers group = group(session);
+        List<String> people = group == null ? settings.observers()
+                : group.names.stream().filter(n -> n != null && !n.isBlank()).map(String::trim).toList();
         Telescope t = telescope == null ? new Telescope() : telescope;
         return new AdesPsv.Context(settings.stationCode(), settings.submitter(), people, settings.measurers(),
                 t.design != null ? t.design : settings.telescopeDesign(),
                 t.aperture != null ? t.aperture : settings.apertureMeters(),
                 t.detector != null ? t.detector : settings.detector(),
                 mode != null ? mode : settings.mode(), comment != null ? comment : settings.comment());
+    }
+
+    /** The first group with names whose patterns match the session, or null. */
+    Observers group(String session) {
+        for (Observers group : observers) {
+            if (group == null || group.sessions == null || group.names == null) continue;
+            if (group.sessions.stream().anyMatch(pattern -> matches(pattern, session))) return group;
+        }
+        return null;
     }
 
     /** Whether a session name matches a pattern in which {@code *} stands for any text. */

@@ -44,6 +44,21 @@ public class GifSequenceWriter implements AutoCloseable {
      * @param loopContinuously Whether the GIF should loop infinitely.
      */
     public GifSequenceWriter(ImageOutputStream outputStream, int imageType, int timeBetweenFramesMS, boolean loopContinuously) throws IOException {
+        this(outputStream, ImageTypeSpecifier.createFromBufferedImageType(imageType), timeBetweenFramesMS, loopContinuously);
+    }
+
+    /**
+     * Creates a new GifSequenceWriter for frames of a given type, such as indexed frames that share one palette
+     * ({@code new ImageTypeSpecifier(frame)}), so the GIF keeps their colours exactly. (For an indexed frame,
+     * {@code ImageTypeSpecifier.createFromRenderedImage} gives the type's default palette instead of the frame's.)
+     *
+     * @param outputStream The ImageOutputStream to write to.
+     * @param imageTypeSpecifier The frames' type, with their palette.
+     * @param timeBetweenFramesMS Delay in milliseconds between frames.
+     * @param loopContinuously Whether the GIF should loop infinitely.
+     */
+    public GifSequenceWriter(ImageOutputStream outputStream, ImageTypeSpecifier imageTypeSpecifier, int timeBetweenFramesMS,
+                             boolean loopContinuously) throws IOException {
         Iterator<ImageWriter> iter = ImageIO.getImageWritersBySuffix("gif");
         if (!iter.hasNext()) {
             throw new IIOException("No GIF Image Writers Exist");
@@ -53,7 +68,6 @@ public class GifSequenceWriter implements AutoCloseable {
         gifWriter.prepareWriteSequence(null);
 
         imageWriteParam = gifWriter.getDefaultWriteParam();
-        ImageTypeSpecifier imageTypeSpecifier = ImageTypeSpecifier.createFromBufferedImageType(imageType);
 
         imageMetaData = gifWriter.getDefaultImageMetadata(imageTypeSpecifier, imageWriteParam);
 

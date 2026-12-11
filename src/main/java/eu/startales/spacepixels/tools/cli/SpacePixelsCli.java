@@ -9,6 +9,8 @@ import io.github.ppissias.jtransient.engine.AutoTuneProfile;
 
 import java.io.File;
 import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -29,7 +31,7 @@ public final class SpacePixelsCli {
     /** Version of the JSON output's layout. */
     static final int SCHEMA_VERSION = 1;
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().serializeNulls().create();
-    private static final Set<String> FLAGS = Set.of("html", "data-only", "again", "help", "keep-intermediates", "measure-faint-movers", "refresh", "all-pairs", "all-observations", "one-object", "no-stack", "no-search", "include", "clear", "whole-ellipse", "link-reports", "all", "stack");
+    private static final Set<String> FLAGS = Set.of("html", "data-only", "again", "help", "keep-intermediates", "measure-faint-movers", "refresh", "all-pairs", "all-observations", "one-object", "check-schema", "no-video", "no-pdf", "no-stack", "no-search", "include", "clear", "whole-ellipse", "link-reports", "all", "stack");
 
     /** Not instantiated. */
     private SpacePixelsCli() { }
@@ -120,6 +122,27 @@ public final class SpacePixelsCli {
         document.put("command", command);
         document.put("version", BuildInfo.version("spacepixels"));
         return document;
+    }
+
+    /**
+     * The parts of an export named on a command line: the keys (as one object with {@code --one-object}), or each
+     * linked object of {@code --object <name,name,...>} with its detections and recovered places, one object each.
+     */
+    static List<StampSteps.Part> exportParts(Workspace workspace, Arguments a, PrintStream log) throws Exception {
+        List<String> names = a.list("object");
+        if (names.isEmpty()) {
+            return List.of(StampSteps.part(workspace, a.positional, a.flag("all-observations"), a.flag("one-object"), List.of(), List.of(), log));
+        }
+        if (names.size() > 1 && !a.positional.isEmpty()) {
+            throw new CliException(CliException.INVALID_INPUT, "Name keys with one --object only, or several objects without keys.");
+        }
+        List<StampSteps.Part> parts = new ArrayList<>();
+        for (String name : names) {
+            var target = LinkedObjects.target(workspace, a.positional, name);
+            var objectFile = LinkedObjects.read(workspace, name);
+            parts.add(StampSteps.part(workspace, target.keys(), a.flag("all-observations"), true, objectFile.places, objectFile.visits, log));
+        }
+        return parts;
     }
 
     /**
@@ -272,21 +295,43 @@ public final class SpacePixelsCli {
                         board, a.option("panel"), a.flag("clear"), a.flag("link-reports"), log));
                 return CliException.OK;
             }
+            case "evidence": {
+                if (a.option("out") == null) throw new CliException(CliException.INVALID_INPUT, "evidence needs --out <folder>.");
+                if (!a.positional.isEmpty()) throw new CliException(CliException.INVALID_INPUT, "evidence takes linked objects: --object <name,name,...>.");
+                int frames = EvidenceSteps.DEFAULT_FRAMES;
+                if (a.option("frames") != null) {
+                    try {
+                        frames = Integer.parseInt(a.option("frames"));
+                    } catch (NumberFormatException bad) {
+                        throw new CliException(CliException.INVALID_INPUT, "--frames takes a whole number: " + a.option("frames"));
+                    }
+                }
+                var request = new EvidenceSteps.Request(a.list("object"), new File(a.option("out")), a.option("title"),
+                        a.option("subtitle"), a.option("by"), a.option("about") == null ? null : new File(a.option("about")), frames,
+                        a.option("ffmpeg") == null ? null : new File(a.option("ffmpeg")),
+                        a.option("browser") == null ? null : new File(a.option("browser")), !a.flag("no-video"), !a.flag("no-pdf"),
+                        a.flag("check-schema"), a.option("test-mpc"));
+                document.putAll(EvidenceSteps.evidence(workspace, request, log));
+                return CliException.OK;
+            }
             case "export": {
                 if (a.option("out") == null) throw new CliException(CliException.INVALID_INPUT, "export needs --out <file.psv>.");
-                List<LinkedObjects.Place> places = List.of();
-                List<LinkedObjects.Visit> visits = List.of();
-                List<String> keys = a.positional;
-                boolean oneObject = a.flag("one-object");
-                if (a.option("object") != null) {
-                    var target = LinkedObjects.target(workspace, a.positional, a.option("object"));
-                    keys = target.keys();
-                    var objectFile = LinkedObjects.read(workspace, a.option("object"));
-                    places = objectFile.places;
-                    visits = objectFile.visits;
-                    oneObject = true;
+                File out = new File(a.option("out"));
+                document.putAll(StampSteps.write(workspace, exportParts(workspace, a, log), out));
+                String psv = Files.readString(out.toPath(), StandardCharsets.UTF_8);
+                if (a.flag("check-schema") || a.option("test-mpc") != null) document.put("schema", StampSteps.checkSchema(psv));
+                if (a.option("test-mpc") != null) {
+                    @SuppressWarnings("unchecked")
+                    var schema = (Map<String, Object>) document.get("schema");
+                    if (Boolean.TRUE.equals(schema.get("valid"))) {
+                        var test = StampSteps.testWithMpc(psv, a.option("test-mpc"));
+                        document.put("mpcTest", test);
+                        if (!a.list("object").isEmpty()) {
+                            LinkedObjects.recordMpcTest(workspace, a.list("object"), (String) test.get("atUtc"),
+                                    (Integer) test.get("status"), (String) test.get("submissionId"));
+                        }
+                    } else document.put("mpcTest", Map.of("sent", false, "reason", "the file does not pass the ADES schema"));
                 }
-                document.putAll(StampSteps.export(workspace, keys, new File(a.option("out")), a.flag("all-observations"), oneObject, places, visits, log));
                 return CliException.OK;
             }
             case "exclude": {

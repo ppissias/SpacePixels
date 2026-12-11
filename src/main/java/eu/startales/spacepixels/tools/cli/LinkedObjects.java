@@ -71,6 +71,28 @@ final class LinkedObjects {
         List<Place> places = new ArrayList<>();
         /** Session-level recovery evidence for board visits (verdict, clear sub-stacks, known-object check). */
         List<Visit> visits = new ArrayList<>();
+        /** ADES files of the object sent to the MPC's test service ({@code export --test-mpc}), latest last. */
+        List<MpcTest> mpcTests = new ArrayList<>();
+    }
+
+    /** One test submission: when, the HTTP status, and the submission ID the MPC gave (null when none). */
+    static final class MpcTest {
+        String atUtc;
+        int status;
+        String submissionId;
+    }
+
+    /** Records a test submission of the named objects' observations in their files. */
+    static void recordMpcTest(Workspace workspace, List<String> names, String atUtc, int status, String submissionId) throws IOException {
+        for (String name : names) {
+            ObjectFile object = read(workspace, name);
+            MpcTest test = new MpcTest();
+            test.atUtc = atUtc;
+            test.status = status;
+            test.submissionId = submissionId;
+            object.mpcTests.add(test);
+            write(workspace, object);
+        }
     }
 
     /**
@@ -193,6 +215,7 @@ final class LinkedObjects {
             if (read.detections == null) read.detections = new ArrayList<>();
             if (read.places == null) read.places = new ArrayList<>();
             if (read.visits == null) read.visits = new ArrayList<>();
+            if (read.mpcTests == null) read.mpcTests = new ArrayList<>();
             for (Visit v : read.visits) {
                 if (v.agreeingKnown == null) v.agreeingKnown = new ArrayList<>();
                 if (v.itself == null) v.itself = new ArrayList<>();

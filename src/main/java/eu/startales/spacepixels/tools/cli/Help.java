@@ -151,8 +151,8 @@ final class Help {
                       Writes a PNG per object into the session's stamps folder: cut-outs (64 px unless --size) from the
                       first, middle and last frames of its path and the mean of all its frames shifted along the path.""";
             case "export": return """
-                    export [<session/report#id>...] --out <file.psv> [--one-object] [--object <name>]
-                           [--all-observations] [--workspace <folder>]
+                    export [<session/report#id>...] --out <file.psv> [--one-object] [--object <name,...>]
+                           [--all-observations] [--check-schema] [--test-mpc <e-mail>] [--workspace <folder>]
                       Writes the objects' observations as an MPC ADES PSV file (the observations ticked in the
                       window, else six spread ones, unless --all-observations), with the submission details of your
                       SpacePixels settings, and lists what the MPC's checks would object to, and an object sent as a
@@ -162,7 +162,26 @@ final class Help {
                       --object: a linked object (see 'object'), its nights as one object, with its recovered visits that
                       have a confirmed recovery verdict, at least two clear sub-stack centroids of signal-to-noise 5 or
                       more from the same site, and a completed known-object check ('identify --object <name>') with no
-                      agreeing unrelated known object; the others are listed as left out.""";
+                      agreeing unrelated known object; the others are listed as left out. Several objects
+                      (--object A,B,C) go into one file, each its own tracklet.
+                      --check-schema: checks the file against the official ADES schema (fetched once).
+                      --test-mpc: also sends a file that passes to the MPC's test service, which checks it like a real
+                      submission and never processes it, with this e-mail address; the submission ID is printed and
+                      kept in the objects' files for 'evidence'. Nothing is ever sent to the real MPC service.""";
+            case "evidence": return """
+                    evidence --object <name,...> --out <folder> [--title <text>] [--subtitle <text>] [--by <text>]
+                             [--about <file.txt>] [--frames <n>] [--ffmpeg <program>] [--browser <program>]
+                             [--no-video] [--no-pdf] [--check-schema] [--test-mpc <e-mail>] [--workspace <folder>]
+                      Writes an evidence pack of linked objects into the folder, for the people whose data they are in
+                      or for a report: a summary (HTML, and PDF printed by Edge or Chrome when found), the ADES file
+                      'export --object' would write, the positions with their offsets from the orbit (CSV), and per
+                      object the three-way pictures of every night (stacked on the stars, along the motion, and with
+                      the static sky subtracted), the object on each night, an animated GIF per night and, with
+                      ffmpeg, an MP4; then a README and two zips, everything and the summary with the astrometry.
+                      Files are named after the folder. --frames: frames per night for the pictures (default 40,
+                      spread evenly). --about: paragraphs about the data, separated by blank lines. --by: who
+                      prepared it (default: the submitter in your settings). --check-schema and --test-mpc as for
+                      export; earlier tests recorded by export are listed too, with the known-object and ITF checks.""";
             case "exclude": return """
                     exclude [<session>] [--folder <dir>] [--frames <n or file,...>] [--board <frame-check board>]
                             [--include] [--clear] [--workspace <folder>]
@@ -250,6 +269,7 @@ final class Help {
                   recover            look for an object along its predicted path in a session
                   stamps             pictures of chosen objects
                   export             MPC ADES observations of chosen objects
+                  evidence           an evidence pack of linked objects: summary, pictures, animations, ADES file
                   exclude            leave frames out of quality control, detection and Auto-Tune
                   board              a board for the user to review in SpacePixels, and the user's marks
                   quality            standalone per-frame quality control and registration check

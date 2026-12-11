@@ -1,0 +1,628 @@
+/*
+ * SpacePixels
+ *
+ * Copyright (c)2020-2026, Petros Pissias.
+ * See the LICENSE file included in this distribution.
+ *
+ * author: Petros Pissias <petrospis at gmail.com>
+ *
+ */
+package eu.startales.spacepixels.mpc;
+
+import eu.startales.spacepixels.evidence.EvidencePictures;
+import eu.startales.spacepixels.evidence.MotionStacks;
+import eu.startales.spacepixels.report.GifSequenceWriter;
+
+import javax.imageio.ImageIO;
+import javax.imageio.stream.FileImageOutputStream;
+import java.awt.Color;
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
+import java.awt.image.BufferedImage;
+import java.awt.image.IndexColorModel;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.TimeUnit;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+
+/**
+ * Writes an evidence pack: what someone else needs to check a set of moving objects found in their data, or to
+ * report them. Into one folder it writes a summary (a self-contained HTML page and, when Edge or Chrome is installed,
+ * the same as a PDF), the observations as an ADES file and as a table with each position's offset from the orbit, the
+ * pictures of {@link EvidencePictures} for each object (its evidence panel, its nights strip, and an animated GIF per
+ * night), a video per object when ffmpeg is available, a README, and two zip files: everything, and the summary with
+ * the astrometry alone (small enough for an e-mail).
+ */
+public final class EvidencePack {
+    /** GIF and video: seconds each step is shown. */
+    static final double STEP_SECONDS = 0.4;
+    /** Video frame size. */
+    static final int VIDEO_WIDTH = 1920, VIDEO_HEIGHT = 1080;
+    private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT).withZone(ZoneOffset.UTC);
+    private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.ENGLISH).withZone(java.time.ZoneId.systemDefault());
+
+    private EvidencePack() { }
+
+    /**
+     * A pack: its {@code key} (the start of every file's name), title and subtitle, who prepared it ({@code preparedBy},
+     * e.g. a name and an e-mail address) with which software, paragraphs about the data, its objects, the ADES file's
+     * text, the checks made and general notes (each an HTML-free sentence or paragraph).
+     */
+    public record Pack(String key, String title, String subtitle, String preparedBy, String software, List<String> about,
+                       List<ObjectEvidence> objects, String ades, List<String> checks, List<String> notes) { }
+
+    /** A preliminary orbit: semi-major axis, eccentricity, inclination, epoch (ISO date) and the fit's RMS in arcseconds. */
+    public record Orbit(double aAu, double e, double iDegrees, String epoch, double rmsArcsec) { }
+
+    /** One object: its name, its tracklet ID, its orbit, its nights, its reported positions and notes about it. */
+    public record ObjectEvidence(String name, String trkSub, Orbit orbit, List<NightEvidence> nights, List<Position> positions,
+                                 List<String> notes) { }
+
+    /**
+     * One night of an object: the session, its pictures' description ({@link EvidencePictures.Night}), the steps of
+     * its animation (null when not made), the program and the observers (null when unknown), how the object was found
+     * that night, the number of its reported positions, and its motion (text).
+     */
+    public record NightEvidence(String session, EvidencePictures.Night night, MotionStacks.Steps steps, String program,
+                                String observers, String how, int positions, String motion) { }
+
+    /**
+     * One reported position: time, RA and Dec in degrees, uncertainty in arcseconds (as reported, {@link AdesPsv#reported}), exposure in seconds, whether it
+     * was measured on a stack, its offset from the orbit in RA (times cos Dec) and Dec in arcseconds (NaN when not
+     * known), and the program and observers of its night.
+     */
+    public record Position(Instant time, double raDegrees, double decDegrees, double sigmaArcsec, double exposureSeconds,
+                           boolean stack, double offsetRaArcsec, double offsetDecArcsec, String program, String observers) {
+        /** The offset from the orbit, arcseconds. */
+        public double offsetArcsec() {
+            return Math.hypot(offsetRaArcsec, offsetDecArcsec);
+        }
+    }
+
+    /**
+     * What to write besides the files every pack has: a video per object with the ffmpeg program ({@code ffmpeg} null:
+     * none), and the summary as a PDF with the browser ({@code browser} null: HTML only).
+     */
+    public record Tools(File ffmpeg, File browser) { }
+
+    /** What was written: the folder, the two zips, and the parts left out with the reasons. */
+    public record Written(File folder, File full, File small, List<String> leftOut) { }
+
+    /** The ffmpeg program: {@code given} when it is a file, else the first {@code ffmpeg} on the PATH, else null. */
+    public static File findFfmpeg(File given) {
+        if (given != null) return given.isFile() ? given : null;
+        return onPath(List.of("ffmpeg.exe", "ffmpeg"));
+    }
+
+    /**
+     * A browser that prints pages to PDF without a window (Edge or Chrome, or Chromium): {@code given} when it is a
+     * file, else one installed in the usual places or on the PATH, else null.
+     */
+    public static File findBrowser(File given) {
+        if (given != null) return given.isFile() ? given : null;
+        List<String> places = new ArrayList<>();
+        for (String root : new String[]{System.getenv("ProgramFiles(x86)"), System.getenv("ProgramFiles"), System.getenv("LOCALAPPDATA")}) {
+            if (root == null) continue;
+            places.add(root + "\\Microsoft\\Edge\\Application\\msedge.exe");
+            places.add(root + "\\Google\\Chrome\\Application\\chrome.exe");
+        }
+        places.add("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
+        places.add("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge");
+        places.add("/Applications/Chromium.app/Contents/MacOS/Chromium");
+        for (String place : places) {
+            File f = new File(place);
+            if (f.isFile()) return f;
+        }
+        return onPath(List.of("msedge.exe", "chrome.exe", "microsoft-edge", "google-chrome", "google-chrome-stable", "chromium",
+                "chromium-browser"));
+    }
+
+    private static File onPath(List<String> names) {
+        String path = System.getenv("PATH");
+        if (path == null) return null;
+        for (String dir : path.split(File.pathSeparator)) {
+            for (String name : names) {
+                File f = new File(dir.strip(), name);
+                if (f.isFile() && f.canExecute()) return f;
+            }
+        }
+        return null;
+    }
+
+    /** Writes the pack into {@code folder} (created; files of a previous pack with the same names are replaced). */
+    public static Written write(Pack pack, File folder, Tools tools) throws Exception {
+        Files.createDirectories(folder.toPath());
+        List<String> leftOut = new ArrayList<>();
+        List<File> files = new ArrayList<>();
+        String key = pack.key();
+        File ades = new File(folder, key + "_astrometry_ADES.psv");
+        Files.writeString(ades.toPath(), pack.ades(), StandardCharsets.UTF_8);
+        File csv = new File(folder, key + "_positions.csv");
+        Files.writeString(csv.toPath(), csv(pack), StandardCharsets.UTF_8);
+        List<File> pictures = new ArrayList<>();
+        for (ObjectEvidence o : pack.objects()) {
+            File images = new File(new File(folder, "images"), o.name());
+            Files.createDirectories(images.toPath());
+            List<EvidencePictures.Night> nights = o.nights().stream().map(NightEvidence::night).toList();
+            File evidence = new File(images, o.name() + "_evidence.png");
+            ImageIO.write(EvidencePictures.panel(nights), "png", evidence);
+            File strip = new File(images, o.name() + "_nights.png");
+            ImageIO.write(EvidencePictures.strip(nights), "png", strip);
+            pictures.add(evidence);
+            pictures.add(strip);
+            List<List<BufferedImage>> animations = new ArrayList<>();
+            for (NightEvidence n : o.nights()) {
+                if (n.steps() != null && !n.steps().steps().isEmpty() && !n.steps().starsRemoved()) {
+                    leftOut.add(o.name() + ", " + n.night().date() + ": the animation keeps the stars, " + n.steps().omitted());
+                }
+                if (n.steps() == null || n.steps().steps().isEmpty()) {
+                    leftOut.add(o.name() + ", " + n.night().date() + ": no animation, " + (n.steps() == null ? "not made" : n.steps().omitted()));
+                    continue;
+                }
+                List<BufferedImage> frames = steps(o.name(), n);
+                animations.add(frames);
+                File gif = new File(images, o.name() + "_" + fileDate(n.night().date()) + ".gif");
+                gif(frames, gif);
+                pictures.add(gif);
+            }
+            if (animations.isEmpty()) continue;
+            if (tools.ffmpeg() == null) continue;
+            File video = new File(new File(folder, "video"), o.name() + ".mp4");
+            Files.createDirectories(video.getParentFile().toPath());
+            String problem = video(animations, video, tools.ffmpeg());
+            if (problem != null) leftOut.add(o.name() + ": no video, " + problem);
+            else pictures.add(video);
+        }
+        if (tools.ffmpeg() == null) leftOut.add("Videos: ffmpeg was not found (put it on the PATH or name it with --ffmpeg).");
+        File html = new File(folder, key + "_summary.html");
+        Files.writeString(html.toPath(), html(pack, folder), StandardCharsets.UTF_8);
+        File pdf = new File(folder, key + "_summary.pdf");
+        Files.deleteIfExists(pdf.toPath());
+        if (tools.browser() == null) {
+            leftOut.add("PDF: no Edge or Chrome was found to print the summary; open the HTML summary and print it.");
+        } else {
+            String problem = pdf(html, pdf, tools.browser());
+            if (problem != null) leftOut.add("PDF: " + problem);
+        }
+        File readme = new File(folder, "README.txt");
+        Files.writeString(readme.toPath(), readme(pack, pdf.isFile()).replace("\n", "\r\n"), StandardCharsets.UTF_8);
+        File summary = pdf.isFile() ? pdf : html;
+        files.add(summary);
+        if (pdf.isFile()) files.add(html);
+        files.add(ades);
+        files.add(csv);
+        files.add(readme);
+        File full = new File(folder, key + "_datapack.zip");
+        List<File> all = new ArrayList<>(files);
+        all.addAll(pictures);
+        zip(full, folder, all, key);
+        File small = new File(folder, key + "_summary_and_astrometry.zip");
+        zip(small, folder, List.of(summary, ades, csv, readme), key);
+        return new Written(folder, full, small, leftOut);
+    }
+
+    /** The positions as a table: one row per position, with the program, the observers and the offset from the orbit. */
+    static String csv(Pack pack) {
+        StringBuilder out = new StringBuilder("object,trkSub,obsTime_utc,ra_deg,dec_deg,sigma_arcsec,exposure_s,stack,"
+                + "program,observers,minus_orbit_ra_arcsec,minus_orbit_dec_arcsec\r\n");
+        for (ObjectEvidence o : pack.objects()) {
+            for (Position p : o.positions()) {
+                out.append(String.join(",", cell(o.name()), cell(o.trkSub()), p.time().toString(),
+                        String.format(Locale.ROOT, "%.7f", p.raDegrees()), String.format(Locale.ROOT, "%.7f", p.decDegrees()),
+                        String.format(Locale.ROOT, "%.3f", p.sigmaArcsec()), String.format(Locale.ROOT, "%.0f", p.exposureSeconds()),
+                        p.stack() ? "yes" : "no", cell(p.program()), cell(p.observers()), number(p.offsetRaArcsec()),
+                        number(p.offsetDecArcsec()))).append("\r\n");
+            }
+        }
+        return out.toString();
+    }
+
+    private static String number(double v) {
+        return Double.isFinite(v) ? String.format(Locale.ROOT, "%.3f", v) : "";
+    }
+
+    private static String cell(String text) {
+        if (text == null) return "";
+        return text.contains(",") || text.contains("\"") ? "\"" + text.replace("\"", "\"\"") + "\"" : text;
+    }
+
+    /** A night's date as a file name part: {@code 2024-10-31/11-01} becomes {@code 2024-10-31_11-01}. */
+    static String fileDate(String date) {
+        return date.replace('/', '_');
+    }
+
+    /** The captioned steps of a night's animation, all the same size. */
+    static List<BufferedImage> steps(String object, NightEvidence n) {
+        MotionStacks.Steps s = n.steps();
+        List<BufferedImage> frames = new ArrayList<>();
+        int total = s.steps().size();
+        for (int i = 0; i < total; i++) {
+            MotionStacks.Step step = s.steps().get(i);
+            Instant from = Instant.ofEpochMilli(step.millis());
+            List<String> caption = List.of(
+                    object + "   " + n.night().date() + "   " + TIME.format(from) + " UTC",
+                    "Step " + (i + 1) + " of " + total + ": " + (step.count() == 1 ? "one frame" : step.count()
+                            + " frames stacked along the motion") + (s.starsRemoved() ? ", stars removed" : ", stars not removed"),
+                    n.night().frames() + (n.night().band() == null ? "" : ", " + n.night().band())
+                            + (n.night().detector() == null ? "" : ", " + n.night().detector()));
+            frames.add(EvidencePictures.step(s, i, caption, n.night()));
+        }
+        return frames;
+    }
+
+    /**
+     * The palette of the GIFs: 250 greys and the colours of the marks and captions, so the stretch keeps its levels and
+     * the marks keep their colour (a palette made from the picture can lose a mark of a few pixels).
+     */
+    static IndexColorModel palette() {
+        Color[] extra = {EvidencePictures.MARK, new Color(18, 18, 22), new Color(235, 235, 235), new Color(190, 190, 190),
+                Color.WHITE, Color.BLACK};
+        int n = 250 + extra.length;
+        byte[] r = new byte[n], g = new byte[n], b = new byte[n];
+        for (int i = 0; i < 250; i++) {
+            int v = Math.round(i * 255f / 249);
+            r[i] = g[i] = b[i] = (byte) v;
+        }
+        for (int i = 0; i < extra.length; i++) {
+            r[250 + i] = (byte) extra[i].getRed();
+            g[250 + i] = (byte) extra[i].getGreen();
+            b[250 + i] = (byte) extra[i].getBlue();
+        }
+        return new IndexColorModel(8, n, r, g, b);
+    }
+
+    /** A picture in {@link #palette()}: each pixel the nearest grey, or an extra colour when it is nearer. */
+    static BufferedImage indexed(BufferedImage rgb, IndexColorModel palette) {
+        BufferedImage out = new BufferedImage(rgb.getWidth(), rgb.getHeight(), BufferedImage.TYPE_BYTE_INDEXED, palette);
+        int size = palette.getMapSize();
+        var raster = out.getRaster();
+        for (int y = 0; y < rgb.getHeight(); y++) {
+            for (int x = 0; x < rgb.getWidth(); x++) {
+                int c = rgb.getRGB(x, y), cr = (c >> 16) & 255, cg = (c >> 8) & 255, cb = c & 255;
+                int grey = Math.round((cr + cg + cb) / 3f * 249 / 255);
+                int best = grey, bestDistance = distance(palette, grey, cr, cg, cb);
+                for (int i = 250; i < size; i++) {
+                    int d = distance(palette, i, cr, cg, cb);
+                    if (d < bestDistance) { best = i; bestDistance = d; }
+                }
+                raster.setSample(x, y, 0, best);
+            }
+        }
+        return out;
+    }
+
+    private static int distance(IndexColorModel p, int i, int r, int g, int b) {
+        int dr = p.getRed(i) - r, dg = p.getGreen(i) - g, db = p.getBlue(i) - b;
+        return dr * dr + dg * dg + db * db;
+    }
+
+    /** Writes the frames as a looping GIF. */
+    static void gif(List<BufferedImage> frames, File file) throws IOException {
+        IndexColorModel palette = palette();
+        Files.deleteIfExists(file.toPath());
+        try (FileImageOutputStream stream = new FileImageOutputStream(file);
+             GifSequenceWriter writer = new GifSequenceWriter(stream,
+                     new javax.imageio.ImageTypeSpecifier(indexed(frames.getFirst(), palette)),
+                     (int) Math.round(STEP_SECONDS * 1000), true)) {
+            for (BufferedImage frame : frames) writer.writeToSequence(indexed(frame, palette));
+        }
+    }
+
+    /**
+     * Writes an object's video with ffmpeg: every night's animation in turn, each shown twice, at full height in
+     * {@value #VIDEO_WIDTH}×{@value #VIDEO_HEIGHT}; returns why it failed, or null.
+     */
+    static String video(List<List<BufferedImage>> animations, File video, File ffmpeg) throws Exception {
+        Path work = Files.createTempDirectory("spacepixels-video");
+        try {
+            int index = 0;
+            for (List<BufferedImage> frames : animations) {
+                for (int loop = 0; loop < 2; loop++) {
+                    for (BufferedImage frame : frames) {
+                        ImageIO.write(fitted(frame), "png", work.resolve(String.format(Locale.ROOT, "f%05d.png", index++)).toFile());
+                    }
+                }
+            }
+            String encoder = encoder(ffmpeg);
+            List<String> command = List.of(ffmpeg.getPath(), "-y", "-loglevel", "error", "-framerate",
+                    String.format(Locale.ROOT, "%.3f", 1 / STEP_SECONDS), "-i", work.resolve("f%05d.png").toString(),
+                    "-c:v", encoder, "-b:v", "2M", "-r", "25", "-pix_fmt", "yuv420p", video.getPath());
+            return run(command, Duration.ofMinutes(10));
+        } finally {
+            try (var paths = Files.walk(work)) {
+                for (Path p : paths.sorted(java.util.Comparator.reverseOrder()).toList()) Files.deleteIfExists(p);
+            }
+        }
+    }
+
+    /** A step frame scaled to the video's height, centred on a dark ground. */
+    private static BufferedImage fitted(BufferedImage frame) {
+        BufferedImage out = new BufferedImage(VIDEO_WIDTH, VIDEO_HEIGHT, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = out.createGraphics();
+        try {
+            g.setColor(new Color(18, 18, 22));
+            g.fillRect(0, 0, VIDEO_WIDTH, VIDEO_HEIGHT);
+            double scale = Math.min((VIDEO_HEIGHT - 40.0) / frame.getHeight(), (VIDEO_WIDTH - 40.0) / frame.getWidth());
+            int w = (int) Math.round(frame.getWidth() * scale), h = (int) Math.round(frame.getHeight() * scale);
+            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, scale >= 1.5
+                    ? RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR : RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+            g.drawImage(frame, (VIDEO_WIDTH - w) / 2, (VIDEO_HEIGHT - h) / 2, w, h, null);
+        } finally {
+            g.dispose();
+        }
+        return out;
+    }
+
+    /** The H.264 encoder this ffmpeg has (libx264, else OpenH264), else MPEG-4 part 2. */
+    static String encoder(File ffmpeg) {
+        try {
+            Process p = new ProcessBuilder(ffmpeg.getPath(), "-hide_banner", "-encoders").redirectErrorStream(true).start();
+            String text = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            p.waitFor(30, TimeUnit.SECONDS);
+            if (text.contains(" libx264 ")) return "libx264";
+            if (text.contains(" libopenh264 ")) return "libopenh264";
+        } catch (IOException | InterruptedException unreadable) {
+            if (unreadable instanceof InterruptedException) Thread.currentThread().interrupt();
+        }
+        return "mpeg4";
+    }
+
+    /** Prints the HTML summary to a PDF with a headless Edge or Chrome, in a profile of its own; returns why it failed, or null. */
+    static String pdf(File html, File pdf, File browser) throws Exception {
+        Path profile = Files.createTempDirectory("spacepixels-print");
+        try {
+            String problem = run(List.of(browser.getPath(), "--headless", "--disable-gpu", "--no-first-run",
+                    "--user-data-dir=" + profile, "--no-pdf-header-footer", "--print-to-pdf=" + pdf.getAbsolutePath(),
+                    html.getAbsoluteFile().toURI().toString()), Duration.ofMinutes(3));
+            if (problem != null) return problem;
+            return pdf.isFile() && pdf.length() > 0 ? null : "the browser wrote no PDF";
+        } finally {
+            try (var paths = Files.walk(profile)) {
+                for (Path p : paths.sorted(java.util.Comparator.reverseOrder()).toList()) {
+                    try { Files.deleteIfExists(p); } catch (IOException busy) { /* the browser may still hold a file */ }
+                }
+            }
+        }
+    }
+
+    /** Runs a program to its end; returns why it failed (its last output), or null. */
+    private static String run(List<String> command, Duration limit) throws Exception {
+        Process p = new ProcessBuilder(command).redirectErrorStream(true).start();
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        Thread reader = new Thread(() -> {
+            try (var in = p.getInputStream()) { in.transferTo(output); } catch (IOException ignored) { }
+        });
+        reader.start();
+        if (!p.waitFor(limit.toMillis(), TimeUnit.MILLISECONDS)) {
+            p.destroyForcibly();
+            return new File(command.getFirst()).getName() + " did not finish in " + limit.toMinutes() + " minutes";
+        }
+        reader.join(5000);
+        if (p.exitValue() == 0) return null;
+        String text = output.toString(StandardCharsets.UTF_8).strip();
+        if (text.length() > 300) text = "…" + text.substring(text.length() - 300);
+        return new File(command.getFirst()).getName() + " failed (exit " + p.exitValue() + ")" + (text.isEmpty() ? "" : ": " + text);
+    }
+
+    /** Zips files of the folder under a top folder named {@code key}. */
+    private static void zip(File zip, File folder, List<File> files, String key) throws IOException {
+        Path base = folder.toPath().toAbsolutePath();
+        Set<Path> seen = new LinkedHashSet<>();
+        try (OutputStream out = Files.newOutputStream(zip.toPath()); ZipOutputStream z = new ZipOutputStream(out)) {
+            for (File f : files) {
+                Path p = f.toPath().toAbsolutePath();
+                if (!seen.add(p) || !Files.isRegularFile(p)) continue;
+                z.putNextEntry(new ZipEntry(key + "/" + base.relativize(p).toString().replace('\\', '/')));
+                Files.copy(p, z);
+                z.closeEntry();
+            }
+        }
+    }
+
+    private static String esc(String text) {
+        if (text == null) return "";
+        return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;");
+    }
+
+    private static String dataUri(File png) throws IOException {
+        return "data:image/png;base64," + Base64.getEncoder().encodeToString(Files.readAllBytes(png.toPath()));
+    }
+
+    static final String CSS = """
+            @page { size: A4; margin: 16mm 15mm 16mm 15mm; }
+            body { font-family: "Segoe UI", Arial, sans-serif; font-size: 9.6pt; color: #1b1b1f; line-height: 1.42; max-width: 190mm; margin: auto; }
+            h1 { font-size: 19pt; margin: 0 0 2mm; line-height: 1.2; }
+            h2 { font-size: 13pt; margin: 6mm 0 2mm; border-bottom: 1px solid #ccd; padding-bottom: 1mm; }
+            h3 { font-size: 10.5pt; margin: 4mm 0 1.5mm; }
+            .sub { color: #555; font-size: 10.5pt; margin-bottom: 1mm; }
+            .by { color: #555; margin-bottom: 5mm; }
+            table { border-collapse: collapse; width: 100%; margin: 1.5mm 0 3mm; font-size: 8.6pt; }
+            th, td { border-bottom: 1px solid #dde; padding: 1.1mm 1.6mm; text-align: left; vertical-align: top; }
+            th { background: #f1f2f6; font-weight: 600; }
+            td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+            .page { break-before: page; }
+            img { max-width: 100%; display: block; margin: 2mm 0; }
+            .cap { color: #555; font-size: 8.4pt; margin: -1mm 0 3mm; }
+            .note { background: #f6f7fa; border-left: 3px solid #9aa3c0; padding: 2mm 3mm; margin: 2mm 0 3mm; }
+            ul { margin: 1mm 0 2mm 5mm; padding-left: 4mm; } li { margin: 0.6mm 0; }
+            """;
+
+    /** The summary page: overview, data, method, checks, notes, files, then a section per object, its pictures embedded. */
+    static String html(Pack pack, File folder) throws IOException {
+        StringBuilder h = new StringBuilder("<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>")
+                .append(esc(pack.title())).append("</title><style>").append(CSS).append("</style></head><body>\n");
+        h.append("<h1>").append(esc(pack.title())).append("</h1>");
+        if (pack.subtitle() != null) h.append("<div class=\"sub\">").append(esc(pack.subtitle())).append("</div>");
+        h.append("<div class=\"by\">Prepared ").append(DATE.format(Instant.now()));
+        if (pack.preparedBy() != null && !pack.preparedBy().isBlank()) h.append(" by ").append(esc(pack.preparedBy()));
+        h.append(" with ").append(esc(pack.software())).append(".</div>\n");
+        h.append("<h2>Summary</h2><table><tr><th>Object</th><th>Nights (UTC)</th><th class=\"n\">Positions</th>"
+                + "<th class=\"n\">Arc (d)</th><th class=\"n\">a (AU)</th><th class=\"n\">e</th><th class=\"n\">i (°)</th>"
+                + "<th class=\"n\">Fit RMS</th><th class=\"n\">Largest offset</th><th>trkSub</th></tr>\n");
+        for (ObjectEvidence o : pack.objects()) {
+            h.append("<tr><td><b>").append(esc(o.name())).append("</b></td><td>")
+                    .append(esc(String.join(", ", o.nights().stream().map(n -> n.night().date()).toList()))).append("</td>")
+                    .append(num(o.positions().size())).append(num(String.format(Locale.ROOT, "%.1f", arcDays(o))));
+            appendOrbit(h, o.orbit());
+            double largest = o.positions().stream().mapToDouble(Position::offsetArcsec).filter(Double::isFinite).max().orElse(Double.NaN);
+            h.append(num(Double.isFinite(largest) ? String.format(Locale.ROOT, "%.2f″", largest) : "–"))
+                    .append("<td>").append(esc(o.trkSub())).append("</td></tr>\n");
+        }
+        h.append("</table><div class=\"cap\">Orbits are preliminary fits with SpacePixels' own solver to every reported "
+                + "position; \"largest offset\" is the largest distance of a reported position from that orbit. The trkSub "
+                + "is the object's temporary designation in the ADES file.</div>\n");
+        if (pack.about() != null && !pack.about().isEmpty()) {
+            h.append("<h2>Data</h2>");
+            for (String p : pack.about()) h.append("<p>").append(esc(p)).append("</p>");
+        }
+        h.append("""
+                <h2>How they were found and measured</h2><ul>
+                <li><b>Detection, one night at a time.</b> SpacePixels looks for objects that move in straight lines across a
+                night's frames, by linking sources visible in single frames and by a shift-and-stack search for fainter
+                objects.</li>
+                <li><b>Astrometry.</b> Every frame is plate-solved, and positions are reduced against Gaia at mid-exposure.
+                Faint objects are measured on stacks of consecutive frames along their motion (ADES note K). The
+                uncertainties come from the star width and the signal-to-noise ratio.</li>
+                <li><b>Linking nights.</b> An orbit fitted to some nights is predicted to the others. On a night without a
+                detection, the predicted path is searched directly in the frames; a place found there is compared with
+                control places beside it.</li></ul>
+                """);
+        if (!pack.checks().isEmpty()) {
+            h.append("<h2>Checks</h2><ul>");
+            for (String c : pack.checks()) h.append("<li>").append(esc(c)).append("</li>");
+            h.append("</ul>\n");
+        }
+        if (!pack.notes().isEmpty()) {
+            h.append("<h2>Notes</h2><ul>");
+            for (String c : pack.notes()) h.append("<li>").append(esc(c)).append("</li>");
+            h.append("</ul>\n");
+        }
+        h.append("<h2>Files</h2><ul><li><b>").append(esc(pack.key())).append("_astrometry_ADES.psv</b>: the observations as "
+                + "they would go to the MPC (ADES, PSV).</li><li><b>").append(esc(pack.key())).append("_positions.csv</b>: the "
+                + "same positions, with the program, the observers and each position's offset from the orbit.</li>"
+                + "<li><b>images/&lt;object&gt;/</b>: the evidence and nights pictures shown here, and an animated GIF per "
+                + "night.</li><li><b>video/</b>: where made, an MP4 per object with every night's animation in turn.</li></ul>\n");
+        h.append("""
+                <h3>How to read the pictures</h3><p>Each <b>evidence</b> picture shows the same frames three ways, centred
+                on the object. <i>Stacked on the stars</i>: an ordinary stack, where a moving object smears out or
+                disappears. <i>Stacked along the motion</i>: each frame is shifted to follow the object, so the object
+                becomes a point and the stars become trails. <i>Stars removed</i>: the same, after subtracting the night's
+                static sky (each pixel's median over the frames); it is left out when the object moves too little for that
+                median to leave it alone. Long visits use a sample of their frames, spread evenly over the night. In the
+                <b>animations</b>, each step stacks about a third of the night's frames along the motion with the static sky
+                subtracted, in one fixed window of sky: the object moves between the orange marks while the field stays
+                still. A visit of six frames or fewer is shown frame by frame, and where the static sky cannot be
+                subtracted, the frames are shown as they are. Every stack leaves out each pixel's highest and lowest value, so cosmic-ray hits do not show, and
+                cores of bright stars, which do not subtract cleanly, are shown as background. All pictures use a linear
+                stretch; north and east are marked where the plate solution gives them.</p>
+                """);
+        for (ObjectEvidence o : pack.objects()) appendObject(h, o, folder);
+        h.append("</body></html>\n");
+        return h.toString();
+    }
+
+    private static void appendOrbit(StringBuilder h, Orbit orbit) {
+        if (orbit == null) {
+            h.append(num("–")).append(num("–")).append(num("–")).append(num("–"));
+            return;
+        }
+        h.append(num(String.format(Locale.ROOT, "%.2f", orbit.aAu()))).append(num(String.format(Locale.ROOT, "%.3f", orbit.e())))
+                .append(num(String.format(Locale.ROOT, "%.2f", orbit.iDegrees())))
+                .append(num(String.format(Locale.ROOT, "%.2f″", orbit.rmsArcsec())));
+    }
+
+    private static String num(Object text) {
+        return "<td class=\"n\">" + esc(String.valueOf(text)) + "</td>";
+    }
+
+    private static double arcDays(ObjectEvidence o) {
+        if (o.positions().size() < 2) return 0;
+        Instant first = o.positions().stream().map(Position::time).min(Instant::compareTo).orElseThrow();
+        Instant last = o.positions().stream().map(Position::time).max(Instant::compareTo).orElseThrow();
+        return Duration.between(first, last).toSeconds() / 86400.0;
+    }
+
+    private static void appendObject(StringBuilder h, ObjectEvidence o, File folder) throws IOException {
+        h.append("<div class=\"page\"></div><h1>").append(esc(o.name())).append("</h1><div class=\"sub\">")
+                .append(o.nights().size()).append(o.nights().size() == 1 ? " night, " : " nights, ").append(o.positions().size())
+                .append(" positions over ").append(String.format(Locale.ROOT, "%.1f", arcDays(o))).append(" days");
+        if (o.orbit() != null) {
+            h.append(String.format(Locale.ROOT, " · a = %.2f AU, e = %.3f, i = %.2f° (epoch %s) · fit RMS %.2f″", o.orbit().aAu(),
+                    o.orbit().e(), o.orbit().iDegrees(), esc(o.orbit().epoch()), o.orbit().rmsArcsec()));
+        }
+        if (o.trkSub() != null) h.append(" · trkSub ").append(esc(o.trkSub()));
+        h.append("</div>\n<table><tr><th>Night (UTC)</th><th>Program</th><th>Observers</th><th>Detector, filter</th>"
+                + "<th class=\"n\">Frames</th><th>How</th><th class=\"n\">S/N</th><th class=\"n\">Positions</th>"
+                + "<th class=\"n\">Motion</th></tr>\n");
+        for (NightEvidence n : o.nights()) {
+            var night = n.night();
+            String detector = String.join(", ", java.util.stream.Stream.of(night.detector(), night.band()).filter(s -> s != null && !s.isBlank()).toList());
+            Double snr = night.trio().snr();
+            h.append("<tr><td>").append(esc(night.date())).append("<br><span class=\"cap\">").append(esc(night.times())).append("</span></td><td>")
+                    .append("<span style=\"white-space:nowrap\">").append(esc(n.program() == null ? "–" : n.program())).append("</span></td><td>").append(esc(n.observers() == null ? "–" : n.observers()))
+                    .append("</td><td>").append(esc(detector.isEmpty() ? "–" : detector)).append("</td>").append(num(night.frames()))
+                    .append("<td>").append(esc(n.how())).append("</td>").append(num(snr == null ? "–" : String.format(Locale.ROOT, "%.1f", snr)))
+                    .append(num(n.positions())).append(num(n.motion() == null ? "–" : n.motion())).append("</tr>\n");
+        }
+        h.append("</table><div class=\"cap\">Frames: those used for the pictures, of the night's frames on the object's path. "
+                + "S/N: the object's signal-to-noise ratio in the stack along the motion. Motion: rate and position angle (east "
+                + "of north) between the night's first and last reported positions.</div>\n");
+        File strip = new File(folder, "images/" + o.name() + "/" + o.name() + "_nights.png");
+        h.append("<img src=\"").append(dataUri(strip)).append("\" style=\"width:").append(Math.min(100, 22 * o.nights().size()))
+                .append("%\" alt=\"").append(esc(o.name())).append(" on each night\">");
+        h.append("<div class=\"cap\">").append(esc(o.name())).append(" on each night: stacked along its motion, with the static sky subtracted where it could be.</div>\n");
+        h.append("<h3>Reported positions</h3><table><tr><th>Time (UTC, mid-exposure)</th><th class=\"n\">RA (°)</th>"
+                + "<th class=\"n\">Dec (°)</th><th class=\"n\">σ</th><th class=\"n\">Exposure</th><th>Notes</th>"
+                + "<th class=\"n\">Offset from orbit (RA, Dec)</th></tr>\n");
+        for (Position p : o.positions()) {
+            h.append("<tr><td>").append(p.time().toString().replace("T", " ").replace("Z", "")).append("</td>")
+                    .append(num(String.format(Locale.ROOT, "%.6f", p.raDegrees()))).append(num(String.format(Locale.ROOT, "%+.6f", p.decDegrees())))
+                    .append(num(String.format(Locale.ROOT, "%.2f″", p.sigmaArcsec()))).append(num(String.format(Locale.ROOT, "%.0f s", p.exposureSeconds())))
+                    .append("<td>").append(p.stack() ? "stack" : "").append("</td>")
+                    .append(num(Double.isFinite(p.offsetRaArcsec()) ? String.format(Locale.ROOT, "%+.2f″, %+.2f″", p.offsetRaArcsec(), p.offsetDecArcsec()) : "–"))
+                    .append("</tr>\n");
+        }
+        h.append("</table>\n");
+        for (String note : o.notes()) h.append("<div class=\"note\">").append(esc(note)).append("</div>\n");
+        File evidence = new File(folder, "images/" + o.name() + "/" + o.name() + "_evidence.png");
+        h.append("<div class=\"page\"></div><h3>").append(esc(o.name())).append(": the evidence on each night</h3>");
+        h.append("<img src=\"").append(dataUri(evidence)).append("\" style=\"width:").append(o.nights().size() <= 3 ? 100 : 86)
+                .append("%\" alt=\"").append(esc(o.name())).append(" evidence\">");
+        h.append("<div class=\"cap\">The same frames stacked on the stars, along the motion, and along the motion with the "
+                + "static sky subtracted.</div>\n");
+    }
+
+    /** The README: what each file is. */
+    static String readme(Pack pack, boolean pdf) {
+        String k = pack.key();
+        StringBuilder r = new StringBuilder(pack.title()).append('\n');
+        if (pack.subtitle() != null) r.append(pack.subtitle()).append('\n');
+        r.append("Prepared ").append(DATE.format(Instant.now()));
+        if (pack.preparedBy() != null && !pack.preparedBy().isBlank()) r.append(" by ").append(pack.preparedBy());
+        r.append(" with ").append(pack.software()).append("\n\n");
+        r.append(pdf ? k + "_summary.pdf" : k + "_summary.html").append("    Start here: the objects, how they were found, the checks, pictures and positions.\n");
+        if (pdf) r.append(k).append("_summary.html    The same summary as a web page.\n");
+        r.append(k).append("_astrometry_ADES.psv    The observations as they would go to the MPC (ADES, PSV).\n");
+        r.append(k).append("_positions.csv    The same positions, with program, observers and offset from the orbit.\n");
+        r.append("images/<object>/    Evidence and nights pictures (PNG), and an animated GIF per night.\n");
+        r.append("video/    Where made: an MP4 per object (").append(VIDEO_WIDTH).append('x').append(VIDEO_HEIGHT)
+                .append("), every night's animation in turn.\n");
+        return r.toString();
+    }
+}
