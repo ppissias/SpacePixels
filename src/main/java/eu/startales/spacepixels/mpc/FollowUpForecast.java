@@ -129,6 +129,29 @@ public final class FollowUpForecast {
         }
     }
 
+    /**
+     * How long one camera field covers the prediction: {@code last} is the last of the dark windows, taken in order from
+     * the first, at whose end one field (narrower side {@code fieldShortArcmin}) still covers the 3σ ellipse, as a mosaic
+     * plan counts it; null when the first window already needs a mosaic. {@code everyWindow} when all of them are covered.
+     */
+    public record FieldReach(Window last, boolean everyWindow) { }
+
+    /**
+     * The nights on which one camera field covers the prediction (see {@link FieldReach}); checked at each window's end,
+     * where the ellipse is largest that night. Null without an ensemble, windows or field, or when cancelled.
+     */
+    public FieldReach singleFieldReach(List<Window> darkWindows, double fieldShortArcmin, BooleanSupplier cancelled) {
+        if (samples.isEmpty() || darkWindows == null || darkWindows.isEmpty() || !(fieldShortArcmin > 0)) return null;
+        Window last = null;
+        for (Window window : darkWindows) {
+            if (cancelled.getAsBoolean()) return null;
+            Double size = semiMajorArcmin(window.end());
+            if (size == null || 2.0 * size > RecoveryEphemeris.SINGLE_FIELD_SHARE * fieldShortArcmin) return new FieldReach(last, false);
+            last = window;
+        }
+        return new FieldReach(last, true);
+    }
+
     /** Whether frames taken at a time are within the targeted search's reach: the 3σ semi-major axis at most 3′. */
     public static boolean searchable(RecoveryEphemeris.Point point) {
         return point != null && point.ellipse() != null && point.ellipse().semiMajorArcmin() * 60 <= PredictionReach.SEARCHABLE_ARCSEC;

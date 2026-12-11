@@ -50,6 +50,8 @@ final class FollowUpListWindow extends JDialog {
         return t;
     });
     private List<FollowUpList.Entry> entries = List.of();
+    /** Keys of entries whose linked nights changed after their orbit was saved; they open only after a refit. EDT only. */
+    private final java.util.Set<String> outOfDate = new java.util.HashSet<>();
     private AtomicBoolean computing;
     private FollowUpPlanner planner;
     /** The time the windows are counted from; the current time unless a test sets it. */
@@ -130,12 +132,16 @@ final class FollowUpListWindow extends JDialog {
         try {
             worker.execute(() -> {
                 for (int i = 0; i < snapshot.size() && !cancelled.get(); i++) {
-                    String[] cells = cells(snapshot.get(i), from, cancelled);
+                    var entry = snapshot.get(i);
+                    boolean changed = FollowUpList.linksChanged(entry);
+                    String[] cells = cells(entry, from, cancelled);
                     int row = i;
                     SwingUtilities.invokeLater(() -> {
                         if (cancelled.get() || row >= model.getRowCount()) return;
+                        if (changed) outOfDate.add(entry.key()); else outOfDate.remove(entry.key());
                         model.setValueAt(cells[0], row, 2);
                         model.setValueAt(cells[1], row, 3);
+                        showState();
                     });
                 }
             });
@@ -147,6 +153,9 @@ final class FollowUpListWindow extends JDialog {
     /** The next dark window from {@code from} and the limit, worded for the table. */
     static String[] cells(FollowUpList.Entry e, Instant from, AtomicBoolean cancelled) {
         if (e.refitRequired()) return new String[]{"Refit required", "Recompute orbit in Asteroids & Comets"};
+        if (FollowUpList.linksChanged(e)) {
+            return new String[]{"Out of date: its linked nights changed", "Recompute the orbit in Asteroids & Comets"};
+        }
         if (e.site() == null) return new String[]{"no observing site", "no observing site"};
         try {
             var forecast = new FollowUpForecast(e.orbit(), e.samples(), e.site(), e.latest(), e.nights());
@@ -185,7 +194,7 @@ final class FollowUpListWindow extends JDialog {
 
     private void openPlanner() {
         var entry = chosen();
-        if (entry == null || entry.refitRequired()) return;
+        if (entry == null || entry.refitRequired() || outOfDate.contains(entry.key())) return;
         if (planner != null) planner.dispose();
         planner = new FollowUpPlanner(this, list.inputs(entry, stars, config, cloudSpread));
         planner.addWindowListener(new java.awt.event.WindowAdapter() {
@@ -217,7 +226,7 @@ final class FollowUpListWindow extends JDialog {
 
     private void showState() {
         var entry = chosen();
-        open.setEnabled(entry != null && !entry.refitRequired());
+        open.setEnabled(entry != null && !entry.refitRequired() && !outOfDate.contains(entry.key()));
         remove.setEnabled(entry != null);
     }
 

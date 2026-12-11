@@ -77,11 +77,9 @@ public class AsteroidsCometsWindowTest {
             assertEquals("Known", onEdt(() -> objects.getValueAt(0, 2)));
             assertEquals("Check", onEdt(() -> objects.getValueAt(1, 2)));
             assertEquals("Kind", onEdt(() -> objects.getColumnName(5)));
-            assertEquals("Score", onEdt(() -> objects.getColumnName(6)));
+            assertEquals(6, (int) onEdt(objects::getColumnCount));
             assertEquals("Track", onEdt(() -> objects.getValueAt(0, 5)));
             assertEquals("Faint mover", onEdt(() -> objects.getValueAt(1, 5)));
-            assertEquals("", onEdt(() -> objects.getValueAt(0, 6)));
-            assertEquals("12.4", onEdt(() -> objects.getValueAt(1, 6)));
             // "At the MPC" sits below "Orbit · Built-in & Find_Orb" in the side panel, and for Known track T1
             // manual MPC designation is disabled while Submitted from this night remains enabled.
             onEdt(() -> {
@@ -1117,5 +1115,21 @@ public class AsteroidsCometsWindowTest {
             for (int i = 0; i < box.getItemCount(); i++) if (item.equals(box.getItemAt(i))) return box;
         }
         throw new AssertionError("no combo with " + item);
+    }
+
+    /** The header above the animation names the finding; faint movers show their score and any weak-signal note. */
+    @Test public void findingHeaderNamesTheFindingAndAFaintMoversScore() {
+        var position = List.of(new ReportedObjects.Position(1, 10, 10, null, null));
+        var track = new ReportedObjects.ReportedObject("T1", ReportedObjects.TRACK, ReportedObjects.KNOWN, List.of("194 Prokne"), null,
+                position, null, null, null, 30.0);
+        var weak = new ReportedObjects.ReportedObject("FM9", ReportedObjects.FAINT_MOVER, ReportedObjects.CHECK, List.of(), null,
+                position, null, null, null, 9.3);
+        var known = new ReportedObjects.ReportedObject("FT2", ReportedObjects.TRAILED_FAINT_MOVER, ReportedObjects.KNOWN,
+                List.of("11579 Tsujitsuka"), null, position, null, null, null, 8.5);
+        assertEquals("<html><b>T1</b> · Track · 194 Prokne</html>", AsteroidsCometsWindow.findingHeaderHtml(track));
+        assertEquals("<html><b>FM9</b> · Faint mover · Score 9.3 · Weak signal</html>", AsteroidsCometsWindow.findingHeaderHtml(weak));
+        assertEquals("<html><b>FT2</b> · Trailed faint mover · 11579 Tsujitsuka · Score 8.5</html>",
+                AsteroidsCometsWindow.findingHeaderHtml(known));
+        assertEquals(" ", AsteroidsCometsWindow.findingHeaderHtml(null));
     }
 }

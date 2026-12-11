@@ -75,6 +75,32 @@ public class FollowUpForecastTest {
         assertNull(new FollowUpForecast(orbit(3, 42), List.of(), SITE, latest, 1).searchableUntil(latest.plus(Duration.ofDays(5)), () -> false));
     }
 
+    /**
+     * One camera field covers a slowly spreading prediction for some nights, then a mosaic is needed; a field too small
+     * for the first night gives no such night, and a huge one covers every night.
+     */
+    @Test public void singleFieldReachEndsWhereTheEllipseOutgrowsTheField() {
+        Instant latest = LATEST.plus(Duration.ofDays(80));
+        var forecast = new FollowUpForecast(orbit(3, 42), ensemble(0.015), SITE, latest, 1);
+        var windows = forecast.windows(latest, latest.plus(Duration.ofDays(20)));
+        assertFalse(windows.isEmpty());
+        double firstEnd = forecast.predict(windows.getFirst().end()).point().ellipse().semiMajorArcmin();
+        double lastEnd = forecast.predict(windows.getLast().end()).point().ellipse().semiMajorArcmin();
+        assertTrue(firstEnd + " < " + lastEnd, firstEnd < lastEnd);
+        double field = (firstEnd + lastEnd) / RecoveryEphemeris.SINGLE_FIELD_SHARE;
+        var reach = forecast.singleFieldReach(windows, field, () -> false);
+        assertNotNull(reach.last());
+        assertFalse(reach.everyWindow());
+        int index = windows.indexOf(reach.last());
+        double coveredSize = forecast.predict(windows.get(index).end()).point().ellipse().semiMajorArcmin();
+        double nextSize = forecast.predict(windows.get(index + 1).end()).point().ellipse().semiMajorArcmin();
+        assertTrue(2 * coveredSize <= RecoveryEphemeris.SINGLE_FIELD_SHARE * field);
+        assertTrue(2 * nextSize > RecoveryEphemeris.SINGLE_FIELD_SHARE * field);
+        assertNull(forecast.singleFieldReach(windows, firstEnd, () -> false).last());
+        assertTrue(forecast.singleFieldReach(windows, 100 * lastEnd, () -> false).everyWindow());
+        assertNull("no ensemble", new FollowUpForecast(orbit(3, 42), List.of(), SITE, latest, 1).singleFieldReach(windows, field, () -> false));
+    }
+
     /** Dark windows are dark with the object up; the night around a dark time contains it; the path spans the night. */
     @Test public void windowsNightsAndPaths() {
         var forecast = new FollowUpForecast(orbit(3, 42), List.of(), SITE, LATEST, 1);

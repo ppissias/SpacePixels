@@ -466,7 +466,8 @@ final class FollowUpSkyViews {
                     String.format(Locale.ROOT, "%s · %s across · %s", TIME.format(scene.time()), angle(width), stars)));
             if (level != null) lines.add("Prediction " + level.description());
             if (mosaic != null && mosaic.totalPanels() > mosaic.panels().size()) {
-                lines.add("Showing the middle " + mosaic.panels().size() + " of " + mosaic.totalPanels() + " camera fields");
+                lines.add("Showing the middle " + mosaic.panels().size() + " of " + mosaic.totalPanels()
+                        + " camera fields (pointing exports list all)");
             }
             lines.add("Cross: prediction   ·   Amber: 3σ uncertainty   ·   Cyan: camera field");
             if (scene.oneNight()) lines.add("One night: the object may lie outside the ellipse");

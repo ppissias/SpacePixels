@@ -46,6 +46,24 @@ public final class RecoveryEphemeris {
             double b = Math.max(0.05, semiMinorArcmin);
             return (along * along) / (a * a) + (across * across) / (b * b) <= 1.0;
         }
+
+        /**
+         * How far {@code target} lies from {@code nominal} in standard deviations of this 3σ ellipse: 3 on its edge,
+         * below 3 inside. Null without a target.
+         */
+        public Double sigma(Direction nominal, Direction target) {
+            if (nominal == null || target == null) return null;
+            double cosDec = Math.max(1e-6, Math.cos(Math.toRadians(nominal.dec)));
+            double east = SkyMath.normalizeSignedDegrees(target.ra - nominal.ra) * cosDec * 60.0;
+            double north = (target.dec - nominal.dec) * 60.0;
+            double phi = Math.toRadians(paDegrees);
+            double uE = Math.sin(phi), uN = Math.cos(phi);
+            double along = east * uE + north * uN;
+            double across = -east * uN + north * uE;
+            double a = Math.max(0.05, semiMajorArcmin);
+            double b = Math.max(0.05, semiMinorArcmin);
+            return 3.0 * Math.sqrt((along * along) / (a * a) + (across * across) / (b * b));
+        }
     }
 
     /** One telescope pointing along the LOV for multi-panel mosaic recovery. */
@@ -171,9 +189,18 @@ public final class RecoveryEphemeris {
 
     /**
      * Plans single-frame or multi-panel LOV mosaic pointings for a sensor whose narrower FOV dimension is
-     * {@code fovShortArcmin} (in arcminutes), using a 20% panel overlap margin.
+     * {@code fovShortArcmin} (in arcminutes), using a 20% panel overlap margin. Lists at most
+     * {@value #MAX_PANELS_PER_SIDE} panels on each side of the centre, as the plan text and chart show them.
      */
     public static MosaicPlan mosaicPlan(Direction nominal, UncertaintyEllipse ellipse, double fovShortArcmin) {
+        return mosaicPlan(nominal, ellipse, fovShortArcmin, MAX_PANELS_PER_SIDE);
+    }
+
+    /** The most panels an exported mosaic lists on each side of the centre: every panel of any plannable ellipse. */
+    public static final int EXPORT_PANELS_PER_SIDE = 200;
+
+    /** As {@link #mosaicPlan(Direction, UncertaintyEllipse, double)}, listing up to {@code maxPerSide} panels each side. */
+    public static MosaicPlan mosaicPlan(Direction nominal, UncertaintyEllipse ellipse, double fovShortArcmin, int maxPerSide) {
         if (nominal == null || !(fovShortArcmin > 0) || !Double.isFinite(fovShortArcmin)) return null;
         double step = 0.80 * fovShortArcmin;
         if (ellipse == null || 2.0 * ellipse.semiMajorArcmin() <= SINGLE_FIELD_SHARE * fovShortArcmin) {
@@ -181,7 +208,7 @@ public final class RecoveryEphemeris {
         }
         int halfPanels = (int) Math.ceil(Math.max(0.0, ellipse.semiMajorArcmin() - SINGLE_FIELD_SHARE / 2 * fovShortArcmin) / step);
         int totalPanels = 1 + 2 * halfPanels;
-        int listedPerSide = Math.min(halfPanels, MAX_PANELS_PER_SIDE);
+        int listedPerSide = Math.min(halfPanels, Math.max(0, maxPerSide));
         List<MosaicPanel> panels = new ArrayList<>(1 + 2 * listedPerSide);
         panels.add(new MosaicPanel("Center", 0.0, nominal));
         for (int k = 1; k <= listedPerSide; k++) {

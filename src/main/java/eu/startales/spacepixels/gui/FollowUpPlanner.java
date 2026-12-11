@@ -80,6 +80,8 @@ final class FollowUpPlanner extends JDialog {
     /** The largest chart, in degrees across, for which Gaia stars are fetched. */
     static final double MAX_GAIA_WIDTH_DEGREES = 1.5;
     private static final Duration PLAY_STEP = Duration.ofMinutes(10);
+    /** The pointing panel's opening width, in logical pixels; the user can drag it wider. */
+    private static final int SIDE_WIDTH = 330;
 
     private final Inputs inputs;
     private final ExecutorService worker = Executors.newSingleThreadExecutor(task -> {
@@ -95,6 +97,9 @@ final class FollowUpPlanner extends JDialog {
     });
     private final AtomicLong sceneGeneration = new AtomicLong();
     private final AtomicLong forecastGeneration = new AtomicLong();
+    private final AtomicLong fieldGeneration = new AtomicLong();
+    /** How long one camera field covers the prediction; null until worked out or without a field. */
+    private FollowUpForecast.FieldReach fieldReach;
 
     private final FollowUpSkyViews.Dome dome = new FollowUpSkyViews.Dome();
     private final FollowUpSkyViews.Chart chart = new FollowUpSkyViews.Chart();
@@ -103,11 +108,11 @@ final class FollowUpPlanner extends JDialog {
     private final JPanel tablePanel = new JPanel(new BorderLayout());
     private final SessionSearchPanel searchPanel;
     private final JLabel header = new JLabel();
-    private final JLabel details = new JLabel();
+    private final JLabel details = panelText();
     private final JLabel status = new JLabel(" ");
     private final JLabel darkWindow = new JLabel(" ");
-    private final JLabel setupSummary = new JLabel(" ");
-    private final JLabel extraPointing = new JLabel(" ");
+    private final JLabel setupSummary = panelText();
+    private final JLabel extraPointing = panelText();
     private final JTextField timeField = new JTextField(17);
     private final JTextField latitudeField = new JTextField(7);
     private final JTextField longitudeField = new JTextField(7);
@@ -119,6 +124,9 @@ final class FollowUpPlanner extends JDialog {
     private final JButton listButton = new JButton("Add to follow-up list");
     private final Timer player;
     private RecoveryPlanner.PlanPanel planPanel;
+    private JSplitPane split;
+    /** The pointing panel's last visible width, restored when it is shown again. */
+    private int pointingPanelWidth = UiStyle.space(SIDE_WIDTH);
 
     private FindOrb.Orbit activeOrbit;
     private List<FindOrb.Orbit> activeSamples;
@@ -156,7 +164,7 @@ final class FollowUpPlanner extends JDialog {
         var listing = inputs.listing();
         if (listing != null && listing.fromReport()) {
             // A listed object opened from its report takes the report's fit, which may include newer nights.
-            syncListedEntry();
+            syncListedEntry(true);
         }
         this.searchPanel = new SessionSearchPanel(() -> new TargetedSearch.Fitted(activeOrbit, activeSamples), () -> forecast.site(),
                 inputs.id(), inputs.recovered(), inputs.config(), this::installUpdatedFit, inputs.cloudSpread());
@@ -206,7 +214,8 @@ final class FollowUpPlanner extends JDialog {
         });
 
         details.setVerticalAlignment(SwingConstants.TOP);
-        JPanel side = new JPanel();
+        // The pointing panel reflows its text to its width; drag the divider to widen it.
+        JPanel side = new WidthTrackingPanel();
         side.setLayout(new BoxLayout(side, BoxLayout.Y_AXIS));
         side.setBorder(BorderFactory.createEmptyBorder(UiStyle.space(4), UiStyle.space(8), UiStyle.space(4), UiStyle.space(8)));
         details.setAlignmentX(LEFT_ALIGNMENT);
@@ -306,20 +315,47 @@ final class FollowUpPlanner extends JDialog {
         south.setBorder(BorderFactory.createEmptyBorder(0, UiStyle.space(4), UiStyle.space(4), UiStyle.space(4)));
 
         JPanel content = new JPanel(new BorderLayout());
-        content.add(tabs, BorderLayout.CENTER);
-        JScrollPane sideScroll = new JScrollPane(side);
+        JScrollPane sideScroll = new JScrollPane(side, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
+                ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
         sideScroll.setBorder(BorderFactory.createEmptyBorder());
-        sideScroll.setPreferredSize(new Dimension(UiStyle.space(330), 10));
-        content.add(sideScroll, BorderLayout.EAST);
+        sideScroll.setPreferredSize(new Dimension(UiStyle.space(SIDE_WIDTH), 10));
+        sideScroll.setMinimumSize(new Dimension(UiStyle.space(220), 10));
+        sideScroll.getVerticalScrollBar().setUnitIncrement(UiStyle.space(16));
+        tabs.setMinimumSize(new Dimension(UiStyle.space(300), 10));
+        split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, true, tabs, sideScroll);
+        split.setResizeWeight(1.0);
+        split.setOneTouchExpandable(true);
+        split.setBorder(BorderFactory.createEmptyBorder());
+        split.setToolTipText("Drag to make the pointing panel wider or narrower");
+        content.add(split, BorderLayout.CENTER);
         JToggleButton inspector = new JToggleButton("Pointing panel", true);
-        inspector.addActionListener(e -> sideScroll.setVisible(inspector.isSelected()));
+        inspector.addActionListener(e -> {
+            sideScroll.setVisible(inspector.isSelected());
+            if (inspector.isSelected()) split.setDividerLocation(split.getWidth() - split.getDividerSize() - pointingPanelWidth);
+            split.revalidate();
+        });
+        sideScroll.addComponentListener(new java.awt.event.ComponentAdapter() {
+            @Override public void componentResized(java.awt.event.ComponentEvent e) {
+                if (sideScroll.isVisible() && sideScroll.getWidth() > 0) pointingPanelWidth = sideScroll.getWidth();
+            }
+        });
         JPanel top = new JPanel(new BorderLayout());
         top.add(header, BorderLayout.CENTER);
-        top.add(inspector, BorderLayout.EAST);
+        JPanel inspectorHolder = new JPanel(new FlowLayout(FlowLayout.RIGHT, UiStyle.space(6), UiStyle.space(4)));
+        inspectorHolder.add(inspector);
+        top.add(inspectorHolder, BorderLayout.EAST);
         content.add(top, BorderLayout.NORTH);
         content.add(south, BorderLayout.SOUTH);
         setContentPane(content);
         updateHeader();
+    }
+
+    /** A label for the pointing panel whose HTML wraps at the panel's current width. */
+    private static JLabel panelText() {
+        JLabel label = new WrappingHelpLabel(" ", SIDE_WIDTH - 20).fillParentWidth();
+        label.setFont(UIManager.getFont("Label.font"));
+        label.setForeground(UIManager.getColor("Label.foreground"));
+        return label;
     }
 
     /** Places view-specific controls directly above their chart. */
@@ -380,13 +416,22 @@ final class FollowUpPlanner extends JDialog {
                 forecast.site(), currentCamera(), activeObserved, inputs.faintMover(), now);
     }
 
-    /** Updates an existing follow-up list entry with the planner's current state without adding unlisted objects. */
-    private void syncListedEntry() {
+    /**
+     * Updates an existing follow-up list entry with the planner's current state without adding unlisted objects.
+     * {@code newFit}: the planner holds a fit from its report, fitted on the object's current links, which replaces the
+     * entry's. Otherwise only the site and camera are saved, and only while the entry still holds this planner's orbit.
+     */
+    private void syncListedEntry(boolean newFit) {
         if (refitRequired) return;
         var listing = inputs.listing();
         if (listing == null) return;
         try {
-            listing.list().update(currentListEntry(Instant.now()));
+            if (newFit) {
+                listing.list().update(currentListEntry(Instant.now()));
+            } else if (listing.list().contains(listing.key())
+                    && !listing.list().updateSetup(currentListEntry(Instant.now()), activeOrbit)) {
+                status.setText("Not saved to the follow-up list: its entry changed after this planner opened. Reopen it from the list.");
+            }
         } catch (java.io.IOException failed) {
             java.util.logging.Logger.getLogger(FollowUpPlanner.class.getName()).warning("The follow-up list was not updated: " + failed.getMessage());
         }
@@ -410,7 +455,7 @@ final class FollowUpPlanner extends JDialog {
         activeObserved = outcome.observed();
         forecast = new FollowUpForecast(activeOrbit, activeSamples, forecast.site(), activeLatest, activeNights);
         if (planPanel != null) fillTable();
-        syncListedEntry();
+        syncListedEntry(true);
         updateHeader();
         startForecast(time != null && !time.isBefore(activeLatest) ? time : null);
     }
@@ -422,6 +467,8 @@ final class FollowUpPlanner extends JDialog {
     void requireRefit(String reason) {
         refitRequired = true;
         forecastGeneration.incrementAndGet();
+        fieldGeneration.incrementAndGet();
+        fieldReach = null;
         sceneGeneration.incrementAndGet();
         scene = null;
         windows = List.of();
@@ -481,11 +528,41 @@ final class FollowUpPlanner extends JDialog {
                         searchable);
                 status.setText(" ");
                 updateHeader();
+                startFieldReach();
                 showTime(keep != null ? keep : firstDark(current.latest().plus(Duration.ofHours(1))));
                 if (resetPlanStart && planPanel != null) planPanel.startAt(time);
                 resetPlanStart = false;
             });
         });
+    }
+
+    /** Works out on the worker until which night one camera field covers the prediction, for the header. */
+    private void startFieldReach() {
+        long generation = fieldGeneration.incrementAndGet();
+        fieldReach = null;
+        updateHeader();
+        FollowUpForecast current = forecast;
+        var dark = windows;
+        double field = Math.min(cameraWidth, cameraHeight);
+        if (refitRequired || dark.isEmpty() || !Double.isFinite(field) || !current.hasUncertainty()) return;
+        submit(() -> {
+            var reach = current.singleFieldReach(dark, field, () -> fieldGeneration.get() != generation);
+            if (reach == null) return;
+            SwingUtilities.invokeLater(() -> {
+                if (fieldGeneration.get() != generation) return;
+                fieldReach = reach;
+                updateHeader();
+            });
+        });
+    }
+
+    /** The header's advice on when to observe, from {@link #fieldReach}; empty when not worked out. */
+    static String fieldReachHtml(FollowUpForecast.FieldReach reach) {
+        if (reach == null) return "";
+        if (reach.last() == null) return "<br>A mosaic is needed from the first night: one camera field no longer covers the 3σ ellipse.";
+        if (reach.everyWindow()) return "<br>One camera field covers the prediction on every night of the forecast.";
+        return "<br><b>Observe by the night ending " + FollowUpSkyViews.TIME.format(reach.last().end())
+                + "</b>: one camera field covers the prediction until then; later nights need a mosaic.";
     }
 
     /** The start of the first dark window after a time, or a day later when there is none. */
@@ -609,6 +686,7 @@ final class FollowUpPlanner extends JDialog {
         if (!forecast.hasUncertainty()) text.append("<br>Sky uncertainty unavailable for this fit: only nominal positions are shown.");
         else if (forecast.oneNight()) text.append("<br>One night only: the possible positions come from that night's short arc. "
                 + "Their ellipse is usually larger than the real uncertainty, though the object may also lie outside it.");
+        if (!refitRequired) text.append(fieldReachHtml(fieldReach));
         header.setText(text.append("</html>").toString());
         String siteText = forecast.site() == null ? "Geocentric" : forecast.site().source();
         setupSummary.setText("<html>" + escape(siteText) + (Double.isFinite(cameraWidth)
@@ -617,9 +695,8 @@ final class FollowUpPlanner extends JDialog {
 
     private String detailsHtml(FollowUpSkyViews.Scene shown) {
         var point = shown.point();
-        StringBuilder s = new StringBuilder("<html><div style='width:").append(UiStyle.space(285)).append("px'><b>")
-                .append(FollowUpSkyViews.TIME.format(shown.time())).append("</b><br>");
-        if (point == null) return s.append("The orbit cannot be propagated to this time.</div></html>").toString();
+        StringBuilder s = new StringBuilder("<html><b>").append(FollowUpSkyViews.TIME.format(shown.time())).append("</b><br>");
+        if (point == null) return s.append("The orbit cannot be propagated to this time.</html>").toString();
         var d = point.direction();
         s.append(String.format(Locale.ROOT, "RA %s · Dec %s (J2000)<br>",
                 WcsCoordinateTransformer.formatRa(d.ra()), WcsCoordinateTransformer.formatDec(d.dec())));
@@ -652,7 +729,7 @@ final class FollowUpPlanner extends JDialog {
             s.append("<br><b>Uncertainty (3σ)</b><br>Sky uncertainty unavailable (nominal positions only)<br>");
         }
         s.append("<br>").append(recoveryHtml(point));
-        return s.append("</div></html>").toString();
+        return s.append("</html>").toString();
     }
 
     /** Formats the secondary coordinates and illumination values for the selected pointing. */
@@ -782,7 +859,7 @@ final class FollowUpPlanner extends JDialog {
         }
         forecast = forecast.at(site);
         status.setText(" ");
-        syncListedEntry();
+        syncListedEntry(false);
         startForecast(time);
         if (planPanel != null) fillTable();
     }
@@ -801,8 +878,9 @@ final class FollowUpPlanner extends JDialog {
             cameraWidth = width;
             cameraHeight = height;
             updateHeader();
+            startFieldReach();
             status.setText(" ");
-            syncListedEntry();
+            syncListedEntry(false);
             showTime(time);
             if (planPanel != null) fillTable();
         } catch (NumberFormatException invalid) {

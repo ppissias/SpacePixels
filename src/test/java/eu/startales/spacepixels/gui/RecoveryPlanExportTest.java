@@ -56,4 +56,20 @@ public class RecoveryPlanExportTest {
         assertEquals(2, single.lines().count());
         assertTrue(single.contains("\"12hr 00' 00.0\"\"\",\"-00º 30' 00.0\"\"\""));
     }
+
+    /** A long ellipse is exported with every camera field, not only the middle ones the plan text lists. */
+    @Test
+    public void exportsListEveryMosaicField() {
+        var camera = new RecoveryPlanner.CameraContext(8, 8, 2.5);
+        var row = new RecoveryPlanExport.Row(UTC, new RecoveryEphemeris.Point(new RecoveryEphemeris.Direction(180.0, -0.5), 2, 45,
+                null, null, null, 51, 30, null, new RecoveryEphemeris.UncertaintyEllipse(60, 2, 30, 8), 8, 0.1, null, 1, 1, 10));
+        var listed = RecoveryEphemeris.mosaicPlan(row.point().direction(), row.point().ellipse(), 8);
+        assertTrue("the plan text lists only the middle fields", listed.panels().size() < listed.totalPanels());
+        String csv = RecoveryPlanExport.pointings("T1", row, camera);
+        assertEquals(1 + listed.totalPanels(), csv.lines().count());
+        String regions = RecoveryPlanExport.regions("T1", null, row, camera);
+        assertEquals(listed.totalPanels(), regions.lines().filter(line -> line.startsWith("point(")).count());
+        assertEquals(listed.totalPanels() + " pointings · they cover the whole 3σ ellipse", RecoveryPlanExport.pointingNote(row, camera));
+        assertEquals("1 pointing · camera field unknown", RecoveryPlanExport.pointingNote(row, null));
+    }
 }

@@ -19,8 +19,16 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 
-/** Saved report tracks and catalogue evidence for one session, read on the search worker. */
-record SessionReportEvidence(List<Track> tracks, int measuredTracks, String catalogue) {
+/**
+ * Saved report tracks and catalogue evidence for one session, read on the search worker. {@code agreeing} counts the
+ * tracks that agree with the orbit: more than one means the orbit cannot tell them apart.
+ */
+record SessionReportEvidence(List<Track> tracks, int measuredTracks, String catalogue, int agreeing) {
+    /** Whether several tracks agree with the orbit, so none can be preferred on the orbit alone. */
+    boolean ambiguous() {
+        return agreeing > 1;
+    }
+
     /** A measured source track, with its orbit comparison and relevant saved catalogue context. */
     record Track(NightLinks.Ref source, ReportedObjects.ReportedObject finding, List<MpcObservation> observations,
                  RecoveryTrackMatch match, String catalogue) {
@@ -28,7 +36,8 @@ record SessionReportEvidence(List<Track> tracks, int measuredTracks, String cata
         @Override public String toString() {
             return finding.id() + (finding.names().isEmpty() ? "" : " · " + String.join(" / ", finding.names()))
                     + (match.agrees() ? " · Possible match" : match.speedDifference() == null ? " · Position only"
-                    : !match.motionAgrees() ? " · Motion differs" : " · Outside nominal agreement");
+                    : !match.motionAgrees() ? " · Motion differs" : " · Outside nominal agreement")
+                    + (match.sigma() == null ? "" : " · " + match.sigmaText());
         }
 
         /** Describes the evidence at the stored observation times. */
@@ -37,7 +46,8 @@ record SessionReportEvidence(List<Track> tracks, int measuredTracks, String cata
             var last = Instant.ofEpochMilli(observations.getLast().midpointMillis());
             return String.format(Locale.ROOT, "%s measurements · %s to %s · %.1f″ from predicted orbit",
                     observations.size(), first, last, match.offsetArcsec())
-                    + (match.hasEllipse() ? " · " + match.inside() + "/" + match.compared() + " inside 3σ" : " · Ellipse unavailable")
+                    + (match.hasEllipse() ? " · " + match.sigmaText() + " from the prediction · " + match.inside() + "/"
+                    + match.compared() + " inside 3σ" : " · Ellipse unavailable")
                     + (match.speedDifference() == null ? "" : String.format(Locale.ROOT, " · Δv %.2f″/min", match.speedDifference()))
                     + (match.angleDifference() == null ? "" : String.format(Locale.ROOT, " · ΔPA %.0f°", match.angleDifference()));
         }
@@ -89,11 +99,11 @@ record SessionReportEvidence(List<Track> tracks, int measuredTracks, String cata
                     : "Saved nearby bodies: " + String.join(", ", savedMatches);
             tracks.add(new Track(new NightLinks.Ref(folder, finding.id()), finding, obs, match, context));
         }
-        tracks.sort(Comparator.comparing((Track track) -> !track.match().agrees())
-                .thenComparingDouble(track -> track.match().offsetArcsec()));
+        tracks.sort(Comparator.comparing(Track::match, RecoveryTrackMatch.RANKING));
+        int agreeing = (int) tracks.stream().filter(track -> track.match().agrees()).count();
         String catalogue = night.report().knownBodies().size() + " predicted bodies in report"
                 + (saved == null ? " · No saved Identify all run" : " · Saved Identify all "
                 + (saved.isComplete() ? "complete" : "partial") + (saved.atUtc == null ? "" : " · " + saved.atUtc));
-        return new SessionReportEvidence(List.copyOf(tracks), measuredTracks, catalogue);
+        return new SessionReportEvidence(List.copyOf(tracks), measuredTracks, catalogue, agreeing);
     }
 }

@@ -573,7 +573,10 @@ final class SessionSearchPanel extends JPanel {
                 : evidence == null ? "Selected report · Astrometry unavailable"
                 : (evidence.measuredTracks() == 0 ? "No usable measured astrometry in "
                 : evidence.tracks().isEmpty() ? "No matching measured track in " : "Existing detections in ")
-                + escape(source.getName()) + "<br>" + escape(evidence.catalogue())) + "</html>");
+                + escape(source.getName()) + "<br>" + escape(evidence.catalogue())
+                + (evidence.ambiguous() ? "<br><b>" + evidence.agreeing() + " tracks agree with the orbit.</b> "
+                + "It cannot tell them apart: review each, and prefer the one closest in σ only with other evidence." : ""))
+                + "</html>");
         tracks.setModel(new DefaultComboBoxModel<>(evidence == null ? new SessionReportEvidence.Track[0]
                 : evidence.tracks().toArray(SessionReportEvidence.Track[]::new)));
         showTrackEvidence();

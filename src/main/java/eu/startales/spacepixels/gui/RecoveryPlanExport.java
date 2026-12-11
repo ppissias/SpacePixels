@@ -36,9 +36,16 @@ final class RecoveryPlanExport {
 
     private RecoveryPlanExport() { }
 
-    /** Returns the number of pointings represented at the selected UTC, including the nominal position. */
-    static int pointingCount(Row row, RecoveryPlanner.CameraContext camera) {
-        return Math.max(1, mosaic(row.point(), camera).size());
+    /** Says how many pointings an export holds and whether they cover the whole 3σ ellipse. */
+    static String pointingNote(Row row, RecoveryPlanner.CameraContext camera) {
+        if (camera == null || !camera.hasFov()) return "1 pointing · camera field unknown";
+        var plan = RecoveryEphemeris.mosaicPlan(row.point().direction(), row.point().ellipse(), camera.narrowSideArcmin(),
+                RecoveryEphemeris.EXPORT_PANELS_PER_SIDE);
+        if (plan.singleFrame()) return "1 pointing · one camera field covers the 3σ ellipse";
+        if (plan.panels().size() < plan.totalPanels()) {
+            return "The middle " + plan.panels().size() + " of " + plan.totalPanels() + " pointings · the 3σ ellipse is longer";
+        }
+        return plan.totalPanels() + " pointings · they cover the whole 3σ ellipse";
     }
 
     /** Writes one CSV record per plan instant, with blank values for unavailable quantities. */
@@ -125,7 +132,8 @@ final class RecoveryPlanExport {
     private static List<RecoveryEphemeris.MosaicPanel> mosaic(RecoveryEphemeris.Point point,
                                                                RecoveryPlanner.CameraContext camera) {
         if (camera == null || !camera.hasFov()) return List.of();
-        var plan = RecoveryEphemeris.mosaicPlan(point.direction(), point.ellipse(), camera.narrowSideArcmin());
+        var plan = RecoveryEphemeris.mosaicPlan(point.direction(), point.ellipse(), camera.narrowSideArcmin(),
+                RecoveryEphemeris.EXPORT_PANELS_PER_SIDE);
         return plan.singleFrame() ? List.of() : plan.panels();
     }
 

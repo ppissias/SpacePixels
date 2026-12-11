@@ -279,6 +279,8 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
     private final JRadioButton starCentred = new JRadioButton("Star-centred");
     private final JCheckBox showFaintEvidenceBox = new JCheckBox("Residual & stack", true);
     private final JLabel pictureLabel = new JLabel(" ");
+    /** The shown finding above the animation: its ID, kind, known name and, for a faint mover, its score. */
+    private final JLabel findingHeader = new JLabel(" ");
     private final JCheckBox stretchEnabledBox = new JCheckBox("Stretch", true);
     /** Shows every frame against its own sky, cloudy frames brightened, with one stretch for all (off by default). */
     private final JCheckBox evenFramesBox = new JCheckBox("Even out frames", false);
@@ -623,8 +625,6 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         objectsTable.getColumnModel().getColumn(0).setMaxWidth(UiStyle.space(60));
         objectsTable.getColumnModel().getColumn(1).setMaxWidth(UiStyle.space(60));
         objectsTable.getColumnModel().getColumn(5).setPreferredWidth(UiStyle.space(120));
-        objectsTable.getColumnModel().getColumn(6).setPreferredWidth(UiStyle.space(55));
-        objectsTable.getColumnModel().getColumn(6).setMaxWidth(UiStyle.space(75));
         JButton compare = new JButton("Compare again");
         compare.setToolTipText("Compares every object with the session's saved asteroid and comet predictions again, by the "
                 + "report's rules: after Fetch Asteroids and Comets, without detecting again. Nothing is sent.");
@@ -792,8 +792,13 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         pictureStage.add(buildPictureLoadingPanel(), CARD_LOADING);
         pictureCards.show(pictureStage, CARD_PICTURE);
 
+        findingHeader.setFont(UiStyle.sectionFont());
+        findingHeader.setBorder(BorderFactory.createEmptyBorder(UiStyle.space(2), UiStyle.space(6), UiStyle.space(2), UiStyle.space(6)));
+        JPanel top = new JPanel(new BorderLayout());
+        top.add(findingHeader, BorderLayout.NORTH);
+        top.add(controls, BorderLayout.CENTER);
         JPanel panel = new JPanel(new BorderLayout());
-        panel.add(controls, BorderLayout.NORTH);
+        panel.add(top, BorderLayout.NORTH);
         panel.add(pictureStage, BorderLayout.CENTER);
         panel.add(south, BorderLayout.SOUTH);
         return panel;
@@ -1354,6 +1359,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         updateCurve();
         updateNights();
         if (object == null) {
+            updateFindingHeader(null);
             identificationModel.setRows(List.of());
             identificationMatchesModel.setRows(List.of());
             updateIdentificationTableSizes();
@@ -1510,7 +1516,27 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         return Double.isFinite(dx) && Double.isFinite(dy) ? new double[]{dx, dy} : null;
     }
 
+    /** Names the shown finding above the animation; faint movers also show their score and any weak-signal note. */
+    private void updateFindingHeader(ReportedObjects.ReportedObject object) {
+        findingHeader.setText(findingHeaderHtml(object));
+        findingHeader.setToolTipText(object != null && weakSignal(object) ? WeakSignal.EXPLANATION : null);
+    }
+
+    /** The header text for a finding; a single space when nothing is shown. */
+    static String findingHeaderHtml(ReportedObjects.ReportedObject object) {
+        if (object == null) return " ";
+        StringBuilder text = new StringBuilder("<html><b>").append(escape(object.id())).append("</b> · ")
+                .append(escape(objectKindLabel(object)));
+        if (!object.names().isEmpty()) text.append(" · ").append(escape(String.join(" or ", object.names())));
+        if (object.faintMover() && object.score() != null && Double.isFinite(object.score())) {
+            text.append(String.format(Locale.US, " · Score %.1f", object.score()));
+            if (weakSignal(object)) text.append(" · ").append(WeakSignal.LABEL);
+        }
+        return text.append("</html>").toString();
+    }
+
     private void updateIdentificationTables(ReportedObjects.ReportedObject object) {
+        updateFindingHeader(object);
         var rows = new ArrayList<String[]>();
         String kindLabel = objectKindLabel(object);
         rows.add(new String[]{"Object", object.id() + " · " + kindLabel});
@@ -4390,7 +4416,8 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                 motionDiffNote = String.format(Locale.US, " · Δv %.2f″/min", match.speedDifference());
                 if (match.angleDifference() != null) motionDiffNote += String.format(Locale.US, ", ΔPA %.0f°", match.angleDifference());
             }
-            String lovNote = match != null && match.hasEllipse() ? " (" + match.inside() + "/" + match.compared() + " inside 3σ)" : "";
+            String lovNote = match != null && match.hasEllipse() ? " (" + (match.sigma() == null ? "" : match.sigmaText() + ", ")
+                    + match.inside() + "/" + match.compared() + " inside 3σ)" : "";
             labels[k] = candidate.id() + " · " + statusText(candidate.status())
                     + (candidate.names().isEmpty() ? "" : " · " + String.join(" or ", candidate.names()))
                     + " · " + list.size() + " observations"
@@ -4402,8 +4429,10 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                 suggested = k;
                 bestRank = -1.0;
             } else if (miss != null) {
-                // Strongly prefer candidates whose sky rate/PA agree with the orbit over closer unrelated movers.
-                double rank = miss + (motionAgrees ? 0.0 : 1_000.0);
+                // Strongly prefer candidates that agree with the orbit, then the one closest in σ (in arcminutes
+                // without an ellipse), over closer unrelated movers.
+                double rank = (match != null && match.sigma() != null ? match.sigma() : miss)
+                        + (motionAgrees ? 0.0 : 1_000.0) + (match != null && !match.agrees() ? 1_000.0 : 0.0);
                 if (rank < bestRank) {
                     bestRank = rank;
                     suggested = k;
@@ -4412,10 +4441,13 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         }
         JComboBox<String> choice = new JComboBox<>(labels);
         if (suggested >= 0) choice.setSelectedIndex(suggested);
+        long agreeing = matches.values().stream().filter(RecoveryTrackMatch::agrees).count();
+        String ambiguity = agreeing > 1 ? "<br><b>" + agreeing + " objects agree with the orbit.</b> It cannot tell them apart: "
+                + "the suggestion is only the closest in σ." : "";
         JPanel content = new JPanel(new BorderLayout(0, UiStyle.space(8)));
         content.add(new JLabel(UiStyle.htmlWrappedTo(460, "Which object of " + escapeHtml(otherName) + " ("
                 + escapeHtml(other.report().folder().getName()) + ") is " + escapeHtml(object.id()) + "?<br>Link only when you are "
-                + "sure: an unidentified object's linked nights are reported together under one tracklet ID. The predicted offset is a hint. Compare the motion and astrometry before linking.")), BorderLayout.NORTH);
+                + "sure: an unidentified object's linked nights are reported together under one tracklet ID. The predicted offset is a hint. Compare the motion and astrometry before linking." + ambiguity)), BorderLayout.NORTH);
         content.add(choice, BorderLayout.CENTER);
         if (JOptionPane.showConfirmDialog(this, content, "Link another night", JOptionPane.OK_CANCEL_OPTION,
                 JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) return;
@@ -4878,9 +4910,9 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         }
     }
 
-    /** The objects: export mark, ID, status, identification, selected observations, finding kind and faint-mover score. */
+    /** The objects: export mark, ID, status, identification, selected observations and finding kind. */
     private final class ObjectsModel extends AbstractTableModel {
-        private final String[] columns = {"Export", "Finding", "Status", "Identification", "Observations", "Kind", "Score"};
+        private final String[] columns = {"Export", "Finding", "Status", "Identification", "Observations", "Kind"};
 
         @Override public int getRowCount() { return report.objects().size(); }
         @Override public int getColumnCount() { return columns.length; }
@@ -4915,9 +4947,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                 case 4 -> (object.measured() ? selected.get(object.id()).size() + " of " + observations.get(object.id()).size()
                         : subStacks.containsKey(object.id()) ? subStacks.get(object.id()).size() + " sub-stacks" : "fitted only")
                         + linkedNightsSuffix(nightsOf(object.id()).size(), includedLinkedNightsCount(object));
-                case 5 -> objectKindLabel(object);
-                default -> object.score() != null && Double.isFinite(object.score())
-                        ? String.format(Locale.US, "%.1f", object.score()) + (weakSignal(object) ? " · " + WeakSignal.LABEL : "") : "";
+                default -> objectKindLabel(object);
             };
         }
 

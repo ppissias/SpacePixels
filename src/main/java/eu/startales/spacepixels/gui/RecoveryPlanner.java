@@ -454,7 +454,7 @@ final class RecoveryPlanner {
                     panel.direction().ra(), panel.direction().dec()));
         }
         if (plan.totalPanels() > plan.panels().size()) {
-            s.append(String.format(Locale.ROOT, "  (%d outer LOV panels omitted; step every %.1f′ along PA %.0f° / %.0f°)%n",
+            s.append(String.format(Locale.ROOT, "  (%d outer LOV panels not listed here, but in the pointing exports; step every %.1f′ along PA %.0f° / %.0f°)%n",
                     plan.totalPanels() - plan.panels().size(), plan.stepArcmin(),
                     e.paDegrees(), (e.paDegrees() + 180.0) % 360.0));
         }

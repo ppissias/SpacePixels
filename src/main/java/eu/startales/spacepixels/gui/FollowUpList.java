@@ -14,6 +14,7 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.reflect.TypeToken;
 import eu.startales.spacepixels.fits.ObservingSite;
 import eu.startales.spacepixels.mpc.FindOrb;
+import eu.startales.spacepixels.mpc.NightLinks;
 
 import java.io.File;
 import java.io.IOException;
@@ -41,11 +42,13 @@ final class FollowUpList {
 
     /**
      * One object on the list: its key (report folder and object), its label, the report folder, the object, when it was
-     * added and last updated (UTC), and what the planner needs.
+     * added and last updated (UTC), and what the planner needs. {@code linksFingerprint} identifies the linked nights the
+     * orbit was fitted on (see {@link #linksFingerprint}); null in entries saved before it was kept.
      */
     record Entry(String key, String label, String reportFolder, String objectId, String addedUtc, String updatedUtc,
                  FindOrb.Orbit orbit, List<FindOrb.Orbit> samples, int nights, long latestMillis, ObservingSite site,
-                 RecoveryPlanner.CameraContext camera, List<Point> observed, boolean faintMover, boolean refitRequired) {
+                 RecoveryPlanner.CameraContext camera, List<Point> observed, boolean faintMover, boolean refitRequired,
+                 String linksFingerprint) {
         Entry {
             samples = samples == null ? List.of() : samples;
             observed = observed == null ? List.of() : observed;
@@ -54,6 +57,59 @@ final class FollowUpList {
         Instant latest() {
             return Instant.ofEpochMilli(latestMillis);
         }
+
+        /** This entry with another links fingerprint. */
+        Entry withLinks(String fingerprint) {
+            return new Entry(key, label, reportFolder, objectId, addedUtc, updatedUtc, orbit, samples, nights, latestMillis, site,
+                    camera, observed, faintMover, refitRequired, fingerprint);
+        }
+    }
+
+    /**
+     * Identifies an object's linked nights as they are now: a hash of the report and object of each night in its group,
+     * this one included. Null when the report folder is gone, so that nothing can be compared.
+     */
+    static String linksFingerprint(File reportFolder, String objectId) {
+        if (reportFolder == null || !reportFolder.isDirectory()) return null;
+        var refs = new ArrayList<String>();
+        refs.add(identity(reportFolder) + "#" + objectId);
+        for (var ref : NightLinks.linked(reportFolder, objectId).nights()) refs.add(identity(ref.folder()) + "#" + ref.objectId());
+        java.util.Collections.sort(refs);
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(String.join("\n", refs).getBytes(StandardCharsets.UTF_8));
+            return java.util.HexFormat.of().formatHex(digest, 0, 12);
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
+    private static String identity(File folder) {
+        try {
+            return folder.getCanonicalPath();
+        } catch (IOException unresolved) {
+            return folder.getAbsolutePath();
+        }
+    }
+
+    /**
+     * Whether the object's links changed after its orbit was saved here, so the orbit no longer describes its nights.
+     * Reads the link files; false for older entries and for a report that is gone.
+     */
+    static boolean linksChanged(Entry entry) {
+        if (entry.linksFingerprint() == null) return false;
+        String now = linksFingerprint(new File(entry.reportFolder()), entry.objectId());
+        return now != null && !now.equals(entry.linksFingerprint());
+    }
+
+    /** Whether two orbits are the same fit: the same epoch and elements. */
+    static boolean sameOrbit(FindOrb.Orbit one, FindOrb.Orbit other) {
+        if (one == null || other == null) return one == other;
+        return Double.compare(one.epochJd(), other.epochJd()) == 0 && Double.compare(one.a(), other.a()) == 0
+                && Double.compare(one.e(), other.e()) == 0 && Double.compare(one.i(), other.i()) == 0
+                && Double.compare(one.ascendingNode(), other.ascendingNode()) == 0
+                && Double.compare(one.argumentOfPerihelion(), other.argumentOfPerihelion()) == 0
+                && Double.compare(one.meanAnomaly(), other.meanAnomaly()) == 0;
     }
 
     /**
@@ -103,25 +159,45 @@ final class FollowUpList {
         return entries().stream().anyMatch(e -> e.key().equals(key));
     }
 
-    /** Adds an entry, or replaces the one with its key (keeping when it was added). */
+    /**
+     * Adds an entry, or replaces the one with its key (keeping when it was added). A new entry without a links
+     * fingerprint takes the current one; a replacement without one keeps the old entry's.
+     */
     synchronized void put(Entry entry) throws IOException {
         var list = new ArrayList<>(entries());
         int at = -1;
         for (int i = 0; i < list.size(); i++) if (list.get(i).key().equals(entry.key())) at = i;
         if (at < 0) {
-            list.add(entry);
+            list.add(entry.linksFingerprint() != null ? entry
+                    : entry.withLinks(linksFingerprint(new File(entry.reportFolder()), entry.objectId())));
         } else {
             Entry old = list.get(at);
             list.set(at, new Entry(entry.key(), entry.label(), entry.reportFolder(), entry.objectId(), old.addedUtc(), entry.updatedUtc(),
                     entry.orbit(), entry.samples(), entry.nights(), entry.latestMillis(), entry.site(), entry.camera(), entry.observed(),
-                    entry.faintMover(), entry.refitRequired()));
+                    entry.faintMover(), entry.refitRequired(),
+                    entry.linksFingerprint() != null ? entry.linksFingerprint() : old.linksFingerprint()));
         }
         save(list);
     }
 
-    /** Replaces an entry already on the list; does nothing for an object that is not on it. */
+    /**
+     * Replaces an entry already on the list with a fit from its report, fitted on the object's current links; does
+     * nothing for an object that is not on it.
+     */
     synchronized void update(Entry entry) throws IOException {
-        if (contains(entry.key())) put(entry);
+        if (contains(entry.key())) put(entry.withLinks(linksFingerprint(new File(entry.reportFolder()), entry.objectId())));
+    }
+
+    /**
+     * Saves a planner's site and camera for an entry already on the list, only while the entry still holds the orbit
+     * the planner shows ({@code planned}) and needs no refit: a planner opened before the orbit changed must not write
+     * its old orbit back. Keeps the entry's links fingerprint. Whether it was saved.
+     */
+    synchronized boolean updateSetup(Entry entry, FindOrb.Orbit planned) throws IOException {
+        var stored = entries().stream().filter(e -> e.key().equals(entry.key())).findFirst().orElse(null);
+        if (stored == null || stored.refitRequired() || !sameOrbit(stored.orbit(), planned) || linksChanged(stored)) return false;
+        put(entry.withLinks(stored.linksFingerprint()));
+        return true;
     }
 
     /** Keeps the object listed but withholds its forecast until a fit using its current links is available. */
@@ -130,7 +206,7 @@ final class FollowUpList {
         if (entry == null || entry.refitRequired()) return;
         put(new Entry(entry.key(), entry.label(), entry.reportFolder(), entry.objectId(), entry.addedUtc(), Instant.now().toString(),
                 entry.orbit(), entry.samples(), entry.nights(), entry.latestMillis(), entry.site(), entry.camera(), entry.observed(),
-                entry.faintMover(), true));
+                entry.faintMover(), true, entry.linksFingerprint()));
     }
 
     /** Updates an existing entry with the new fit while retaining that observer's planning site and camera. */
@@ -140,7 +216,8 @@ final class FollowUpList {
         var current = entries().stream().filter(e -> e.key().equals(key)).findFirst().orElse(null);
         if (current == null) return;
         var listing = new Listing(this, report, object, current.label(), true);
-        put(entry(listing, orbit, samples, nights, latest, current.site(), current.camera(), observations, current.faintMover(), Instant.now()));
+        put(entry(listing, orbit, samples, nights, latest, current.site(), current.camera(), observations, current.faintMover(), Instant.now())
+                .withLinks(linksFingerprint(report, object)));
     }
 
     synchronized void remove(String key) throws IOException {
@@ -172,7 +249,7 @@ final class FollowUpList {
                 : samples.stream().map(FollowUpList::withoutResiduals).toList();
         return new Entry(listing.key(), listing.label(), listing.reportFolder().getAbsolutePath(), listing.objectId(),
                 now.toString(), now.toString(), orbit, compactSamples, nights,
-                latest.toEpochMilli(), site, camera, observed, faintMover, false);
+                latest.toEpochMilli(), site, camera, observed, faintMover, false, null);
     }
 
     private static FindOrb.Orbit withoutResiduals(FindOrb.Orbit o) {

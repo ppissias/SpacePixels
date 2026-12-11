@@ -187,4 +187,17 @@ public class FollowUpPlannerTest {
         }
         return null;
     }
+
+    /** The header's advice names the last night one camera field covers, or says a mosaic is needed from the start. */
+    @Test public void fieldReachAdvice() {
+        var night = new eu.startales.spacepixels.mpc.FollowUpForecast.Window(Instant.parse("2026-12-14T19:00:00Z"),
+                Instant.parse("2026-12-15T03:10:00Z"));
+        assertEquals("", FollowUpPlanner.fieldReachHtml(null));
+        assertTrue(FollowUpPlanner.fieldReachHtml(new eu.startales.spacepixels.mpc.FollowUpForecast.FieldReach(null, false))
+                .contains("A mosaic is needed from the first night"));
+        assertTrue(FollowUpPlanner.fieldReachHtml(new eu.startales.spacepixels.mpc.FollowUpForecast.FieldReach(night, true))
+                .contains("every night"));
+        String until = FollowUpPlanner.fieldReachHtml(new eu.startales.spacepixels.mpc.FollowUpForecast.FieldReach(night, false));
+        assertTrue(until, until.contains("Observe by the night ending " + FollowUpSkyViews.TIME.format(night.end())));
+    }
 }

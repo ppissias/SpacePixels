@@ -53,7 +53,7 @@ final class RecoveryPlanExportDialog {
             times.setEnabled(format.singleTime);
             if (format.singleTime) {
                 var row = usable.get(times.getSelectedIndex());
-                note.setText(RecoveryPlanExport.pointingCount(row, camera) + " pointing(s) · " + row.utc()
+                note.setText(RecoveryPlanExport.pointingNote(row, camera) + " · " + row.utc()
                         + (format == Format.POINTINGS ? " · Fixed sky positions, angle 0°" : ""));
             } else {
                 note.setText(rows.size() + " rows · " + rows.getFirst().utc() + " to " + rows.getLast().utc());

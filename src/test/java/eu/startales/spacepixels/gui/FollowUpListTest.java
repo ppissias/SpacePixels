@@ -97,4 +97,55 @@ public class FollowUpListTest {
         assertEquals(FollowUpPlannerTest.orbit(3.1), entry.orbit());
         assertEquals("added stays", "2026-01-01T00:00:00Z", entry.addedUtc());
     }
+
+    /**
+     * An entry remembers the linked nights its orbit was fitted on: linking another night marks it out of date, and a
+     * planner still showing the older orbit cannot write it back over a newer fit.
+     */
+    @Test public void changedLinksAndOlderPlannersAreRefused() throws Exception {
+        var list = new FollowUpList(new File(temporary.getRoot(), FollowUpList.FILE_NAME));
+        var one = night("n1/detections_1", "T1");
+        var two = night("n2/detections_2", "T5");
+        File report = one.report().folder();
+        Instant latest = FollowUpPlannerTest.EPOCH.plus(Duration.ofDays(80));
+        var listing = new FollowUpList.Listing(list, report, "T1", "T1", true);
+        var first = new FollowUpPlanner.Inputs("T1", FollowUpPlannerTest.orbit(3), List.of(), 1, latest, FollowUpPlannerTest.ATHENS,
+                null, List.of(), null, null, null, null, null, false, null, listing, null);
+        list.put(FollowUpList.entry(listing, first, Instant.now()));
+        assertNotNull(list.entries().getFirst().linksFingerprint());
+        assertFalse(FollowUpList.linksChanged(list.entries().getFirst()));
+
+        eu.startales.spacepixels.mpc.NightLinks.link(one, "T1", two, "T5");
+        assertTrue("linking another night makes the saved orbit out of date", FollowUpList.linksChanged(list.entries().getFirst()));
+        assertTrue(FollowUpListWindow.cells(list.entries().getFirst(), latest, new java.util.concurrent.atomic.AtomicBoolean())[0]
+                .startsWith("Out of date"));
+        assertFalse("an out-of-date entry takes no planner setup",
+                list.updateSetup(FollowUpList.entry(listing, first, Instant.now()), FollowUpPlannerTest.orbit(3)));
+
+        // The report refits on both nights: the entry is current again.
+        list.updateFit(report, "T1", FollowUpPlannerTest.orbit(3.1), List.of(), 2, latest, List.of());
+        assertFalse(FollowUpList.linksChanged(list.entries().getFirst()));
+        // A planner opened before the refit still shows the older orbit and cannot write it back.
+        assertFalse(list.updateSetup(FollowUpList.entry(listing, first, Instant.now()), FollowUpPlannerTest.orbit(3)));
+        assertEquals(FollowUpPlannerTest.orbit(3.1), list.entries().getFirst().orbit());
+        // A planner showing the current orbit saves its site and camera.
+        var current = new FollowUpPlanner.Inputs("T1", FollowUpPlannerTest.orbit(3.1), List.of(), 2, latest, null,
+                null, List.of(), null, null, null, null, null, false, null, listing, null);
+        assertTrue(list.updateSetup(FollowUpList.entry(listing, current, Instant.now()), FollowUpPlannerTest.orbit(3.1)));
+        assertNull(list.entries().getFirst().site());
+        assertFalse(FollowUpList.linksChanged(list.entries().getFirst()));
+    }
+
+    private eu.startales.spacepixels.mpc.NightLinks.Night night(String path, String id) throws Exception {
+        File report = new File(temporary.getRoot(), path);
+        assertTrue(report.mkdirs());
+        java.nio.file.Files.writeString(new File(report, "report-data.json").toPath(), "{}");
+        var object = new eu.startales.spacepixels.mpc.ReportedObjects.ReportedObject(id, eu.startales.spacepixels.mpc.ReportedObjects.TRACK,
+                eu.startales.spacepixels.mpc.ReportedObjects.NO_KNOWN_MATCH, List.of(), null,
+                List.of(new eu.startales.spacepixels.mpc.ReportedObjects.Position(1, 10, 10, 3.0, 20.0)), null, null, null);
+        var frames = List.of(new eu.startales.spacepixels.mpc.ReportedObjects.Frame("f1.fit", 100, 100, 1_535_750_251_000L, 180_000));
+        return new eu.startales.spacepixels.mpc.NightLinks.Night(
+                new eu.startales.spacepixels.mpc.ReportedObjects.Report(report, frames, List.of(object), null),
+                new eu.startales.spacepixels.mpc.AstrometricReduction.Result(null, "no plate solution"), null);
+    }
 }
