@@ -10,6 +10,7 @@ import java.awt.*;
 import java.awt.datatransfer.StringSelection;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
@@ -76,6 +77,7 @@ final class RecoveryPlanner {
         JButton calculate = new JButton("Update plan");
         JButton copy = new JButton("Copy plan");
         JButton save = new JButton("Save plan…");
+        JButton export = new JButton("Export…");
         if (savePlan == null) {
             save.setVisible(false);
             save.setEnabled(false);
@@ -92,23 +94,29 @@ final class RecoveryPlanner {
         controls.add(calculate);
         controls.add(copy);
         controls.add(save);
+        controls.add(export);
 
         JTextArea output = new JTextArea(24, 126);
         output.setEditable(false);
         output.setFont(new Font(Font.MONOSPACED, Font.PLAIN, output.getFont().getSize()));
 
+        List<RecoveryPlanExport.Row> rows = new ArrayList<>();
         Runnable refresh = () -> {
             try {
                 save.setEnabled(false);
                 copy.setEnabled(false);
+                export.setEnabled(false);
+                rows.clear();
                 Instant time = Instant.parse(start.getText().trim());
                 int step = (Integer) stepMinutes.getSelectedItem();
                 int count = (Integer) rowCount.getSelectedItem();
-                String planText = buildPlanText(id, orbit, samples, nights, referenceUtc, time, step, count,
-                        site, itf, snapshot, camera);
+                rows.addAll(predictRows(orbit, samples, referenceUtc, time, step, count, site));
+                String planText = buildPlanText(id, nights, referenceUtc, site, itf, snapshot, camera, rows,
+                        samples == null ? 0 : samples.size());
                 output.setText(planText);
                 save.setEnabled(savePlan != null);
                 copy.setEnabled(true);
+                export.setEnabled(rows.stream().anyMatch(row -> row.point() != null));
             } catch (java.time.DateTimeException | ArithmeticException invalid) {
                 output.setText("Enter a UTC instant such as 2026-11-30T21:30:00Z.");
             }
@@ -129,6 +137,7 @@ final class RecoveryPlanner {
                         + " with target altitude ≥ " + (int) MIN_DARK_ALTITUDE_DEG + "°.");
                 save.setEnabled(false);
                 copy.setEnabled(false);
+                export.setEnabled(false);
                 return;
             }
             start.setText(dark.truncatedTo(ChronoUnit.SECONDS).toString());
@@ -155,6 +164,10 @@ final class RecoveryPlanner {
             if (savePlan == null) return;
             refresh.run();
             if (save.isEnabled()) savePlan.accept(output.getText());
+        });
+        export.addActionListener(e -> {
+            refresh.run();
+            if (export.isEnabled()) RecoveryPlanExportDialog.show(output, id, site, camera, List.copyOf(rows));
         });
         start.addActionListener(e -> refresh.run());
 
@@ -190,6 +203,27 @@ final class RecoveryPlanner {
                                 Instant referenceUtc, Instant startUtc, int stepMinutes, int rowCount,
                                 ObservingSite site, MpcItfCatalog.FindingMatches itf, Instant snapshot,
                                 CameraContext camera) {
+        return buildPlanText(id, nights, referenceUtc, site, itf, snapshot, camera,
+                predictRows(orbit, samples, referenceUtc, startUtc, stepMinutes, rowCount, site),
+                samples == null ? 0 : samples.size());
+    }
+
+    /** Computes the same timestamped predictions for the displayed plan and its exports. */
+    private static List<RecoveryPlanExport.Row> predictRows(FindOrb.Orbit orbit, List<FindOrb.Orbit> samples,
+            Instant referenceUtc, Instant startUtc, int stepMinutes, int rowCount, ObservingSite site) {
+        List<RecoveryPlanExport.Row> rows = new ArrayList<>(rowCount);
+        for (int i = 0; i < rowCount; i++) {
+            Instant utc = startUtc.plusSeconds(i * stepMinutes * 60L);
+            utc.toEpochMilli();
+            rows.add(new RecoveryPlanExport.Row(utc, RecoveryEphemeris.predict(orbit, samples, utc, site, referenceUtc)));
+        }
+        return rows;
+    }
+
+    /** Renders the predictions and supporting guidance for the text plan. */
+    private static String buildPlanText(String id, int nights, Instant referenceUtc, ObservingSite site,
+            MpcItfCatalog.FindingMatches itf, Instant snapshot, CameraContext camera,
+            List<RecoveryPlanExport.Row> rows, int sampleTotal) {
         StringBuilder s = new StringBuilder(id).append("  ·  ").append(nights).append(" fitted night(s)  ·  ")
                 .append(site == null ? "Geocentric (observing site unavailable)" : "Report observing site: " + site.source())
                 .append("\nLatest observation: ").append(referenceUtc);
@@ -204,11 +238,9 @@ final class RecoveryPlanner {
 
         RecoveryEphemeris.Point firstPoint = null;
         Instant firstUtc = null;
-        int sampleTotal = samples == null ? 0 : samples.size();
-        for (int i = 0; i < rowCount; i++) {
-            Instant utc = startUtc.plusSeconds(i * stepMinutes * 60L);
-            utc.toEpochMilli();
-            var p = RecoveryEphemeris.predict(orbit, samples, utc, site, referenceUtc);
+        for (var row : rows) {
+            Instant utc = row.utc();
+            var p = row.point();
             if (p == null) {
                 s.append(utc).append("  Orbit cannot be propagated.\n");
                 continue;
