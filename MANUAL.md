@@ -915,7 +915,7 @@ When a field has few bright stars, SpacePixels fetches fainter Gaia stars from t
 
 The **Asteroids & Comets** window takes the moving objects of a report further: it identifies them against the known asteroids and comets, reduces their positions against the session's Gaia plate correction (Gaia DR3 for Minor Planet Center ADES submission, or Gaia DR4 for review and orbit fitting), measures their light curves, fits preliminary orbits, and writes the observations as an ADES file for you to submit. Open it with the **Asteroids & Comets…** link in **4 Detect**, under the last report (for an iterative run, choose the report folder of one pass). It needs a plate-solved session with the sky catalogue fetched, and works best when **Fetch Asteroids and Comets** has run before the detection (see [Known asteroids and comets](#known-asteroids-and-comets)). Its steps are **Identify**, **Measure**, **Check** and **Export**.
 
-![The Asteroids & Comets window after Identify all: the objects with their statuses, 2022 QJ95 selected with its observations, and the MPC details](docs/images/manual/ui-asteroids-comets.png)
+![The Asteroids & Comets window: the findings with their status and kind, T2 (2022 QJ95) named above its animation, its observations, and its saved orbit](docs/images/manual/ui-asteroids-comets.png)
 
 - The list on the left shows every moving-object track and faint mover with its status and **Kind** (**Track**, **Faint mover**, or **Trailed faint mover**). Above the animation, the selected finding is named with its kind and known name, if any; for a faint mover it also gives the **Score** and any **Weak signal** note (the score is also listed under **Identification**). **Export** marks the objects to put in the file; tracks that are Known or have No known match are marked at first. Faint-mover paths that enter or leave the frame mid-session are clipped to the visible sensor area so blinks, light curves and sub-stacks use only on-sensor frames.
 - Above the list, **Compare again** compares every object with the session's current saved predictions, by the same rules as the report. After a new **Fetch Asteroids and Comets** it updates the identifications without detecting again, and lists what changed. Nothing is sent.
@@ -987,7 +987,7 @@ The **Follow-up planner** window opens on the first dark hours after the latest 
 
   ![Sky from your site with the Moon, predicted asteroid path and timeline](docs/images/manual/ui-follow-up-sky.png)
 
-  The orange path shows where the demo asteroid moves during the night. The blue bands below the sky mark the dark hours when it is high enough to observe. This example uses a synthetic orbit.
+  The orange path shows where the demo asteroid moves during the night. The blue bands below the sky mark the dark hours when it is high enough to observe. The header says until which night one camera field covers the prediction. This example uses a synthetic orbit, seen from Cerro Tololo.
 - **Field chart** is a close-up around the predicted position, north up and east to the left:
   - the possible positions from the fitted orbit's ensemble, as dots, with the 3σ ellipse (solid) and about a third of it (dashed, roughly 1σ);
   - your camera's field, and the further fields along the uncertainty when one field does not cover it;
@@ -997,7 +997,7 @@ The **Follow-up planner** window opens on the first dark hours after the latest 
 
   ![Field chart with the predicted position, orange uncertainty ellipse and blue camera fields](docs/images/manual/ui-follow-up-field.png)
 
-  The blue rectangles show the camera fields to try along the orange uncertainty ellipse for the same synthetic orbit.
+  The blue rectangles show the camera fields to try along the orange uncertainty ellipse for the same synthetic orbit, on a night in December when one field no longer covers it.
 
 - **Search a session** searches a later session's frames for the object along its prediction, also where it was not detected: a short visit of a few frames, or an object too faint to be detected on its own. See [Searching a later session](#searching-a-later-session).
 - **Plan table** shows one pointing per row at the selected cadence. Select a row to see its exposure guide and mosaic below the table. Enter **Start UTC** or click **Start plan at selected time** to use the timeline's cursor. You can browse the timeline while keeping your plan start. **View text plan…**, **Copy plan** and **Save plan…** give the full text, including the ITF notes.
@@ -1008,7 +1008,7 @@ The **Follow-up planner** window opens on the first dark hours after the latest 
 
   ![Plan table with prediction rows, mosaic pointings and the Export button](docs/images/manual/ui-follow-up-plan.png)
 
-  The plan for the synthetic orbit lists the predicted positions first and the mosaic pointings below. **Export…** is among the controls at the top of the tab. The controls wrap onto extra rows in a narrow window.
+  The plan for the same night lists the predicted positions first and, for the selected row, the mosaic pointings below. **Export…** is among the controls at the top of the tab. The controls wrap onto extra rows in a narrow window.
 
 The timeline runs from the latest observation used in the fit until the 3σ uncertainty passes 2° or at most 60 days have elapsed. Its end and reason appear below the tracks. **Dark windows** marks the hours with the Sun at least 18° down and the target at least 15° up. **Recovery method** shows how frames taken then could recover the target. Green marks times when the 3σ uncertainty is within 3′ and the targeted search applies. Amber indicates where to run detection and use **Link another night…**. Drag or click the timeline, use the arrow keys (10 minutes) and Page Up/Page Down (a day), type a UTC time, or use **◀ Previous dark**, **Next dark ▶** and **Play**.
 
