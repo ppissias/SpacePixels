@@ -59,7 +59,7 @@ public class AllTypedSettingsMechanicsTest extends MechanicsTestCase {
         Map<String, ControlMetadata> controls = GuiActionRunner.execute(() -> controls(application().getDetectionConfigurationPanel()));
         Map<String, JComponent> inputs = controls.entrySet().stream()
                 .collect(Collectors.toMap(Map.Entry::getKey, entry -> entry.getValue().input(), (first, second) -> first, LinkedHashMap::new));
-        assertEquals("80 engine fields, 13 application fields and the rejection preset", 94, inputs.size());
+        assertEquals("80 engine fields, 14 application fields and the rejection preset", 95, inputs.size());
         for (String hidden : Set.of("linearityMaxConcentrationDrift", "linearityMinRangeMag", "linearityMaxFrameSlope",
                 "linearityMaxFailingFrameFraction", "variableLimitedMinAmplitudeMag", "variableAmplitudeNoiseFactor",
                 "variableMinSplitHalfCorrelation", "variableMaxApertureAmplitudeDifference",
@@ -79,6 +79,7 @@ public class AllTypedSettingsMechanicsTest extends MechanicsTestCase {
                 Map.entry("autoStretchWhiteSigma", false),
                 Map.entry("gifBlinkSpeedMs", false),
                 Map.entry("enhancedStack", false),
+                Map.entry("evenAnimationFrames", false),
                 Map.entry("streakLineScaleFactor", true),
                 Map.entry("streakCentroidBoxRadius", true),
                 Map.entry("pointSourceMinBoxRadius", true),
