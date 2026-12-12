@@ -6,6 +6,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
@@ -157,12 +158,27 @@ public final class AdesPsv {
      * lines. A tracklet ID may appear in several blocks: within one submission it names one object.
      */
     public static String write(List<Block> blocks) {
+        return write(blocks, Map.of());
+    }
+
+    /**
+     * An observation's photometry for the file: its magnitude and uncertainty, the ADES band code and the catalogue
+     * the magnitude is calibrated on (an ADES {@code photCat} code).
+     */
+    public record Photometry(double mag, double rmsMag, String band, String photCat) { }
+
+    /**
+     * The PSV text of several observation blocks with the magnitudes of {@code photometry}: a block where any
+     * observation has one gets the {@code mag}, {@code rmsMag}, {@code band} and {@code photCat} fields, left empty for
+     * the observations without one.
+     */
+    public static String write(List<Block> blocks, Map<MpcObservation, Photometry> photometry) {
         var out = new StringBuilder("# version=").append(VERSION).append('\n');
-        for (Block block : blocks) appendBlock(out, block.context(), block.tracklets());
+        for (Block block : blocks) appendBlock(out, block.context(), block.tracklets(), photometry);
         return out.toString();
     }
 
-    private static void appendBlock(StringBuilder out, Context context, List<Tracklet> tracklets) {
+    private static void appendBlock(StringBuilder out, Context context, List<Tracklet> tracklets, Map<MpcObservation, Photometry> photometry) {
         out.append("# observatory\n! mpcCode ").append(context.stationCode().trim()).append('\n');
         out.append("# submitter\n! name ").append(context.submitter().trim()).append('\n');
         names(out, "observers", context.observers());
@@ -172,7 +188,7 @@ public final class AdesPsv {
                 .append("! detector ").append(context.detector().trim()).append('\n');
         out.append("# software\n! astrometry SpacePixels\n");
         if (!blank(context.comment())) out.append("# comment\n! line ").append(context.comment().trim().replace('\n', ' ')).append('\n');
-        appendData(out, context, tracklets, false);
+        appendData(out, context, tracklets, false, photometry);
     }
 
     /**
@@ -184,24 +200,40 @@ public final class AdesPsv {
     public static String writeObservations(Context context, List<Tracklet> tracklets) {
         var out = new StringBuilder("# version=").append(VERSION).append('\n');
         out.append("# observatory\n! mpcCode ").append(context.stationCode().trim()).append('\n');
-        appendData(out, context, tracklets, true);
+        appendData(out, context, tracklets, true, Map.of());
         return out.toString();
     }
 
     /** The keyword line and one data line per observation. */
-    private static void appendData(StringBuilder out, Context context, List<Tracklet> tracklets, boolean forOrbitProgram) {
-        out.append(row("permID", "provID", "trkSub", "mode", "stn", "obsTime", "ra", "dec", "rmsRA", "rmsDec", "astCat", "exp", "notes"))
+    private static void appendData(StringBuilder out, Context context, List<Tracklet> tracklets, boolean forOrbitProgram,
+                                   Map<MpcObservation, Photometry> photometry) {
+        boolean withMagnitudes = tracklets.stream().anyMatch(t -> t.observations().stream().anyMatch(photometry::containsKey));
+        out.append(withMagnitudes
+                ? row(WIDTHS_WITH_MAGNITUDES, "permID", "provID", "trkSub", "mode", "stn", "obsTime", "ra", "dec", "rmsRA", "rmsDec", "astCat",
+                        "mag", "rmsMag", "band", "photCat", "exp", "notes")
+                : row("permID", "provID", "trkSub", "mode", "stn", "obsTime", "ra", "dec", "rmsRA", "rmsDec", "astCat", "exp", "notes"))
                 .append('\n');
         for (Tracklet t : tracklets) {
             for (MpcObservation o : t.observations()) {
                 String astCat = forOrbitProgram && !AstrometricReduction.GAIA_DR3.equals(o.astCat()) ? "UNK" : text(o.astCat());
-                out.append(row(text(t.permID()), text(t.provID()), blank(t.permID()) && blank(t.provID()) ? t.trkSub() : text(t.trkSub()),
+                String exp = o.exposureMillis() >= 1000 ? Long.toString(Math.round(o.exposureMillis() / 1000.0))
+                        : o.exposureMillis() > 0 ? String.format(Locale.US, "%.3f", o.exposureMillis() / 1000.0) : "";
+                List<String> fields = new ArrayList<>(List.of(text(t.permID()), text(t.provID()),
+                        blank(t.permID()) && blank(t.provID()) ? t.trkSub() : text(t.trkSub()),
                         context.mode(), context.stationCode().trim(), OBS_TIME.format(Instant.ofEpochMilli(o.midpointMillis())),
                         ra(o.raDegrees()), String.format(Locale.US, "%+.7f", o.decDegrees()),
                         String.format(Locale.US, "%.3f", reported(o.rmsRaArcsec())), String.format(Locale.US, "%.3f", reported(o.rmsDecArcsec())),
-                        astCat, o.exposureMillis() >= 1000 ? Long.toString(Math.round(o.exposureMillis() / 1000.0))
-                                : o.exposureMillis() > 0 ? String.format(Locale.US, "%.3f", o.exposureMillis() / 1000.0) : "",
-                        text(o.notes()))).append('\n');
+                        astCat));
+                if (withMagnitudes) {
+                    Photometry p = photometry.get(o);
+                    fields.add(p == null ? "" : String.format(Locale.US, "%.2f", p.mag()));
+                    fields.add(p == null ? "" : String.format(Locale.US, "%.2f", Math.max(0.01, p.rmsMag())));
+                    fields.add(p == null ? "" : text(p.band()));
+                    fields.add(p == null ? "" : text(p.photCat()));
+                }
+                fields.add(exp);
+                fields.add(text(o.notes()));
+                out.append(row(withMagnitudes ? WIDTHS_WITH_MAGNITUDES : WIDTHS, fields.toArray(String[]::new))).append('\n');
             }
         }
     }
@@ -213,13 +245,20 @@ public final class AdesPsv {
 
     /** The ADES default PSV widths of these fields (chapter 5.1); values are padded, never cut. */
     private static final int[] WIDTHS = {7, 11, 8, 4, 4, 23, 11, 11, 5, 6, 8, 4, 5};
+    /** The same with the photometry fields mag, rmsMag, band and photCat after astCat. */
+    private static final int[] WIDTHS_WITH_MAGNITUDES = {7, 11, 8, 4, 4, 23, 11, 11, 5, 6, 8, 5, 6, 4, 8, 4, 5};
 
     /** One pipe-separated line, each field padded to its default width. */
     private static String row(String... fields) {
+        return row(WIDTHS, fields);
+    }
+
+    /** One pipe-separated line, each field padded to the given widths. */
+    private static String row(int[] widths, String... fields) {
         var line = new StringBuilder();
         for (int i = 0; i < fields.length; i++) {
             if (i > 0) line.append('|');
-            line.append(String.format(Locale.US, "%-" + WIDTHS[i] + "s", fields[i]));
+            line.append(String.format(Locale.US, "%-" + widths[i] + "s", fields[i]));
         }
         return line.toString().stripTrailing();
     }

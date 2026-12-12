@@ -4,7 +4,15 @@ import eu.startales.spacepixels.board.Cutouts;
 import eu.startales.spacepixels.fits.FitsFileInformation;
 import eu.startales.spacepixels.fits.FitsImportService;
 import eu.startales.spacepixels.mpc.AdesPsv;
+import eu.startales.spacepixels.fits.WcsSolutionResolver;
 import eu.startales.spacepixels.mpc.AdesValidation;
+import eu.startales.spacepixels.mpc.AstrometricReduction;
+import eu.startales.spacepixels.mpc.GaiaMagnitudes;
+import eu.startales.spacepixels.platesolve.PlateSolutionCorrection;
+import eu.startales.spacepixels.skycatalog.PhotometryStars;
+import eu.startales.spacepixels.skycatalog.SkyCatalogue;
+import eu.startales.spacepixels.skycatalog.SkyCatalogueClient;
+import eu.startales.spacepixels.skycatalog.SkyCatalogueStore;
 import eu.startales.spacepixels.mpc.FaintMoverSubStacks;
 import eu.startales.spacepixels.mpc.IdentificationChecks;
 import eu.startales.spacepixels.mpc.LinkedExport;
@@ -334,6 +342,14 @@ final class StampSteps {
      * MPC's checks would object to (among them a tracklet ID given twice).
      */
     static Map<String, Object> write(Workspace workspace, List<Part> parts, File out) throws Exception {
+        return write(workspace, parts, out, false, null);
+    }
+
+    /**
+     * As {@link #write(Workspace, List, File)}, with each observation's Gaia G magnitude measured on the frames it came
+     * from when {@code magnitudes} is set ({@link GaiaMagnitudes}); what was measured is listed under {@code magnitudes}.
+     */
+    static Map<String, Object> write(Workspace workspace, List<Part> parts, File out, boolean magnitudes, PrintStream log) throws Exception {
         List<AdesPsv.Tracklet> tracklets = new ArrayList<>();
         Map<MpcObservation, String> sessionOf = new HashMap<>();
         List<Map<String, Object>> objects = new ArrayList<>(), leftOut = new ArrayList<>();
@@ -356,9 +372,14 @@ final class StampSteps {
         for (AdesPsv.Block block : blocks) contextProblems.addAll(AdesPsv.contextProblems(block.context()));
         problems.addAll(contextProblems);
         problems.addAll(AdesPsv.trackletProblems(tracklets));
-        Files.writeString(out.toPath(), AdesPsv.write(blocks), StandardCharsets.UTF_8);
+        List<Map<String, Object>> measured = new ArrayList<>();
+        Map<MpcObservation, AdesPsv.Photometry> photometry = magnitudes
+                ? magnitudes(workspace, tracklets, sessionOf, measured, log == null ? new PrintStream(java.io.OutputStream.nullOutputStream()) : log)
+                : Map.of();
+        Files.writeString(out.toPath(), AdesPsv.write(blocks, photometry), StandardCharsets.UTF_8);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("file", out.getPath());
+        if (magnitudes) result.put("magnitudes", measured);
         result.put("objects", objects);
         if (contextFile != null) {
             List<Map<String, Object>> described = new ArrayList<>();
@@ -375,4 +396,105 @@ final class StampSteps {
         result.put("problems", problems);
         return result;
     }
+
+    /** A session's inputs for the magnitudes, or why it has none. */
+    private record MagnitudeSession(GaiaMagnitudes.Session session, GaiaMagnitudes.DeeperStars deeper, String problem) { }
+
+    /**
+     * Measures the Gaia G magnitude of every observation of the tracklets on its session's frames, per object and
+     * session, and lists for each what was measured (in {@code measured}).
+     */
+    static Map<MpcObservation, AdesPsv.Photometry> magnitudes(Workspace workspace, List<AdesPsv.Tracklet> tracklets,
+                                                              Map<MpcObservation, String> sessionOf, List<Map<String, Object>> measured,
+                                                              PrintStream log) {
+        Map<MpcObservation, AdesPsv.Photometry> photometry = new HashMap<>();
+        Map<String, MagnitudeSession> sessions = new HashMap<>();
+        for (AdesPsv.Tracklet t : tracklets) {
+            Map<String, List<MpcObservation>> bySession = new LinkedHashMap<>();
+            for (MpcObservation o : t.observations()) {
+                String session = sessionOf.get(o);
+                if (session != null) bySession.computeIfAbsent(session, k -> new ArrayList<>()).add(o);
+            }
+            String name = t.permID() != null && !t.permID().isBlank() ? t.permID().trim()
+                    : t.provID() != null && !t.provID().isBlank() ? t.provID().trim() : t.trkSub();
+            for (var entry : bySession.entrySet()) {
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("object", name);
+                m.put("session", entry.getKey());
+                m.put("observations", entry.getValue().size());
+                MagnitudeSession inputs = sessions.computeIfAbsent(entry.getKey(), k -> magnitudeSession(workspace, k));
+                if (inputs.problem() != null) {
+                    m.put("measured", 0);
+                    m.put("notes", List.of(inputs.problem()));
+                    measured.add(m);
+                    continue;
+                }
+                log.println(name + ": magnitudes on " + entry.getKey());
+                try {
+                    GaiaMagnitudes.Result result = GaiaMagnitudes.measure(inputs.session(), entry.getValue(), inputs.deeper(), () -> false);
+                    result.magnitudes().forEach((o, g) -> photometry.put(o,
+                            new AdesPsv.Photometry(g.mag(), g.rms(), GaiaMagnitudes.BAND, AstrometricReduction.GAIA_DR3)));
+                    m.put("measured", result.magnitudes().size());
+                    m.put("comparisonStars", result.comparisonStars());
+                    if (Double.isFinite(result.colourTerm())) m.put("colourTerm", Math.round(result.colourTerm() * 1000) / 1000.0);
+                    List<Double> values = new ArrayList<>();
+                    for (var g : result.magnitudes().values()) values.add(Math.round(g.mag() * 100) / 100.0);
+                    m.put("g", values);
+                    if (!result.notes().isEmpty()) m.put("notes", result.notes());
+                } catch (Exception failure) {
+                    m.put("measured", 0);
+                    m.put("notes", List.of("The magnitudes could not be measured: " + failure.getMessage()));
+                }
+                measured.add(m);
+            }
+        }
+        return photometry;
+    }
+
+    /** The frames, plate solution and Gaia stars of a session for the magnitudes, or why it has none. */
+    private static MagnitudeSession magnitudeSession(Workspace workspace, String name) {
+        try {
+            File folder = workspace.sessions(List.of(name)).getFirst().prepared();
+            FitsFileInformation[] files;
+            try (FitsImportService importer = new FitsImportService(folder, null)) { files = importer.readHeaders(); }
+            var resolved = WcsSolutionResolver.resolveUncorrected(null, files);
+            PlateSolutionCorrection correction = PlateSolutionCorrection.load(folder);
+            var reduction = AstrometricReduction.create(resolved == null ? null : resolved.getTransformer(), correction, files);
+            if (reduction.reduction() == null) return new MagnitudeSession(null, null, reduction.problem());
+            SkyCatalogue catalogue = SkyCatalogueStore.load(folder);
+            if (catalogue == null) return new MagnitudeSession(null, null, "The session has no saved Gaia catalogue.");
+            if (!reduction.reduction().isMpcAdesAccepted()) {
+                return new MagnitudeSession(null, null, "Magnitudes are calibrated on Gaia DR3 only.");
+            }
+            FitsFileInformation middle = files[files.length / 2];
+            var wcs = correction.apply(resolved.getTransformer(), middle.getFileName(), middle.getSizeWidth(), middle.getSizeHeight());
+            var session = new GaiaMagnitudes.Session(files, wcs, PhotometryStars.candidates(catalogue), catalogue.gaiaEpochMillis(),
+                    GaiaMagnitudes.fromFiles(files), Double.NaN);
+            GaiaMagnitudes.DeeperStars deeper = null;
+            if (catalogue.field != null && catalogue.field.widthDeg * catalogue.field.heightDeg <= DEEPER_FIELD_SQUARE_DEGREES) {
+                List<SkyCatalogue.Star> fetched = new ArrayList<>();
+                boolean[] tried = {false};
+                deeper = () -> {
+                    if (!tried[0]) {
+                        tried[0] = true;
+                        try {
+                            fetched.addAll(new SkyCatalogueClient(workspace.config()).fetchStars(catalogue.field, DEEPER_STARS, catalogue.gaiaRelease()));
+                        } catch (InterruptedException interrupted) {
+                            Thread.currentThread().interrupt();
+                            throw new java.io.IOException("interrupted", interrupted);
+                        }
+                    }
+                    return fetched;
+                };
+            }
+            return new MagnitudeSession(session, deeper, null);
+        } catch (Exception failure) {
+            return new MagnitudeSession(null, null, "The session's frames could not be read: " + failure.getMessage());
+        }
+    }
+
+    /** Gaia depth fetched for comparison stars when the saved catalogue has too few usable ones, as the window does. */
+    static final double DEEPER_STARS = 20.0;
+    /** Largest field, in square degrees, for that fetch. */
+    static final double DEEPER_FIELD_SQUARE_DEGREES = 1.0;
 }

@@ -31,7 +31,7 @@ public final class SpacePixelsCli {
     /** Version of the JSON output's layout. */
     static final int SCHEMA_VERSION = 1;
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().serializeNulls().create();
-    private static final Set<String> FLAGS = Set.of("html", "data-only", "again", "help", "keep-intermediates", "measure-faint-movers", "refresh", "all-pairs", "all-observations", "one-object", "check-schema", "no-video", "no-pdf", "no-stack", "no-search", "include", "clear", "whole-ellipse", "link-reports", "all", "stack");
+    private static final Set<String> FLAGS = Set.of("html", "data-only", "again", "help", "keep-intermediates", "measure-faint-movers", "refresh", "all-pairs", "all-observations", "one-object", "check-schema", "no-magnitudes", "no-video", "no-pdf", "no-stack", "no-search", "include", "clear", "whole-ellipse", "link-reports", "all", "stack");
 
     /** Not instantiated. */
     private SpacePixelsCli() { }
@@ -317,7 +317,7 @@ public final class SpacePixelsCli {
             case "export": {
                 if (a.option("out") == null) throw new CliException(CliException.INVALID_INPUT, "export needs --out <file.psv>.");
                 File out = new File(a.option("out"));
-                document.putAll(StampSteps.write(workspace, exportParts(workspace, a, log), out));
+                document.putAll(StampSteps.write(workspace, exportParts(workspace, a, log), out, !a.flag("no-magnitudes"), log));
                 String psv = Files.readString(out.toPath(), StandardCharsets.UTF_8);
                 if (a.flag("check-schema") || a.option("test-mpc") != null) document.put("schema", StampSteps.checkSchema(psv));
                 if (a.option("test-mpc") != null) {

@@ -112,4 +112,21 @@ public class AdesPsvTest {
                 && problem.contains("km from the observing site (30.170° N, 70.807° E)"));
         assertEquals("no site, nothing to compare", null, AdesPsv.stationProblem(w84, null));
     }
+
+    /** Magnitudes add mag, rmsMag, band and photCat to the block; an observation without one leaves them empty. */
+    @Test
+    public void writesMagnitudesWhenThereAreSome() {
+        var measured = new MpcObservation(1, TIME, 120_000, 10, 20, 357.2, -1.8, 0.05, 0.05, "Gaia3", "");
+        var faint = new MpcObservation(2, TIME + 600_000, 120_000, 12, 20, 357.21, -1.8, 0.05, 0.05, "Gaia3", "");
+        var block = new AdesPsv.Block(CONTEXT, List.of(new AdesPsv.Tracklet(null, null, "S082403", List.of(measured, faint))));
+        String psv = AdesPsv.write(List.of(block), java.util.Map.of(measured, new AdesPsv.Photometry(22.614, 0.0849, "G", "Gaia3")));
+        String[] lines = psv.split("\n");
+        assertEquals(List.of("permID", "provID", "trkSub", "mode", "stn", "obsTime", "ra", "dec", "rmsRA", "rmsDec", "astCat",
+                "mag", "rmsMag", "band", "photCat", "exp", "notes"), List.of(lines[lines.length - 3].split("\\|")).stream().map(String::trim).toList());
+        String[] first = lines[lines.length - 2].split("\\|", -1), second = lines[lines.length - 1].split("\\|", -1);
+        assertEquals(List.of("22.61", "0.08", "G", "Gaia3", "120"), List.of(first[11].trim(), first[12].trim(), first[13].trim(), first[14].trim(), first[15].trim()));
+        assertEquals(List.of("", "", "", ""), List.of(second[11].trim(), second[12].trim(), second[13].trim(), second[14].trim()));
+        assertEquals("without magnitudes the columns are not written", AdesPsv.write(List.of(block)), AdesPsv.write(List.of(block), java.util.Map.of()));
+        assertTrue(!AdesPsv.write(List.of(block)).contains("rmsMag"));
+    }
 }

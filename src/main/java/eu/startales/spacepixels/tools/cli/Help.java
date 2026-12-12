@@ -152,7 +152,7 @@ final class Help {
                       first, middle and last frames of its path and the mean of all its frames shifted along the path.""";
             case "export": return """
                     export [<session/report#id>...] --out <file.psv> [--one-object] [--object <name,...>]
-                           [--all-observations] [--check-schema] [--test-mpc <e-mail>] [--workspace <folder>]
+                           [--all-observations] [--no-magnitudes] [--check-schema] [--test-mpc <e-mail>] [--workspace <folder>]
                       Writes the objects' observations as an MPC ADES PSV file (the observations ticked in the
                       window, else six spread ones, unless --all-observations), with the submission details of your
                       SpacePixels settings, and lists what the MPC's checks would object to, and an object sent as a
@@ -164,6 +164,9 @@ final class Help {
                       more from the same site, and a completed known-object check ('identify --object <name>') with no
                       agreeing unrelated known object; the others are listed as left out. Several objects
                       (--object A,B,C) go into one file, each its own tracklet.
+                      Each observation gets its Gaia G magnitude, measured on the frames it came from and calibrated on
+                      the Gaia stars of those frames (fainter ones to G 20 are fetched when the saved catalogue has too
+                      few unsaturated stars); --no-magnitudes leaves them out.
                       --check-schema: checks the file against the official ADES schema (fetched once).
                       --test-mpc: also sends a file that passes to the MPC's test service, which checks it like a real
                       submission and never processes it, with this e-mail address; the submission ID is printed and

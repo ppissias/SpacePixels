@@ -378,7 +378,7 @@ Writes a PNG per object into the prepared session's `stamps` folder: cut-outs of
 
 ```
 spacepixels-cli export [<session/report#id>...] --out <file.psv> [--one-object] [--object <name,...>]
-                       [--all-observations] [--check-schema] [--test-mpc <e-mail>] [--workspace <folder>]
+                       [--all-observations] [--no-magnitudes] [--check-schema] [--test-mpc <e-mail>] [--workspace <folder>]
 ```
 
 Writes the objects' observations as an MPC ADES PSV file: the observations ticked in the Asteroids & Comets window, else six spread over each object's arc as the window chooses them, or all with `--all-observations`. Faint movers are measured in sub-stacks when the window has not measured them. A known numbered or provisionally designated object is named so; any other gets its tracklet ID, the same the window gives it. A designation you entered under **At the MPC** in the window names the object, and a night marked submitted there is noted.
@@ -412,6 +412,8 @@ A group's optional `program`, the observing program the frames belong to, is not
   "notes": ["night1/detections_1#T9: 2 nights in one tracklet, S082100. The MPC gives the nights of one unidentified object one designation only within one submission."],
   "problems": [] }
 ```
+
+Each observation gets a magnitude in Gaia G (ADES `mag`, `rmsMag`, `band` G and `photCat` Gaia3), which the MPC asks for, above all with archival astrometry. It is measured on the frames the position came from (its own frame, or a sub-stack's frames), with the same aperture as the unsaturated Gaia DR3 stars of those frames, and taken at the Sun's colour with a colour term fitted to the stars. When the saved catalogue has too few unsaturated stars, as on a large telescope, Gaia stars to G 20 are fetched for it. A stack's frames that stand far out (a cosmic ray, a star left behind) are left out. An observation too faint (signal-to-noise below 3) or without enough comparison stars has none. `magnitudes` lists, per object and session, how many were measured, the comparison stars, the colour term and the values. `--no-magnitudes` leaves them out.
 
 `--check-schema` checks the file against the official ADES submission schema, fetched once from the IAU's ADES repository into your home folder as the window does, and adds `schema` (`valid` and the schema's `problems`). `--test-mpc <e-mail>` also sends a file that passes to the MPC's test service, which checks it as a real submission would be checked and never processes it; the e-mail address goes with it. `mpcTest` gives the HTTP `status`, the `submissionId` the MPC answered with and its `reply`; with `--object`, the test is kept in each object's file, and [`evidence`](#evidence) lists it. The command never sends anything to the real MPC service: submitting stays your step.
 

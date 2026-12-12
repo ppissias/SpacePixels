@@ -75,7 +75,7 @@ final class EvidenceSteps {
         File adesFile = File.createTempFile("evidence", ".psv");
         String ades;
         try {
-            Map<String, Object> export = StampSteps.write(workspace, parts, adesFile);
+            Map<String, Object> export = StampSteps.write(workspace, parts, adesFile, true, log);
             ades = Files.readString(adesFile.toPath(), StandardCharsets.UTF_8);
             result.put("exportProblems", export.get("problems"));
             if (export.containsKey("placesLeftOut")) result.put("placesLeftOut", export.get("placesLeftOut"));
