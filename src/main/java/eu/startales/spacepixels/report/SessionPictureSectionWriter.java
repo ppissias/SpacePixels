@@ -240,11 +240,11 @@ final class SessionPictureSectionWriter {
             count++;
         }
         for (var candidate : context.faintMoverPresentation) {
-            circle(svg, candidate.x(), candidate.y(), marker, FindingCategory.FAINT_MOVER.color(), candidate.id(), true);
+            faintMover(svg, candidate, marker, offset, FindingCategory.FAINT_MOVER.color());
             count++;
         }
         for (var candidate : context.trailedFaintMoverPresentation) {
-            circle(svg, candidate.x(), candidate.y(), marker, FindingCategory.TRAILED_FAINT_MOVER.color(), candidate.id(), true);
+            faintMover(svg, candidate, marker, offset, FindingCategory.TRAILED_FAINT_MOVER.color());
             count++;
         }
         index = 1;
@@ -295,6 +295,33 @@ final class SessionPictureSectionWriter {
         }
         svg.append("</g>");
         return count;
+    }
+
+    /**
+     * A faint mover's fitted path: a dashed line from its first to its last fitted position with a dot at each end,
+     * linked to its card; a dashed ring at its reference position when there is no path.
+     */
+    private static void faintMover(StringBuilder svg, FaintMoverPresentation.Entry candidate, double marker, double offset, Color color) {
+        var path = candidate.fittedPositions();
+        if (path == null || path.size() < 2) {
+            circle(svg, candidate.x(), candidate.y(), marker, color, candidate.id(), true);
+            return;
+        }
+        var first = path.getFirst();
+        var last = path.getLast();
+        String colour = hex(color);
+        svg.append("<g data-category='").append(candidate.id().replaceAll("[0-9]+$", "")).append("'>");
+        StringBuilder shape = new StringBuilder(String.format(Locale.US,
+                "<line x1='%.1f' y1='%.1f' x2='%.1f' y2='%.1f' stroke='%s' stroke-width='2' stroke-dasharray='6 4' vector-effect='non-scaling-stroke'/>",
+                first.x() + 0.5, first.y() + 0.5, last.x() + 0.5, last.y() + 0.5, colour));
+        for (var end : List.of(first, last)) {
+            shape.append(String.format(Locale.US,
+                    "<circle cx='%.1f' cy='%.1f' r='%.1f' fill='%s' stroke='#ffffff' stroke-width='1' vector-effect='non-scaling-stroke'/>",
+                    end.x() + 0.5, end.y() + 0.5, Math.max(2, marker / 3), colour));
+        }
+        svg.append(ReportPresentation.linkLabel(candidate.id(), shape.toString()));
+        label(svg, first.x() + 0.5 + offset, first.y() + 0.5 - offset, candidate.id(), "#ffffff");
+        svg.append("</g>");
     }
 
     private static void circle(StringBuilder svg, double x, double y, double radius, Color color, String label, boolean dashed) {

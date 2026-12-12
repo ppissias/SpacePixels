@@ -124,6 +124,13 @@ final class ReportData {
         }
         List<Finding> output = new ArrayList<>();
         tracks(output, context, context.movingTargets);
+        // Faint movers follow the moving-object tracks, as on the Overview.
+        for (var candidate : faintMovers) {
+            add(output, context, candidate.id(), candidate.x(), candidate.y(), List.of(), null, "Unverified");
+        }
+        for (var candidate : trailedFaintMovers) {
+            add(output, context, candidate.id(), candidate.x(), candidate.y(), List.of(), null, "Unverified");
+        }
         tracks(output, context, context.streakTracks);
         tracks(output, context, context.singleStreaks);
         for (int i = 0; i < context.anomalies.size(); i++) {
@@ -133,12 +140,6 @@ final class ReportData {
         for (int i = 0; i < context.slowMoverCandidates.size(); i++) {
             var a = context.slowMoverCandidates.get(i);
             add(output, context, FindingCategory.SLOW_MOVER.id(i + 1), a.x, a.y, List.of(), null, "Candidate");
-        }
-        for (var candidate : faintMovers) {
-            add(output, context, candidate.id(), candidate.x(), candidate.y(), List.of(), null, "Unverified");
-        }
-        for (var candidate : trailedFaintMovers) {
-            add(output, context, candidate.id(), candidate.x(), candidate.y(), List.of(), null, "Unverified");
         }
         for (int i = 0; i < context.localRescueCandidates.size(); i++) {
             var a = context.localRescueCandidates.get(i);

@@ -315,15 +315,40 @@ final class ReportMaps {
     }
 
 
-    /** Draws a fitted reference position without manufacturing a per-frame detected object. */
+    /**
+     * Draws a faint mover's fitted path as a dashed line from its first to its last fitted position, with a dot at each
+     * end, without manufacturing per-frame detected objects; a ring at the reference position when there is no path.
+     */
     private static void drawFaintMoverCandidate(Graphics2D graphics, FaintMoverPresentation.Entry candidate) {
-        int x = (int) Math.round(candidate.x()), y = (int) Math.round(candidate.y());
-        graphics.setColor((candidate.isTrailed() ? FindingCategory.TRAILED_FAINT_MOVER : FindingCategory.FAINT_MOVER).color());
-        graphics.setStroke(new BasicStroke(2.5f));
-        graphics.drawOval(x - 20, y - 20, 40, 40);
+        Color colour = (candidate.isTrailed() ? FindingCategory.TRAILED_FAINT_MOVER : FindingCategory.FAINT_MOVER).color();
+        graphics.setColor(colour);
+        var path = candidate.fittedPositions();
+        int labelX, labelY;
+        if (path != null && path.size() >= 2) {
+            var first = path.getFirst();
+            var last = path.getLast();
+            graphics.setStroke(new BasicStroke(2.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 1f, new float[]{9f, 6f}, 0f));
+            graphics.draw(new java.awt.geom.Line2D.Double(first.x(), first.y(), last.x(), last.y()));
+            graphics.setStroke(new BasicStroke(1.5f));
+            for (var end : List.of(first, last)) {
+                int ex = (int) Math.round(end.x()), ey = (int) Math.round(end.y());
+                graphics.setColor(colour);
+                graphics.fillOval(ex - 5, ey - 5, 10, 10);
+                graphics.setColor(Color.WHITE);
+                graphics.drawOval(ex - 5, ey - 5, 10, 10);
+            }
+            labelX = (int) Math.round(first.x()) + 15;
+            labelY = (int) Math.round(first.y()) - 15;
+        } else {
+            int x = (int) Math.round(candidate.x()), y = (int) Math.round(candidate.y());
+            graphics.setStroke(new BasicStroke(2.5f));
+            graphics.drawOval(x - 20, y - 20, 40, 40);
+            labelX = x + 25;
+            labelY = y - 25;
+        }
         graphics.setColor(Color.WHITE);
         graphics.setFont(new Font("Segoe UI", Font.BOLD, 18));
-        graphics.drawString(candidate.id(), x + 25, y - 25);
+        graphics.drawString(candidate.id(), labelX, labelY);
     }
 
     private static void drawSingleFindingMarker(Graphics2D g2d, DetectedObject pt, Color color, String label, int radius) {
