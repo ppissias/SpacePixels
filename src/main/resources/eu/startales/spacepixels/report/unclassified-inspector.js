@@ -9,6 +9,8 @@ const metadata=panel.querySelector('#unclassified-metadata');
 const canvas=panel.querySelector('#unclassified-cutout');
 const markers=Array.from(panel.querySelectorAll('.unclassified-marker'));
 let selected=null;
+/* Two ticks, from the left and from above, that leave the object clear: a white underlay, then the colour. */
+function ticks(context,x,y,colour,width){const gap=9,length=12;for(const [style,lineWidth] of [['#ffffff',width+2],[colour,width]]){context.strokeStyle=style;context.lineWidth=lineWidth;context.beginPath();context.moveTo(x-gap-length,y);context.lineTo(x-gap,y);context.moveTo(x,y-gap-length);context.lineTo(x,y-gap);context.stroke();}}
 function setDetails(marker){
 const data=marker.dataset;
 const rows=[['Status','UNCLASSIFIED'],['Transient ID',data.id],['Frame',data.frame+' (index '+data.index+')'],['Timestamp',data.time],['Source file',data.filename],['X',data.x],['Y',data.y],['Peak sigma',data.peak],['Integrated sigma',data.integrated],['Total flux',data.flux],['Pixel count',data.pixels],['Elongation',data.elongation],['FWHM',data.fwhm]];
@@ -27,8 +29,7 @@ context.drawImage(image,left,top,sourceWidth,sourceHeight,0,0,canvas.width,canva
 const footprint=marker.parentElement.querySelector('.unclassified-footprint');
 if(footprint){context.save();context.setTransform(canvas.width/sourceWidth,0,0,canvas.height/sourceHeight,-left*canvas.width/sourceWidth,-top*canvas.height/sourceHeight);context.fillStyle=marker.getAttribute('stroke');context.globalAlpha=.85;context.fill(new Path2D(footprint.getAttribute('d')));context.restore();}
 const markerX=(x-left)*canvas.width/sourceWidth;const markerY=(y-top)*canvas.height/sourceHeight;
-context.strokeStyle='#ffffff';context.lineWidth=3;context.beginPath();context.arc(markerX,markerY,13,0,Math.PI*2);context.stroke();
-context.strokeStyle=marker.getAttribute('stroke');context.lineWidth=2;context.beginPath();context.arc(markerX,markerY,17,0,Math.PI*2);context.stroke();
+ticks(context,markerX,markerY,marker.getAttribute('stroke'),2);
 }
 const controls=panel.querySelector('#unclassified-cutout-controls');const playButton=panel.querySelector('#unclassified-play');
 const viewButton=panel.querySelector('#unclassified-view');const note=panel.querySelector('#unclassified-cutout-note');
@@ -42,7 +43,7 @@ context.clearRect(0,0,canvas.width,canvas.height);context.imageSmoothingEnabled=
 context.drawImage(strip,0,frame*h,w,h,0,0,canvas.width,canvas.height);
 const markerX=(Number(data.x)-Number(data.stripLeft))*canvas.width/w;const markerY=(Number(data.y)-Number(data.stripTop))*canvas.height/h;
 const detection=frame===Number(data.stripDetection);
-context.strokeStyle=detection?marker.getAttribute('stroke'):'rgba(255,255,255,.55)';context.lineWidth=detection?3:1.5;context.beginPath();context.arc(markerX,markerY,17,0,Math.PI*2);context.stroke();
+if(detection){ticks(context,markerX,markerY,marker.getAttribute('stroke'),3);}else{context.strokeStyle='rgba(255,255,255,.55)';context.lineWidth=1.5;context.beginPath();context.moveTo(markerX-21,markerY);context.lineTo(markerX-9,markerY);context.moveTo(markerX,markerY-21);context.lineTo(markerX,markerY-9);context.stroke();}
 const frames=data.stripFrames.split(',').map(Number);const offset=frames[frame]-frames[Number(data.stripDetection)];const label='Frame '+frames[frame]+(offset===0?' · detection':' ('+(offset>0?'+':'')+offset+')');
 context.font='bold 14px sans-serif';const textWidth=context.measureText(label).width;context.fillStyle='rgba(10,12,20,.75)';context.fillRect(6,6,textWidth+12,22);
 context.fillStyle=detection?marker.getAttribute('stroke'):'#ffffff';context.fillText(label,12,22);

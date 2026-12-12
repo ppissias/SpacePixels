@@ -58,6 +58,14 @@ public final class EvidencePictures {
      * scale bar and north and east. A missing stack is drawn as an empty tile.
      */
     public static BufferedImage tile(float[][] stack, int scale, boolean annotate, Night night) {
+        return tile(stack, scale, annotate, night, false);
+    }
+
+    /**
+     * As {@link #tile(float[][], int, boolean, Night)}; with {@code firstRowAtTop} the frame's first row is drawn at the
+     * top, as the detection report shows frames, instead of at the bottom, as FITS stores them.
+     */
+    public static BufferedImage tile(float[][] stack, int scale, boolean annotate, Night night, boolean firstRowAtTop) {
         int side = MotionStacks.TILE * scale;
         BufferedImage out = new BufferedImage(side, side, BufferedImage.TYPE_INT_RGB);
         Graphics2D g = out.createGraphics();
@@ -68,18 +76,30 @@ public final class EvidencePictures {
                 g.fillRect(0, 0, side, side);
                 return out;
             }
-            g.drawImage(Cutouts.render(stack), 0, 0, side, side, null);
+            g.drawImage(Cutouts.render(firstRowAtTop ? flipRows(stack) : stack), 0, 0, side, side, null);
             g.setColor(MARK);
             TickMarks.draw(g, side / 2.0, side / 2.0, scale);
-            if (annotate) annotate(g, side, side, scale, night);
+            if (annotate) annotate(g, side, side, scale, night, firstRowAtTop);
         } finally {
             g.dispose();
         }
         return out;
     }
 
+    /** The rows of a tile in the opposite order. */
+    private static float[][] flipRows(float[][] tile) {
+        float[][] out = new float[tile.length][];
+        for (int y = 0; y < tile.length; y++) out[y] = tile[tile.length - 1 - y];
+        return out;
+    }
+
     /** Draws the scale bar (bottom left) and north and east (top right) on a picture of {@code scale} screen pixels per frame pixel. */
     static void annotate(Graphics2D g, int width, int height, double scale, Night night) {
+        annotate(g, width, height, scale, night, false);
+    }
+
+    /** As {@link #annotate(Graphics2D, int, int, double, Night)}, for a picture with the frame's first row at the top or bottom. */
+    static void annotate(Graphics2D g, int width, int height, double scale, Night night, boolean firstRowAtTop) {
         if (night == null) return;
         g.setColor(Color.WHITE);
         if (night.pixelScaleArcsec() > 0) {
@@ -99,16 +119,16 @@ public final class EvidencePictures {
             // Room for an arm and its label on every side, whichever way the frame is turned.
             double reach = arm + g.getFontMetrics().getHeight() * 1.2;
             double ox = width - reach - 4, oy = reach + 4;
-            arrow(g, ox, oy, night.north(), arm, "N");
-            arrow(g, ox, oy, night.east(), arm, "E");
+            arrow(g, ox, oy, night.north(), arm, "N", firstRowAtTop);
+            arrow(g, ox, oy, night.east(), arm, "E", firstRowAtTop);
         }
     }
 
-    /** An arrow from (ox, oy) along a direction in frame pixels (y up), labelled at its tip. */
-    private static void arrow(Graphics2D g, double ox, double oy, double[] direction, double arm, String label) {
+    /** An arrow from (ox, oy) along a direction in frame pixels, labelled at its tip. */
+    private static void arrow(Graphics2D g, double ox, double oy, double[] direction, double arm, String label, boolean firstRowAtTop) {
         double len = Math.hypot(direction[0], direction[1]);
         if (!(len > 0)) return;
-        double ux = direction[0] / len, uy = -direction[1] / len;
+        double ux = direction[0] / len, uy = (firstRowAtTop ? direction[1] : -direction[1]) / len;
         g.setStroke(new BasicStroke(2f));
         g.draw(new Line2D.Double(ox, oy, ox + ux * arm, oy + uy * arm));
         var fm = g.getFontMetrics();
@@ -121,6 +141,11 @@ public final class EvidencePictures {
      * (for the report and the window); the third says why it is missing when it is.
      */
     public static BufferedImage trio(Night night, int scale) {
+        return trio(night, scale, false);
+    }
+
+    /** As {@link #trio(Night, int)}; with {@code firstRowAtTop} as the detection report shows frames. */
+    public static BufferedImage trio(Night night, int scale, boolean firstRowAtTop) {
         int side = MotionStacks.TILE * scale, gap = Math.max(6, 3 * scale), head = Math.max(18, 7 * scale);
         int width = 3 * side + 2 * gap;
         BufferedImage out = new BufferedImage(width, head + side, BufferedImage.TYPE_INT_RGB);
@@ -136,7 +161,7 @@ public final class EvidencePictures {
                 int x = c * (side + gap);
                 g.setColor(new Color(225, 225, 230));
                 g.drawString(TITLES.get(c), x + 2, head - 5);
-                g.drawImage(tile(stacks[c], scale, c == 0, night), x, head, null);
+                g.drawImage(tile(stacks[c], scale, c == 0, night, firstRowAtTop), x, head, null);
             }
             if (night.trio().clean() == null) {
                 g.setColor(new Color(200, 200, 205));

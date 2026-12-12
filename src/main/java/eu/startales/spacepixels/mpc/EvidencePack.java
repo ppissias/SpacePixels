@@ -11,6 +11,7 @@ package eu.startales.spacepixels.mpc;
 
 import eu.startales.spacepixels.evidence.EvidencePictures;
 import eu.startales.spacepixels.evidence.MotionStacks;
+import eu.startales.spacepixels.fits.ObservingSite;
 import eu.startales.spacepixels.report.GifSequenceWriter;
 
 import javax.imageio.ImageIO;
@@ -103,6 +104,39 @@ public final class EvidencePack {
 
     /** What was written: the folder, the two zips, and the parts left out with the reasons. */
     public record Written(File folder, File full, File small, List<String> leftOut) { }
+
+    /** The rate and position angle between a night's first and last positions, as text; null with fewer than two. */
+    public static String motion(List<MpcObservation> night) {
+        if (night.size() < 2) return null;
+        MpcObservation a = night.getFirst(), b = night.getLast();
+        double hours = (b.midpointMillis() - a.midpointMillis()) / 3.6e6;
+        if (!(hours > 0)) return null;
+        double dx = wrap(b.raDegrees() - a.raDegrees()) * Math.cos(Math.toRadians((a.decDegrees() + b.decDegrees()) / 2)) * 3600;
+        double dy = (b.decDegrees() - a.decDegrees()) * 3600;
+        double pa = (Math.toDegrees(Math.atan2(dx, dy)) + 360) % 360;
+        return String.format(java.util.Locale.ROOT, "%.1f″/h at %.0f°", Math.hypot(dx, dy) / hours, pa);
+    }
+
+    /**
+     * A reported position with its offset from the orbit seen from the site (NaN offsets without an orbit or a site),
+     * and the program and observers of its night (null when unknown).
+     */
+    public static Position position(MpcObservation o, FindOrb.Orbit orbit, ObservingSite site, String program, String observers) {
+        double dRa = Double.NaN, dDec = Double.NaN;
+        var predicted = orbit == null || site == null ? null
+                : RecoveryEphemeris.direction(orbit, Instant.ofEpochMilli(o.midpointMillis()), site);
+        if (predicted != null) {
+            dRa = wrap(o.raDegrees() - predicted.ra()) * Math.cos(Math.toRadians(o.decDegrees())) * 3600;
+            dDec = (o.decDegrees() - predicted.dec()) * 3600;
+        }
+        return new Position(Instant.ofEpochMilli(o.midpointMillis()), o.raDegrees(), o.decDegrees(),
+                AdesPsv.reported(o.rmsRaArcsec()), o.exposureMillis() / 1000.0, o.notes() != null && o.notes().contains("K"),
+                dRa, dDec, program, observers);
+    }
+
+    private static double wrap(double degrees) {
+        return degrees > 180 ? degrees - 360 : degrees < -180 ? degrees + 360 : degrees;
+    }
 
     /** The ffmpeg program: {@code given} when it is a file, else the first {@code ffmpeg} on the PATH, else null. */
     public static File findFfmpeg(File given) {
@@ -248,7 +282,7 @@ public final class EvidencePack {
     }
 
     /** The captioned steps of a night's animation, all the same size. */
-    static List<BufferedImage> steps(String object, NightEvidence n) {
+    public static List<BufferedImage> steps(String object, NightEvidence n) {
         MotionStacks.Steps s = n.steps();
         List<BufferedImage> frames = new ArrayList<>();
         int total = s.steps().size();

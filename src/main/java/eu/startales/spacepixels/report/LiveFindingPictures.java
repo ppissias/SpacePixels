@@ -77,8 +77,7 @@ public final class LiveFindingPictures {
             int localX = (int) Math.round(spot.x() - (centerX - size / 2));
             int localY = (int) Math.round(spot.y() - (centerY - size / 2));
             graphics.setColor(ring);
-            graphics.setStroke(new BasicStroke(2f));
-            graphics.drawOval(localX - ringRadius, localY - ringRadius, ringRadius * 2, ringRadius * 2);
+            eu.startales.spacepixels.evidence.TickMarks.draw(graphics, localX, localY, ringRadius / 3.5);
             if (label != null) {
                 graphics.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 11));
                 graphics.setColor(new Color(255, 255, 255, 230));

@@ -420,11 +420,8 @@ final class ResidualReviewSectionWriter {
                 if (hit != null) {
                     int localX = local(hit.x, cx);
                     int localY = local(hit.y, cy);
-                    g2d.setColor(new Color(color.getRed(), color.getGreen(), color.getBlue(), 90));
-                    g2d.fillOval(localX - 8, localY - 8, 16, 16);
                     g2d.setColor(color);
-                    g2d.setStroke(new BasicStroke(2f));
-                    g2d.drawOval(localX - 5, localY - 5, 10, 10);
+                    eu.startales.spacepixels.evidence.TickMarks.draw(g2d, localX, localY, 1);
                 }
                 if (sources.size() > 1) {
                     labelPanel(g2d, Integer.toString(index), color);

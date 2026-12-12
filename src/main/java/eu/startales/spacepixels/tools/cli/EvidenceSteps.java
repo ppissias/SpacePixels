@@ -13,15 +13,13 @@ import eu.startales.spacepixels.board.BoardFrames;
 import eu.startales.spacepixels.evidence.EvidencePictures;
 import eu.startales.spacepixels.evidence.FileFrames;
 import eu.startales.spacepixels.evidence.MotionStacks;
-import eu.startales.spacepixels.fits.FitsFileInformation;
-import eu.startales.spacepixels.fits.WcsCoordinateTransformer;
+import eu.startales.spacepixels.evidence.NightFacts;
 import eu.startales.spacepixels.mpc.AdesPsv;
 import eu.startales.spacepixels.mpc.EvidencePack;
 import eu.startales.spacepixels.mpc.IdentificationChecks;
 import eu.startales.spacepixels.mpc.MpcExport;
 import eu.startales.spacepixels.mpc.MpcObservation;
 import eu.startales.spacepixels.mpc.OrbitDetermination;
-import eu.startales.spacepixels.mpc.RecoveryEphemeris;
 import eu.startales.spacepixels.mpc.TargetedSearch;
 import eu.startales.spacepixels.util.BuildInfo;
 
@@ -52,9 +50,6 @@ import java.util.TreeSet;
 final class EvidenceSteps {
     /** Frames used for a night's pictures unless {@code --frames} says otherwise, as on the board. */
     static final int DEFAULT_FRAMES = BoardSteps.STACK_FRAMES;
-    private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.ROOT).withZone(ZoneOffset.UTC);
-    private static final DateTimeFormatter MONTH_DAY = DateTimeFormatter.ofPattern("MM-dd", Locale.ROOT).withZone(ZoneOffset.UTC);
-    private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT).withZone(ZoneOffset.UTC);
     private static final DateTimeFormatter LONG_DATE = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH).withZone(ZoneOffset.UTC);
 
     private EvidenceSteps() { }
@@ -207,27 +202,16 @@ final class EvidenceSteps {
         for (MpcObservation o : observations) {
             String session = part.sessionOf().get(o);
             var path = paths.get(session);
-            double dRa = Double.NaN, dDec = Double.NaN;
             var site = path != null && path.site() != null ? path.site() : fallback;
-            var predicted = RecoveryEphemeris.direction(orbit, Instant.ofEpochMilli(o.midpointMillis()), site);
-            if (predicted != null) {
-                dRa = wrap(o.raDegrees() - predicted.ra()) * Math.cos(Math.toRadians(o.decDegrees())) * 3600;
-                dDec = (o.decDegrees() - predicted.dec()) * 3600;
-            }
             var group = context == null ? null : context.group(session);
-            positions.add(new EvidencePack.Position(Instant.ofEpochMilli(o.midpointMillis()), o.raDegrees(), o.decDegrees(),
-                    AdesPsv.reported(o.rmsRaArcsec()), o.exposureMillis() / 1000.0, o.notes() != null && o.notes().contains("K"), dRa, dDec,
-                    group == null ? null : group.program, group == null ? null : String.join(", ", group.names)));
+            positions.add(EvidencePack.position(o, orbit, site, group == null ? null : group.program,
+                    group == null ? null : String.join(", ", group.names)));
         }
         if (!objectFile.places.isEmpty() && objectFile.places.stream().anyMatch(p -> !detected.contains(p.session))) {
             notes.add("\"Found along the orbit\": on that night the object was not detected by the night's own search, but "
                     + "found by searching the path predicted from the other nights.");
         }
         return new EvidencePack.ObjectEvidence(name, trkSub, fitted, nights, positions, notes);
-    }
-
-    private static double wrap(double degrees) {
-        return degrees > 180 ? degrees - 360 : degrees < -180 ? degrees + 360 : degrees;
     }
 
     /** Up to {@code max} of the frames, spread evenly from the first to the last. */
@@ -241,52 +225,13 @@ final class EvidenceSteps {
     /** What a night's pictures say about it, from its path, the frames used and the plate solution. */
     static EvidencePictures.Night night(TargetedSearch.SessionPath path, List<MotionStacks.Point> points, int used,
                                         MotionStacks.Trio trio, double starWidth) {
-        Instant first = path.frames().getFirst().time(), last = path.frames().getLast().time();
-        String date = DAY.format(first);
-        if (!date.equals(DAY.format(last))) date += "/" + MONTH_DAY.format(last);
-        String times = TIME.format(first) + "–" + TIME.format(last) + " UTC";
-        int total = path.frames().size();
-        String frames = used == total ? total + " frames" : used + " of " + total + " frames";
-        FitsFileInformation file = path.frames().getFirst().file();
-        Map<String, String> header = file.getFitsHeader();
-        String band = header == null ? null : firstWord(header.get("FILTER"));
-        String detector = header == null ? null : header.get("DETPOS") != null ? clean(header.get("DETPOS")) : clean(header.get("CCDNAME"));
-        var mid = points.get(points.size() / 2);
-        WcsCoordinateTransformer wcs = path.wcs();
-        double scale = TargetedSearch.scaleArcsec(wcs, mid.x(), mid.y());
-        double[] north = null, east = null;
-        var sky = wcs.pixelToSky(mid.x(), mid.y());
-        double step = 10 / 3600.0;
-        double[] n = wcs.skyToPixel(sky.getRaDegrees(), sky.getDecDegrees() + step);
-        double[] e = wcs.skyToPixel(sky.getRaDegrees() + step / Math.cos(Math.toRadians(sky.getDecDegrees())), sky.getDecDegrees());
-        if (n != null && e != null) {
-            north = new double[]{n[0] - mid.x(), n[1] - mid.y()};
-            east = new double[]{e[0] - mid.x(), e[1] - mid.y()};
-        }
-        return new EvidencePictures.Night(date, times, frames, band, detector, trio, scale, north, east);
-    }
-
-    private static String clean(String value) {
-        if (value == null) return null;
-        String v = value.replace("'", "").strip();
-        return v.isEmpty() ? null : v;
-    }
-
-    private static String firstWord(String value) {
-        String v = clean(value);
-        return v == null ? null : v.split("\\s+")[0];
+        return NightFacts.of(path.frames().getFirst().time(), path.frames().getLast().time(), path.frames().size(), used,
+                path.frames().getFirst().file().getFitsHeader(), path.wcs(), points, trio);
     }
 
     /** The rate and position angle between a night's first and last positions, or null with fewer than two. */
     static String motion(List<MpcObservation> night) {
-        if (night.size() < 2) return null;
-        MpcObservation a = night.getFirst(), b = night.getLast();
-        double hours = (b.midpointMillis() - a.midpointMillis()) / 3.6e6;
-        if (!(hours > 0)) return null;
-        double dx = wrap(b.raDegrees() - a.raDegrees()) * Math.cos(Math.toRadians((a.decDegrees() + b.decDegrees()) / 2)) * 3600;
-        double dy = (b.decDegrees() - a.decDegrees()) * 3600;
-        double pa = (Math.toDegrees(Math.atan2(dx, dy)) + 360) % 360;
-        return String.format(Locale.ROOT, "%.1f″/h at %.0f°", Math.hypot(dx, dy) / hours, pa);
+        return EvidencePack.motion(night);
     }
 
     /** The MPC test submissions recorded for the objects, one line per submission ID. */

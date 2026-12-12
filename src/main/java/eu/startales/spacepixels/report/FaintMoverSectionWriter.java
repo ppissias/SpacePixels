@@ -5,7 +5,6 @@ import io.github.ppissias.jtransient.execution.CancellationScope;
 import java.awt.BasicStroke;
 import java.awt.Color;
 import java.awt.Font;
-import java.awt.geom.Ellipse2D;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.PrintWriter;
@@ -111,6 +110,9 @@ final class FaintMoverSectionWriter {
                     writeSummaryMetrics(out, c, entry);
                     if (entry.blink() != null) writeBlink(c, entry);
                     FaintMoverReviewWriter.write(out, c, entry, candidate);
+                    EvidenceTrioSection.write(out, c, entry.cutout().replace("_stack.png", "_evidence.png"),
+                            entry.fittedPositions().stream().map(p -> new EvidenceTrioSection.PathPoint(p.frameNumber() - 1,
+                                    p.x(), p.y(), p.midpointMillis())).toList());
                     writeScoreDetails(out, entry);
                     if (entry.catalogueComparisons().isEmpty()) out.println("<p>Possible catalogue matches: " + (!entry.catalogueComparisonAvailable()
                             ? "unavailable for this field or reference time" : comparisons.isEmpty()
@@ -277,7 +279,7 @@ final class FaintMoverSectionWriter {
                 if (entry.isTrailed() && Double.isFinite(tlen) && tlen >= 1.5) {
                     drawTrailBracket(g, p.x() - x, p.y() - y + 22, tdx, tdy);
                 } else {
-                    g.draw(new Ellipse2D.Double(p.x() - x - 6, p.y() - y + 16, 12, 12));
+                    eu.startales.spacepixels.evidence.TickMarks.draw(g, p.x() - x, p.y() - y + 22, 1);
                 }
                 g.setClip(null);
                 g.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 11));

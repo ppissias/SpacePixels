@@ -147,7 +147,11 @@
           }
           context.stroke();
         } else {
-          context.beginPath(); context.arc(cx, cy, 6, 0, Math.PI * 2); context.stroke();
+          // Two ticks, from the left and from above, that leave the object clear (in frame pixels; the canvas is enlarged).
+          context.beginPath();
+          context.moveTo(cx - 10, cy); context.lineTo(cx - 4, cy);
+          context.moveTo(cx, cy - 10); context.lineTo(cx, cy - 4);
+          context.stroke();
         }
       }
       const factor = displayScale(zoom.value, data.width, data.height);

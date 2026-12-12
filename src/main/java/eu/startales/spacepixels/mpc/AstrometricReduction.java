@@ -71,6 +71,16 @@ public final class AstrometricReduction {
         return new Result(new AstrometricReduction(header, correction, files, median / MEDIAN_DISTANCE_PER_SIGMA), null);
     }
 
+    /** The frames' header plate solution. */
+    public WcsCoordinateTransformer header() {
+        return header;
+    }
+
+    /** The frames, in the report's order; the caller must not change them. */
+    public FitsFileInformation[] files() {
+        return files;
+    }
+
     /**
      * The first frame's field, {width, height} in arcminutes, from the plate solution's scale at its centre; null when
      * the frame's size or scale is unknown.

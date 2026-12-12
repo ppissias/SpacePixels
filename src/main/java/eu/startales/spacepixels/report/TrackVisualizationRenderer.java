@@ -293,12 +293,8 @@ final class TrackVisualizationRenderer {
                                                int localY,
                                                VisualizationSettings settings,
                                                Color highlightColor) {
+        // Two ticks beside the object, which leave it clear; they start about the old ring's radius from it.
         g2d.setColor(highlightColor != null ? highlightColor : Color.WHITE);
-        g2d.setStroke(new BasicStroke(settings.getTargetCircleStrokeWidth()));
-        g2d.drawOval(
-                localX - settings.getTargetCircleRadius(),
-                localY - settings.getTargetCircleRadius(),
-                settings.getTargetCircleRadius() * 2,
-                settings.getTargetCircleRadius() * 2);
+        eu.startales.spacepixels.evidence.TickMarks.draw(g2d, localX, localY, settings.getTargetCircleRadius() / 3.5);
     }
 }

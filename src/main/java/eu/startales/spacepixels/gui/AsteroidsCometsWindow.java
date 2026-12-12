@@ -9,7 +9,10 @@
  */
 package eu.startales.spacepixels.gui;
 
+import eu.startales.spacepixels.evidence.EvidencePictures;
+import eu.startales.spacepixels.mpc.EvidencePack;
 import eu.startales.spacepixels.mpc.RecoveryReport;
+import eu.startales.spacepixels.mpc.ReportEvidence;
 import eu.startales.spacepixels.mpc.RecoveryTrackMatch;
 import eu.startales.spacepixels.report.WeakSignal;
 
@@ -355,6 +358,24 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
     private final Timer playTimer;
     /** The shown object's cut-outs per frame: {object-centred, star-centred or null}, kept raw so the stretch can change. */
     private List<short[][][]> pictures = List.of();
+    private final EvidenceImage evidenceImage = new EvidenceImage();
+    private final JLabel evidenceStatus = new JLabel(" ");
+    private final JToggleButton evidenceStepsButton = new JToggleButton("Steps");
+    private final JComboBox<String> evidenceNightChoice = new JComboBox<>();
+    private final JSlider evidenceStepSlider = new JSlider(0, 0, 0);
+    private final JButton evidencePackButton = new JButton("Export evidence pack…");
+    /** Each object's nights with their pictures, as last read, by {@link #evidenceKey}. */
+    private final Map<String, List<EvidencePack.NightEvidence>> evidenceNights = new HashMap<>();
+    /** Each object's notes about nights without pictures. */
+    private final Map<String, List<String>> evidenceNotes = new HashMap<>();
+    /** The captioned animation steps of an object's night, by "id/night index". */
+    private final Map<String, List<BufferedImage>> evidenceSteps = new HashMap<>();
+    private SwingWorker<Void, Void> evidenceWorker;
+    private String evidenceTargetId;
+    /** The nights the night choice lists, as "date|date". */
+    private String evidenceChoiceKey;
+    private JTabbedPane lowerTabs;
+    private JComponent evidenceTab;
     /** Optional faint-mover review assets (PSF-filtered residual cube and whole-session shift stack) for the shown object. */
     private FaintMoverReviewAssets shownReviewAssets;
     private ReportedObjects.ReportedObject shown;
@@ -473,6 +494,12 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         JTabbedPane lower = new JTabbedPane();
         lower.addTab("Observations", observationsPanel());
         lower.addTab("Light curve", lightCurvePanel());
+        evidenceTab = evidencePanel();
+        lower.addTab("Evidence", evidenceTab);
+        lower.setToolTipTextAt(2, "The object's frames stacked on the stars, along its motion and with the stars removed, "
+                + "for this night and its linked nights");
+        lowerTabs = lower;
+        lower.addChangeListener(e -> updateEvidence());
         lower.setMinimumSize(new Dimension(UiStyle.space(180), UiStyle.space(120)));
         JComponent pictureComp = picturePanel();
         pictureComp.setMinimumSize(new Dimension(UiStyle.space(180), UiStyle.space(140)));
@@ -881,6 +908,335 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
     }
 
     /** The light curve of the shown object: measure, summary, plot and CSV. */
+    private static final String EVIDENCE_PACK_TIP = "Writes the summary page (HTML, and PDF when Edge or Chrome is found), the "
+            + "evidence pictures, animations (and videos when ffmpeg is found), the positions and the ADES file of the "
+            + "objects in the MPC file, as a folder and two zips, for sharing with observers and archives";
+
+    /** The Evidence tab: the stacks of every night of the shown object, their steps, and the evidence-pack export. */
+    private JComponent evidencePanel() {
+        JPanel controls = new JPanel(new FlowLayout(FlowLayout.LEFT, UiStyle.space(6), UiStyle.space(2)));
+        evidenceStepsButton.setToolTipText("Shows a night's frames a few at a time, stacked along the motion, as the "
+                + "evidence pack's animation does: the object stays still while the stars move");
+        evidenceStepsButton.addActionListener(e -> updateEvidenceView());
+        evidenceNightChoice.setToolTipText("The night whose steps are shown");
+        evidenceNightChoice.addActionListener(e -> {
+            evidenceStepSlider.setValue(0);
+            updateEvidenceView();
+        });
+        evidenceStepSlider.setToolTipText("The step shown");
+        evidenceStepSlider.addChangeListener(e -> updateEvidenceView());
+        evidencePackButton.setToolTipText(EVIDENCE_PACK_TIP);
+        evidencePackButton.addActionListener(e -> exportEvidencePack());
+        controls.add(evidenceStepsButton);
+        controls.add(evidenceNightChoice);
+        controls.add(evidenceStepSlider);
+        controls.add(evidencePackButton);
+        evidenceStatus.setBorder(BorderFactory.createEmptyBorder(UiStyle.space(2), UiStyle.space(6), UiStyle.space(2), UiStyle.space(6)));
+        JPanel panel = new JPanel(new BorderLayout());
+        panel.add(controls, BorderLayout.NORTH);
+        panel.add(evidenceImage, BorderLayout.CENTER);
+        panel.add(evidenceStatus, BorderLayout.SOUTH);
+        return panel;
+    }
+
+    /** Reads the shown object's evidence pictures when the Evidence tab is open and they have not been read. */
+    private void updateEvidence() {
+        if (lowerTabs == null || lowerTabs.getSelectedComponent() != evidenceTab) return;
+        ReportedObjects.ReportedObject object = shown;
+        if (object == null) {
+            updateEvidenceView();
+            return;
+        }
+        String key = evidenceKey(object);
+        if (evidenceNights.containsKey(key) || key.equals(evidenceTargetId)) {
+            updateEvidenceView();
+            return;
+        }
+        if (evidenceWorker != null) evidenceWorker.cancel(true);
+        List<ReportEvidence.NightInput> inputs = new ArrayList<>();
+        List<String> notes = new ArrayList<>();
+        evidenceInputs(object, inputs, notes);
+        String id = object.id();
+        evidenceTargetId = key;
+        evidenceStatus.setText("Reading up to " + ReportEvidence.MAX_FRAMES + " frames of each of " + inputs.size()
+                + (inputs.size() == 1 ? " night" : " nights") + " for " + id + "…");
+        evidenceImage.setImage(null);
+        evidenceWorker = new SwingWorker<>() {
+            final List<EvidencePack.NightEvidence> nights = new ArrayList<>();
+
+            @Override
+            protected Void doInBackground() throws Exception {
+                for (ReportEvidence.NightInput input : inputs) {
+                    if (isCancelled()) return null;
+                    try {
+                        var pictures = ReportEvidence.pictures(input, ReportEvidence.MAX_FRAMES, true);
+                        nights.add(new EvidencePack.NightEvidence(input.session(), pictures.night(), pictures.steps(),
+                                null, null, input.how(), input.chosen().size(), null));
+                    } catch (IllegalArgumentException | java.io.IOException e) {
+                        notes.add("No pictures of " + input.session() + ": " + e.getMessage() + ".");
+                    }
+                }
+                nights.sort(java.util.Comparator.comparing(n -> n.night().date()));
+                return null;
+            }
+
+            @Override
+            protected void done() {
+                if (closed || evidenceWorker != this) return;
+                evidenceWorker = null;
+                evidenceTargetId = null;
+                if (isCancelled()) return;
+                try {
+                    get();
+                    evidenceNights.put(key, List.copyOf(nights));
+                    evidenceNotes.put(key, List.copyOf(notes));
+                } catch (Exception e) {
+                    evidenceNights.put(key, List.of());
+                    evidenceNotes.put(key, List.of("The frames could not be read: " + message(e)));
+                }
+                if (shown != null && shown.id().equals(id)) updateEvidenceView();
+            }
+        };
+        evidenceWorker.execute();
+    }
+
+    /** The nights of an object for its evidence: this night, then its linked nights that have a plate-solved reduction. */
+    private void evidenceInputs(ReportedObjects.ReportedObject object, List<ReportEvidence.NightInput> inputs, List<String> notes) {
+        inputs.add(new ReportEvidence.NightInput(sessionLabel(report), files, header, object,
+                List.copyOf(chosenObservations(object)), site, report.faintMoverFwhm(), howFound(object)));
+        for (LinkedExport.Night n : nightsOf(object.id())) {
+            var reduced = n.night().reduction() == null ? null : n.night().reduction().reduction();
+            if (reduced == null) {
+                notes.add("No pictures of " + sessionLabel(n.night().report()) + ": its frames have no checked plate solution.");
+                continue;
+            }
+            inputs.add(new ReportEvidence.NightInput(sessionLabel(n.night().report()), reduced.files(), reduced.header(),
+                    n.object(), n.chosen(), n.night().site(), n.night().report().faintMoverFwhm(), howFound(n.object())));
+        }
+    }
+
+    /** The evidence of an object is read again when its linked nights change: its ID with their report folders. */
+    private String evidenceKey(ReportedObjects.ReportedObject object) {
+        StringBuilder key = new StringBuilder(object.id());
+        for (LinkedExport.Night n : nightsOf(object.id())) key.append('|').append(n.night().report().folder().getPath());
+        return key.toString();
+    }
+
+    /** A report's session: the name of the folder that holds the report folder. */
+    private static String sessionLabel(ReportedObjects.Report report) {
+        File parent = report.folder().getAbsoluteFile().getParentFile();
+        return parent == null ? report.folder().getName() : parent.getName();
+    }
+
+    /** How the object was found on its night, for the evidence pack. */
+    private static String howFound(ReportedObjects.ReportedObject object) {
+        return object.measured() ? "detected as a track" : "found by the faint-mover search";
+    }
+
+    /** Shows the shown object's stacks, or the chosen step of a night, from what has been read. */
+    private void updateEvidenceView() {
+        ReportedObjects.ReportedObject object = shown;
+        String key = object == null ? null : evidenceKey(object);
+        List<EvidencePack.NightEvidence> nights = key == null ? null : evidenceNights.get(key);
+        boolean stepping = evidenceStepsButton.isSelected();
+        evidenceNightChoice.setVisible(stepping && nights != null && nights.size() > 1);
+        evidenceStepSlider.setVisible(stepping && nights != null && !nights.isEmpty());
+        boolean packable = !lacksExportObjects();
+        evidencePackButton.setEnabled(packable);
+        evidencePackButton.setToolTipText(packable ? EVIDENCE_PACK_TIP : "Tick Export for the objects to put in the pack");
+        if (object == null) {
+            evidenceImage.setImage(null);
+            evidenceStatus.setText("Choose an object.");
+            return;
+        }
+        if (nights == null) return;
+        List<String> notes = evidenceNotes.getOrDefault(key, List.of());
+        if (nights.isEmpty()) {
+            evidenceImage.setImage(null);
+            evidenceStatus.setText(notes.isEmpty() ? "No pictures." : String.join(" ", notes));
+            return;
+        }
+        String names = String.join("|", nights.stream().map(n -> n.night().date()).toList());
+        if (!names.equals(evidenceChoiceKey)) {
+            evidenceChoiceKey = names;
+            evidenceNightChoice.removeAllItems();
+            for (var n : nights) evidenceNightChoice.addItem(n.night().date());
+        }
+        if (!stepping) {
+            evidenceImage.setImage(EvidencePictures.panel(nights.stream().map(EvidencePack.NightEvidence::night).toList()));
+            StringBuilder text = new StringBuilder();
+            for (var n : nights) {
+                var trio = n.night().trio();
+                text.append(n.night().date()).append(": ").append(n.night().frames());
+                if (trio.snr() != null) text.append(String.format(Locale.ROOT, ", SNR %.1f along the motion", trio.snr()));
+                if (trio.cleanOmitted() != null) text.append(" (stars not removed: ").append(trio.cleanOmitted()).append(')');
+                text.append(".  ");
+            }
+            for (String note : notes) text.append(note).append("  ");
+            evidenceStatus.setText(text.toString().strip());
+            return;
+        }
+        int night = Math.max(0, Math.min(nights.size() - 1, evidenceNightChoice.getSelectedIndex()));
+        var chosen = nights.get(night);
+        if (chosen.steps() == null || chosen.steps().steps().isEmpty()) {
+            evidenceImage.setImage(null);
+            evidenceStatus.setText("No steps for " + chosen.night().date()
+                    + (chosen.steps() != null && chosen.steps().omitted() != null ? ": " + chosen.steps().omitted() : "."));
+            return;
+        }
+        List<BufferedImage> steps = evidenceSteps.computeIfAbsent(key + "/" + night,
+                k -> EvidencePack.steps(object.id(), chosen));
+        if (evidenceStepSlider.getMaximum() != steps.size() - 1) evidenceStepSlider.setMaximum(steps.size() - 1);
+        int step = Math.min(evidenceStepSlider.getValue(), steps.size() - 1);
+        evidenceImage.setImage(steps.get(step));
+        evidenceStatus.setText("Step " + (step + 1) + " of " + steps.size() + " on " + chosen.night().date()
+                + (chosen.steps().starsRemoved() ? ": the object stays at the ticks; the static sky is subtracted."
+                : ": the object stays at the ticks while the stars move."));
+    }
+
+    /** Whether no object is in the MPC file, so there is nothing to put in an evidence pack. */
+    private boolean lacksExportObjects() {
+        return report.objects().stream().noneMatch(o -> Boolean.TRUE.equals(exported.get(o.id())));
+    }
+
+    /**
+     * Writes an evidence pack of the objects in the MPC file: asks for its title and who prepared it, then a folder, and
+     * reads each object's nights again with their animations.
+     */
+    private void exportEvidencePack() {
+        String ades = psvArea.getText();
+        List<ReportedObjects.ReportedObject> objects = report.objects().stream()
+                .filter(o -> Boolean.TRUE.equals(exported.get(o.id()))).toList();
+        if (objects.isEmpty() || ades == null || ades.isBlank()) {
+            JOptionPane.showMessageDialog(this, "Tick the objects for the MPC file first: the pack holds the objects "
+                    + "of the MPC file and the file itself.", "Export evidence pack", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        List<String> names = new ArrayList<>();
+        for (var o : objects) names.add(packName(o));
+        JTextField title = new JTextField("Evidence for " + String.join(", ", names), 40);
+        JTextField subtitle = new JTextField(30);
+        String submitter;
+        try {
+            submitter = MpcExport.context(settings.getConfig()).submitter();
+        } catch (RuntimeException unknown) {
+            submitter = null;
+        }
+        JTextField by = new JTextField(submitter == null ? "" : submitter, 30);
+        JPanel form = new JPanel(new GridLayout(0, 1, 0, UiStyle.space(2)));
+        form.add(new JLabel("Title"));
+        form.add(title);
+        form.add(new JLabel("Subtitle (optional)"));
+        form.add(subtitle);
+        form.add(new JLabel("Prepared by (optional, shown in the summary)"));
+        form.add(by);
+        if (JOptionPane.showConfirmDialog(this, form, "Export evidence pack", JOptionPane.OK_CANCEL_OPTION,
+                JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) return;
+        JFileChooser chooser = WindowSizing.fileChooser(report.folder());
+        chooser.setDialogTitle("Folder for the evidence pack (a new folder named after it is fine)");
+        chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
+        chooser.setSelectedFile(new File(report.folder(), "evidence_pack"));
+        if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
+        File folder = chooser.getSelectedFile();
+        Map<String, List<ReportEvidence.NightInput>> inputs = new java.util.LinkedHashMap<>();
+        Map<String, String> trkSubs = new HashMap<>();
+        Map<String, FindOrb.Orbit> fits = new HashMap<>();
+        List<String> skipped = new ArrayList<>();
+        for (var o : objects) {
+            List<ReportEvidence.NightInput> nights = new ArrayList<>();
+            evidenceInputs(o, nights, skipped);
+            inputs.put(o.id(), nights);
+            String trkSub = designation(o.id()) != null ? designation(o.id()) : exportedTrkSub(o);
+            if (trkSub != null) trkSubs.put(o.id(), trkSub);
+            if (orbits.get(o.id()) != null) fits.put(o.id(), orbits.get(o.id()));
+        }
+        Map<String, String> packNames = new HashMap<>();
+        for (var o : objects) packNames.put(o.id(), packName(o));
+        String packTitle = title.getText().isBlank() ? "Evidence for " + String.join(", ", names) : title.getText().strip();
+        String packSubtitle = subtitle.getText().isBlank() ? null : subtitle.getText().strip();
+        String preparedBy = by.getText().isBlank() ? null : by.getText().strip();
+        evidencePackButton.setEnabled(false);
+        evidenceStatus.setText("Writing the evidence pack…");
+        new SwingWorker<EvidencePack.Written, Void>() {
+            @Override
+            protected EvidencePack.Written doInBackground() throws Exception {
+                List<EvidencePack.ObjectEvidence> evidence = new ArrayList<>();
+                for (var entry : inputs.entrySet()) {
+                    String id = entry.getKey();
+                    evidence.add(ReportEvidence.object(packNames.get(id), trkSubs.get(id), fits.get(id), entry.getValue()));
+                }
+                List<String> notes = new ArrayList<>(skipped);
+                notes.add("Orbits from short arcs are preliminary; predictions far from these nights are uncertain.");
+                notes.add("Only positions are reported; no calibrated magnitudes were measured.");
+                var pack = new EvidencePack.Pack(folder.getName(), packTitle, packSubtitle, preparedBy,
+                        "SpacePixels " + eu.startales.spacepixels.util.BuildInfo.version("spacepixels")
+                                + " (https://github.com/ppissias/SpacePixels)", List.of(), evidence, ades, List.of(), notes);
+                return EvidencePack.write(pack, folder, new EvidencePack.Tools(EvidencePack.findFfmpeg(null),
+                        EvidencePack.findBrowser(null)));
+            }
+
+            @Override
+            protected void done() {
+                if (closed) return;
+                evidencePackButton.setEnabled(!lacksExportObjects());
+                try {
+                    EvidencePack.Written written = get();
+                    StringBuilder text = new StringBuilder("The evidence pack is in " + written.folder().getPath() + ".\n\n"
+                            + "To share: " + written.full().getName() + " (everything) or " + written.small().getName()
+                            + " (summary and positions).");
+                    if (!written.leftOut().isEmpty()) text.append("\n\nLeft out:\n").append(String.join("\n", written.leftOut()));
+                    evidenceStatus.setText("Evidence pack written to " + written.folder().getPath() + ".");
+                    JOptionPane.showMessageDialog(AsteroidsCometsWindow.this, text.toString(), "Export evidence pack",
+                            JOptionPane.INFORMATION_MESSAGE);
+                } catch (Exception e) {
+                    evidenceStatus.setText("The evidence pack was not written: " + message(e));
+                    JOptionPane.showMessageDialog(AsteroidsCometsWindow.this, "The evidence pack was not written: " + message(e),
+                            "Export evidence pack", JOptionPane.ERROR_MESSAGE);
+                }
+            }
+        }.execute();
+    }
+
+    /** An object's name in an evidence pack: its MPC designation, else its tracklet ID, else its finding ID. */
+    private String packName(ReportedObjects.ReportedObject object) {
+        String designation = designation(object.id());
+        if (designation != null) return designation;
+        String trkSub = exportedTrkSub(object);
+        return trkSub != null ? trkSub : object.id();
+    }
+
+    /** A picture scaled to fit, keeping its proportions, on the window's dark background. */
+    private static final class EvidenceImage extends JComponent {
+        private BufferedImage image;
+
+        EvidenceImage() {
+            setPreferredSize(new Dimension(UiStyle.space(360), UiStyle.space(160)));
+        }
+
+        void setImage(BufferedImage image) {
+            this.image = image;
+            repaint();
+        }
+
+        @Override
+        protected void paintComponent(Graphics graphics) {
+            Graphics2D g = (Graphics2D) graphics.create();
+            try {
+                g.setColor(new Color(0x202838));
+                g.fillRect(0, 0, getWidth(), getHeight());
+                if (image == null) return;
+                double scale = Math.min(getWidth() / (double) image.getWidth(), getHeight() / (double) image.getHeight());
+                int w = Math.max(1, (int) Math.round(image.getWidth() * scale));
+                int h = Math.max(1, (int) Math.round(image.getHeight() * scale));
+                g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, scale < 1
+                        ? RenderingHints.VALUE_INTERPOLATION_BILINEAR : RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
+                g.drawImage(image, (getWidth() - w) / 2, (getHeight() - h) / 2, w, h, null);
+            } finally {
+                g.dispose();
+            }
+        }
+    }
+
     private JComponent lightCurvePanel() {
         curveButton.setToolTipText("Cancel or retry measuring the object's light curve across the session");
         binChoice.setToolTipText("Averages consecutive frames: less noise for a faint object, but a change faster than a bin is smoothed away");
@@ -1370,6 +1726,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         updateOrbit();
         updateCurve();
         updateNights();
+        updateEvidence();
         if (object == null) {
             updateFindingHeader(null);
             identificationModel.setRows(List.of());
@@ -2300,6 +2657,9 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
 
     /** Rebuilds the file and its problems from the marked objects and the details as typed. */
     private void refreshExport() {
+        boolean packable = !lacksExportObjects();
+        evidencePackButton.setEnabled(packable);
+        evidencePackButton.setToolTipText(packable ? EVIDENCE_PACK_TIP : "Tick Export for the objects to put in the pack");
         AppConfig details = settings.getConfig().copy();
         readDetails(details);
         AdesPsv.Context context = MpcExport.context(details);
@@ -5357,7 +5717,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
             g.setClip(previousClip);
         }
 
-        /** Draws a point circle or, for trailed faint movers, parallel flanking rails matching the exposure trail. */
+        /** Draws two ticks beside a point or, for trailed faint movers, parallel flanking rails matching the exposure trail. */
         private void drawTargetOverlay(Graphics2D g, double cx, double cy, double[] trail, double scale) {
             g.setStroke(new BasicStroke(1.5f));
             if (trail != null) {
@@ -5385,8 +5745,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                     return;
                 }
             }
-            double r = Math.max(6, 4 * scale);
-            g.draw(new Ellipse2D.Double(cx - r, cy - r, 2 * r, 2 * r));
+            eu.startales.spacepixels.evidence.TickMarks.draw(g, cx, cy, Math.max(1.5, scale));
         }
 
         private void drawShiftStackTile(Graphics2D g, int x, int y, int width, int height, String caption,
