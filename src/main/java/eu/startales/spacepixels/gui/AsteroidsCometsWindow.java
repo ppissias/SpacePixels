@@ -353,6 +353,8 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
     private final WrappingHelpLabel stationLabel = new WrappingHelpLabel(" ", 260);
     private final JTextArea problemsArea = new JTextArea(4, 30);
     private final JTextArea psvArea = new JTextArea(12, 30);
+    /** What keeps the MPC file from being written, as the last refresh found it (empty when it is ready); EDT only. */
+    private List<String> exportProblems = List.of();
     private final JButton copyButton = new JButton("Copy");
     private final JButton saveButton = new JButton("Save .psv…");
     private final Timer playTimer;
@@ -1041,9 +1043,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         boolean stepping = evidenceStepsButton.isSelected();
         evidenceNightChoice.setVisible(stepping && nights != null && nights.size() > 1);
         evidenceStepSlider.setVisible(stepping && nights != null && !nights.isEmpty());
-        boolean packable = !lacksExportObjects();
-        evidencePackButton.setEnabled(packable);
-        evidencePackButton.setToolTipText(packable ? EVIDENCE_PACK_TIP : "Tick Export for the objects to put in the pack");
+        updatePackButton();
         if (object == null) {
             evidenceImage.setImage(null);
             evidenceStatus.setText("Choose an object.");
@@ -1100,6 +1100,27 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
     }
 
     /**
+     * Why no evidence pack can be written now, or null when it can: the pack holds the objects ticked for the MPC file
+     * and the file itself, so it needs both.
+     */
+    private String packBlocker() {
+        if (lacksExportObjects()) return "Tick Export for the objects to put in the pack.";
+        if (psvArea.getText().isBlank()) {
+            return "The MPC file is not ready yet, and the pack holds it. Under Export · ADES PSV on the right:"
+                    + (exportProblems.isEmpty() ? "" : "\n\n" + String.join("\n", exportProblems));
+        }
+        return null;
+    }
+
+    /** Enables Export evidence pack… when a pack can be written, and otherwise says why in its tooltip. */
+    private void updatePackButton() {
+        String blocker = packBlocker();
+        evidencePackButton.setEnabled(blocker == null);
+        evidencePackButton.setToolTipText(blocker == null ? EVIDENCE_PACK_TIP : lacksExportObjects() ? blocker
+                : "The MPC file is not ready yet: see what is missing under Export · ADES PSV on the right.");
+    }
+
+    /**
      * Writes an evidence pack of the objects in the MPC file: asks for its title and who prepared it, then a folder, and
      * reads each object's nights again with their animations.
      */
@@ -1107,9 +1128,15 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         String ades = psvArea.getText();
         List<ReportedObjects.ReportedObject> objects = report.objects().stream()
                 .filter(o -> Boolean.TRUE.equals(exported.get(o.id()))).toList();
-        if (objects.isEmpty() || ades == null || ades.isBlank()) {
-            JOptionPane.showMessageDialog(this, "Tick the objects for the MPC file first: the pack holds the objects "
-                    + "of the MPC file and the file itself.", "Export evidence pack", JOptionPane.INFORMATION_MESSAGE);
+        String blocker = packBlocker();
+        if (blocker != null || objects.isEmpty() || ades == null || ades.isBlank()) {
+            JTextArea why = new JTextArea(blocker == null ? "Tick Export for the objects to put in the pack." : blocker);
+            why.setEditable(false);
+            why.setLineWrap(true);
+            why.setWrapStyleWord(true);
+            why.setOpaque(false);
+            why.setColumns(48);
+            JOptionPane.showMessageDialog(this, why, "Export evidence pack", JOptionPane.INFORMATION_MESSAGE);
             return;
         }
         List<String> names = new ArrayList<>();
@@ -1178,7 +1205,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
             @Override
             protected void done() {
                 if (closed) return;
-                evidencePackButton.setEnabled(!lacksExportObjects());
+                updatePackButton();
                 try {
                     EvidencePack.Written written = get();
                     StringBuilder text = new StringBuilder("The evidence pack is in " + written.folder().getPath() + ".\n\n"
@@ -2657,9 +2684,6 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
 
     /** Rebuilds the file and its problems from the marked objects and the details as typed. */
     private void refreshExport() {
-        boolean packable = !lacksExportObjects();
-        evidencePackButton.setEnabled(packable);
-        evidencePackButton.setToolTipText(packable ? EVIDENCE_PACK_TIP : "Tick Export for the objects to put in the pack");
         AppConfig details = settings.getConfig().copy();
         readDetails(details);
         AdesPsv.Context context = MpcExport.context(details);
@@ -2711,6 +2735,8 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         saveButton.setEnabled(ready);
         schemaButton.setEnabled(ready);
         mpcTestButton.setEnabled(ready);
+        exportProblems = List.copyOf(problems);
+        updatePackButton();
     }
 
     /** Checks the shown file against the ADES schema on a worker, fetching the schema on first use. */
