@@ -86,10 +86,12 @@ public final class EvidencePack {
     /**
      * One reported position: time, RA and Dec in degrees, uncertainty in arcseconds (as reported, {@link AdesPsv#reported}), exposure in seconds, whether it
      * was measured on a stack, its offset from the orbit in RA (times cos Dec) and Dec in arcseconds (NaN when not
-     * known), and the program and observers of its night.
+     * known), the program and observers of its night, and its Gaia G magnitude with its uncertainty as in the ADES file
+     * (NaN without one).
      */
     public record Position(Instant time, double raDegrees, double decDegrees, double sigmaArcsec, double exposureSeconds,
-                           boolean stack, double offsetRaArcsec, double offsetDecArcsec, String program, String observers) {
+                           boolean stack, double offsetRaArcsec, double offsetDecArcsec, String program, String observers,
+                           double magnitude, double magnitudeError) {
         /** The offset from the orbit, arcseconds. */
         public double offsetArcsec() {
             return Math.hypot(offsetRaArcsec, offsetDecArcsec);
@@ -122,6 +124,12 @@ public final class EvidencePack {
      * and the program and observers of its night (null when unknown).
      */
     public static Position position(MpcObservation o, FindOrb.Orbit orbit, ObservingSite site, String program, String observers) {
+        return position(o, orbit, site, program, observers, null);
+    }
+
+    /** As {@link #position(MpcObservation, FindOrb.Orbit, ObservingSite, String, String)}, with its magnitude (null: none). */
+    public static Position position(MpcObservation o, FindOrb.Orbit orbit, ObservingSite site, String program, String observers,
+                                    AdesPsv.Photometry magnitude) {
         double dRa = Double.NaN, dDec = Double.NaN;
         var predicted = orbit == null || site == null ? null
                 : RecoveryEphemeris.direction(orbit, Instant.ofEpochMilli(o.midpointMillis()), site);
@@ -131,7 +139,8 @@ public final class EvidencePack {
         }
         return new Position(Instant.ofEpochMilli(o.midpointMillis()), o.raDegrees(), o.decDegrees(),
                 AdesPsv.reported(o.rmsRaArcsec()), o.exposureMillis() / 1000.0, o.notes() != null && o.notes().contains("K"),
-                dRa, dDec, program, observers);
+                dRa, dDec, program, observers, magnitude == null ? Double.NaN : Math.round(magnitude.mag() * 100) / 100.0,
+                magnitude == null ? Double.NaN : Math.max(0.01, Math.round(magnitude.rmsMag() * 100) / 100.0));
     }
 
     private static double wrap(double degrees) {
@@ -254,17 +263,63 @@ public final class EvidencePack {
     /** The positions as a table: one row per position, with the program, the observers and the offset from the orbit. */
     static String csv(Pack pack) {
         StringBuilder out = new StringBuilder("object,trkSub,obsTime_utc,ra_deg,dec_deg,sigma_arcsec,exposure_s,stack,"
-                + "program,observers,minus_orbit_ra_arcsec,minus_orbit_dec_arcsec\r\n");
+                + "program,observers,minus_orbit_ra_arcsec,minus_orbit_dec_arcsec,mag_G,rms_mag\r\n");
         for (ObjectEvidence o : pack.objects()) {
             for (Position p : o.positions()) {
                 out.append(String.join(",", cell(o.name()), cell(o.trkSub()), p.time().toString(),
                         String.format(Locale.ROOT, "%.7f", p.raDegrees()), String.format(Locale.ROOT, "%.7f", p.decDegrees()),
                         String.format(Locale.ROOT, "%.3f", p.sigmaArcsec()), String.format(Locale.ROOT, "%.0f", p.exposureSeconds()),
                         p.stack() ? "yes" : "no", cell(p.program()), cell(p.observers()), number(p.offsetRaArcsec()),
-                        number(p.offsetDecArcsec()))).append("\r\n");
+                        number(p.offsetDecArcsec()), magnitude(p.magnitude()), magnitude(p.magnitudeError()))).append("\r\n");
             }
         }
         return out.toString();
+    }
+
+    private static String magnitude(double v) {
+        return Double.isFinite(v) ? String.format(Locale.ROOT, "%.2f", v) : "";
+    }
+
+    /** Reported positions more than this far apart in time belong to different nights. */
+    static final long NIGHT_GAP_MILLIS = 8 * 3_600_000L;
+
+    /**
+     * The nights of an object's reported positions, as UTC dates: positions more than eight hours apart start a new
+     * night, so two visits of one night (in two filters, say) count once, and a night across midnight UTC is written
+     * with both dates (2024-10-31/11-01).
+     */
+    public static List<String> observingNights(ObjectEvidence o) {
+        List<Instant> times = o.positions().stream().map(Position::time).sorted().toList();
+        List<String> nights = new ArrayList<>();
+        Instant first = null, last = null;
+        for (Instant t : times) {
+            if (first != null && t.toEpochMilli() - last.toEpochMilli() > NIGHT_GAP_MILLIS) {
+                nights.add(nightLabel(first, last));
+                first = null;
+            }
+            if (first == null) first = t;
+            last = t;
+        }
+        if (first != null) nights.add(nightLabel(first, last));
+        return nights;
+    }
+
+    private static String nightLabel(Instant first, Instant last) {
+        String a = first.toString().substring(0, 10), b = last.toString().substring(0, 10);
+        if (a.equals(b)) return a;
+        return a + "/" + (a.substring(0, 5).equals(b.substring(0, 5)) ? b.substring(5) : b);
+    }
+
+    /** Whether any position of the pack has a magnitude. */
+    static boolean hasMagnitudes(Pack pack) {
+        return pack.objects().stream().flatMap(o -> o.positions().stream()).anyMatch(p -> Double.isFinite(p.magnitude()));
+    }
+
+    /** The median of an object's magnitudes, NaN without any. */
+    static double medianMagnitude(ObjectEvidence o) {
+        double[] g = o.positions().stream().mapToDouble(Position::magnitude).filter(Double::isFinite).sorted().toArray();
+        if (g.length == 0) return Double.NaN;
+        return g.length % 2 == 1 ? g[g.length / 2] : (g[g.length / 2 - 1] + g[g.length / 2]) / 2;
     }
 
     private static String number(double v) {
@@ -508,15 +563,20 @@ public final class EvidencePack {
         h.append(" with ").append(esc(pack.software())).append(".</div>\n");
         h.append("<h2>Summary</h2><table><tr><th>Object</th><th>Nights (UTC)</th><th class=\"n\">Positions</th>"
                 + "<th class=\"n\">Arc (d)</th><th class=\"n\">a (AU)</th><th class=\"n\">e</th><th class=\"n\">i (°)</th>"
-                + "<th class=\"n\">Fit RMS</th><th class=\"n\">Largest offset</th><th>trkSub</th></tr>\n");
+                + "<th class=\"n\">Fit RMS</th><th class=\"n\">Largest offset</th>"
+                + (hasMagnitudes(pack) ? "<th class=\"n\">G (median)</th>" : "") + "<th>trkSub</th></tr>\n");
         for (ObjectEvidence o : pack.objects()) {
             h.append("<tr><td><b>").append(esc(o.name())).append("</b></td><td>")
-                    .append(esc(String.join(", ", o.nights().stream().map(n -> n.night().date()).toList()))).append("</td>")
+                    .append(esc(String.join(", ", observingNights(o)))).append("</td>")
                     .append(num(o.positions().size())).append(num(String.format(Locale.ROOT, "%.1f", arcDays(o))));
             appendOrbit(h, o.orbit());
             double largest = o.positions().stream().mapToDouble(Position::offsetArcsec).filter(Double::isFinite).max().orElse(Double.NaN);
-            h.append(num(Double.isFinite(largest) ? String.format(Locale.ROOT, "%.2f″", largest) : "–"))
-                    .append("<td>").append(esc(o.trkSub())).append("</td></tr>\n");
+            h.append(num(Double.isFinite(largest) ? String.format(Locale.ROOT, "%.2f″", largest) : "–"));
+            if (hasMagnitudes(pack)) {
+                double g = medianMagnitude(o);
+                h.append(num(Double.isFinite(g) ? String.format(Locale.ROOT, "%.1f", g) : "–"));
+            }
+            h.append("<td>").append(esc(o.trkSub())).append("</td></tr>\n");
         }
         h.append("</table><div class=\"cap\">Orbits are preliminary fits with SpacePixels' own solver to every reported "
                 + "position; \"largest offset\" is the largest distance of a reported position from that orbit. The trkSub "
@@ -549,7 +609,8 @@ public final class EvidencePack {
         }
         h.append("<h2>Files</h2><ul><li><b>").append(esc(pack.key())).append("_astrometry_ADES.psv</b>: the observations as "
                 + "they would go to the MPC (ADES, PSV).</li><li><b>").append(esc(pack.key())).append("_positions.csv</b>: the "
-                + "same positions, with the program, the observers and each position's offset from the orbit.</li>"
+                + "same positions, with the program, the observers and each position's offset from the orbit"
+                + (hasMagnitudes(pack) ? " and magnitude" : "") + ".</li>"
                 + "<li><b>images/&lt;object&gt;/</b>: the evidence and nights pictures shown here, and an animated GIF per "
                 + "night.</li><li><b>video/</b>: where made, an MP4 per object with every night's animation in turn.</li></ul>\n");
         h.append("""
@@ -566,7 +627,7 @@ public final class EvidencePack {
                 cores of bright stars, which do not subtract cleanly, are shown as background. All pictures use a linear
                 stretch; north and east are marked where the plate solution gives them.</p>
                 """);
-        for (ObjectEvidence o : pack.objects()) appendObject(h, o, folder);
+        for (ObjectEvidence o : pack.objects()) appendObject(h, o, folder, hasMagnitudes(pack));
         h.append("</body></html>\n");
         return h.toString();
     }
@@ -592,9 +653,16 @@ public final class EvidencePack {
         return Duration.between(first, last).toSeconds() / 86400.0;
     }
 
-    private static void appendObject(StringBuilder h, ObjectEvidence o, File folder) throws IOException {
+    /** "2 nights" or, when a night had several visits, "2 nights (3 visits)". */
+    static String nightsAndVisits(ObjectEvidence o) {
+        int nights = observingNights(o).size(), visits = o.nights().size();
+        String text = nights + (nights == 1 ? " night" : " nights");
+        return visits > nights ? text + " (" + visits + " visits)" : text;
+    }
+
+    private static void appendObject(StringBuilder h, ObjectEvidence o, File folder, boolean magnitudes) throws IOException {
         h.append("<div class=\"page\"></div><h1>").append(esc(o.name())).append("</h1><div class=\"sub\">")
-                .append(o.nights().size()).append(o.nights().size() == 1 ? " night, " : " nights, ").append(o.positions().size())
+                .append(nightsAndVisits(o)).append(", ").append(o.positions().size())
                 .append(" positions over ").append(String.format(Locale.ROOT, "%.1f", arcDays(o))).append(" days");
         if (o.orbit() != null) {
             h.append(String.format(Locale.ROOT, " · a = %.2f AU, e = %.3f, i = %.2f° (epoch %s) · fit RMS %.2f″", o.orbit().aAu(),
@@ -623,14 +691,17 @@ public final class EvidencePack {
         h.append("<div class=\"cap\">").append(esc(o.name())).append(" on each night: stacked along its motion, with the static sky subtracted where it could be.</div>\n");
         h.append("<h3>Reported positions</h3><table><tr><th>Time (UTC, mid-exposure)</th><th class=\"n\">RA (°)</th>"
                 + "<th class=\"n\">Dec (°)</th><th class=\"n\">σ</th><th class=\"n\">Exposure</th><th>Notes</th>"
-                + "<th class=\"n\">Offset from orbit (RA, Dec)</th></tr>\n");
+                + "<th class=\"n\">Offset from orbit (RA, Dec)</th>" + (magnitudes ? "<th class=\"n\">G</th>" : "") + "</tr>\n");
         for (Position p : o.positions()) {
             h.append("<tr><td>").append(p.time().toString().replace("T", " ").replace("Z", "")).append("</td>")
                     .append(num(String.format(Locale.ROOT, "%.6f", p.raDegrees()))).append(num(String.format(Locale.ROOT, "%+.6f", p.decDegrees())))
                     .append(num(String.format(Locale.ROOT, "%.2f″", p.sigmaArcsec()))).append(num(String.format(Locale.ROOT, "%.0f s", p.exposureSeconds())))
                     .append("<td>").append(p.stack() ? "stack" : "").append("</td>")
-                    .append(num(Double.isFinite(p.offsetRaArcsec()) ? String.format(Locale.ROOT, "%+.2f″, %+.2f″", p.offsetRaArcsec(), p.offsetDecArcsec()) : "–"))
-                    .append("</tr>\n");
+                    .append(num(Double.isFinite(p.offsetRaArcsec()) ? String.format(Locale.ROOT, "%+.2f″, %+.2f″", p.offsetRaArcsec(), p.offsetDecArcsec()) : "–"));
+            if (magnitudes) {
+                h.append(num(Double.isFinite(p.magnitude()) ? String.format(Locale.ROOT, "%.2f ± %.2f", p.magnitude(), p.magnitudeError()) : "–"));
+            }
+            h.append("</tr>\n");
         }
         h.append("</table>\n");
         for (String note : o.notes()) h.append("<div class=\"note\">").append(esc(note)).append("</div>\n");
@@ -653,7 +724,8 @@ public final class EvidencePack {
         r.append(pdf ? k + "_summary.pdf" : k + "_summary.html").append("    Start here: the objects, how they were found, the checks, pictures and positions.\n");
         if (pdf) r.append(k).append("_summary.html    The same summary as a web page.\n");
         r.append(k).append("_astrometry_ADES.psv    The observations as they would go to the MPC (ADES, PSV).\n");
-        r.append(k).append("_positions.csv    The same positions, with program, observers and offset from the orbit.\n");
+        r.append(k).append("_positions.csv    The same positions, with program, observers and offset from the orbit")
+                .append(hasMagnitudes(pack) ? ", and magnitude.\n" : ".\n");
         r.append("images/<object>/    Evidence and nights pictures (PNG), and an animated GIF per night.\n");
         r.append("video/    Where made: an MP4 per object (").append(VIDEO_WIDTH).append('x').append(VIDEO_HEIGHT)
                 .append("), every night's animation in turn.\n");

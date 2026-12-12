@@ -345,11 +345,17 @@ final class StampSteps {
         return write(workspace, parts, out, false, null);
     }
 
+    static Map<String, Object> write(Workspace workspace, List<Part> parts, File out, boolean magnitudes, PrintStream log) throws Exception {
+        return write(workspace, parts, out, magnitudes, log, new HashMap<>());
+    }
+
     /**
      * As {@link #write(Workspace, List, File)}, with each observation's Gaia G magnitude measured on the frames it came
-     * from when {@code magnitudes} is set ({@link GaiaMagnitudes}); what was measured is listed under {@code magnitudes}.
+     * from when {@code magnitudes} is set ({@link GaiaMagnitudes}); what was measured is listed under {@code magnitudes},
+     * and each observation's magnitude is put in {@code measuredOut}.
      */
-    static Map<String, Object> write(Workspace workspace, List<Part> parts, File out, boolean magnitudes, PrintStream log) throws Exception {
+    static Map<String, Object> write(Workspace workspace, List<Part> parts, File out, boolean magnitudes, PrintStream log,
+                                     Map<MpcObservation, AdesPsv.Photometry> measuredOut) throws Exception {
         List<AdesPsv.Tracklet> tracklets = new ArrayList<>();
         Map<MpcObservation, String> sessionOf = new HashMap<>();
         List<Map<String, Object>> objects = new ArrayList<>(), leftOut = new ArrayList<>();
@@ -377,6 +383,7 @@ final class StampSteps {
                 ? magnitudes(workspace, tracklets, sessionOf, measured, log == null ? new PrintStream(java.io.OutputStream.nullOutputStream()) : log)
                 : Map.of();
         Files.writeString(out.toPath(), AdesPsv.write(blocks, photometry), StandardCharsets.UTF_8);
+        measuredOut.putAll(photometry);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("file", out.getPath());
         if (magnitudes) result.put("magnitudes", measured);

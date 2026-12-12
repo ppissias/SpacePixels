@@ -39,9 +39,9 @@ public class EvidencePackTest {
                 "detected", 2, "52.0″/h at 95°");
         List<EvidencePack.Position> positions = new ArrayList<>();
         positions.add(new EvidencePack.Position(Instant.parse("2022-08-24T05:52:58.469Z"), 357.1327035, -1.7882107, 0.113, 3960,
-                true, -0.013, -0.016, "2019A-0001", "A. Observer"));
+                true, -0.013, -0.016, "2019A-0001", "A. Observer", 24.31, 0.12));
         positions.add(new EvidencePack.Position(Instant.parse("2022-08-24T08:40:27.721Z"), 357.1109903, -1.7869862, 0.113, 120,
-                false, Double.NaN, Double.NaN, "2019A-0001", "A. Observer, B. Observer"));
+                false, Double.NaN, Double.NaN, "2019A-0001", "A. Observer, B. Observer", Double.NaN, Double.NaN));
         var object = new EvidencePack.ObjectEvidence("A03", "S082409", new EvidencePack.Orbit(2.61, 0.12, 5.4, "2022-08-26", 0.08),
                 List.of(nightEvidence), positions, List.of("A note about A03."));
         return new EvidencePack.Pack("TEST", "Title", "Subtitle", "A. Person", "SpacePixels test", List.of("About the data."),
@@ -69,7 +69,11 @@ public class EvidencePackTest {
         assertEquals(3, csv.size());
         assertTrue(csv.get(1), csv.get(1).startsWith("A03,S082409,2022-08-24T05:52:58.469Z,357.1327035,-1.7882107,0.113,3960,yes"));
         assertTrue("a cell with a comma is quoted", csv.get(2).contains("\"A. Observer, B. Observer\""));
-        assertTrue("no offset when unknown", csv.get(2).endsWith(",,"));
+        assertTrue("no offset or magnitude when unknown", csv.get(2).endsWith(",,,,"));
+        assertTrue(csv.get(0), csv.get(0).endsWith(",mag_G,rms_mag"));
+        assertTrue(csv.get(1), csv.get(1).endsWith(",24.31,0.12"));
+        assertTrue("the summary's median G and the position's G", html.contains("G (median)") && html.contains("24.3<")
+                && html.contains("24.31 ± 0.12"));
 
         try (ZipFile full = new ZipFile(written.full()); ZipFile small = new ZipFile(written.small())) {
             assertTrue(full.getEntry("TEST/images/A03/A03_2022-08-24.gif") != null);
@@ -102,5 +106,19 @@ public class EvidencePackTest {
     @Test
     public void nightsAcrossMidnightMakeFileNames() {
         assertEquals("2024-10-31_11-01", EvidencePack.fileDate("2024-10-31/11-01"));
+    }
+
+    /** Positions within eight hours are one night: two visits of a night count once, and midnight UTC does not split it. */
+    @Test
+    public void nightsComeFromThePositions() {
+        List<EvidencePack.Position> positions = new ArrayList<>();
+        for (String t : List.of("2024-10-31T23:58:00Z", "2024-11-01T00:46:33Z", "2024-11-01T04:20:00Z", "2024-11-03T00:55:29Z",
+                "2024-11-03T03:43:00Z")) {
+            positions.add(new EvidencePack.Position(Instant.parse(t), 4.7, 2.0, 0.1, 150, false, 0, 0, null, null, Double.NaN, Double.NaN));
+        }
+        var night = new EvidencePack.NightEvidence("s", null, null, null, null, "detected", 1, null);
+        var object = new EvidencePack.ObjectEvidence("A07", "S103109", null, List.of(night, night, night), positions, List.of());
+        assertEquals(List.of("2024-10-31/11-01", "2024-11-03"), EvidencePack.observingNights(object));
+        assertEquals("2 nights (3 visits)", EvidencePack.nightsAndVisits(object));
     }
 }

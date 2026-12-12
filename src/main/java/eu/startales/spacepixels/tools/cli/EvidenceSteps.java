@@ -74,8 +74,9 @@ final class EvidenceSteps {
         }
         File adesFile = File.createTempFile("evidence", ".psv");
         String ades;
+        Map<MpcObservation, AdesPsv.Photometry> magnitudes = new java.util.HashMap<>();
         try {
-            Map<String, Object> export = StampSteps.write(workspace, parts, adesFile, true, log);
+            Map<String, Object> export = StampSteps.write(workspace, parts, adesFile, true, log, magnitudes);
             ades = Files.readString(adesFile.toPath(), StandardCharsets.UTF_8);
             result.put("exportProblems", export.get("problems"));
             if (export.containsKey("placesLeftOut")) result.put("placesLeftOut", export.get("placesLeftOut"));
@@ -108,18 +109,24 @@ final class EvidenceSteps {
         for (int i = 0; i < request.names().size(); i++) {
             String name = request.names().get(i);
             log.println("evidence: " + name);
-            EvidencePack.ObjectEvidence o = object(workspace, name, parts.get(i), context, request.frames(), log);
+            EvidencePack.ObjectEvidence o = object(workspace, name, parts.get(i), context, request.frames(), magnitudes, log);
             objects.add(o);
             checks.addAll(knownObjectChecks(workspace, name, o));
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("object", name);
-            m.put("nights", o.nights().stream().map(n -> n.night().date()).toList());
+            m.put("nights", EvidencePack.observingNights(o));
             m.put("positions", o.positions().size());
             listed.add(m);
         }
         List<String> notes = new ArrayList<>();
         notes.add("The orbits come from short arcs, so they are preliminary; predictions far from these nights are uncertain.");
-        notes.add("Only positions are reported; no calibrated magnitudes were measured.");
+        int positions = objects.stream().mapToInt(o -> o.positions().size()).sum();
+        long measured = objects.stream().flatMap(o -> o.positions().stream()).filter(p -> Double.isFinite(p.magnitude())).count();
+        notes.add(measured == 0 ? "Only positions are reported; no calibrated magnitudes were measured."
+                : "Magnitudes are Gaia G (band G in the ADES file), measured on the same frames as each position and calibrated "
+                + "on the Gaia DR3 stars of those frames, at the Sun's colour. " + measured + " of " + positions + " positions "
+                + "have one; the others were too faint or flagged. In a stack, a frame that stands far out (a cosmic ray, a star "
+                + "left behind) is left out.");
         List<String> about = request.about() == null ? List.of() : paragraphs(Files.readString(request.about().toPath(), StandardCharsets.UTF_8));
         String by = request.by() != null ? request.by() : MpcExport.context(workspace.config()).submitter();
         String title = request.title() != null ? request.title() : "Evidence for " + String.join(", ", request.names());
@@ -152,7 +159,8 @@ final class EvidenceSteps {
 
     /** One object's evidence: its orbit, nights (pictures along the orbit) and positions with their offsets from the orbit. */
     static EvidencePack.ObjectEvidence object(Workspace workspace, String name, StampSteps.Part part, MpcContextFile context,
-                                              int maxFrames, PrintStream log) throws Exception {
+                                              int maxFrames, Map<MpcObservation, AdesPsv.Photometry> magnitudes,
+                                              PrintStream log) throws Exception {
         var target = LinkedObjects.target(workspace, List.of(), name);
         var objectFile = LinkedObjects.read(workspace, name);
         var joint = LinkSteps.observations(workspace, target, log);
@@ -205,7 +213,7 @@ final class EvidenceSteps {
             var site = path != null && path.site() != null ? path.site() : fallback;
             var group = context == null ? null : context.group(session);
             positions.add(EvidencePack.position(o, orbit, site, group == null ? null : group.program,
-                    group == null ? null : String.join(", ", group.names)));
+                    group == null ? null : String.join(", ", group.names), magnitudes.get(o)));
         }
         if (!objectFile.places.isEmpty() && objectFile.places.stream().anyMatch(p -> !detected.contains(p.session))) {
             notes.add("\"Found along the orbit\": on that night the object was not detected by the night's own search, but "
