@@ -101,6 +101,69 @@ public class LightCurveTest {
         assertEquals(List.of(), LightCurve.comparisonStars(pixels, null, catalogue(wcs, stars), new double[]{0, 0, 0, 0}, 3));
     }
 
+    /** A frame far out of its bin of four is left out of it; a bin of two keeps both, as two values cannot say which is wrong. */
+    @Test
+    public void binsLeaveOutAFrameFarOut() {
+        var points = new ArrayList<LightCurve.Point>();
+        double[] flux = {100, 102, 400, 98, 100, 300};
+        for (int k = 0; k < flux.length; k++) points.add(new LightCurve.Point(k + 1, k * 60_000L, 0, 0, flux[k], 2, 0, 0));
+        var curve = new LightCurve.Curve("T1", true, 3, 4.5, 12, true, null, points);
+        var four = LightCurve.bin(curve, 4).getFirst();
+        assertEquals("the cosmic ray in frame 3 is left out", 3, four.points());
+        assertEquals(100, four.flux(), 1e-9);
+        assertEquals("its time is the kept frames' mean", 80_000L, four.midpointMillis());
+        assertEquals(1, four.firstFrame());
+        assertEquals(4, four.lastFrame());
+        var pairs = LightCurve.bin(curve, 2);
+        assertEquals("a pair keeps both frames", 249, pairs.get(1).flux(), 1e-9);
+        assertEquals(2, pairs.get(1).points());
+        var mean = LightCurve.robustMean(new double[]{10, 12, 8, 14}, new double[]{0.1, 0.1, 0.1, 0.1});
+        assertEquals("values that disagree more than their errors: the scatter gives the error",
+                Math.sqrt(20.0 / 3 / 4), mean.error(), 1e-9);
+        assertEquals(4, mean.used());
+    }
+
+    /**
+     * A bin judges its frames by the whole curve's scatter: in a noisy curve, a frame that only looks far out beside
+     * three that happen to agree stays, and the bin's error is its frames' errors combined.
+     */
+    @Test
+    public void binsJudgeFramesByTheCurvesScatter() {
+        var points = new ArrayList<LightCurve.Point>();
+        double[] flux = {100, 101, 99, 60, 140, 70, 130, 90, 110, 75, 125, 100};
+        for (int k = 0; k < flux.length; k++) points.add(new LightCurve.Point(k + 1, k * 60_000L, 0, 0, flux[k], 3, 0, 0));
+        var curve = new LightCurve.Curve("FM1", false, 3, 4.5, 12, true, null, points);
+        var first = LightCurve.bin(curve, 4).getFirst();
+        assertEquals("the curve scatters by about 30, so 60 beside 100, 101 and 99 is no outlier", 4, first.points());
+        assertEquals(90, first.flux(), 1e-9);
+        assertEquals("the frames' errors combined, not their scatter", 3.0 / 2, first.fluxError(), 1e-9);
+    }
+
+    /** Without scatter or errors, a bin of two pairs of equal values keeps them all: most of a group are no outliers. */
+    @Test
+    public void mostOfAGroupAreNoOutliers() {
+        var points = new ArrayList<LightCurve.Point>();
+        double[] flux = {0, 0, 5, 5, 0, 0, 0, 0, 0};
+        for (int k = 0; k < flux.length; k++) points.add(new LightCurve.Point(k + 1, k * 60_000L, 0, 0, flux[k], 0, 0, 0));
+        var bin = LightCurve.bin(new LightCurve.Curve("FM1", false, 3, 4.5, 12, true, null, points), 4).getFirst();
+        assertEquals(4, bin.points());
+        assertEquals(2.5, bin.flux(), 1e-9);
+    }
+
+    /** One point far out does not widen the amplitude; a dip over two points still does. */
+    @Test
+    public void amplitudeLeavesOutASinglePointFarOut() {
+        double[] magnitudes = {0.00, 0.02, -0.01, 0.01, 1.50, 0.00, -0.02, 0.01, 0.02, -0.01};
+        double[] errors = new double[magnitudes.length];
+        java.util.Arrays.fill(errors, 0.02);
+        double spike = LightCurve.summarise(magnitudes, errors).amplitude();
+        assertTrue("the spike is left out: " + spike, spike < 0.1);
+        double[] dip = magnitudes.clone();
+        dip[5] = 1.4;
+        double eclipse = LightCurve.summarise(dip, errors).amplitude();
+        assertTrue("a dip over two frames stays: " + eclipse, eclipse > 1.0);
+    }
+
     /** Bins average corrected fluxes of counted points; flagged points are skipped and a short remainder forms no bin. */
     @Test
     public void binsAverageFluxes() {

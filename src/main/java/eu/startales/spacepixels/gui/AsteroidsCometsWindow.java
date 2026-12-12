@@ -1444,12 +1444,13 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         }
         curveLabel.setHtml(String.format(Locale.US, "%s · %d %s · %s%s · %s · aperture %.1f px · "
                         + "median %s · amplitude (5–95 %%) %s mag · scatter %s mag. Relative magnitudes, not calibrated; "
-                        + "flagged points (hollow) are left out of the summary%s.", curve.id(), summary.points(),
+                        + "flagged points (hollow) are left out of the summary%s; a single frame far out of the others is left "
+                        + "out of %sthe amplitude.", curve.id(), summary.points(),
                 size > 1 ? "bins of " + size + " frames" : "frames", stars,
                 curve.comparisonNote() == null ? "" : " · " + curve.comparisonNote(),
                 curve.onReference() ? "fixed stars subtracted" : "fixed stars not subtracted (path too long)",
                 curve.apertureRadius(), magnitude(summary.median()), magnitude(summary.amplitude()), magnitude(summary.scatter()),
-                size > 1 ? " and the bins" : ""));
+                size > 1 ? " and the bins" : "", size > 1 ? "its bin and " : ""));
     }
 
     /** A magnitude to two decimals, or a dash when there is none. */

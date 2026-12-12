@@ -165,7 +165,8 @@ final class ReportLightCurves {
         }
         out.println(svg(curve));
         out.println("<p class='compact-note'>Relative magnitudes from aperture photometry (1.5 FWHM), not calibrated; brighter is up. "
-                + "Hollow points are flagged and left out of the summary and the bins. "
+                + "Hollow points are flagged and left out of the summary and the bins. A single frame far out of the others "
+                + "(a cosmic ray, a star left behind) is left out of its bin and of the amplitude. "
                 + (curve.measuredPositions() ? "" : "A faint mover is measured at its fitted positions, so single frames are noisy. ")
                 + "A dip that lasts a few frames can come from the data rather than the object.</p>");
         out.println("</div>");
@@ -223,8 +224,10 @@ final class ReportLightCurves {
                 double px = x.applyAsDouble(b.midpointMillis()), py = y.applyAsDouble(b.magnitude()), e = b.magnitudeError();
                 if (Double.isFinite(e)) svg.append(String.format(Locale.US, "<line x1='%.2f' x2='%.2f' y1='%.2f' y2='%.2f'/>", px, px,
                         y.applyAsDouble(b.magnitude() - e), y.applyAsDouble(b.magnitude() + e)));
-                svg.append(String.format(Locale.US, "<circle cx='%.2f' cy='%.2f' r='3.6'><title>Frames %d–%d · %.3f ± %s mag</title></circle>",
-                        px, py, b.firstFrame(), b.lastFrame(), b.magnitude(), number(e, 3)));
+                int dropped = size - b.points();
+                svg.append(String.format(Locale.US, "<circle cx='%.2f' cy='%.2f' r='3.6'><title>Frames %d–%d · %.3f ± %s mag%s</title></circle>",
+                        px, py, b.firstFrame(), b.lastFrame(), b.magnitude(), number(e, 3),
+                        dropped == 0 ? "" : " · " + dropped + (dropped == 1 ? " frame" : " frames") + " far out left out"));
             }
             svg.append("</g>");
         }

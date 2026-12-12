@@ -24,6 +24,11 @@ import java.util.function.BooleanSupplier;
 public final class LightCurve {
     /** Bin sizes offered, in frames: single frames, pairs and fours. */
     public static final int[] BIN_SIZES = {1, 2, 4};
+    /**
+     * A value further than this many deviations from the median of its group is an outlier: a cosmic ray, or a star the
+     * median subtraction left behind. The deviation is the value's own error, or the group's scatter when larger.
+     */
+    public static final double CLIP_SIGMA = 4.0;
 
     /**
      * One frame's point. {@code offset} is the frame's comparison-star offset in magnitudes, NaN when there were too few;
@@ -74,6 +79,98 @@ public final class LightCurve {
 
         /** The magnitude error from the flux error, NaN when the flux is not positive. */
         public double magnitudeError() { return flux > 0 ? 1.0857 * fluxError / flux : Double.NaN; }
+    }
+
+    /**
+     * The mean of a group of frames' values (a sub-stack, a bin) without its outliers, the error of that mean, and
+     * which values it kept.
+     */
+    public record Mean(double value, double error, boolean[] kept) {
+        /** How many values the mean used. */
+        public int used() {
+            int n = 0;
+            for (boolean k : kept) if (k) n++;
+            return n;
+        }
+    }
+
+    /**
+     * The mean of values with their errors, without outliers. In a group of three or more, a value further than
+     * {@value #CLIP_SIGMA} times its own error, or the group's robust scatter when larger, from the group's median is
+     * left out. The error is the one the kept values' errors give, or, from three kept values, their scatter over the
+     * square root of their number when that is larger: values that disagree more than their errors say make the mean
+     * no surer than they are. Every value given must be finite.
+     */
+    public static Mean robustMean(double[] values, double[] errors) {
+        return robustMean(values, errors, Double.NaN, true);
+    }
+
+    /**
+     * As {@link #robustMean(double[], double[])}, but with the scatter given ({@code scatter}; NaN: the group's own),
+     * and the error from the scatter of the kept values only when {@code errorFromScatter} is set. A light curve's bin
+     * gives the whole curve's scatter: four frames say too little about it.
+     */
+    static Mean robustMean(double[] values, double[] errors, double scatter, boolean errorFromScatter) {
+        boolean[] kept = new boolean[values.length];
+        boolean[] outliers = outliers(values, errors, scatter);
+        int n = 0;
+        double sum = 0, variance = 0;
+        for (int i = 0; i < values.length; i++) {
+            if (outliers[i]) continue;
+            kept[i] = true;
+            n++;
+            sum += values[i];
+            variance += errors[i] * errors[i];
+        }
+        if (n == 0) return new Mean(Double.NaN, Double.NaN, kept);
+        double mean = sum / n, error = Math.sqrt(variance) / n;
+        if (n >= 3 && errorFromScatter) {
+            double spread = 0;
+            for (int i = 0; i < values.length; i++) if (kept[i]) spread += (values[i] - mean) * (values[i] - mean);
+            error = Math.max(error, Math.sqrt(spread / (n - 1) / n));
+        }
+        return new Mean(mean, error, kept);
+    }
+
+    /**
+     * Which values are outliers by the rule of {@link #robustMean}: none in a group of fewer than three, and none when
+     * more than half of the group would be. Errors that are not finite count as zero.
+     */
+    public static boolean[] outliers(double[] values, double[] errors) {
+        return outliers(values, errors, Double.NaN);
+    }
+
+    /** As {@link #outliers(double[], double[])}, with the scatter given (NaN: the group's own). */
+    static boolean[] outliers(double[] values, double[] errors, double givenScatter) {
+        boolean[] outliers = new boolean[values.length];
+        if (values.length < 3) return outliers;
+        double median = quantile(values.clone(), 0.5, true);
+        double[] deviations = new double[values.length];
+        for (int i = 0; i < values.length; i++) deviations[i] = Math.abs(values[i] - median);
+        double scatter = Double.isNaN(givenScatter) ? robustScatter(values) : givenScatter;
+        for (int i = 0; i < values.length; i++) {
+            double error = Double.isFinite(errors[i]) ? errors[i] : 0;
+            outliers[i] = deviations[i] > CLIP_SIGMA * Math.max(error, scatter);
+        }
+        int count = 0;
+        for (boolean o : outliers) if (o) count++;
+        // Most of a group cannot be outliers; with no scatter and no errors (equal values beside a few others) every
+        // value would be one.
+        return count * 2 > values.length ? new boolean[values.length] : outliers;
+    }
+
+    /** 1.4826 times the median absolute deviation from the median: the standard deviation, were the values normal. */
+    static double robustScatter(double[] values) {
+        if (values.length == 0) return Double.NaN;
+        double median = quantile(values.clone(), 0.5, true);
+        double[] deviations = new double[values.length];
+        for (int i = 0; i < values.length; i++) deviations[i] = Math.abs(values[i] - median);
+        return 1.4826 * quantile(deviations, 0.5, true);
+    }
+
+    private static double quantile(double[] values, double q, boolean sort) {
+        if (sort) Arrays.sort(values);
+        return quantile(values, q);
     }
 
     /**
@@ -251,44 +348,73 @@ public final class LightCurve {
 
     /**
      * The counted points in consecutive groups of {@code size}, in time order; points left over at the end, fewer than
-     * {@code size}, form no bin. A bin of one is the point itself.
+     * {@code size}, form no bin. A bin of one is the point itself. In a bin of three or more, a frame further from the
+     * bin's median than {@value #CLIP_SIGMA} times its own error, or the whole curve's robust scatter when larger, is
+     * left out. The curve's scatter, not the bin's: four frames say too little about it, and a faint object's own
+     * errors are often smaller than its frames' real scatter. A bin's error is its frames' errors combined, so a real
+     * change of brightness within it does not count as error.
      */
     public static List<Bin> bin(Curve curve, int size) {
         if (size < 1) throw new IllegalArgumentException("bin size must be positive");
         var counted = curve.points().stream().filter(LightCurve::counted).filter(p -> Double.isFinite(p.flux())).toList();
+        double curveScatter = robustScatter(counted.stream().mapToDouble(Point::correctedFlux).toArray());
         var bins = new ArrayList<Bin>();
         for (int start = 0; start + size <= counted.size(); start += size) {
-            double flux = 0, variance = 0;
-            long time = 0;
-            for (int k = start; k < start + size; k++) {
-                Point p = counted.get(k);
-                flux += p.correctedFlux();
-                variance += p.correctedFluxError() * p.correctedFluxError();
-                time += p.midpointMillis();
+            double[] flux = new double[size], error = new double[size];
+            for (int k = 0; k < size; k++) {
+                Point p = counted.get(start + k);
+                flux[k] = p.correctedFlux();
+                error[k] = p.correctedFluxError();
             }
-            bins.add(new Bin(counted.get(start).frameNumber(), counted.get(start + size - 1).frameNumber(), size, time / size,
-                    flux / size, Math.sqrt(variance) / size));
+            var mean = robustMean(flux, error, curveScatter, false);
+            long time = 0;
+            for (int k = 0; k < size; k++) if (mean.kept()[k]) time += counted.get(start + k).midpointMillis();
+            bins.add(new Bin(counted.get(start).frameNumber(), counted.get(start + size - 1).frameNumber(), mean.used(),
+                    time / mean.used(), mean.value(), mean.error()));
         }
         return bins;
     }
 
     /** The curve's summary over its counted points with a magnitude; NaN values when there are too few. */
     public static Summary summarise(Curve curve) {
-        return summarise(curve.points().stream().filter(LightCurve::counted).mapToDouble(Point::magnitude).toArray());
+        var points = curve.points().stream().filter(LightCurve::counted).filter(p -> Double.isFinite(p.magnitude())).toList();
+        return summarise(points.stream().mapToDouble(Point::magnitude).toArray(), points.stream().mapToDouble(Point::magnitudeError).toArray());
     }
 
     /** The summary of bins with a magnitude; NaN values when there are too few. */
     public static Summary summarise(List<Bin> bins) {
-        return summarise(bins.stream().mapToDouble(Bin::magnitude).toArray());
+        var usable = bins.stream().filter(b -> Double.isFinite(b.magnitude())).toList();
+        return summarise(usable.stream().mapToDouble(Bin::magnitude).toArray(), usable.stream().mapToDouble(Bin::magnitudeError).toArray());
     }
 
-    private static Summary summarise(double[] magnitudes) {
-        double[] values = Arrays.stream(magnitudes).filter(Double::isFinite).sorted().toArray();
+    /**
+     * The summary of magnitudes in time order with their errors. The amplitude leaves out a single point that is an
+     * outlier by the rule of {@link #robustMean} while its neighbours are not on the same side: one frame's cosmic ray
+     * or leftover star. A dip or a rise over two or more points stays, as an eclipse would. When more than one point in
+     * ten would go, they are not outliers but the curve's shape (one that alternates between two levels, say), and all
+     * stay.
+     */
+    static Summary summarise(double[] magnitudes, double[] errors) {
+        double[] values = Arrays.stream(magnitudes).sorted().toArray();
         if (values.length < 3) return new Summary(values.length, Double.NaN, Double.NaN, Double.NaN);
         double median = quantile(values, 0.5);
         if (values.length < MIN_SPREAD_POINTS) return new Summary(values.length, median, Double.NaN, Double.NaN);
         double[] deviations = Arrays.stream(values).map(v -> Math.abs(v - median)).sorted().toArray();
-        return new Summary(values.length, median, quantile(values, 0.95) - quantile(values, 0.05), 1.4826 * quantile(deviations, 0.5));
+        boolean[] outliers = outliers(magnitudes, errors);
+        int[] kept = java.util.stream.IntStream.range(0, magnitudes.length).filter(i -> !isolated(outliers, magnitudes, median, i)).toArray();
+        double[] spread = magnitudes.length - kept.length > Math.max(1, magnitudes.length / 10) ? values
+                : Arrays.stream(kept).mapToDouble(i -> magnitudes[i]).sorted().toArray();
+        return new Summary(values.length, median, quantile(spread, 0.95) - quantile(spread, 0.05), 1.4826 * quantile(deviations, 0.5));
+    }
+
+    /** Whether point {@code i} is an outlier whose neighbours in time are not outliers on the same side. */
+    private static boolean isolated(boolean[] outliers, double[] magnitudes, double median, int i) {
+        if (!outliers[i]) return false;
+        double side = Math.signum(magnitudes[i] - median);
+        for (int j : new int[]{i - 1, i + 1}) {
+            if (j >= 0 && j < magnitudes.length && outliers[j] && Math.signum(magnitudes[j] - median) == side) return false;
+        }
+        return true;
     }
 
     /** The median of the positive finite values, NaN when there are none. */

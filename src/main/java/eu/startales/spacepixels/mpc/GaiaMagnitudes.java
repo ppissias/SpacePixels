@@ -66,8 +66,6 @@ public final class GaiaMagnitudes {
     public static final double COLOUR_SPREAD = 0.2;
     /** The object must move this many FWHM over the frames of the median for the median to leave it out. */
     static final double REFERENCE_MOTION_FWHM = 4.0;
-    /** Frames of a stack further than this many deviations from their median are left out of its magnitude. */
-    static final double CLIP_SIGMA = 4.0;
     /** Most cut-out bytes held for the median. */
     static final long MAX_CUTOUT_BYTES = FaintMoverSubStacks.MAX_BYTES;
 
@@ -346,10 +344,9 @@ public final class GaiaMagnitudes {
     /**
      * An observation's magnitude from its frames: the mean of their calibrated fluxes, when at least half of them were
      * measured without a flag (but a trail or a flux that is not positive) and have a zero point, and the mean's
-     * signal-to-noise is {@value #MIN_SNR} or more; else null. In a stack of three or more frames, a frame further than
-     * {@value #CLIP_SIGMA} times its own noise, or the frames' scatter when larger, from their median is left out: a
-     * cosmic ray, or a star the median subtraction left behind. The mean's error is the larger of the noise it carries
-     * and the frames' scatter over the square root of their number.
+     * signal-to-noise is {@value #MIN_SNR} or more; else null. The mean and its error are
+     * {@link LightCurve#robustMean}'s, the same as a light curve's bins: a frame that stands far out (a cosmic ray, a star
+     * left behind) is left out.
      */
     static Magnitude magnitude(int[] frames, Map<Integer, MovingObjectPhotometry.Measurement> object, Calibration calibration, int stars) {
         List<double[]> values = new ArrayList<>();
@@ -362,21 +359,12 @@ public final class GaiaMagnitudes {
             values.add(new double[]{m.flux() * scale, m.fluxError() * scale, calibration.zeroPointError().get(frame)});
         }
         if (values.isEmpty() || values.size() * 2 < frames.length) return null;
-        if (values.size() >= 3) {
-            double median = LightCurve.median(values.stream().mapToDouble(v -> v[0]).toArray());
-            double scatter = 1.4826 * LightCurve.median(values.stream().mapToDouble(v -> Math.abs(v[0] - median)).toArray());
-            values.removeIf(v -> Math.abs(v[0] - median) > CLIP_SIGMA * Math.max(v[1], scatter));
-            if (values.isEmpty() || values.size() * 2 < frames.length) return null;
-        }
-        int n = values.size();
-        double sum = 0, variance = 0, zpVariance = 0;
-        for (double[] v : values) { sum += v[0]; variance += v[1] * v[1]; zpVariance += v[2] * v[2]; }
-        double flux = sum / n, error = Math.sqrt(variance) / n;
-        if (n >= 3) {
-            double spread = 0;
-            for (double[] v : values) spread += (v[0] - flux) * (v[0] - flux);
-            error = Math.max(error, Math.sqrt(spread / (n - 1)) / Math.sqrt(n));
-        }
+        var mean = LightCurve.robustMean(values.stream().mapToDouble(v -> v[0]).toArray(), values.stream().mapToDouble(v -> v[1]).toArray());
+        int n = mean.used();
+        if (n * 2 < frames.length) return null;
+        double zpVariance = 0;
+        for (int i = 0; i < values.size(); i++) if (mean.kept()[i]) zpVariance += values.get(i)[2] * values.get(i)[2];
+        double flux = mean.value(), error = mean.error();
         if (!(flux > 0) || flux / error < MIN_SNR) return null;
         double mag = -2.5 * Math.log10(flux);
         double rms = Math.sqrt(Math.pow(1.0857 * error / flux, 2) + zpVariance / ((double) n * n)
