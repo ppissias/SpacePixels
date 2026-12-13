@@ -1224,9 +1224,107 @@ public class SpacePixelsCliTest {
         }
     }
 
+    /**
+     * offsets compares a known object's reported positions (here a faint mover's saved sub-stacks) with the session's
+     * saved Horizons positions for it: each offset, the object's mean, the session's and the run's summary; an object
+     * whose prediction has no orbit is skipped with its reason; nothing is written.
+     */
+    @Test public void offsetsCompareKnownObjectsWithHorizons() throws Exception {
+        File root = temporary.newFolder("offsets_root");
+        Path sessionDir = SyntheticDatasetFactory.createSolvedMono16FitsSequence(root.toPath(), "s1", 6);
+        assertEquals(0, run("init", root.getPath(), "--site", "W84", "--latitude", "-30.1", "--longitude", "-70.8", "--altitude", "2200").exitCode);
+        File prepared = Workspace.find(root).sessions(List.of("s1")).getFirst().prepared();
+        var files = new eu.startales.spacepixels.fits.FitsImportService(prepared, null).readFiles();
+        long t0 = files[0].getObservationTimestamp();
+        var frames = new StringBuilder();
+        var path = new StringBuilder();
+        for (int i = 0; i < files.length; i++) {
+            if (i > 0) { frames.append(','); path.append(','); }
+            frames.append(String.format(java.util.Locale.US,
+                    "{\"fileName\":\"%s\",\"width\":%d,\"height\":%d,\"timestampMillis\":%d,\"exposureMillis\":%d}",
+                    files[i].getFileName(), files[i].getSizeWidth(), files[i].getSizeHeight(),
+                    files[i].getObservationTimestamp(), files[i].getExposureDurationMillis()));
+            path.append(String.format(java.util.Locale.US, "{\"frameNumber\":%d,\"x\":%.1f,\"y\":40.0}", i + 1, 20.0 + 2 * i));
+        }
+        String mover = "\"x\":20,\"y\":40,\"referenceTimeMillis\":" + t0 + ",\"vxPixelsPerMinute\":0.5,\"vyPixelsPerMinute\":0,\"fittedPositions\":[" + path + "]";
+        File report = report(prepared, "detections_20261213_100000", "{\"inputFrames\":[" + frames + "],\"findings\":[],"
+                + "\"faintMovers\":[{\"id\":\"FM1\"," + mover + "},{\"id\":\"FM2\"," + mover + "}],"
+                + "\"faintMoverSearch\":{\"status\":\"completed\",\"fwhmPixels\":2.5}}", System.currentTimeMillis());
+        Files.writeString(report.toPath().resolve("detection_config.json"), "{\"faintMoverMode\":1}");
+        // Both identified later; FM1 as an asteroid with a Horizons orbit, FM2 as one with only a straight-line motion.
+        var later = new java.util.LinkedHashMap<String, eu.startales.spacepixels.mpc.LaterIdentifications.Entry>();
+        for (String[] known : new String[][]{{"FM1", "(2023 FY30)"}, {"FM2", "(2014 PR54)"}}) {
+            var e = new eu.startales.spacepixels.mpc.LaterIdentifications.Entry();
+            e.id = known[0];
+            e.status = "known";
+            e.names = List.of(known[1]);
+            later.put(e.id, e);
+        }
+        eu.startales.spacepixels.mpc.LaterIdentifications.save(report, later);
+        // Saved sub-stacks of FM1 at RA 150° + 0.01°/h, Dec 20°; Horizons puts it 0.3" west and 0.1" north of them.
+        var entry = new eu.startales.spacepixels.mpc.SavedMeasurements.Entry();
+        entry.id = "FM1";
+        entry.subStacks = new ArrayList<>();
+        double cos = Math.cos(Math.toRadians(20));
+        for (int idx : new int[]{0, 2, 4}) {
+            var sub = new eu.startales.spacepixels.mpc.SavedMeasurements.SavedSubStack();
+            sub.firstCutout = idx; sub.lastCutout = idx + 1; sub.frames = 2;
+            sub.midpointMillis = files[idx].getObservationTimestamp() + 15_000L;
+            sub.exposureMillis = 30_000L; sub.x = 20 + 2 * idx; sub.y = 40; sub.snr = 12.0;
+            var obs = new eu.startales.spacepixels.mpc.SavedMeasurements.SavedObservation();
+            obs.frameNumber = idx + 1; obs.midpointMillis = sub.midpointMillis; obs.exposureMillis = 30_000L;
+            obs.x = sub.x; obs.y = sub.y;
+            obs.raDegrees = 150 + 0.01 * (sub.midpointMillis - t0) / 3_600_000.0; obs.decDegrees = 20;
+            obs.rmsRaArcsec = 0.2; obs.rmsDecArcsec = 0.2; obs.astCat = "Gaia3"; obs.notes = "K";
+            sub.observation = obs;
+            entry.subStacks.add(sub);
+        }
+        eu.startales.spacepixels.mpc.SavedMeasurements.save(report, Map.of("FM1", entry));
+        var predictions = new eu.startales.spacepixels.solarsystem.SolarSystemObjects();
+        predictions.field = new eu.startales.spacepixels.skycatalog.SkyField();
+        predictions.observer = "IAU code W84";
+        predictions.source = "JPL Horizons API 1.2";
+        for (String[] known : new String[][]{{"(2023 FY30)", "JPL#12"}, {"(2014 PR54)", null}}) {
+            var body = new eu.startales.spacepixels.solarsystem.SolarSystemObjects.Body();
+            body.name = known[0];
+            body.orbitSolution = known[1];
+            for (int h = -1; h <= 2; h++) {
+                var sample = new eu.startales.spacepixels.solarsystem.SolarSystemObjects.Sample();
+                sample.timeMillis = t0 + h * 3_600_000L;
+                sample.ra = 150 + 0.01 * h - 0.3 / 3600 / cos;
+                sample.dec = 20 + 0.1 / 3600;
+                sample.raSigmaArcsec = 0.05;
+                sample.decSigmaArcsec = 0.05;
+                body.samples.add(sample);
+            }
+            predictions.bodies.add(body);
+        }
+        eu.startales.spacepixels.solarsystem.SolarSystemStore.save(prepared, predictions);
+        long modified = new File(report, eu.startales.spacepixels.mpc.SavedMeasurements.FILE_NAME).lastModified();
+
+        Run offsets = run("offsets", "--workspace", root.getPath());
+        assertEquals(offsets.log + offsets.json, 0, offsets.exitCode);
+        var session = offsets.json.getAsJsonArray("sessions").get(0).getAsJsonObject();
+        var objects = session.getAsJsonArray("objects");
+        assertEquals(session.toString(), 1, objects.size());
+        var fm1 = objects.get(0).getAsJsonObject();
+        assertEquals("(2023 FY30)", fm1.get("name").getAsString());
+        assertEquals(3, fm1.getAsJsonArray("offsets").size());
+        assertEquals("sub-stack", fm1.getAsJsonArray("offsets").get(0).getAsJsonObject().get("measured").getAsString());
+        assertEquals(0.3, fm1.get("meanRaArcsec").getAsDouble(), 1e-3);
+        assertEquals(-0.1, fm1.get("meanDecArcsec").getAsDouble(), 1e-3);
+        assertTrue(session.getAsJsonArray("skipped").toString(), session.getAsJsonArray("skipped").toString().contains("no Horizons orbit"));
+        var summary = offsets.json.getAsJsonObject("summary").getAsJsonObject("subStacks");
+        assertEquals(3, summary.get("positions").getAsInt());
+        assertEquals(0.3, summary.get("rmsRaArcsec").getAsDouble(), 1e-3);
+        assertEquals(0, summary.getAsJsonArray("outliers").size());
+        assertFalse(offsets.json.getAsJsonObject("summary").has("singleFrames"));
+        assertEquals(modified, new File(report, eu.startales.spacepixels.mpc.SavedMeasurements.FILE_NAME).lastModified());
+    }
+
     @Test public void everyCommandAndOptionIsDocumented() throws Exception {
         String manual = Files.readString(Path.of("CLI.md"), StandardCharsets.UTF_8);
-        for (String command : new String[]{"init", "inventory", "prepare", "solve", "detect", "objects", "identify", "itf", "link", "object", "orbit", "coverage", "recover", "stamps", "export", "board", "exclude", "quality", "tune", "profile", "sky", "sources"}) {
+        for (String command : new String[]{"init", "inventory", "prepare", "solve", "detect", "objects", "identify", "offsets", "itf", "link", "object", "orbit", "coverage", "recover", "stamps", "export", "board", "exclude", "quality", "tune", "profile", "sky", "sources"}) {
             assertTrue("CLI.md has no section for " + command, manual.contains("### `" + command + "`"));
             var options = java.util.regex.Pattern.compile("--[a-z-]+").matcher(Help.text(command));
             while (options.find()) assertTrue(command + " option " + options.group() + " is not in CLI.md", manual.contains(options.group()));

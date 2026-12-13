@@ -362,12 +362,17 @@ Read from the code, the workspace's `objects/*.object.json`, each detection repo
 1. **Report only clear sub-stacks.** Done 2026-12-13: the command-line export (and so the evidence pack) leaves out a faint mover's sub-stack that is not clear, judged again from its saved SNR, and lists it under `subStacksLeftOut`; `AstrometricReduction` gives no observation for a measured SNR ≤ 0. Re-exporting both packs' ADES files left out exactly the three positions above; every other position and σ is unchanged, and the DEEP file is byte-identical. Still to do:
    - Rebuild the two packs into a new folder, then look again at the sub-stacks with SNR 5–8 (A11's on 1 Nov). The sub-stack noise comes from the scatter of resampled pixels, which are correlated, so these SNRs are probably somewhat optimistic.
    - The Asteroids & Comets window blocks on a weak sub-stack of an exported object even when that position is unticked, so unticking does not clear the problem.
-2. **Known-asteroid offsets (O − C).**
-   - Measure 5–10 known asteroids per dataset (2022 VR, 2024 r and i) with the same pipeline, both single frames and sub-stacks.
-   - Compare with JPL Horizons for W84 at the same times.
-   - Report the mean, the RMS and the outliers in RA·cos(Dec) and Dec, separately per dataset.
-   - Explain the 636966 (2015 BX26) case.
-   - This is the most valuable addition, and it covers most of the checklist's astrometry section.
+2. **Known-asteroid offsets (O − C).** Done 2026-12-13 as the `offsets` command: every Known object with a Horizons orbit in the saved predictions, single frames and (with `--sub-stacks`) sub-stacks, against Horizons for the site. It took under a minute for all three datasets, in a 1.5 GB heap. Results, mean and RMS in RA·cos(Dec) and Dec:
+
+   | Dataset | Single frames | Mean | RMS | Sub-stacks | Mean | RMS |
+   |---|---|---|---|---|---|---|
+   | 2022 VR | 1718 (40 objects) | +0.04″, −0.01″ | 0.11″, 0.09″ | 133 (42) | +0.03″, −0.01″ | 0.09″, 0.08″ |
+   | 2024 r | 264 (7) | −0.01″, +0.01″ | 0.08″, 0.09″ | 30 (7) | −0.02″, +0.02″ | 0.04″, 0.04″ |
+   | 2024 i | 137 (5) | −0.01″, 0.00″ | 0.10″, 0.07″ | 18 (6) | −0.01″, +0.03″ | 0.05″, 0.04″ |
+
+   No systematic offset above 0.05″, and the RMS is within the 0.1″ the ADES file already adds to every uncertainty. 636966 (2015 BX26) is itself detected on all three 2024 nights (T1/T2/T7), within 0.07″ of Horizons, so the T4 35″ away is a different object. Still to do:
+   - 63655 (2001 QV113) on CCD S24 on 28 Aug 2022 is about 0.27″, 0.27″ off on every frame and sub-stack, with a Horizons 3σ of 0.014″; (2022 QD256) on the same CCD leans the same way. Look for a local plate-correction error or a blend there. None of the nine objects is on S24 that night.
+   - Put the table in the packs (see *Evidence to add*).
 3. **Photometry, labelled and not redesigned.**
    - Compare r with i for each 2024 object, and keep them apart rather than in one median.
    - Label the magnitudes "approximate, Gaia G-referenced, from DECam VR/r/i", with the filter shown on each.
@@ -407,5 +412,3 @@ Read from the code, the workspace's `objects/*.object.json`, each detection repo
 - Every change to a position, magnitude or orbit is listed in a before/after comparison against the 12 Dec 2026 packs.
 - No real MPC submission and no contact with the observing teams are part of this work.
 
-**Open questions:**
-- Which known asteroids to use for the O − C test, and where the command goes (for example in `identify`, or a command of its own).

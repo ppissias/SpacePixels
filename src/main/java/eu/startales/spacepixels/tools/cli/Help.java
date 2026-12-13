@@ -90,6 +90,15 @@ final class Help {
                       With --object <name> (a linked object in objects/<name>.object.json), checks the known objects
                       within 1' (no magnitude limit) of each confirmed recovered visit and records the results in the
                       object file for export.""";
+            case "offsets": return """
+                    offsets [<session>...] [--report <detections folder>] [--sub-stacks] [--workspace <folder>]
+                      How far the positions SpacePixels measures for known asteroids lie from JPL Horizons (O - C): for
+                      every Known object of the sessions' latest reports (or the report named) with a Horizons orbit in
+                      the saved predictions, each reported position's offset in RA*cos(Dec) and Dec, in arcseconds, and
+                      the mean, RMS and outliers per session and over all sessions named, single frames and sub-stacks
+                      apart. Objects whose Horizons 3-sigma uncertainty exceeds 1" are listed but not summarized.
+                      --sub-stacks also measures each known track, and a known faint mover without saved sub-stacks,
+                      in 3 sub-stacks along its motion (this reads the frames, one at a time). Writes nothing.""";
             case "itf": return """
                     itf [<session>...] [--report <detections folder>] [--refresh] [--workspace <folder>]
                       Looks up every object of the sessions' reports in the MPC Isolated Tracklet File, in one scan:
@@ -267,6 +276,7 @@ final class Help {
                   objects            the reports' objects with observations and artefact flags
                   identify           identify unknown objects with every known object nearby (no magnitude limit)
                   itf                look the objects up in the MPC Isolated Tracklet File
+                  offsets            known asteroids' positions against JPL Horizons (O - C), an astrometry check
                   link               follow objects across nights, with a chance-link control
                   object             keep a linked object: its detections and measured places on other nights
                   orbit              fit an orbit to chosen objects and predict it

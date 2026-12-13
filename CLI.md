@@ -262,6 +262,16 @@ With `--object <name>`, a linked object kept in `objects/<name>.object.json`, `i
 
 JPL and SkyBoT are asked once per session, about the objects of all its reports together. Their field searches are always asked, since objects designated since are found that way; an object whose JPL Horizons positions the session's predictions already hold (for the same site and span) keeps them instead of being asked again. For the session: `fetchSeconds` (the seconds each question took, as in `solve`) and `problems`. For each report: `objectsAskedAbout` (objects not Known), `knownObjectsNearby` (the known objects, at any brightness, within 1′ of them), `addedToPredictions`, `changed` (each object's `id`, `from` and `to` status, `names` and `note`), `withoutKnownNearby` (objects with no known object within 1′ whose motion agrees), and `nearby` (for each object with known objects within 1′: name, V magnitude, offset and whether the motion agrees). When JPL's field search does not answer, nothing is changed and the session fails with exit code 4.
 
+### `offsets`
+
+```
+spacepixels-cli offsets [<session>...] [--report <detections folder>] [--sub-stacks] [--workspace <folder>]
+```
+
+Checks how right the positions are on the sky, which an orbit fit cannot show: its residuals only say that the positions agree with one another. For every Known object of the sessions' latest reports (or of the report named) whose saved predictions hold a JPL Horizons orbit, each reported position is compared with where Horizons puts the object at that time from the workspace's site. Both are astrometric positions (ICRF), as in the ADES file. A track's positions are its frame-by-frame positions, reduced as `export` reduces them; a faint mover's are its saved sub-stacks. With `--sub-stacks`, each known track, and each known faint mover without saved sub-stacks, is also measured in three sub-stacks along its motion; only clear sub-stacks count. This reads the frames one at a time and keeps only cut-outs. Nothing is written.
+
+For each object: `name`, Horizons' `orbit`, `prediction3SigmaArcsec`, the mean offset, and `offsets`, each with its `time`, how it was `measured` (`frame` or `sub-stack`), and the offset (observed minus computed) in RA·cos(Dec) and Dec in arcseconds. An object whose Horizons 3-sigma uncertainty exceeds 1″ tests its orbit more than the astrometry: it is listed with a note but left out of the summaries. `skipped` names the Known objects without a Horizons orbit in the predictions, or that cannot be reduced. Each session's `summary`, and the `summary` over all sessions named, give, for `singleFrames` and `subStacks` apart, the number of positions and objects, the mean and the RMS on each axis, the median total offset, the `outliers` (more than 5 robust standard deviations and 0.3″ from the median), and the mean and RMS `withoutOutliers`. Name the sessions of one camera and filter together, so that the summary describes one kind of data.
+
 ### `itf`
 
 ```
