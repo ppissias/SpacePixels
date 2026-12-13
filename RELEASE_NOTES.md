@@ -75,6 +75,8 @@
 
 ## 2026.12-01
 
+This release follows a moving object past a single night. Faint movers link across nights, a follow-up planner and `recover` look for an object again in a later session, and evidence pictures and packs show the case for each object before it goes to the MPC. One `spacepixels-cli` replaces `batchDetect` and runs the same detection as the window, AI agents can show their results on review boards, and quality control, frame alignment and the faint-mover search cope better with uneven and cloudy nights. Detection engine: **JTransient 1.1.4**. Plate solving: **JPlateSolve 1.0.3**.
+
 ### Identify all and the asteroid filter
 
 - **Identify all works like Fetch Asteroids and Comets.** **Identify all…** in **Asteroids & Comets** now asks the same searches as the main window's fetch, for the same observer, and JPL Horizons for the positions over the session, about every known object within 1′ of your objects and without a magnitude limit. Each object is then compared by the report's own rules, as **Compare again** does: **Known** means it follows one prediction in every frame. **Possible** remains for an unconfirmed object with a known one within 1′ and agreeing motion, now measured from the Horizons positions. Before, it used one field-search position at mid-session, asked SkyBoT for the geocentre, and checked only some candidates with Horizons. [Asteroids & Comets](MANUAL.md#asteroids--comets)
