@@ -1322,6 +1322,23 @@ public class SpacePixelsCliTest {
         assertEquals(modified, new File(report, eu.startales.spacepixels.mpc.SavedMeasurements.FILE_NAME).lastModified());
     }
 
+    /**
+     * The magnitudes of the positions going into a file are measured together with all the reportable positions of
+     * their night, so leaving one out does not change the others; a position without its night's list stands alone.
+     */
+    @Test public void magnitudesAreMeasuredWithTheWholeNight() {
+        var a = new eu.startales.spacepixels.mpc.MpcObservation(1, 3_000, 60_000, 1, 1, 1, 1, 0.1, 0.1, "Gaia3", "");
+        var b = new eu.startales.spacepixels.mpc.MpcObservation(2, 1_000, 60_000, 1, 1, 1, 1, 0.1, 0.1, "Gaia3", "");
+        var c = new eu.startales.spacepixels.mpc.MpcObservation(3, 2_000, 60_000, 1, 1, 1, 1, 0.1, 0.1, "Gaia3", "");
+        var alone = new eu.startales.spacepixels.mpc.MpcObservation(4, 500, 60_000, 1, 1, 1, 1, 0.1, 0.1, "Gaia3", "");
+        var night = List.of(a, b, c);
+        Map<eu.startales.spacepixels.mpc.MpcObservation, List<eu.startales.spacepixels.mpc.MpcObservation>> with =
+                Map.of(a, night, b, night, c, night);
+        assertEquals(List.of(b, c, a), StampSteps.measuredTogether(List.of(a, b), with));
+        assertEquals(List.of(b, c, a), StampSteps.measuredTogether(List.of(a), with));
+        assertEquals(List.of(alone), StampSteps.measuredTogether(List.of(alone), with));
+    }
+
     @Test public void everyCommandAndOptionIsDocumented() throws Exception {
         String manual = Files.readString(Path.of("CLI.md"), StandardCharsets.UTF_8);
         for (String command : new String[]{"init", "inventory", "prepare", "solve", "detect", "objects", "identify", "offsets", "itf", "link", "object", "orbit", "coverage", "recover", "stamps", "export", "board", "exclude", "quality", "tune", "profile", "sky", "sources"}) {

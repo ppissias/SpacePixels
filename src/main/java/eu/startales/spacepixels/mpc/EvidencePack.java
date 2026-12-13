@@ -34,9 +34,11 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.zip.ZipEntry;
@@ -86,12 +88,12 @@ public final class EvidencePack {
     /**
      * One reported position: time, RA and Dec in degrees, uncertainty in arcseconds (as reported, {@link AdesPsv#reported}), exposure in seconds, whether it
      * was measured on a stack, its offset from the orbit in RA (times cos Dec) and Dec in arcseconds (NaN when not
-     * known), the program and observers of its night, and its Gaia G magnitude with its uncertainty as in the ADES file
-     * (NaN without one).
+     * known), the program and observers of its night, its Gaia G magnitude with its uncertainty as in the ADES file
+     * (NaN without one), and the filter its frames were taken through (null when they do not say).
      */
     public record Position(Instant time, double raDegrees, double decDegrees, double sigmaArcsec, double exposureSeconds,
                            boolean stack, double offsetRaArcsec, double offsetDecArcsec, String program, String observers,
-                           double magnitude, double magnitudeError) {
+                           double magnitude, double magnitudeError, String filter) {
         /** The offset from the orbit, arcseconds. */
         public double offsetArcsec() {
             return Math.hypot(offsetRaArcsec, offsetDecArcsec);
@@ -124,12 +126,15 @@ public final class EvidencePack {
      * and the program and observers of its night (null when unknown).
      */
     public static Position position(MpcObservation o, FindOrb.Orbit orbit, ObservingSite site, String program, String observers) {
-        return position(o, orbit, site, program, observers, null);
+        return position(o, orbit, site, program, observers, null, null);
     }
 
-    /** As {@link #position(MpcObservation, FindOrb.Orbit, ObservingSite, String, String)}, with its magnitude (null: none). */
+    /**
+     * As {@link #position(MpcObservation, FindOrb.Orbit, ObservingSite, String, String)}, with its magnitude (null: none)
+     * and the filter of its frames (null: unknown).
+     */
     public static Position position(MpcObservation o, FindOrb.Orbit orbit, ObservingSite site, String program, String observers,
-                                    AdesPsv.Photometry magnitude) {
+                                    AdesPsv.Photometry magnitude, String filter) {
         double dRa = Double.NaN, dDec = Double.NaN;
         var predicted = orbit == null || site == null ? null
                 : RecoveryEphemeris.direction(orbit, Instant.ofEpochMilli(o.midpointMillis()), site);
@@ -140,7 +145,7 @@ public final class EvidencePack {
         return new Position(Instant.ofEpochMilli(o.midpointMillis()), o.raDegrees(), o.decDegrees(),
                 AdesPsv.reported(o.rmsRaArcsec()), o.exposureMillis() / 1000.0, o.notes() != null && o.notes().contains("K"),
                 dRa, dDec, program, observers, magnitude == null ? Double.NaN : Math.round(magnitude.mag() * 100) / 100.0,
-                magnitude == null ? Double.NaN : Math.max(0.01, Math.round(magnitude.rmsMag() * 100) / 100.0));
+                magnitude == null ? Double.NaN : Math.max(0.01, Math.round(magnitude.rmsMag() * 100) / 100.0), filter);
     }
 
     private static double wrap(double degrees) {
@@ -263,14 +268,14 @@ public final class EvidencePack {
     /** The positions as a table: one row per position, with the program, the observers and the offset from the orbit. */
     static String csv(Pack pack) {
         StringBuilder out = new StringBuilder("object,trkSub,obsTime_utc,ra_deg,dec_deg,sigma_arcsec,exposure_s,stack,"
-                + "program,observers,minus_orbit_ra_arcsec,minus_orbit_dec_arcsec,mag_G,rms_mag\r\n");
+                + "program,observers,minus_orbit_ra_arcsec,minus_orbit_dec_arcsec,filter,mag_G,rms_mag\r\n");
         for (ObjectEvidence o : pack.objects()) {
             for (Position p : o.positions()) {
                 out.append(String.join(",", cell(o.name()), cell(o.trkSub()), p.time().toString(),
                         String.format(Locale.ROOT, "%.7f", p.raDegrees()), String.format(Locale.ROOT, "%.7f", p.decDegrees()),
                         String.format(Locale.ROOT, "%.3f", p.sigmaArcsec()), String.format(Locale.ROOT, "%.0f", p.exposureSeconds()),
                         p.stack() ? "yes" : "no", cell(p.program()), cell(p.observers()), number(p.offsetRaArcsec()),
-                        number(p.offsetDecArcsec()), magnitude(p.magnitude()), magnitude(p.magnitudeError()))).append("\r\n");
+                        number(p.offsetDecArcsec()), cell(p.filter()), magnitude(p.magnitude()), magnitude(p.magnitudeError()))).append("\r\n");
             }
         }
         return out.toString();
@@ -315,11 +320,86 @@ public final class EvidencePack {
         return pack.objects().stream().flatMap(o -> o.positions().stream()).anyMatch(p -> Double.isFinite(p.magnitude()));
     }
 
-    /** The median of an object's magnitudes, NaN without any. */
-    static double medianMagnitude(ObjectEvidence o) {
-        double[] g = o.positions().stream().mapToDouble(Position::magnitude).filter(Double::isFinite).sorted().toArray();
-        if (g.length == 0) return Double.NaN;
-        return g.length % 2 == 1 ? g[g.length / 2] : (g[g.length / 2 - 1] + g[g.length / 2]) / 2;
+    /**
+     * The median of an object's magnitudes in each filter, in the order the filters first appear ("?" for an unknown
+     * filter); empty without any. Magnitudes measured through different filters are not mixed: a G referenced through
+     * r and one through i differ by the object's colour.
+     */
+    static Map<String, Double> medianMagnitudes(ObjectEvidence o) {
+        Map<String, List<Double>> byFilter = new LinkedHashMap<>();
+        for (Position p : o.positions()) {
+            if (Double.isFinite(p.magnitude())) byFilter.computeIfAbsent(filterName(p), k -> new ArrayList<>()).add(p.magnitude());
+        }
+        Map<String, Double> medians = new LinkedHashMap<>();
+        byFilter.forEach((filter, values) -> {
+            double[] g = values.stream().mapToDouble(Double::doubleValue).sorted().toArray();
+            medians.put(filter, g.length % 2 == 1 ? g[g.length / 2] : (g[g.length / 2 - 1] + g[g.length / 2]) / 2);
+        });
+        return medians;
+    }
+
+    private static String filterName(Position p) {
+        return p.filter() == null || p.filter().isBlank() ? "?" : p.filter();
+    }
+
+    /** Magnitudes in two filters at most this far apart in time are compared as a colour (an asteroid's rotation is slower). */
+    static final long COLOUR_PAIR_MILLIS = 20 * 60_000L;
+
+    /**
+     * A colour from pairs of magnitudes in two filters: the filters (bluer first, as {@code r − i}), the weighted mean
+     * difference with its uncertainty, and the number of pairs.
+     */
+    public record Colour(String first, String second, double value, double error, int pairs) {
+        /** As text, for example {@code r − i = +0.18 ± 0.10 (3 pairs)}. */
+        public String text() {
+            return String.format(Locale.ROOT, "%s − %s = %+.2f ± %.2f (%d pair%s)", first, second, value, error, pairs, pairs == 1 ? "" : "s");
+        }
+    }
+
+    /** Filters from blue to red, to order a colour; others after these, alphabetically. */
+    private static final List<String> FILTER_ORDER = List.of("u", "g", "VR", "r", "i", "z", "Y");
+
+    /**
+     * The object's colours: for each two filters, each magnitude in the bluer one paired with the nearest in the redder
+     * one within {@link #COLOUR_PAIR_MILLIS}, and their differences averaged with weights from the magnitudes'
+     * uncertainties. Unknown filters are left out.
+     */
+    public static List<Colour> colours(ObjectEvidence o) {
+        Map<String, List<Position>> byFilter = new java.util.TreeMap<>((a, b) -> {
+            int ia = FILTER_ORDER.indexOf(a), ib = FILTER_ORDER.indexOf(b);
+            if (ia >= 0 && ib >= 0) return Integer.compare(ia, ib);
+            if (ia >= 0 || ib >= 0) return ia >= 0 ? -1 : 1;
+            return a.compareTo(b);
+        });
+        for (Position p : o.positions()) {
+            if (Double.isFinite(p.magnitude()) && p.filter() != null && !p.filter().isBlank()) {
+                byFilter.computeIfAbsent(p.filter(), k -> new ArrayList<>()).add(p);
+            }
+        }
+        List<String> filters = new ArrayList<>(byFilter.keySet());
+        List<Colour> colours = new ArrayList<>();
+        for (int a = 0; a < filters.size(); a++) {
+            for (int b = a + 1; b < filters.size(); b++) {
+                double sum = 0, weights = 0;
+                int pairs = 0;
+                for (Position blue : byFilter.get(filters.get(a))) {
+                    Position red = null;
+                    for (Position p : byFilter.get(filters.get(b))) {
+                        long gap = Math.abs(p.time().toEpochMilli() - blue.time().toEpochMilli());
+                        if (gap <= COLOUR_PAIR_MILLIS && (red == null
+                                || gap < Math.abs(red.time().toEpochMilli() - blue.time().toEpochMilli()))) red = p;
+                    }
+                    if (red == null) continue;
+                    double error = Math.hypot(blue.magnitudeError(), red.magnitudeError());
+                    double w = 1 / (error * error);
+                    sum += w * (blue.magnitude() - red.magnitude());
+                    weights += w;
+                    pairs++;
+                }
+                if (pairs > 0) colours.add(new Colour(filters.get(a), filters.get(b), sum / weights, 1 / Math.sqrt(weights), pairs));
+            }
+        }
+        return colours;
     }
 
     private static String number(double v) {
@@ -564,7 +644,7 @@ public final class EvidencePack {
         h.append("<h2>Summary</h2><table><tr><th>Object</th><th>Nights (UTC)</th><th class=\"n\">Positions</th>"
                 + "<th class=\"n\">Arc (d)</th><th class=\"n\">a (AU)</th><th class=\"n\">e</th><th class=\"n\">i (°)</th>"
                 + "<th class=\"n\">Fit RMS</th><th class=\"n\">Largest offset</th>"
-                + (hasMagnitudes(pack) ? "<th class=\"n\">G (median)</th>" : "") + "<th>trkSub</th></tr>\n");
+                + (hasMagnitudes(pack) ? "<th class=\"n\">G (median, by filter)</th>" : "") + "<th>trkSub</th></tr>\n");
         for (ObjectEvidence o : pack.objects()) {
             h.append("<tr><td><b>").append(esc(o.name())).append("</b></td><td>")
                     .append(esc(String.join(", ", observingNights(o)))).append("</td>")
@@ -573,8 +653,10 @@ public final class EvidencePack {
             double largest = o.positions().stream().mapToDouble(Position::offsetArcsec).filter(Double::isFinite).max().orElse(Double.NaN);
             h.append(num(Double.isFinite(largest) ? String.format(Locale.ROOT, "%.2f″", largest) : "–"));
             if (hasMagnitudes(pack)) {
-                double g = medianMagnitude(o);
-                h.append(num(Double.isFinite(g) ? String.format(Locale.ROOT, "%.1f", g) : "–"));
+                var medians = medianMagnitudes(o);
+                List<String> parts = new ArrayList<>();
+                medians.forEach((filter, g) -> parts.add(String.format(Locale.ROOT, "%.1f (%s)", g, filter)));
+                h.append(num(parts.isEmpty() ? "–" : String.join(", ", parts)));
             }
             h.append("<td>").append(esc(o.trkSub())).append("</td></tr>\n");
         }
@@ -699,11 +781,22 @@ public final class EvidencePack {
                     .append("<td>").append(p.stack() ? "stack" : "").append("</td>")
                     .append(num(Double.isFinite(p.offsetRaArcsec()) ? String.format(Locale.ROOT, "%+.2f″, %+.2f″", p.offsetRaArcsec(), p.offsetDecArcsec()) : "–"));
             if (magnitudes) {
-                h.append(num(Double.isFinite(p.magnitude()) ? String.format(Locale.ROOT, "%.2f ± %.2f", p.magnitude(), p.magnitudeError()) : "–"));
+                h.append(num(Double.isFinite(p.magnitude())
+                        ? String.format(Locale.ROOT, "%.2f ± %.2f (%s)", p.magnitude(), p.magnitudeError(), filterName(p)) : "–"));
             }
             h.append("</tr>\n");
         }
         h.append("</table>\n");
+        if (magnitudes) {
+            h.append("<div class=\"cap\">G: approximate Gaia G-referenced magnitude, measured through the filter in brackets.");
+            for (Colour c : colours(o)) {
+                h.append(" ").append(esc(c.text())).append(", from magnitudes in the two filters at most ")
+                        .append(COLOUR_PAIR_MILLIS / 60_000).append(" minutes apart");
+                if (c.first().equals("r") && c.second().equals("i")) h.append(" (asteroids are typically +0.1 to +0.25)");
+                h.append(".");
+            }
+            h.append("</div>\n");
+        }
         for (String note : o.notes()) h.append("<div class=\"note\">").append(esc(note)).append("</div>\n");
         File evidence = new File(folder, "images/" + o.name() + "/" + o.name() + "_evidence.png");
         h.append("<div class=\"page\"></div><h3>").append(esc(o.name())).append(": the evidence on each night</h3>");

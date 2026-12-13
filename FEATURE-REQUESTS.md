@@ -373,12 +373,11 @@ Read from the code, the workspace's `objects/*.object.json`, each detection repo
    No systematic offset above 0.05″, and the RMS is within the 0.1″ the ADES file already adds to every uncertainty. 636966 (2015 BX26) is itself detected on all three 2024 nights (T1/T2/T7), within 0.07″ of Horizons, so the T4 35″ away is a different object. Still to do:
    - 63655 (2001 QV113) on CCD S24 on 28 Aug 2022 is about 0.27″, 0.27″ off on every frame and sub-stack, with a Horizons 3σ of 0.014″; (2022 QD256) on the same CCD leans the same way. Look for a local plate-correction error or a blend there. None of the nine objects is on S24 that night.
    - Put the table in the packs (see *Evidence to add*).
-3. **Photometry, labelled and not redesigned.**
-   - Compare r with i for each 2024 object, and keep them apart rather than in one median.
-   - Label the magnitudes "approximate, Gaia G-referenced, from DECam VR/r/i", with the filter shown on each.
-   - The band to report is a question for SARC, as the reporting plan already says.
-   - Leave out any magnitude that fails these checks.
-   - Make a magnitude independent of which other positions are exported. The star-removed median is built from the frames between the night's first and last exported positions, so removing A07's weak 3 Nov sub-stack changed its other two magnitudes from 24.74 and 24.36 to 24.36 and 24.35, and A08's 00:58:35 magnitude (23.83) was lost, with no position changed.
+3. **Photometry, labelled and not redesigned.** Done 2026-12-13, apart from the rule below:
+   - A magnitude no longer depends on which positions are exported: each object is measured with all its reportable positions of the night. On real data, the default export and `--all-observations` give identical magnitudes for every shared position. Against the 12 Dec packs, positions are unchanged and magnitudes move by up to 0.4 mag (A07's 3 Nov pair is now 24.36 and 24.35). A night with one reportable position gets no magnitude (A08's i stack at 00:58:35).
+   - The pack shows each magnitude's filter (summary, position table, CSV `filter` column), gives medians per filter, labels the magnitudes "approximate, Gaia G-referenced", and gives each object's colour from magnitudes in two filters at most 20 minutes apart.
+   - r − i on 1 Nov 2024: A10 +0.61 ± 0.19 (3 pairs), S10310B −0.24 ± 0.30 (2 pairs), against about +0.1 to +0.25 for asteroids; A07, A08 and A11 have no close pairs.
+   - Still open: which magnitudes fail and are left out (see *Open questions*). The band to report is a question for SARC, as the reporting plan already says.
 4. **Timestamp spot check.** For 2–3 frames per dataset, compare `DATE-OBS`, `MJD-OBS` and `EXPTIME` in the FITS header with the reported obsTime, and confirm that DECam's `DATE-OBS` is the shutter opening.
 5. **Nights found along the orbit.** For A01's three such nights, show the control places beside the found place, and a fit without each of those nights.
 6. **Orbits again.** Refit after the removals, cross-check with Find_Orb where practical, and fit A01 with and without its two LoVoCCS positions.
@@ -411,4 +410,7 @@ Read from the code, the workspace's `objects/*.object.json`, each detection repo
 - The known-asteroid O − C is measured per dataset, with its numbers in the pack.
 - Every change to a position, magnitude or orbit is listed in a before/after comparison against the 12 Dec 2026 packs.
 - No real MPC submission and no contact with the observing teams are part of this work.
+
+**Open questions:**
+- Which magnitudes count as failing check 3 and are left out of the file: for example an object whose colour lies more than 3σ outside the asteroid range, or any single magnitude with an uncertainty above a limit.
 

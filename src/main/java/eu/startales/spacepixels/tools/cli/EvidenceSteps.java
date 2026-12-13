@@ -117,6 +117,8 @@ final class EvidenceSteps {
             m.put("object", name);
             m.put("nights", EvidencePack.observingNights(o));
             m.put("positions", o.positions().size());
+            var colours = EvidencePack.colours(o);
+            if (!colours.isEmpty()) m.put("colours", colours.stream().map(EvidencePack.Colour::text).toList());
             listed.add(m);
         }
         List<String> notes = new ArrayList<>();
@@ -124,8 +126,11 @@ final class EvidenceSteps {
         int positions = objects.stream().mapToInt(o -> o.positions().size()).sum();
         long measured = objects.stream().flatMap(o -> o.positions().stream()).filter(p -> Double.isFinite(p.magnitude())).count();
         notes.add(measured == 0 ? "Only positions are reported; no calibrated magnitudes were measured."
-                : "Magnitudes are Gaia G (band G in the ADES file), measured on the same frames as each position and calibrated "
-                + "on the Gaia DR3 stars of those frames, at the Sun's colour. " + measured + " of " + positions + " positions "
+                : "Magnitudes are approximate, Gaia G-referenced (band G in the ADES file): measured through the filter shown "
+                + "with each, on the same frames as the position, and calibrated on the Gaia DR3 stars of those frames at the "
+                + "Sun's colour. A magnitude through one filter and one through another differ by the object's colour, so they "
+                + "are summarized per filter. Each is measured together with all of the object's reportable positions of its "
+                + "night, so it does not depend on which of them are reported. " + measured + " of " + positions + " positions "
                 + "have one; the others were too faint or flagged. In a stack, a frame that stands far out (a cosmic ray, a star "
                 + "left behind) is left out.");
         for (int i = 0; i < parts.size(); i++) {
@@ -193,6 +198,7 @@ final class EvidenceSteps {
         Set<String> detected = new TreeSet<>();
         for (String key : target.keys()) detected.add(key.substring(0, key.indexOf('/')));
         Map<String, TargetedSearch.SessionPath> paths = new LinkedHashMap<>();
+        Map<String, String> filters = new LinkedHashMap<>();
         List<EvidencePack.NightEvidence> nights = new ArrayList<>();
         List<String> notes = new ArrayList<>();
         var fallback = joint.getFirst().site();
@@ -204,6 +210,7 @@ final class EvidenceSteps {
                 continue;
             }
             paths.put(session, path);
+            filters.put(session, NightFacts.filter(path.frames().getFirst().file().getFitsHeader()));
             List<MotionStacks.Point> points = new ArrayList<>();
             List<File> files = new ArrayList<>();
             for (TargetedSearch.PathFrame f : spread(path.frames(), maxFrames)) {
@@ -228,7 +235,7 @@ final class EvidenceSteps {
             var site = path != null && path.site() != null ? path.site() : fallback;
             var group = context == null ? null : context.group(session);
             positions.add(EvidencePack.position(o, orbit, site, group == null ? null : group.program,
-                    group == null ? null : String.join(", ", group.names), magnitudes.get(o)));
+                    group == null ? null : String.join(", ", group.names), magnitudes.get(o), filters.get(session)));
         }
         if (!objectFile.places.isEmpty() && objectFile.places.stream().anyMatch(p -> !detected.contains(p.session))) {
             notes.add("\"Found along the orbit\": on that night the object was not detected by the night's own search, but "

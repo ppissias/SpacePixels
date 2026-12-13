@@ -1,6 +1,7 @@
 package eu.startales.spacepixels.tools.cli;
 
 import eu.startales.spacepixels.board.Cutouts;
+import eu.startales.spacepixels.evidence.NightFacts;
 import eu.startales.spacepixels.fits.FitsFileInformation;
 import eu.startales.spacepixels.fits.FitsImportService;
 import eu.startales.spacepixels.mpc.AdesPsv;
@@ -134,12 +135,14 @@ final class StampSteps {
      * One part of an export (the nights of one object, or objects named by key), before the file is written: its
      * tracklets, the session of each of their observations (for the observers by session), the objects as the result
      * lists them, its notes and problems, the places left out with their reasons ({@code withPlaces}: the part had
-     * places to choose from), and the faint movers' sub-stacks left out as not clear ({@code subStacksLeftOut}: key,
-     * time, signal-to-noise and reason).
+     * places to choose from), the faint movers' sub-stacks left out as not clear ({@code subStacksLeftOut}: key,
+     * time, signal-to-noise and reason), and for each observation every reportable position of its object on its
+     * night ({@code measuredWith}), on which the magnitudes are measured, so that a magnitude does not depend on which
+     * of them go into the file.
      */
     record Part(List<AdesPsv.Tracklet> tracklets, Map<MpcObservation, String> sessionOf, List<Map<String, Object>> objects,
                 List<String> notes, List<String> problems, List<Map<String, Object>> leftOut, boolean withPlaces,
-                List<Map<String, Object>> subStacksLeftOut) { }
+                List<Map<String, Object>> subStacksLeftOut, Map<MpcObservation, List<MpcObservation>> measuredWith) { }
 
     /** Works out one part of an export, as {@link #export(Workspace, List, File, boolean, boolean, List, List, PrintStream)} writes it. */
     static Part part(Workspace workspace, List<String> keys, boolean allObservations, boolean oneObject,
@@ -153,6 +156,7 @@ final class StampSteps {
         // The session of each observation, for the workspace's observers by session (mpc_context.json).
         Map<MpcObservation, String> sessionOf = new HashMap<>();
         List<Map<String, Object>> subStacksLeftOut = new ArrayList<>();
+        Map<MpcObservation, List<MpcObservation>> measuredWith = new HashMap<>();
         for (String key : keys) {
             int slash = key.indexOf('/'), hash = key.indexOf('#');
             if (slash < 0 || hash < slash) throw new CliException(CliException.INVALID_INPUT, "Not an object key (session/report#id): " + key);
@@ -209,6 +213,8 @@ final class StampSteps {
                     problems.add(key + ": none of the sub-stacks chosen for the file is clear, so it has no position to report. Leave this night out.");
                 }
             }
+            List<MpcObservation> reportable = observations.stream().filter(x -> !weak.containsKey(x.midpointMillis())).toList();
+            for (MpcObservation x : observations) measuredWith.put(x, reportable);
             nights.add(new LinkedExport.Night(night, o, observations, chosen, MpcRecords.load(folder).get(o.id())));
             for (MpcObservation observation : observations) sessionOf.put(observation, key.substring(0, slash));
             for (MpcObservation observation : chosen) sessionOf.put(observation, key.substring(0, slash));
@@ -264,6 +270,14 @@ final class StampSteps {
             }
             reasons.put(p, why);
         }
+        // The magnitudes of a session's places are measured on all its clear centroids, whichever of them go in.
+        Map<String, List<MpcObservation>> clearPlaces = new LinkedHashMap<>();
+        for (LinkedObjects.Place p : places) {
+            if (p.centroid && p.snr != null && p.snr >= RecoveryReport.EXPORT_SNR && p.session != null) {
+                clearPlaces.computeIfAbsent(p.session, k -> new ArrayList<>()).add(p.observation());
+            }
+        }
+        for (var group : clearPlaces.values()) for (MpcObservation x : group) measuredWith.put(x, group);
         // A stack covers frames of its night: where two or more single frames of that visit go in, it would repeat
         // them, so it stays out. Single frames are taken first, and no two positions of one time go in.
         Map<String, Integer> singles = new HashMap<>();
@@ -340,7 +354,7 @@ final class StampSteps {
                             + ", until the MPC defines an accepted DR4 astCat code. Run 'solve --gaia dr3' on the "
                             + "session to refit its plate correction before exporting for the MPC.");
         }
-        return new Part(tracklets, sessionOf, objects, notes, problems, leftOut, !places.isEmpty(), subStacksLeftOut);
+        return new Part(tracklets, sessionOf, objects, notes, problems, leftOut, !places.isEmpty(), subStacksLeftOut, measuredWith);
     }
 
     /**
@@ -394,6 +408,7 @@ final class StampSteps {
                                      Map<MpcObservation, AdesPsv.Photometry> measuredOut) throws Exception {
         List<AdesPsv.Tracklet> tracklets = new ArrayList<>();
         Map<MpcObservation, String> sessionOf = new HashMap<>();
+        Map<MpcObservation, List<MpcObservation>> measuredWith = new HashMap<>();
         List<Map<String, Object>> objects = new ArrayList<>(), leftOut = new ArrayList<>(), subStacksLeftOut = new ArrayList<>();
         List<String> notes = new ArrayList<>(), problems = new ArrayList<>();
         boolean withPlaces = false;
@@ -405,6 +420,7 @@ final class StampSteps {
             problems.addAll(part.problems());
             leftOut.addAll(part.leftOut());
             subStacksLeftOut.addAll(part.subStacksLeftOut());
+            measuredWith.putAll(part.measuredWith());
             withPlaces |= part.withPlaces();
         }
         AdesPsv.Context settings = MpcExport.context(workspace.config());
@@ -417,7 +433,7 @@ final class StampSteps {
         problems.addAll(AdesPsv.trackletProblems(tracklets));
         List<Map<String, Object>> measured = new ArrayList<>();
         Map<MpcObservation, AdesPsv.Photometry> photometry = magnitudes
-                ? magnitudes(workspace, tracklets, sessionOf, measured, log == null ? new PrintStream(java.io.OutputStream.nullOutputStream()) : log)
+                ? magnitudes(workspace, tracklets, sessionOf, measuredWith, measured, log == null ? new PrintStream(java.io.OutputStream.nullOutputStream()) : log)
                 : Map.of();
         Files.writeString(out.toPath(), AdesPsv.write(blocks, photometry), StandardCharsets.UTF_8);
         measuredOut.putAll(photometry);
@@ -443,15 +459,29 @@ final class StampSteps {
     }
 
     /** A session's inputs for the magnitudes, or why it has none. */
-    private record MagnitudeSession(GaiaMagnitudes.Session session, GaiaMagnitudes.DeeperStars deeper, String problem) { }
+    private record MagnitudeSession(GaiaMagnitudes.Session session, GaiaMagnitudes.DeeperStars deeper, String problem) {
+        /** The filter of the session's frames (the FITS FILTER card's first word), or null when they do not say. */
+        String filter() {
+            return session == null ? null : StampSteps.filter(session.files());
+        }
+    }
+
+    /** The filter of a session's frames, as its first frame's header gives it ({@link NightFacts#filter}), or null. */
+    static String filter(FitsFileInformation[] files) {
+        return files == null || files.length == 0 || files[0] == null ? null : NightFacts.filter(files[0].getFitsHeader());
+    }
 
     /**
      * Measures the Gaia G magnitude of every observation of the tracklets on its session's frames, per object and
-     * session, and lists for each what was measured (in {@code measured}).
+     * session, and lists for each what was measured (in {@code measured}). The measurement takes in all the reportable
+     * positions of the object on that night ({@code measuredWith}; an observation without an entry stands for itself):
+     * the motion, the comparison stars and the median of the frames around the path all come from them, so a magnitude
+     * does not change when another position of the night is left out of the file.
      */
     static Map<MpcObservation, AdesPsv.Photometry> magnitudes(Workspace workspace, List<AdesPsv.Tracklet> tracklets,
-                                                              Map<MpcObservation, String> sessionOf, List<Map<String, Object>> measured,
-                                                              PrintStream log) {
+                                                              Map<MpcObservation, String> sessionOf,
+                                                              Map<MpcObservation, List<MpcObservation>> measuredWith,
+                                                              List<Map<String, Object>> measured, PrintStream log) {
         Map<MpcObservation, AdesPsv.Photometry> photometry = new HashMap<>();
         Map<String, MagnitudeSession> sessions = new HashMap<>();
         for (AdesPsv.Tracklet t : tracklets) {
@@ -476,15 +506,25 @@ final class StampSteps {
                 }
                 log.println(name + ": magnitudes on " + entry.getKey());
                 try {
-                    GaiaMagnitudes.Result result = GaiaMagnitudes.measure(inputs.session(), entry.getValue(), inputs.deeper(), () -> false);
-                    result.magnitudes().forEach((o, g) -> photometry.put(o,
-                            new AdesPsv.Photometry(g.mag(), g.rms(), GaiaMagnitudes.BAND, AstrometricReduction.GAIA_DR3)));
-                    m.put("measured", result.magnitudes().size());
+                    List<MpcObservation> exported = entry.getValue();
+                    List<MpcObservation> night = measuredTogether(exported, measuredWith);
+                    GaiaMagnitudes.Result result = GaiaMagnitudes.measure(inputs.session(), night, inputs.deeper(), () -> false);
+                    List<Double> values = new ArrayList<>();
+                    List<String> times = new ArrayList<>();
+                    for (MpcObservation o : exported) {
+                        GaiaMagnitudes.Magnitude g = result.magnitudes().get(o);
+                        if (g == null) continue;
+                        photometry.put(o, new AdesPsv.Photometry(g.mag(), g.rms(), GaiaMagnitudes.BAND, AstrometricReduction.GAIA_DR3));
+                        values.add(Math.round(g.mag() * 100) / 100.0);
+                        times.add(java.time.Instant.ofEpochMilli(o.midpointMillis()).toString());
+                    }
+                    m.put("measured", values.size());
+                    m.put("measuredWith", night.size());
                     m.put("comparisonStars", result.comparisonStars());
                     if (Double.isFinite(result.colourTerm())) m.put("colourTerm", Math.round(result.colourTerm() * 1000) / 1000.0);
-                    List<Double> values = new ArrayList<>();
-                    for (var g : result.magnitudes().values()) values.add(Math.round(g.mag() * 100) / 100.0);
                     m.put("g", values);
+                    m.put("times", times);
+                    if (inputs.filter() != null) m.put("filter", inputs.filter());
                     if (!result.notes().isEmpty()) m.put("notes", result.notes());
                 } catch (Exception failure) {
                     m.put("measured", 0);
@@ -494,6 +534,20 @@ final class StampSteps {
             }
         }
         return photometry;
+    }
+
+    /**
+     * The positions measured together with {@code exported} (one object's observations on one session) for the
+     * magnitudes: all the reportable positions of that night given for any of them in {@code measuredWith}, with
+     * {@code exported} itself, each once, in time order.
+     */
+    static List<MpcObservation> measuredTogether(List<MpcObservation> exported, Map<MpcObservation, List<MpcObservation>> measuredWith) {
+        var all = new java.util.LinkedHashSet<MpcObservation>();
+        for (MpcObservation o : exported) all.addAll(measuredWith.getOrDefault(o, List.of(o)));
+        all.addAll(exported);
+        List<MpcObservation> night = new ArrayList<>(all);
+        night.sort(java.util.Comparator.comparingLong(MpcObservation::midpointMillis));
+        return night;
     }
 
     /** The frames, plate solution and Gaia stars of a session for the magnitudes, or why it has none. */

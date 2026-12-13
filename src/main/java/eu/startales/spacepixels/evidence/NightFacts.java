@@ -40,7 +40,7 @@ public final class NightFacts {
         if (!date.equals(DAY.format(last))) date += "/" + MONTH_DAY.format(last);
         String times = TIME.format(first) + "–" + TIME.format(last) + " UTC";
         String frames = used == total ? total + " frames" : used + " of " + total + " frames";
-        String band = header == null ? null : firstWord(header.get("FILTER"));
+        String band = filter(header);
         String detector = header == null ? null : header.get("DETPOS") != null ? clean(header.get("DETPOS")) : clean(header.get("CCDNAME"));
         double scale = Double.NaN;
         double[] north = null, east = null;
@@ -64,6 +64,11 @@ public final class NightFacts {
         if (value == null) return null;
         String v = value.replace("'", "").strip();
         return v.isEmpty() ? null : v;
+    }
+
+    /** The filter a frame was taken through: the first word of its FITS FILTER card, or null when the header has none. */
+    public static String filter(Map<String, String> header) {
+        return header == null ? null : firstWord(header.get("FILTER"));
     }
 
     private static String firstWord(String value) {

@@ -39,9 +39,9 @@ public class EvidencePackTest {
                 "detected", 2, "52.0″/h at 95°");
         List<EvidencePack.Position> positions = new ArrayList<>();
         positions.add(new EvidencePack.Position(Instant.parse("2022-08-24T05:52:58.469Z"), 357.1327035, -1.7882107, 0.113, 3960,
-                true, -0.013, -0.016, "2019A-0001", "A. Observer", 24.31, 0.12));
+                true, -0.013, -0.016, "2019A-0001", "A. Observer", 24.31, 0.12, "VR"));
         positions.add(new EvidencePack.Position(Instant.parse("2022-08-24T08:40:27.721Z"), 357.1109903, -1.7869862, 0.113, 120,
-                false, Double.NaN, Double.NaN, "2019A-0001", "A. Observer, B. Observer", Double.NaN, Double.NaN));
+                false, Double.NaN, Double.NaN, "2019A-0001", "A. Observer, B. Observer", Double.NaN, Double.NaN, null));
         var object = new EvidencePack.ObjectEvidence("A03", "S082409", new EvidencePack.Orbit(2.61, 0.12, 5.4, "2022-08-26", 0.08),
                 List.of(nightEvidence), positions, List.of("A note about A03."));
         return new EvidencePack.Pack("TEST", "Title", "Subtitle", "A. Person", "SpacePixels test", List.of("About the data."),
@@ -69,11 +69,11 @@ public class EvidencePackTest {
         assertEquals(3, csv.size());
         assertTrue(csv.get(1), csv.get(1).startsWith("A03,S082409,2022-08-24T05:52:58.469Z,357.1327035,-1.7882107,0.113,3960,yes"));
         assertTrue("a cell with a comma is quoted", csv.get(2).contains("\"A. Observer, B. Observer\""));
-        assertTrue("no offset or magnitude when unknown", csv.get(2).endsWith(",,,,"));
-        assertTrue(csv.get(0), csv.get(0).endsWith(",mag_G,rms_mag"));
-        assertTrue(csv.get(1), csv.get(1).endsWith(",24.31,0.12"));
-        assertTrue("the summary's median G and the position's G", html.contains("G (median)") && html.contains("24.3<")
-                && html.contains("24.31 ± 0.12"));
+        assertTrue("no offset, filter or magnitude when unknown", csv.get(2).endsWith(",,,,,"));
+        assertTrue(csv.get(0), csv.get(0).endsWith(",filter,mag_G,rms_mag"));
+        assertTrue(csv.get(1), csv.get(1).endsWith(",VR,24.31,0.12"));
+        assertTrue("the summary's median G and the position's G, each with its filter", html.contains("G (median, by filter)")
+                && html.contains("24.3 (VR)<") && html.contains("24.31 ± 0.12 (VR)") && html.contains("Gaia G-referenced"));
 
         try (ZipFile full = new ZipFile(written.full()); ZipFile small = new ZipFile(written.small())) {
             assertTrue(full.getEntry("TEST/images/A03/A03_2022-08-24.gif") != null);
@@ -114,11 +114,45 @@ public class EvidencePackTest {
         List<EvidencePack.Position> positions = new ArrayList<>();
         for (String t : List.of("2024-10-31T23:58:00Z", "2024-11-01T00:46:33Z", "2024-11-01T04:20:00Z", "2024-11-03T00:55:29Z",
                 "2024-11-03T03:43:00Z")) {
-            positions.add(new EvidencePack.Position(Instant.parse(t), 4.7, 2.0, 0.1, 150, false, 0, 0, null, null, Double.NaN, Double.NaN));
+            positions.add(new EvidencePack.Position(Instant.parse(t), 4.7, 2.0, 0.1, 150, false, 0, 0, null, null, Double.NaN, Double.NaN, null));
         }
         var night = new EvidencePack.NightEvidence("s", null, null, null, null, "detected", 1, null);
         var object = new EvidencePack.ObjectEvidence("A07", "S103109", null, List.of(night, night, night), positions, List.of());
         assertEquals(List.of("2024-10-31/11-01", "2024-11-03"), EvidencePack.observingNights(object));
         assertEquals("2 nights (3 visits)", EvidencePack.nightsAndVisits(object));
+    }
+
+    /**
+     * Magnitudes are summarized per filter, never mixed; a colour pairs each magnitude in the bluer filter with the
+     * nearest in the redder one within 20 minutes, weighted by their uncertainties; unknown filters and unpaired
+     * magnitudes are left out of it.
+     */
+    @Test
+    public void magnitudesStayApartByFilterAndGiveAColour() {
+        List<EvidencePack.Position> positions = new ArrayList<>();
+        Object[][] rows = {
+                {"2024-11-01T00:58:00Z", "i", 23.6, 0.2}, {"2024-11-01T01:04:00Z", "r", 24.2, 0.2},
+                {"2024-11-01T02:20:00Z", "i", 23.9, 0.2}, {"2024-11-01T02:23:00Z", "r", 24.1, 0.1},
+                {"2024-11-01T03:40:00Z", "r", 24.4, 0.2}, {"2024-11-03T01:00:00Z", "r", 24.0, 0.2},
+                {"2024-11-03T02:00:00Z", null, 25.0, 0.2}};
+        for (Object[] r : rows) {
+            positions.add(new EvidencePack.Position(Instant.parse((String) r[0]), 4.7, 2.0, 0.1, 150, true, 0, 0, null, null,
+                    (Double) r[2], (Double) r[3], (String) r[1]));
+        }
+        var object = new EvidencePack.ObjectEvidence("A10", "S10310C", null, List.of(), positions, List.of());
+        var medians = EvidencePack.medianMagnitudes(object);
+        assertEquals(List.of("i", "r", "?"), List.copyOf(medians.keySet()));
+        assertEquals(23.75, medians.get("i"), 1e-9);
+        assertEquals(24.15, medians.get("r"), 1e-9);
+        var colours = EvidencePack.colours(object);
+        assertEquals(1, colours.size());
+        var ri = colours.getFirst();
+        assertEquals("r", ri.first());
+        assertEquals("i", ri.second());
+        assertEquals(2, ri.pairs());
+        double w1 = 1 / (0.08), w2 = 1 / (0.05);
+        assertEquals((w1 * 0.6 + w2 * 0.2) / (w1 + w2), ri.value(), 1e-9);
+        assertEquals(1 / Math.sqrt(w1 + w2), ri.error(), 1e-9);
+        assertTrue(ri.text(), ri.text().startsWith("r − i = +0.35 ± 0.18 (2 pairs)"));
     }
 }
