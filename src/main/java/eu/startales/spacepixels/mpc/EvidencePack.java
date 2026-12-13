@@ -342,64 +342,10 @@ public final class EvidencePack {
         return p.filter() == null || p.filter().isBlank() ? "?" : p.filter();
     }
 
-    /** Magnitudes in two filters at most this far apart in time are compared as a colour (an asteroid's rotation is slower). */
-    static final long COLOUR_PAIR_MILLIS = 20 * 60_000L;
-
-    /**
-     * A colour from pairs of magnitudes in two filters: the filters (bluer first, as {@code r − i}), the weighted mean
-     * difference with its uncertainty, and the number of pairs.
-     */
-    public record Colour(String first, String second, double value, double error, int pairs) {
-        /** As text, for example {@code r − i = +0.18 ± 0.10 (3 pairs)}. */
-        public String text() {
-            return String.format(Locale.ROOT, "%s − %s = %+.2f ± %.2f (%d pair%s)", first, second, value, error, pairs, pairs == 1 ? "" : "s");
-        }
-    }
-
-    /** Filters from blue to red, to order a colour; others after these, alphabetically. */
-    private static final List<String> FILTER_ORDER = List.of("u", "g", "VR", "r", "i", "z", "Y");
-
-    /**
-     * The object's colours: for each two filters, each magnitude in the bluer one paired with the nearest in the redder
-     * one within {@link #COLOUR_PAIR_MILLIS}, and their differences averaged with weights from the magnitudes'
-     * uncertainties. Unknown filters are left out.
-     */
-    public static List<Colour> colours(ObjectEvidence o) {
-        Map<String, List<Position>> byFilter = new java.util.TreeMap<>((a, b) -> {
-            int ia = FILTER_ORDER.indexOf(a), ib = FILTER_ORDER.indexOf(b);
-            if (ia >= 0 && ib >= 0) return Integer.compare(ia, ib);
-            if (ia >= 0 || ib >= 0) return ia >= 0 ? -1 : 1;
-            return a.compareTo(b);
-        });
-        for (Position p : o.positions()) {
-            if (Double.isFinite(p.magnitude()) && p.filter() != null && !p.filter().isBlank()) {
-                byFilter.computeIfAbsent(p.filter(), k -> new ArrayList<>()).add(p);
-            }
-        }
-        List<String> filters = new ArrayList<>(byFilter.keySet());
-        List<Colour> colours = new ArrayList<>();
-        for (int a = 0; a < filters.size(); a++) {
-            for (int b = a + 1; b < filters.size(); b++) {
-                double sum = 0, weights = 0;
-                int pairs = 0;
-                for (Position blue : byFilter.get(filters.get(a))) {
-                    Position red = null;
-                    for (Position p : byFilter.get(filters.get(b))) {
-                        long gap = Math.abs(p.time().toEpochMilli() - blue.time().toEpochMilli());
-                        if (gap <= COLOUR_PAIR_MILLIS && (red == null
-                                || gap < Math.abs(red.time().toEpochMilli() - blue.time().toEpochMilli()))) red = p;
-                    }
-                    if (red == null) continue;
-                    double error = Math.hypot(blue.magnitudeError(), red.magnitudeError());
-                    double w = 1 / (error * error);
-                    sum += w * (blue.magnitude() - red.magnitude());
-                    weights += w;
-                    pairs++;
-                }
-                if (pairs > 0) colours.add(new Colour(filters.get(a), filters.get(b), sum / weights, 1 / Math.sqrt(weights), pairs));
-            }
-        }
-        return colours;
+    /** The object's colours from its positions' magnitudes and filters ({@link MagnitudeColours}). */
+    public static List<MagnitudeColours.Colour> colours(ObjectEvidence o) {
+        return MagnitudeColours.of(o.positions().stream()
+                .map(p -> new MagnitudeColours.Measured(p.time().toEpochMilli(), p.filter(), p.magnitude(), p.magnitudeError())).toList());
     }
 
     private static String number(double v) {
@@ -789,10 +735,13 @@ public final class EvidencePack {
         h.append("</table>\n");
         if (magnitudes) {
             h.append("<div class=\"cap\">G: approximate Gaia G-referenced magnitude, measured through the filter in brackets.");
-            for (Colour c : colours(o)) {
+            for (MagnitudeColours.Colour c : colours(o)) {
                 h.append(" ").append(esc(c.text())).append(", from magnitudes in the two filters at most ")
-                        .append(COLOUR_PAIR_MILLIS / 60_000).append(" minutes apart");
-                if (c.first().equals("r") && c.second().equals("i")) h.append(" (asteroids are typically +0.1 to +0.25)");
+                        .append(MagnitudeColours.PAIR_MILLIS / 60_000).append(" minutes apart");
+                if (c.first().equals("r") && c.second().equals("i")) {
+                    h.append(String.format(Locale.ROOT, " (asteroids: %+.2f to %+.2f)", MagnitudeColours.ASTEROID_R_MINUS_I_MIN,
+                            MagnitudeColours.ASTEROID_R_MINUS_I_MAX));
+                }
                 h.append(".");
             }
             h.append("</div>\n");

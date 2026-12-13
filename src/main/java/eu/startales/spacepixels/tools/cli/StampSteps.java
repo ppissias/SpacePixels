@@ -17,6 +17,7 @@ import eu.startales.spacepixels.skycatalog.SkyCatalogueStore;
 import eu.startales.spacepixels.mpc.FaintMoverSubStacks;
 import eu.startales.spacepixels.mpc.IdentificationChecks;
 import eu.startales.spacepixels.mpc.LinkedExport;
+import eu.startales.spacepixels.mpc.MagnitudeColours;
 import eu.startales.spacepixels.mpc.MpcExport;
 import eu.startales.spacepixels.mpc.MpcObservation;
 import eu.startales.spacepixels.mpc.MpcRecords;
@@ -431,15 +432,19 @@ final class StampSteps {
         for (AdesPsv.Block block : blocks) contextProblems.addAll(AdesPsv.contextProblems(block.context()));
         problems.addAll(contextProblems);
         problems.addAll(AdesPsv.trackletProblems(tracklets));
-        List<Map<String, Object>> measured = new ArrayList<>();
+        List<Map<String, Object>> measured = new ArrayList<>(), magnitudesLeftOut = new ArrayList<>();
         Map<MpcObservation, AdesPsv.Photometry> photometry = magnitudes
-                ? magnitudes(workspace, tracklets, sessionOf, measuredWith, measured, log == null ? new PrintStream(java.io.OutputStream.nullOutputStream()) : log)
+                ? magnitudes(workspace, tracklets, sessionOf, measuredWith, measured, magnitudesLeftOut, log == null ? new PrintStream(java.io.OutputStream.nullOutputStream()) : log)
                 : Map.of();
         Files.writeString(out.toPath(), AdesPsv.write(blocks, photometry), StandardCharsets.UTF_8);
         measuredOut.putAll(photometry);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("file", out.getPath());
         if (magnitudes) result.put("magnitudes", measured);
+        if (!magnitudesLeftOut.isEmpty()) {
+            result.put("magnitudesLeftOut", magnitudesLeftOut);
+            for (var m : magnitudesLeftOut) notes.add(m.get("object") + ": its magnitudes are left out: " + m.get("reason") + ".");
+        }
         result.put("objects", objects);
         if (contextFile != null) {
             List<Map<String, Object>> described = new ArrayList<>();
@@ -476,15 +481,20 @@ final class StampSteps {
      * session, and lists for each what was measured (in {@code measured}). The measurement takes in all the reportable
      * positions of the object on that night ({@code measuredWith}; an observation without an entry stands for itself):
      * the motion, the comparison stars and the median of the frames around the path all come from them, so a magnitude
-     * does not change when another position of the night is left out of the file.
+     * does not change when another position of the night is left out of the file. An object whose colour no asteroid
+     * has ({@link MagnitudeColours.Colour#notAnAsteroids()}) keeps none of its magnitudes: it is listed in
+     * {@code leftOut} with the reason.
      */
     static Map<MpcObservation, AdesPsv.Photometry> magnitudes(Workspace workspace, List<AdesPsv.Tracklet> tracklets,
                                                               Map<MpcObservation, String> sessionOf,
                                                               Map<MpcObservation, List<MpcObservation>> measuredWith,
-                                                              List<Map<String, Object>> measured, PrintStream log) {
+                                                              List<Map<String, Object>> measured, List<Map<String, Object>> leftOut,
+                                                              PrintStream log) {
         Map<MpcObservation, AdesPsv.Photometry> photometry = new HashMap<>();
         Map<String, MagnitudeSession> sessions = new HashMap<>();
         for (AdesPsv.Tracklet t : tracklets) {
+            List<MagnitudeColours.Measured> objectMagnitudes = new ArrayList<>();
+            List<Map<String, Object>> objectEntries = new ArrayList<>();
             Map<String, List<MpcObservation>> bySession = new LinkedHashMap<>();
             for (MpcObservation o : t.observations()) {
                 String session = sessionOf.get(o);
@@ -515,6 +525,7 @@ final class StampSteps {
                         GaiaMagnitudes.Magnitude g = result.magnitudes().get(o);
                         if (g == null) continue;
                         photometry.put(o, new AdesPsv.Photometry(g.mag(), g.rms(), GaiaMagnitudes.BAND, AstrometricReduction.GAIA_DR3));
+                        objectMagnitudes.add(new MagnitudeColours.Measured(o.midpointMillis(), inputs.filter(), g.mag(), g.rms()));
                         values.add(Math.round(g.mag() * 100) / 100.0);
                         times.add(java.time.Instant.ofEpochMilli(o.midpointMillis()).toString());
                     }
@@ -531,6 +542,19 @@ final class StampSteps {
                     m.put("notes", List.of("The magnitudes could not be measured: " + failure.getMessage()));
                 }
                 measured.add(m);
+                objectEntries.add(m);
+            }
+            for (MagnitudeColours.Colour colour : MagnitudeColours.of(objectMagnitudes)) {
+                String why = colour.notAnAsteroids();
+                if (why == null) continue;
+                for (MpcObservation o : t.observations()) photometry.remove(o);
+                for (Map<String, Object> m : objectEntries) m.put("leftOut", true);
+                Map<String, Object> out = new LinkedHashMap<>();
+                out.put("object", name);
+                out.put("colour", colour.text());
+                out.put("reason", why);
+                leftOut.add(out);
+                break;
             }
         }
         return photometry;

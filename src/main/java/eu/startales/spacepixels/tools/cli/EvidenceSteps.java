@@ -75,12 +75,22 @@ final class EvidenceSteps {
         File adesFile = File.createTempFile("evidence", ".psv");
         String ades;
         Map<MpcObservation, AdesPsv.Photometry> magnitudes = new java.util.HashMap<>();
+        List<Map<String, Object>> magnitudesLeftOut = new ArrayList<>();
         try {
             Map<String, Object> export = StampSteps.write(workspace, parts, adesFile, true, log, magnitudes);
             ades = Files.readString(adesFile.toPath(), StandardCharsets.UTF_8);
             result.put("exportProblems", export.get("problems"));
             if (export.containsKey("placesLeftOut")) result.put("placesLeftOut", export.get("placesLeftOut"));
             if (export.containsKey("subStacksLeftOut")) result.put("subStacksLeftOut", export.get("subStacksLeftOut"));
+            if (export.get("magnitudesLeftOut") instanceof List<?> rejected) {
+                result.put("magnitudesLeftOut", rejected);
+                for (Object m : rejected) {
+                    if (!(m instanceof Map<?, ?> map)) continue;
+                    Map<String, Object> copy = new LinkedHashMap<>();
+                    map.forEach((k, v) -> copy.put(String.valueOf(k), v));
+                    magnitudesLeftOut.add(copy);
+                }
+            }
         } finally {
             Files.deleteIfExists(adesFile.toPath());
         }
@@ -118,7 +128,7 @@ final class EvidenceSteps {
             m.put("nights", EvidencePack.observingNights(o));
             m.put("positions", o.positions().size());
             var colours = EvidencePack.colours(o);
-            if (!colours.isEmpty()) m.put("colours", colours.stream().map(EvidencePack.Colour::text).toList());
+            if (!colours.isEmpty()) m.put("colours", colours.stream().map(eu.startales.spacepixels.mpc.MagnitudeColours.Colour::text).toList());
             listed.add(m);
         }
         List<String> notes = new ArrayList<>();
@@ -146,6 +156,10 @@ final class EvidenceSteps {
                     + " left out of the ADES file as marginal detections (signal-to-noise below "
                     + String.format(java.util.Locale.ROOT, "%.0f", io.github.ppissias.jtransient.core.SubStackAstrometry.CLEAR_SNR)
                     + ", which the MPC asks not to report): " + String.join(", ", times) + ".");
+        }
+        for (var m : magnitudesLeftOut) {
+            notes.add(m.get("object") + ": its magnitudes are left out of the ADES file, as its colour is not an asteroid's: "
+                    + m.get("reason") + ".");
         }
         List<String> about = request.about() == null ? List.of() : paragraphs(Files.readString(request.about().toPath(), StandardCharsets.UTF_8));
         String by = request.by() != null ? request.by() : MpcExport.context(workspace.config()).submitter();
