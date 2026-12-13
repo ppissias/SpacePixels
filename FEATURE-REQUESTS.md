@@ -16,6 +16,7 @@ A request is a proposal until the maintainer decides on it. A settled choice is 
 | [F38](#f38-agent-board-the-agent-shows-results-and-the-user-reviews-them) | Agent board: the agent shows results and the user reviews them | Steps 1–2 and Board drill-down into HTML report & standalone Asteroids & Comets implemented (2026-12-09); later steps deferred |
 | [F40](#f40-sessions-with-changing-transparency-and-seeing) | Sessions with changing transparency and seeing | Report & Asteroids & Comets frame evening-out implemented (2026-12-07); main-window blink, cloudy tracks, seeing-adaptive mask and main-window chip remain |
 | [F45](#f45-faster-and-more-resilient-solar-system-predictions) | Faster and more resilient solar-system predictions | Stage 1 and within-session Horizons reuse implemented (2026-12-03, 2026-12-05); stages 2–4 remain |
+| [F57](#f57-scientific-validation-of-the-decam-evidence-packs) | Scientific validation of the DECam evidence packs | Assessed 2026-12-13: one export defect found (weak sub-stacks reported, with too small an uncertainty); checks and pack additions proposed, nothing decided |
 
 Registration quality is owned by JTransient: [registration quality](../JTransient/FEATURE-REQUESTS.md#pt-5-registration-quality-and-shared-jitter-tolerances). ST-7 is closed: the maintainer confirmed that the [existing single faint-streak retention](../JTransient/ALGORITHM.md#135-faint-streak-search), using the shared elongation/size and shape checks, meets the request; no separate threshold is needed. The requested [plain-English scientific photometry overview](../JTransient/ALGORITHM.md#photometry-in-plain-english) is now in the algorithm reference. Application settings, reports and callers must follow any agreed engine changes in the same work.
 
@@ -310,3 +311,102 @@ The saved Gaia star model (`SkyCatalogue.Star`) still contains source identity, 
 - Whether SkyBoT fallback is automatic (recorded in `problems` and `fetchSteps`) or opt-in policy, and whether a "SkyBoT first" fast mode is wanted.
 - Time and sky-separation thresholds for grouping sessions into one field search.
 - For Stage 4: MPC vs JPL elements, and the epoch gap beyond which local predictions defer to SkyBoT and JPL.
+
+## F57. Scientific validation of the DECam evidence packs
+
+**Request (2026-12-13).** A reviewing agent sent a long validation checklist for the nine DECam objects on the `decam-final` board, before their evidence packs go to the observing teams and to SARC, the MPC's committee for archival observations: A01, A03, A05 and B02 from DEEP (program 2019A-0337; A01 also has two positions from 2019A-0308, LoVoCCS), and A07 to A11 from 2024B-416996. The maintainer asked for an assessment of it: "tell me the essential things we should check and additional evidence to include in the data pack". This request is that assessment. Nothing in it is decided.
+
+**Baseline (the packs of 12 Dec 2026).** 9 objects over two or more nights, 95 positions, 79 with a Gaia G-referenced magnitude, fit RMS 0.06–0.17″, arcs 2.1–6.2 days. Both ADES files pass the schema and the MPC test service. The packs are kept unchanged as the baseline; anything rebuilt goes to a new folder.
+
+**Assessment of the checklist.** Its direction is right, but it is about three times the work needed. Several items are already settled by the code and the saved measurements (below), and some cost a lot for little value at this stage. What the packs do need is one fix, two checks with measurements, and more per-position evidence.
+
+### What was measured (2026-12-13)
+
+Read from the code, the workspace's `objects/*.object.json`, each detection report's `mpc_measurements.json` and `identification_checks.json`, and the packs' HTML, CSV and ADES files. No FITS header was opened and nothing was measured again.
+
+1. **Weak sub-stacks are reported, and an undetected one has the smallest uncertainty in the file.** [SubStackAstrometry](../JTransient/src/main/java/io/github/ppissias/jtransient/core/SubStackAstrometry.java) calls a sub-stack below `CLEAR_SNR` = 5 "a marginal detection, which the Minor Planet Center asks not to report". Three such sub-stacks are selected and in the 2024B-416996 ADES file:
+
+   | Object | Position (UTC) | Filter | Sub-stack SNR | σ in the ADES file |
+   |---|---|---|---|---|
+   | A08 | 2024-11-01 03:42:56.963 | i | **−1.0** | **0.10″** |
+   | A08 | 2024-11-01 02:20:38.971 | i | 4.1 | 0.17″ |
+   | A07 | 2024-11-03 03:43:00.352 | r | 1.3 | 0.42″ |
+
+   Two causes:
+   - The Asteroids & Comets window's export lists a weak sub-stack as a problem ([AsteroidsCometsWindow](src/main/java/eu/startales/spacepixels/gui/AsteroidsCometsWindow.java#L2713)). The multi-night export the packs use, [LinkedExport.object](src/main/java/eu/startales/spacepixels/mpc/LinkedExport.java#L243), has no such check.
+   - [AstrometricReduction](src/main/java/eu/startales/spacepixels/mpc/AstrometricReduction.java#L195) drops the centroid term when the SNR is not positive ("unknown"). A sub-stack whose SNR was measured as zero or negative is then given only the plate error plus `AdesPsv.UNMODELLED_ARCSEC`. A measured SNR ≤ 0 is not an unknown SNR: it means no detection.
+
+   The windowed centroid starts on the fitted path, so on a stack without the object it settles on noise near the path. The A08 position at SNR −1.0 is 0.19″ from the orbit, close to the predicted place. The pack hides this, because it shows one S/N per night (16.4 for A08's i night), not one per position. Removing the three positions leaves every night with at least two positions.
+
+2. **No exposure is counted twice.** This part of the checklist is settled:
+   - On 1 Nov 2024, the r and i sessions are separate exposures, alternating about every 3 minutes. The paired stacks a few minutes apart (for example A08 at 00:58:35 in i and 01:04:37 in r, or 03:42:56.963 in i and 03:42:56.909 in r) come from different frames.
+   - Within a session, sub-stacks are separate runs of consecutive frames (for example cut-outs 0–13, 14–26 and 27–40), each frame used once.
+   - Every reported stack position is a measured centroid, as the code documents, not a point of the fitted path; item 1 is the case where that centroid measured noise.
+
+3. **Timestamps follow the right convention.** A single frame's time is `DATE-OBS + EXPTIME/2`. A sub-stack's time is the mean of its frames' mid-exposure times, and the frames are shifted along the motion to that same time. Left to check: a spot check of a few FITS headers (item 4 of the checks below).
+
+4. **The magnitudes mix r and i under band G.** They are calibrated on the frames' Gaia DR3 stars with a colour term at the Sun's colour ([GaiaMagnitudes](src/main/java/eu/startales/spacepixels/mpc/GaiaMagnitudes.java)). That is a reasonable approximate G, but the pack does not say which filter each magnitude was measured in. Some pairs disagree more than asteroid colours explain: A10 gives 23.56 ± 0.22 in an i stack and 24.27 ± 0.20 in an r stack 6 minutes later, against an expected r − i of about 0.1–0.25.
+
+5. **Absolute astrometric accuracy has not been measured.** The fit RMS shows that the positions agree with an orbit, not that they are right on the sky. The saved identify results give one test case: in the 2024-11-01 r session the numbered asteroid 636966 (2015 BX26), V 21.7, is recorded 35″ from detection T4 with "motion agrees". That is either a different nearby object or a systematic offset, and it should be explained.
+
+6. **DECam Asteroid Database (DAD): no coverage.** Checked through the NOIRLab Data Lab TAP service on 2026-12-13. DR2 covers 2012-10-25 to 2018-04-21 (`movds` dates; `movexp` MJD 56225–58230, 23,622 exposures). DR1 covers 2012-10-25 to 2016-10-25 (4,073 datasets). Only `dad_dr1` and `dad_dr2` exist. Neither has a dataset from 2019A-0337, 2019A-0308 or 2024B-416996, or any field near the two search areas (RA 354–360°, Dec −5 to +1°; RA 2–7°, Dec −1 to +5°). This is **no coverage**, not "no match". Older sightings of these objects in DAD cannot be linked with 2–6-day arcs. DAD tracklets that were sent to the MPC are covered by `identify`.
+
+7. **Nights found along a predicted orbit.** A01's nights of 22, 23 and 27 Aug 2022 were found by searching along the orbit, not by detection (S/N 46, 29 and 20). They are strong, but they depend on the orbit, and a reviewer will ask about them.
+
+**Not checked:** sub-stack SNRs for the nights whose saved measurements were not found by a quick look-up (A01's nights, A03 and B02 on 28 Aug, A07's r night, A09 on 3 Nov). Most of their positions are single frames, and the pack gives those nights S/N 21–102.
+
+### Proposed checks, in order
+
+1. **Report only clear sub-stacks.**
+   - Apply `SubStackAstrometry.Measurement.clear()` in the multi-night export, as the window does: a problem that blocks the file, or leaving the position out with a note.
+   - Treat a measured SNR ≤ 0 as no detection in `AstrometricReduction`, not as an unknown SNR.
+   - Add regression tests for both.
+   - Rebuild the two packs into a new folder, then look again at the sub-stacks with SNR 5–8 (A11's on 1 Nov). The sub-stack noise comes from the scatter of resampled pixels, which are correlated, so these SNRs are probably somewhat optimistic.
+2. **Known-asteroid offsets (O − C).**
+   - Measure 5–10 known asteroids per dataset (2022 VR, 2024 r and i) with the same pipeline, both single frames and sub-stacks.
+   - Compare with JPL Horizons for W84 at the same times.
+   - Report the mean, the RMS and the outliers in RA·cos(Dec) and Dec, separately per dataset.
+   - Explain the 636966 (2015 BX26) case.
+   - This is the most valuable addition, and it covers most of the checklist's astrometry section.
+3. **Photometry, labelled and not redesigned.**
+   - Compare r with i for each 2024 object, and keep them apart rather than in one median.
+   - Label the magnitudes "approximate, Gaia G-referenced, from DECam VR/r/i", with the filter shown on each.
+   - The band to report is a question for SARC, as the reporting plan already says.
+   - Leave out any magnitude that fails these checks.
+4. **Timestamp spot check.** For 2–3 frames per dataset, compare `DATE-OBS`, `MJD-OBS` and `EXPTIME` in the FITS header with the reported obsTime, and confirm that DECam's `DATE-OBS` is the shutter opening.
+5. **Nights found along the orbit.** For A01's three such nights, show the control places beside the found place, and a fit without each of those nights.
+6. **Orbits again.** Refit after the removals, cross-check with Find_Orb where practical, and fit A01 with and without its two LoVoCCS positions.
+7. **Reporting checks again.** Schema check and MPC test service on the revised files; record the submission IDs and file checksums.
+
+**Deferred or left out (proposed):** injection–recovery tests; statistical-ranging orbit uncertainties; residual maps against detector position; differential chromatic refraction; trailing losses (15–20″/h over 150 s is under 1″, small next to the seeing); Gaia XP synthetic photometry or any other photometric redesign; running more of the 62 CCDs before these nine are settled.
+
+### Evidence to add to the packs
+
+- **A provenance table, one row per reported position:**
+  - filter
+  - that position's own SNR (not the night's)
+  - single frame or sub-stack
+  - the FITS file names that went into it, with their `DATE-OBS`
+- **One picture per sub-stack**, labelled with its time and SNR, so that every reported stack position can be seen. Today the pack has one picture per night.
+- **The known-asteroid O − C table** from check 2, per dataset.
+- **A record of each known-object search:**
+  - services and dates
+  - search radius and magnitude limit
+  - result
+  - the line "DAD: checked 2026-12-13, no coverage after April 2018"
+- **Reproducibility:**
+  - SpacePixels version and git commit
+  - the detection settings (`detection_config.json` is already saved per report)
+  - checksums of the exported files
+- **The magnitude label** from check 3, on each magnitude.
+
+**Acceptance.**
+- No position with sub-stack SNR below `CLEAR_SNR`, or with a measured SNR ≤ 0, reaches an ADES file through any export path.
+- The known-asteroid O − C is measured per dataset, with its numbers in the pack.
+- Every change to a position, magnitude or orbit is listed in a before/after comparison against the 12 Dec 2026 packs.
+- No real MPC submission and no contact with the observing teams are part of this work.
+
+**Open questions:**
+- Whether a weak sub-stack should block the multi-night export (as a problem) or be left out with a note.
+- Whether to report the 2024 magnitudes at all before SARC has answered the band question, or send positions only.
+- Which known asteroids to use for the O − C test, and whether the test becomes a reusable command (for example in `identify`) or stays a one-off for this report.
