@@ -23,13 +23,15 @@ final class Help {
                       preparation, plate solution, catalogue, plate correction, known-object predictions (depth, date),
                       excluded areas (drawn and derived), excluded frames, detection reports, and the next step it needs.""";
             case "prepare": return """
-                    prepare [<session>...] [--siril <siril-cli>] [--negative-values offset|clip]
+                    prepare [<session>...] [--siril <siril-cli>] [--align siril|spacepixels] [--negative-values offset|clip]
                             [--outliers stop|clip|preserve] [--keep-intermediates] [--workspace <folder>]
                       Converts supported inputs (XISF, compressed FITS, 32-bit FITS, signed/scaled 16-bit and RGB
-                      colour FITS) to unsigned 16-bit monochrome FITS and aligns each session with Siril, writing the
+                      colour FITS) to unsigned 16-bit monochrome FITS and aligns each session that needs it, writing the
                       final aligned frames and preparation.json into prepared_<timestamp> directly inside the session
                       folder. Intermediate conversion and Siril working folders are removed once complete unless
                       --keep-intermediates is given. No calibration is performed; raw Bayer colour frames are refused.
+                      --align: siril (the default when Siril is available; fails without it) or spacepixels (aligns
+                      the frames on their stars without Siril; the default when Siril is not available).
                       --negative-values (default offset) and --outliers (default stop) control pixel scaling during
                       conversion. Sessions already prepared are left as they are. All sessions when none is named.""";
             case "solve": return """

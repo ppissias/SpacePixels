@@ -155,16 +155,16 @@ public final class SessionPreparation {
                     LOGGER.info(check.summary());
                     alignment = check.summary();
                     if (check.verdict() != AlignmentCheck.Verdict.ALIGNED) {
-                        // Siril first; SpacePixels' own alignment of monochrome frames when Siril is not available.
-                        String aligner = interaction.canAlignFrames(files) ? ALIGN_WITH_SIRIL
-                                : BayerMosaic.firstOf(files) == null ? ALIGN_WITH_SPACEPIXELS : null;
-                        if (aligner == null && options.refuseUnaligned()) {
+                        List<String> aligners = aligners(interaction, files);
+                        if (aligners.isEmpty() && options.refuseUnaligned()) {
                             throw new IOException(check.summary() + ". Aligning these raw colour frames needs Siril: set it "
                                     + "in SpacePixels (Prepare Frames) or give --siril <siril-cli>.");
                         }
-                        String[] choices = aligner != null ? new String[]{aligner, "Import As Is", "Cancel"}
-                                : new String[]{"Import As Is", "Cancel"};
-                        int choice = interaction.choose(check.dialogText(aligner), check.title(), choices);
+                        List<String> offered = new ArrayList<>(aligners);
+                        offered.add("Import As Is");
+                        offered.add("Cancel");
+                        String[] choices = offered.toArray(String[]::new);
+                        int choice = interaction.choose(check.dialogText(aligners), check.title(), choices);
                         String chosen = choice >= 0 && choice < choices.length ? choices[choice] : "Cancel";
                         if (chosen.equals(ALIGN_WITH_SPACEPIXELS)) {
                             StarAlignment.Result own = StarAlignment.align(files, source.toPath(), interaction.scalingDecision(),
@@ -201,6 +201,18 @@ public final class SessionPreparation {
             }
         }
         throw new IOException("The preparation kept changing folders; stopped after " + MAX_STEPS + " steps.");
+    }
+
+    /**
+     * The alignments offered for {@code files}, the default first: Siril's when the interaction can run it, and
+     * SpacePixels' own for monochrome frames, also beside Siril. Raw colour frames are aligned only by Siril, which
+     * debayers them.
+     */
+    static List<String> aligners(FitsImportInteraction interaction, FitsFileInformation[] files) {
+        List<String> aligners = new ArrayList<>();
+        if (interaction.canAlignFrames(files)) aligners.add(ALIGN_WITH_SIRIL);
+        if (BayerMosaic.firstOf(files) == null) aligners.add(ALIGN_WITH_SPACEPIXELS);
+        return aligners;
     }
 
     /** Publishes frames that are in a working folder of this run; frames anywhere else are used where they are. */

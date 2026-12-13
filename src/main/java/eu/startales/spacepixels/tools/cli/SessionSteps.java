@@ -51,12 +51,13 @@ final class SessionSteps {
      * Siril, and publishes the aligned frames and {@code preparation.json} into {@code prepared_<timestamp>} directly
      * inside the session folder, through the same {@link SessionPreparation} as the window's import, then applies the
      * frames' data-quality masks. Intermediate conversion and Siril working folders created during this run are removed
-     * unless {@code keepIntermediates} is true. Frames that are already prepared are left as they are.
+     * unless {@code keepIntermediates} is true. Frames that are already prepared are left as they are. Frames that need
+     * aligning are aligned by Siril, or by SpacePixels when {@code ownAlignment} is true or Siril is not available.
      */
     static Map<String, Object> prepare(WorkspaceSession session, Path siril,
                                        eu.startales.spacepixels.api.NegativeValueHandling negativeValues,
                                        eu.startales.spacepixels.fits.ImageScaling.OutlierHandling outliers,
-                                       boolean keepIntermediates, PrintStream log) {
+                                       boolean keepIntermediates, boolean ownAlignment, PrintStream log) {
         Map<String, Object> entry = new LinkedHashMap<>();
         entry.put("name", session.name());
         if (session.prepared() != null) {
@@ -64,7 +65,7 @@ final class SessionSteps {
             entry.put("frames", session.preparedFrames().length);
             return entry;
         }
-        CliImportInteraction interaction = new CliImportInteraction(siril, negativeValues, outliers, log);
+        CliImportInteraction interaction = new CliImportInteraction(siril, negativeValues, outliers, ownAlignment, log);
         try {
             var rawColour = eu.startales.spacepixels.fits.BayerMosaic.firstIn(session.source());
             if (rawColour != null) {

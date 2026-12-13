@@ -207,6 +207,28 @@ public class SpacePixelsCliTest {
         assertEquals(List.of(), a.list("at"));
     }
 
+    /**
+     * prepare aligns with SpacePixels when --align spacepixels asks for it, even with Siril given (here a Siril that
+     * does not exist, which would fail); an unknown --align is invalid input.
+     */
+    @Test public void prepareAlignsWithSpacePixelsWhenAsked() throws Exception {
+        File root = temporary.newFolder("align-root");
+        Path shifted = SyntheticDatasetFactory.createMisalignedMono16FitsSequence(root.toPath(), "shifted", 6, 4, 0);
+        // Named as a camera names them: frame_*.fit frames would count as prepared already.
+        try (var frames = Files.list(shifted)) {
+            for (Path frame : frames.toList()) Files.move(frame, shifted.resolve("light_" + frame.getFileName().toString().substring(6)));
+        }
+        assertEquals(0, run("init", root.getPath(), "--site", "W84").exitCode);
+        assertEquals(CliException.INVALID_INPUT, run("prepare", "--align", "astap", "--workspace", root.getPath()).exitCode);
+        Run prepare = run("prepare", "--workspace", root.getPath(), "--siril", "missing-siril", "--align", "spacepixels");
+        assertEquals(prepare.json.toString(), 0, prepare.exitCode);
+        JsonObject entry = prepare.json.getAsJsonArray("sessions").get(0).getAsJsonObject();
+        assertEquals(entry.toString(), "prepared", entry.get("status").getAsString());
+        String decisions = entry.get("decisions").toString();
+        assertTrue(decisions, decisions.contains("Frames Not Aligned: Align with SpacePixels"));
+        assertTrue(decisions, decisions.contains("aligned with SpacePixels: 6 of 6 frames"));
+    }
+
     /** The inventory's next step is solve whenever solve would still do something it can tell from the saved products. */
     @Test public void inventorySuggestsSolveAsSolveWouldRun() {
         Map<String, Object> done = new java.util.LinkedHashMap<>(Map.of("plateSolution", true, "skyCatalogue", Map.of("stars", 120.0),

@@ -33,6 +33,21 @@ public class ImportAlignmentOfferTest {
         assertTrue(result.alignment(), result.alignment().contains("aligned with Siril"));
     }
 
+    /**
+     * With Siril, monochrome frames are offered both alignments, Siril's first (the default); choosing SpacePixels'
+     * aligns them without Siril.
+     */
+    @Test public void withSirilSpacePixelsCanAlignTheFramesToo() throws Exception {
+        var source = SyntheticDatasetFactory.createMisalignedMono16FitsSequence(temporary.getRoot().toPath(), "both", 3, 4, 0);
+        Answer own = new Answer(true, 1);
+        SessionPreparation.Result result = prepare(source, own);
+        assertEquals(java.util.List.of("Align with Siril", "Align with SpacePixels", "Import As Is", "Cancel"), own.options);
+        assertTrue(own.message, own.message.contains("<b>Align with Siril</b> or <b>Align with SpacePixels</b>"));
+        assertEquals("Siril is not run", 0, own.alignedFrames);
+        assertTrue(result.declined(), result.prepared());
+        assertTrue(result.alignment(), result.alignment().contains("aligned with SpacePixels: 3 of 3"));
+    }
+
     /** Without Siril the question offers SpacePixels' own alignment, importing as is or cancelling. */
     @Test public void withoutSirilSpacePixelsAlignsTheFrames() throws Exception {
         var source = SyntheticDatasetFactory.createMisalignedMono16FitsSequence(temporary.getRoot().toPath(), "shift", 3, 4, 0);
@@ -91,8 +106,9 @@ public class ImportAlignmentOfferTest {
         prepare(source, align);
         assertEquals("Alignment Not Checked", align.title);
         assertEquals(3, align.alignedFrames);
-        Answer asIs = new Answer(true, 1);
-        assertEquals(3, prepare(source, asIs).files().length);
+        var again = SyntheticDatasetFactory.createUnmatchedStarsMono16FitsSequence(temporary.getRoot().toPath(), "unmatched-as-is", 3);
+        Answer asIs = new Answer(true, 2);
+        assertEquals(3, prepare(again, asIs).files().length);
         assertEquals(0, asIs.alignedFrames);
     }
 
@@ -143,6 +159,8 @@ public class ImportAlignmentOfferTest {
         private int alignedFrames;
         private String rawColourAsked;
         private String title;
+        private String message;
+        private java.util.List<String> options;
         private String firstOption;
         private RawColourChoice rawColourChoice = RawColourChoice.CANCEL;
         /** Captures capability and the chosen option. */
@@ -167,8 +185,10 @@ public class ImportAlignmentOfferTest {
         @Override public int choose(String message, String title, String[] options) {
             if (title.equals("Dataset Quality Warning")) return java.util.Arrays.asList(options).indexOf("Proceed Anyway");
             offered = java.util.Arrays.asList(options).contains("Align with Siril");
+            this.options = java.util.List.of(options);
             firstOption = options[0];
             this.title = title;
+            this.message = message;
             return choice;
         }
         @Override public int confirm(String message, String title) { return 1; }

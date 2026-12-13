@@ -174,6 +174,7 @@ public final class SpacePixelsCli {
             case "prepare": {
                 String siril = a.option("siril") != null ? a.option("siril") : workspace.config().sirilExecutablePath;
                 Path executable = siril == null || siril.isBlank() ? null : Path.of(siril);
+                boolean ownAlignment = ownAlignment(a.option("align"), executable);
                 var negativeValues = negativeValues(a.option("negative-values"));
                 var outliers = outliers(a.option("outliers"));
                 boolean keepIntermediates = a.flag("keep-intermediates");
@@ -181,7 +182,7 @@ public final class SpacePixelsCli {
                 boolean named = !a.positional.isEmpty();
                 return each(workspace, a, document, s -> !named && tooSmall(s, minimum)
                         ? skipped(s, "fewer than " + minimum + " images; name the session to prepare it anyway")
-                        : SessionSteps.prepare(s, executable, negativeValues, outliers, keepIntermediates, log));
+                        : SessionSteps.prepare(s, executable, negativeValues, outliers, keepIntermediates, ownAlignment, log));
             }
             case "solve": {
                 List<PlateSolveService.Solver> solvers = solvers(a.option("solver"));
@@ -622,6 +623,25 @@ public final class SpacePixelsCli {
             return eu.startales.spacepixels.tools.ConversionArguments.negativeValues(value);
         } catch (IllegalArgumentException invalid) {
             throw new CliException(CliException.INVALID_INPUT, invalid.getMessage());
+        }
+    }
+
+    /**
+     * Whether {@code prepare} aligns with SpacePixels instead of Siril: {@code --align spacepixels}; {@code siril}
+     * (which needs Siril; {@code siril} is its executable, or null) or no {@code --align} keeps Siril first.
+     */
+    private static boolean ownAlignment(String value, Path siril) {
+        if (value == null) return false;
+        switch (value.toLowerCase(Locale.ROOT)) {
+            case "spacepixels": return true;
+            case "siril":
+                if (siril == null) {
+                    throw new CliException(CliException.NEEDS_OPTION, "--align siril needs Siril: give --siril <siril-cli> "
+                            + "or set it in SpacePixels (Prepare Frames).");
+                }
+                return false;
+            default:
+                throw new CliException(CliException.INVALID_INPUT, "--align must be siril or spacepixels, not '" + value + "'.");
         }
     }
 

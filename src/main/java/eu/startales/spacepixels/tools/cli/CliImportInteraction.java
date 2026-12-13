@@ -16,23 +16,29 @@ import java.util.List;
 
 /**
  * The import's questions answered without a person, as the {@code prepare} command decides them: convert and load
- * the converted copies, align with Siril whenever it is offered, proceed past quality warnings, refuse raw colour
- * frames. Every question and answer is recorded for the command's output. Alignment uses the same request as the
- * window's **Align with Siril** ({@link PreparationRequest#importAlignment}).
+ * the converted copies, align with Siril whenever it is offered (or with SpacePixels when {@code --align spacepixels}
+ * asks for it, or Siril is not available), proceed past quality warnings, refuse raw colour frames. Every question and
+ * answer is recorded for the command's output. Alignment with Siril uses the same request as the window's
+ * **Align with Siril** ({@link PreparationRequest#importAlignment}).
  */
 final class CliImportInteraction implements FitsImportInteraction {
     private final Path siril;
     private final eu.startales.spacepixels.api.NegativeValueHandling negativeValues;
     private final ImageScaling.OutlierHandling outliers;
     private final PrintStream log;
+    private final boolean ownAlignment;
     private final List<String> decisions = new ArrayList<>();
     private boolean aligned;
     private FramePreparationService.Result alignment;
 
-    /** Answers for one session; {@code siril} null means alignment is not available. */
+    /**
+     * Answers for one session; {@code siril} null means Siril's alignment is not available. {@code ownAlignment} chooses
+     * SpacePixels' alignment over Siril's ({@code --align spacepixels}).
+     */
     CliImportInteraction(Path siril, eu.startales.spacepixels.api.NegativeValueHandling negativeValues,
-                         ImageScaling.OutlierHandling outliers, PrintStream log) {
+                         ImageScaling.OutlierHandling outliers, boolean ownAlignment, PrintStream log) {
         this.siril = siril;
+        this.ownAlignment = ownAlignment;
         this.negativeValues = negativeValues == null ? eu.startales.spacepixels.api.NegativeValueHandling.ADD_OFFSET : negativeValues;
         this.outliers = outliers == null ? ImageScaling.OutlierHandling.REQUIRE_DECISION : outliers;
         this.log = log;
@@ -62,6 +68,7 @@ final class CliImportInteraction implements FitsImportInteraction {
             pick = negativeValues == eu.startales.spacepixels.api.NegativeValueHandling.CLIP_TO_ZERO
                     ? list.indexOf("Set to 0") : list.indexOf("Add an Offset (Recommended)");
         }
+        if (pick < 0 && ownAlignment) pick = list.indexOf("Align with SpacePixels");
         if (pick < 0) pick = list.indexOf("Align with Siril");
         if (pick < 0) pick = list.indexOf("Align with SpacePixels");
         if (pick < 0) pick = list.indexOf("Proceed Anyway");

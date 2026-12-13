@@ -30,7 +30,11 @@ import java.util.function.IntConsumer;
  *
  * <p>A frame with fewer than {@link #MIN_STARS} stars (blank, clouded or tiny) cannot be checked and is not asked
  * about, as before. A frame with stars that matches the reference unconvincingly makes the alignment unchecked: the
- * frames may still be misaligned, so the caller asks (the window) or aligns (the command line).</p>
+ * frames may still be misaligned, so the caller asks (the window) or aligns (the command line). The exception is an
+ * unmatched frame that quality control rejects (with default settings, as for the reference), typically one whose
+ * stars a tracking error or wind smeared: detection leaves it out anyway, so it is named in the summary
+ * ({@link Frame#leftOutBy}) instead of making the alignment unchecked. Quality control's registration check still
+ * watches the frames it keeps.</p>
  */
 public final class AlignmentCheck {
     /** Largest offset, anywhere in a frame, of aligned frames, in pixels. */
@@ -53,8 +57,17 @@ public final class AlignmentCheck {
         UNCHECKED
     }
 
-    /** One frame: whether it was checked, its largest offset from the reference in pixels, the stars that agreed. */
-    public record Frame(String name, int stars, boolean checked, double offsetPx, int matches, double rmsPx) { }
+    /**
+     * One frame: whether it was checked, its largest offset from the reference in pixels, the stars that agreed.
+     * {@code leftOutBy} is quality control's reason when the frame could not be matched and quality control rejects it
+     * (then it does not make the alignment unchecked); null otherwise.
+     */
+    public record Frame(String name, int stars, boolean checked, double offsetPx, int matches, double rmsPx, String leftOutBy) {
+        /** A frame quality control's verdict does not concern. */
+        Frame(String name, int stars, boolean checked, double offsetPx, int matches, double rmsPx) {
+            this(name, stars, checked, offsetPx, matches, rmsPx, null);
+        }
+    }
 
     /** The check: its verdict, every frame (the reference with offset 0) and the reference's index. */
     public record Result(Verdict verdict, List<Frame> frames, int reference) {
@@ -68,14 +81,21 @@ public final class AlignmentCheck {
             return frames.stream().filter(f -> f.checked() && f.offsetPx() > MAX_OFFSET_PX).count();
         }
 
-        /** How many frames with stars could not be matched. */
+        /** How many frames with stars could not be matched, apart from those quality control leaves out. */
         public long unmatchedFrames() {
-            return frames.stream().filter(f -> !f.checked() && f.stars() >= MIN_STARS).count();
+            return frames.stream().filter(f -> !f.checked() && f.stars() >= MIN_STARS && f.leftOutBy() == null).count();
+        }
+
+        /** The frame numbers (from 1) that could not be matched and that quality control leaves out. */
+        public List<Integer> leftOutFrames() {
+            List<Integer> numbers = new ArrayList<>();
+            for (int i = 0; i < frames.size(); i++) if (frames.get(i).leftOutBy() != null) numbers.add(i + 1);
+            return numbers;
         }
 
         /** Plain text for logs and the command line's decisions. */
         public String summary() {
-            return switch (verdict) {
+            String verdictText = switch (verdict) {
                 case ALIGNED -> String.format(Locale.ROOT, "Frames aligned: every frame within %.1f px of frame %d (largest %.2f px)",
                         MAX_OFFSET_PX, reference + 1, largestOffsetPx());
                 case MISALIGNED -> String.format(Locale.ROOT, "Frames not aligned: %d of %d frames are off by more than %.1f px "
@@ -83,6 +103,24 @@ public final class AlignmentCheck {
                 case UNCHECKED -> String.format(Locale.ROOT, "Alignment not checked: the stars of %d of %d frames could not be "
                         + "matched to frame %d", unmatchedFrames(), frames.size(), reference + 1);
             };
+            String leftOut = leftOutText();
+            return leftOut == null ? verdictText : verdictText + "; " + leftOut;
+        }
+
+        /**
+         * The frames that could not be matched but that quality control leaves out, with its reason when there is one
+         * frame, for example "frame 13 could not be matched; quality control leaves it out: Bright-star eccentricity
+         * spiked (Tracking error/Wind)"; null when there are none.
+         */
+        String leftOutText() {
+            List<Integer> numbers = leftOutFrames();
+            if (numbers.isEmpty()) return null;
+            if (numbers.size() == 1) {
+                return "frame " + numbers.get(0) + " could not be matched; quality control leaves it out: "
+                        + frames.get(numbers.get(0) - 1).leftOutBy();
+            }
+            return "frames " + numbers.stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(", "))
+                    + " could not be matched; quality control leaves them out";
         }
 
         /** The window's question title. */
@@ -90,8 +128,11 @@ public final class AlignmentCheck {
             return verdict == Verdict.UNCHECKED ? "Alignment Not Checked" : "Frames Not Aligned";
         }
 
-        /** The window's question, with what {@code aligner} (the alignment choice offered, or null) does. */
-        public String dialogText(String aligner) {
+        /**
+         * The window's question, with what the alignment choices offered ({@code aligners}: Siril's, SpacePixels' own,
+         * both, or none) do.
+         */
+        public String dialogText(List<String> aligners) {
             StringBuilder text = new StringBuilder("<html><body style='width: 430px;'>");
             if (verdict == Verdict.MISALIGNED) {
                 text.append(String.format(Locale.ROOT, "<p><b>The frames are not aligned.</b> Registered by their stars on "
@@ -101,14 +142,23 @@ public final class AlignmentCheck {
                 text.append(String.format(Locale.ROOT, "<p><b>Alignment could not be checked.</b> The stars of %d of %d frames "
                         + "could not be matched to frame %d.</p>", unmatchedFrames(), frames.size(), reference + 1));
             }
+            String leftOut = leftOutText();
+            if (leftOut != null) {
+                text.append("<p style='margin-top: 6px;'>")
+                        .append(Character.toUpperCase(leftOut.charAt(0))).append(leftOut.substring(1)).append(".</p>");
+            }
             text.append("<p style='margin-top: 6px;'>On frames that are not aligned, detection finds the stars' residuals "
                     + "instead of moving objects.</p>");
-            if (aligner != null) {
-                text.append("<p style='margin-top: 6px;'><b>").append(aligner).append("</b> writes aligned copies to a new "
+            if (aligners.size() == 1) {
+                text.append("<p style='margin-top: 6px;'><b>").append(aligners.get(0)).append("</b> writes aligned copies to a new "
                         + "folder and imports them. The original images are kept.");
-                if (aligner.endsWith("SpacePixels")) text.append(" Siril is not configured; SpacePixels aligns the frames on "
+                if (aligners.get(0).endsWith("SpacePixels")) text.append(" Siril is not configured; SpacePixels aligns the frames on "
                         + "their stars itself.");
                 text.append("</p>");
+            } else if (aligners.size() > 1) {
+                text.append("<p style='margin-top: 6px;'><b>").append(aligners.get(0)).append("</b> or <b>").append(aligners.get(1))
+                        .append("</b> writes aligned copies to a new folder and imports them. The original images are kept. "
+                                + "SpacePixels aligns the frames on their stars itself, without Siril.</p>");
             }
             return text.append("</body></html>").toString();
         }
@@ -119,8 +169,13 @@ public final class AlignmentCheck {
      * {@code progress} hears the percentage done.
      */
     public static Result check(FitsFileInformation[] files, IntConsumer progress) throws Exception {
-        int n = files.length;
         Measured measured = findStars(files, progress == null ? null : percent -> progress.accept(percent * 80 / 100));
+        return check(files, measured, progress);
+    }
+
+    /** Checks {@code files} with their {@code measured} stars and quality; {@code progress} hears 80 to 100 %. */
+    static Result check(FitsFileInformation[] files, Measured measured, IntConsumer progress) {
+        int n = files.length;
         StarRegistration.Stars[] stars = measured.stars();
         int reference = measured.reference();
         List<Frame> frames = new ArrayList<>();
@@ -145,8 +200,10 @@ public final class AlignmentCheck {
             boolean accepted = match.accepted(Math.min(MIN_STARS, Math.min(stars[i].size(), stars[reference].size())),
                     MIN_SHARE, MAX_RMS_PX);
             double offset = accepted ? match.largestDifference(identity, width, height) : 0;
-            frames.add(new Frame(files[i].getFileName(), stars[i].size(), accepted, offset, match.matches(), match.rmsPx()));
-            if (!accepted) unchecked = true;
+            // An unmatched frame that quality control rejects is left out by detection anyway: named, not asked about.
+            String leftOutBy = !accepted && measured.rejected()[i] ? measured.reasons()[i] : null;
+            frames.add(new Frame(files[i].getFileName(), stars[i].size(), accepted, offset, match.matches(), match.rmsPx(), leftOutBy));
+            if (!accepted && leftOutBy == null) unchecked = true;
             else if (offset > MAX_OFFSET_PX) misaligned = true;
             if (progress != null) progress.accept(80 + (i + 1) * 20 / n);
         }
@@ -156,10 +213,10 @@ public final class AlignmentCheck {
 
     /**
      * Every frame's stars (for registration, at most {@link StarRegistration#find}'s limit), its star count as quality
-     * control counts them (no limit) and whether quality control rejects it, as detection's quality control does with
-     * default settings ({@link FrameQualityAnalyzer}, {@link SessionEvaluator}).
+     * control counts them (no limit) and whether quality control rejects it, with its reason, as detection's quality
+     * control does with default settings ({@link FrameQualityAnalyzer}, {@link SessionEvaluator}).
      */
-    record Measured(StarRegistration.Stars[] stars, int[] starCounts, boolean[] rejected) {
+    record Measured(StarRegistration.Stars[] stars, int[] starCounts, boolean[] rejected, String[] reasons) {
         /** The reference frame ({@link AlignmentCheck#reference}). */
         int reference() {
             return AlignmentCheck.reference(stars, starCounts, rejected);
@@ -238,11 +295,13 @@ public final class AlignmentCheck {
         SessionEvaluator.rejectOutlierFrames(quality, config);
         int[] starCounts = new int[n];
         boolean[] rejected = new boolean[n];
+        String[] reasons = new String[n];
         for (int i = 0; i < n; i++) {
             starCounts[i] = quality.get(i).starCount;
             rejected[i] = quality.get(i).isRejected;
+            reasons[i] = quality.get(i).rejectionReason;
         }
-        return new Measured(stars, starCounts, rejected);
+        return new Measured(stars, starCounts, rejected, reasons);
     }
 
     /** A detection-ready frame's pixels. */
