@@ -67,7 +67,7 @@ public class ApplicationWindow {
     private static final int RELEASE_CHECK_TIMEOUT_MS = 4000;
 
     private JFrame frmIpodImage;
-    private final String version = "2026.12-01";
+    private final String version = "2026.12-02";
 
     private final ApplicationSettings applicationSettings = ApplicationSettings.loadDefault();
     private final SessionOwner sessions = new SessionOwner();
