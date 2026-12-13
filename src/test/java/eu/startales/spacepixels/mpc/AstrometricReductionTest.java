@@ -63,6 +63,30 @@ public class AstrometricReductionTest {
         assertEquals(List.of(), reduction.reduce(List.of(detection(5, 10, 10), detection(-1, 10, 10))));
     }
 
+    /**
+     * A measured signal-to-noise of zero or less is no detection: no observation, rather than one given only the plate
+     * error as if the signal-to-noise were unknown. An unknown one (null or NaN) still gives the plate error alone.
+     */
+    @Test
+    public void aMeasuredSignalToNoiseOfZeroOrLessIsNoDetection() {
+        var reduction = AstrometricReduction.create(WCS, correction(WCS.solutionKey(), 0.2), FILES).reduction();
+        long midpoint = Instant.parse("2022-08-24T05:14:00Z").toEpochMilli();
+        assertNull(reduction.observeStack(0, midpoint, 240_000, 1000, 800, 3.0, -1.0));
+        assertNull(reduction.observeStack(0, midpoint, 240_000, 1000, 800, 3.0, 0.0));
+        var negative = detection(0, 1000, 800);
+        negative.integratedSigma = -1;
+        assertEquals(List.of(), reduction.reduce(List.of(negative)));
+
+        double plateOnly = SCALE_ARCSEC * 0.2 / Math.sqrt(2 * Math.log(2));
+        var unknown = reduction.observeStack(0, midpoint, 240_000, 1000, 800, 3.0, null);
+        assertEquals(plateOnly, unknown.rmsRaArcsec(), 1e-3);
+        assertEquals("K", unknown.notes());
+        assertEquals(plateOnly, reduction.observeStack(0, midpoint, 240_000, 1000, 800, null, Double.NaN).rmsRaArcsec(), 1e-3);
+        var position = new ReportedObjects.Position(1, 1000, 800, 3.0, null, 4, midpoint, 240_000L);
+        assertEquals(plateOnly, reduction.reducePositions(List.of(position)).getFirst().rmsRaArcsec(), 1e-3);
+        assertTrue(reduction.observeStack(0, midpoint, 240_000, 1000, 800, 3.0, 10.0).rmsRaArcsec() > plateOnly);
+    }
+
     private static DetectedObject detection(int frame, double x, double y) {
         var point = new DetectedObject(x, y, 1000, 9);
         point.sourceFrameIndex = frame;

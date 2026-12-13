@@ -21,6 +21,32 @@ public class SavedMeasurementsTest {
     @Rule public final TemporaryFolder folder = new TemporaryFolder();
 
     /**
+     * Whether a saved sub-stack may be reported is judged again from its signal-to-noise, not from the saved verdict:
+     * below the clear limit, unmeasured or negative is weak even with no saved problem; a clear one with a saved problem
+     * (its centroid off the path) is weak for that problem; one without an observation has nothing to leave out.
+     */
+    @Test
+    public void weakSubStacksAreJudgedAgainFromTheirSignalToNoise() {
+        var entry = new SavedMeasurements.Entry();
+        entry.subStacks = new java.util.ArrayList<>();
+        double[] snrs = {12, 4.1, -1, Double.NaN, 9, 3};
+        String[] problems = {null, null, null, null, "centroid 2.0 FWHM from the path", null};
+        for (int i = 0; i < snrs.length; i++) {
+            var m = new SubStackAstrometry.Measurement(i, i, 1, 1_000L * (i + 1), 60_000L, 10, 10, snrs[i], problems[i]);
+            var o = i == 5 ? null : new MpcObservation(i + 1, m.midpointMillis(), 60_000L, 10, 10, 1, 1, 0.2, 0.2, "Gaia3", "K");
+            entry.subStacks.add(SavedMeasurements.SavedSubStack.from(m, o));
+        }
+        var weak = entry.weakSubStacks();
+        assertEquals(List.of(2_000L, 3_000L, 4_000L, 5_000L), List.copyOf(weak.keySet()));
+        assertTrue(weak.get(2_000L), weak.get(2_000L).contains("signal-to-noise 4.1 is below 5"));
+        assertTrue(weak.get(3_000L), weak.get(3_000L).contains("signal-to-noise -1.0"));
+        assertEquals("no measured signal-to-noise", weak.get(4_000L));
+        assertEquals("centroid 2.0 FWHM from the path", weak.get(5_000L));
+        assertNull(entry.subStacks.getFirst().weakness());
+        assertTrue(SavedMeasurements.weakSubStacks(null).isEmpty());
+    }
+
+    /**
      * A measurement saved from the command line joins the object's entry with every observation selected, keeps the
      * rest of the entry and of the file, and never replaces sub-stacks saved before.
      */

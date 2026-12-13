@@ -66,6 +66,21 @@ public final class SavedMeasurements {
             return saved;
         }
 
+        /**
+         * Why this sub-stack's position may not be reported, or null when it is clear. Judged again from the saved
+         * signal-to-noise, so a measurement saved under an older rule is held to the current one: below
+         * {@link SubStackAstrometry#CLEAR_SNR}, or not measured, is a marginal detection, which the MPC asks not to
+         * report; otherwise the saved problem, if any.
+         */
+        public String weakness() {
+            if (snr == null || !(snr >= SubStackAstrometry.CLEAR_SNR)) {
+                return snr == null ? "no measured signal-to-noise"
+                        : String.format(java.util.Locale.ROOT, "signal-to-noise %.1f is below %.0f: a marginal detection",
+                                snr, SubStackAstrometry.CLEAR_SNR);
+            }
+            return problem;
+        }
+
         /** Restores the sub-stack measurement. */
         public SubStackAstrometry.Measurement toMeasurement() {
             return new SubStackAstrometry.Measurement(firstCutout, lastCutout, frames, midpointMillis, exposureMillis,
@@ -246,6 +261,14 @@ public final class SavedMeasurements {
             return List.copyOf(list);
         }
 
+        /**
+         * The saved sub-stacks with an observation that may not be reported ({@link SavedSubStack#weakness}), keyed by
+         * that observation's midpoint in milliseconds, with the reason; empty when every one is clear.
+         */
+        public Map<Long, String> weakSubStacks() {
+            return SavedMeasurements.weakSubStacks(subStacks);
+        }
+
         /** Restores the saved selection indices bounded to {@code [0, observationCount)}, or null when absent. */
         public Set<Integer> restoredSelection(int observationCount) {
             if (selectedIndices == null) return null;
@@ -325,6 +348,21 @@ public final class SavedMeasurements {
         entry.measured(stacks, observations, release, fittedAtUtc);
         save(reportFolder, entries);
         return true;
+    }
+
+    /**
+     * The sub-stacks with an observation that may not be reported ({@link SavedSubStack#weakness}), keyed by that
+     * observation's midpoint in milliseconds, with the reason; empty for none or a null list.
+     */
+    public static Map<Long, String> weakSubStacks(List<SavedSubStack> subStacks) {
+        var weak = new LinkedHashMap<Long, String>();
+        if (subStacks == null) return weak;
+        for (var s : subStacks) {
+            if (s == null || s.observation == null) continue;
+            String why = s.weakness();
+            if (why != null) weak.put(s.observation.midpointMillis, why);
+        }
+        return weak;
     }
 
     /** Pairs each sub-stack measurement with its matching reduced observation by midpoint timestamp. */

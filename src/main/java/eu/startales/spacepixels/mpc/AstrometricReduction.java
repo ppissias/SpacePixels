@@ -142,8 +142,7 @@ public final class AstrometricReduction {
         var observations = new ArrayList<MpcObservation>();
         for (var p : positions) {
             MpcObservation observation = p.stacked()
-                    ? observeStack(p.frameNumber() - 1, p.midpointMillis(), p.exposureMillis(), p.x(), p.y(),
-                            p.fwhm() == null ? 0.0 : p.fwhm(), p.snr() == null ? 0.0 : p.snr())
+                    ? observeStack(p.frameNumber() - 1, p.midpointMillis(), p.exposureMillis(), p.x(), p.y(), p.fwhm(), p.snr())
                     : observe(p.frameNumber() - 1, p.x(), p.y(), p.fwhm(), p.snr());
             if (observation != null) observations.add(observation);
         }
@@ -154,9 +153,11 @@ public final class AstrometricReduction {
     /**
      * The observation of a sub-stack's centroid: its mean exposure midpoint and total exposure, through the plate
      * correction of the frame nearest that time ({@code referenceFrameIndex}, zero-based), noted K for a stacked image.
+     * FWHM and signal-to-noise as {@link #observe}: null when unknown; a measured signal-to-noise of zero or less gives
+     * no observation.
      */
     public MpcObservation observeStack(int referenceFrameIndex, long midpointMillis, long exposureMillis, double x, double y,
-                                       double fwhm, double snr) {
+                                       Double fwhm, Double snr) {
         MpcObservation single = observe(referenceFrameIndex, x, y, fwhm, snr);
         if (single == null) return null;
         return new MpcObservation(single.frameNumber(), midpointMillis, exposureMillis, x, y, single.raDegrees(), single.decDegrees(),
@@ -169,12 +170,16 @@ public final class AstrometricReduction {
     }
 
     /**
-     * The observation of a centroid on a zero-based frame, with the detection's FWHM in pixels and signal-to-noise
-     * (either null or not positive when unknown: then only the plate error is counted). Null when the frame, its time
-     * or the sky position is unknown.
+     * The observation of a centroid on a zero-based frame, with the detection's FWHM in pixels and signal-to-noise.
+     * A null or NaN signal-to-noise, or an unknown FWHM, is unknown: then only the plate error is counted. A measured
+     * signal-to-noise of zero or less is no detection, not an unknown one: the centroid then sits on noise, and there is
+     * no observation. Null also when the frame, its time or the sky position is unknown.
      */
     MpcObservation observe(int frameIndex, double x, double y, Double fwhm, Double snr) {
         if (frameIndex < 0 || frameIndex >= files.length || files[frameIndex] == null || !Double.isFinite(x) || !Double.isFinite(y)) {
+            return null;
+        }
+        if (snr != null && snr <= 0) {
             return null;
         }
         FitsFileInformation file = files[frameIndex];

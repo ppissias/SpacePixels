@@ -314,7 +314,9 @@ The saved Gaia star model (`SkyCatalogue.Star`) still contains source identity, 
 
 ## F57. Scientific validation of the DECam evidence packs
 
-**Request (2026-12-13).** A reviewing agent sent a long validation checklist for the nine DECam objects on the `decam-final` board, before their evidence packs go to the observing teams and to SARC, the MPC's committee for archival observations: A01, A03, A05 and B02 from DEEP (program 2019A-0337; A01 also has two positions from 2019A-0308, LoVoCCS), and A07 to A11 from 2024B-416996. The maintainer asked for an assessment of it: "tell me the essential things we should check and additional evidence to include in the data pack". This request is that assessment. Nothing in it is decided.
+**Request (2026-12-13).** A reviewing agent sent a long validation checklist for the nine DECam objects on the `decam-final` board, before their evidence packs go to the observing teams and to SARC, the MPC's committee for archival observations: A01, A03, A05 and B02 from DEEP (program 2019A-0337; A01 also has two positions from 2019A-0308, LoVoCCS), and A07 to A11 from 2024B-416996. The maintainer asked for an assessment of it: "tell me the essential things we should check and additional evidence to include in the data pack". This request is that assessment.
+
+**Decided (2026-12-13).** Work one check at a time, reporting after each. A weak sub-stack is left out of the multi-night export with a note, not a blocking problem. The 2024 magnitudes are kept, labelled as approximate with each one's filter (check 3). The known-asteroid O − C test becomes a reusable command (check 2).
 
 **Baseline (the packs of 12 Dec 2026).** 9 objects over two or more nights, 95 positions, 79 with a Gaia G-referenced magnitude, fit RMS 0.06–0.17″, arcs 2.1–6.2 days. Both ADES files pass the schema and the MPC test service. The packs are kept unchanged as the baseline; anything rebuilt goes to a new folder.
 
@@ -357,11 +359,9 @@ Read from the code, the workspace's `objects/*.object.json`, each detection repo
 
 ### Proposed checks, in order
 
-1. **Report only clear sub-stacks.**
-   - Apply `SubStackAstrometry.Measurement.clear()` in the multi-night export, as the window does: a problem that blocks the file, or leaving the position out with a note.
-   - Treat a measured SNR ≤ 0 as no detection in `AstrometricReduction`, not as an unknown SNR.
-   - Add regression tests for both.
+1. **Report only clear sub-stacks.** Done 2026-12-13: the command-line export (and so the evidence pack) leaves out a faint mover's sub-stack that is not clear, judged again from its saved SNR, and lists it under `subStacksLeftOut`; `AstrometricReduction` gives no observation for a measured SNR ≤ 0. Re-exporting both packs' ADES files left out exactly the three positions above; every other position and σ is unchanged, and the DEEP file is byte-identical. Still to do:
    - Rebuild the two packs into a new folder, then look again at the sub-stacks with SNR 5–8 (A11's on 1 Nov). The sub-stack noise comes from the scatter of resampled pixels, which are correlated, so these SNRs are probably somewhat optimistic.
+   - The Asteroids & Comets window blocks on a weak sub-stack of an exported object even when that position is unticked, so unticking does not clear the problem.
 2. **Known-asteroid offsets (O − C).**
    - Measure 5–10 known asteroids per dataset (2022 VR, 2024 r and i) with the same pipeline, both single frames and sub-stacks.
    - Compare with JPL Horizons for W84 at the same times.
@@ -373,6 +373,7 @@ Read from the code, the workspace's `objects/*.object.json`, each detection repo
    - Label the magnitudes "approximate, Gaia G-referenced, from DECam VR/r/i", with the filter shown on each.
    - The band to report is a question for SARC, as the reporting plan already says.
    - Leave out any magnitude that fails these checks.
+   - Make a magnitude independent of which other positions are exported. The star-removed median is built from the frames between the night's first and last exported positions, so removing A07's weak 3 Nov sub-stack changed its other two magnitudes from 24.74 and 24.36 to 24.36 and 24.35, and A08's 00:58:35 magnitude (23.83) was lost, with no position changed.
 4. **Timestamp spot check.** For 2–3 frames per dataset, compare `DATE-OBS`, `MJD-OBS` and `EXPTIME` in the FITS header with the reported obsTime, and confirm that DECam's `DATE-OBS` is the shutter opening.
 5. **Nights found along the orbit.** For A01's three such nights, show the control places beside the found place, and a fit without each of those nights.
 6. **Orbits again.** Refit after the removals, cross-check with Find_Orb where practical, and fit A01 with and without its two LoVoCCS positions.
@@ -407,6 +408,4 @@ Read from the code, the workspace's `objects/*.object.json`, each detection repo
 - No real MPC submission and no contact with the observing teams are part of this work.
 
 **Open questions:**
-- Whether a weak sub-stack should block the multi-night export (as a problem) or be left out with a note.
-- Whether to report the 2024 magnitudes at all before SARC has answered the band question, or send positions only.
-- Which known asteroids to use for the O − C test, and whether the test becomes a reusable command (for example in `identify`) or stays a one-off for this report.
+- Which known asteroids to use for the O − C test, and where the command goes (for example in `identify`, or a command of its own).

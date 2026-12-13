@@ -111,7 +111,10 @@ final class StampSteps {
      * when they pass the same recovery export rules as {@link RecoveryReport.Info#exportBlock()}: measured centroids of
      * signal-to-noise {@value RecoveryReport#EXPORT_SNR} or more, at least {@value RecoveryReport#EXPORT_SUB_STACKS}
      * clear sub-stacks from a confirmed recovery visit, observed from the same site, and a completed known-object check
-     * with no agreeing unrelated known object; the others are listed as left out. What
+     * with no agreeing unrelated known object; the others are listed as left out. A faint mover's sub-stack that is not
+     * clear ({@link SavedMeasurements.SavedSubStack#weakness}: signal-to-noise below
+     * {@value io.github.ppissias.jtransient.core.SubStackAstrometry#CLEAR_SNR}, a marginal detection the MPC asks not to
+     * report) never goes in, even with {@code allObservations}; it is listed under {@code subStacksLeftOut}. What
      * the user recorded about the MPC beside each report names or leaves out nights as in the window. The submission
      * details come from the SpacePixels settings and the workspace's site; the checker's problems are listed, and the
      * file is written as it is.
@@ -130,11 +133,13 @@ final class StampSteps {
     /**
      * One part of an export (the nights of one object, or objects named by key), before the file is written: its
      * tracklets, the session of each of their observations (for the observers by session), the objects as the result
-     * lists them, its notes and problems, and the places left out with their reasons ({@code withPlaces}: the part had
-     * places to choose from).
+     * lists them, its notes and problems, the places left out with their reasons ({@code withPlaces}: the part had
+     * places to choose from), and the faint movers' sub-stacks left out as not clear ({@code subStacksLeftOut}: key,
+     * time, signal-to-noise and reason).
      */
     record Part(List<AdesPsv.Tracklet> tracklets, Map<MpcObservation, String> sessionOf, List<Map<String, Object>> objects,
-                List<String> notes, List<String> problems, List<Map<String, Object>> leftOut, boolean withPlaces) { }
+                List<String> notes, List<String> problems, List<Map<String, Object>> leftOut, boolean withPlaces,
+                List<Map<String, Object>> subStacksLeftOut) { }
 
     /** Works out one part of an export, as {@link #export(Workspace, List, File, boolean, boolean, List, List, PrintStream)} writes it. */
     static Part part(Workspace workspace, List<String> keys, boolean allObservations, boolean oneObject,
@@ -147,6 +152,7 @@ final class StampSteps {
         List<String> notes = new ArrayList<>();
         // The session of each observation, for the workspace's observers by session (mpc_context.json).
         Map<MpcObservation, String> sessionOf = new HashMap<>();
+        List<Map<String, Object>> subStacksLeftOut = new ArrayList<>();
         for (String key : keys) {
             int slash = key.indexOf('/'), hash = key.indexOf('#');
             if (slash < 0 || hash < slash) throw new CliException(CliException.INVALID_INPUT, "Not an object key (session/report#id): " + key);
@@ -156,6 +162,9 @@ final class StampSteps {
             ReportedObjects.ReportedObject o = night.object(key.substring(hash + 1));
             if (o == null) throw new CliException(CliException.INVALID_INPUT, "No object " + key + ".");
             List<MpcObservation> observations = night.observations(o);
+            SavedMeasurements.Entry saved = night.savedMeasurements() == null ? null : night.savedMeasurements().get(o.id());
+            List<SavedMeasurements.SavedSubStack> subStacks = o.measured() || saved == null || saved.subStacks == null
+                    ? List.of() : saved.subStacks;
             if (observations.isEmpty() && o.faintMover() && night.reduction().reduction() != null) {
                 FitsFileInformation[] files;
                 try (FitsImportService importer = new FitsImportService(session.prepared(), null)) { files = importer.readHeaders(); }
@@ -163,6 +172,7 @@ final class StampSteps {
                 var red = night.reduction().reduction();
                 var measured = FaintMoverSubStacks.measure(night.report(), o, files, red, () -> false);
                 observations = measured == null ? List.of() : measured.observations();
+                if (measured != null) subStacks = SavedMeasurements.pairSubStacks(measured.measurements(), observations);
                 if (measured != null) SavedMeasurements.saveSubStacks(folder, o.id(), measured.measurements(), observations,
                         red.release().code(), red.fittedAtUtc());
             }
@@ -173,6 +183,32 @@ final class StampSteps {
             }
             List<MpcObservation> chosen = allObservations ? observations
                     : SavedMeasurements.selectedOrDefault(observations, night.savedMeasurements().get(o.id()));
+            // A sub-stack that is not clear is a marginal detection, or none: it stays out, ticked or not.
+            Map<Long, String> weak = SavedMeasurements.weakSubStacks(subStacks);
+            if (!weak.isEmpty()) {
+                var kept = new ArrayList<MpcObservation>();
+                for (MpcObservation observation : chosen) {
+                    String why = weak.get(observation.midpointMillis());
+                    if (why == null) {
+                        kept.add(observation);
+                        continue;
+                    }
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("key", key);
+                    m.put("time", java.time.Instant.ofEpochMilli(observation.midpointMillis()).toString());
+                    Double snr = subStacks.stream().filter(sub -> sub != null && sub.observation != null
+                            && sub.observation.midpointMillis == observation.midpointMillis()).map(sub -> sub.snr).findFirst().orElse(null);
+                    if (snr != null) m.put("snr", WorkspaceSession.round(snr));
+                    m.put("reason", why);
+                    subStacksLeftOut.add(m);
+                    notes.add(key + ": the sub-stack at " + m.get("time") + " is left out: " + why
+                            + ". The MPC asks not to report marginal detections.");
+                }
+                chosen = kept;
+                if (chosen.isEmpty()) {
+                    problems.add(key + ": none of the sub-stacks chosen for the file is clear, so it has no position to report. Leave this night out.");
+                }
+            }
             nights.add(new LinkedExport.Night(night, o, observations, chosen, MpcRecords.load(folder).get(o.id())));
             for (MpcObservation observation : observations) sessionOf.put(observation, key.substring(0, slash));
             for (MpcObservation observation : chosen) sessionOf.put(observation, key.substring(0, slash));
@@ -304,7 +340,7 @@ final class StampSteps {
                             + ", until the MPC defines an accepted DR4 astCat code. Run 'solve --gaia dr3' on the "
                             + "session to refit its plate correction before exporting for the MPC.");
         }
-        return new Part(tracklets, sessionOf, objects, notes, problems, leftOut, !places.isEmpty());
+        return new Part(tracklets, sessionOf, objects, notes, problems, leftOut, !places.isEmpty(), subStacksLeftOut);
     }
 
     /**
@@ -358,7 +394,7 @@ final class StampSteps {
                                      Map<MpcObservation, AdesPsv.Photometry> measuredOut) throws Exception {
         List<AdesPsv.Tracklet> tracklets = new ArrayList<>();
         Map<MpcObservation, String> sessionOf = new HashMap<>();
-        List<Map<String, Object>> objects = new ArrayList<>(), leftOut = new ArrayList<>();
+        List<Map<String, Object>> objects = new ArrayList<>(), leftOut = new ArrayList<>(), subStacksLeftOut = new ArrayList<>();
         List<String> notes = new ArrayList<>(), problems = new ArrayList<>();
         boolean withPlaces = false;
         for (Part part : parts) {
@@ -368,6 +404,7 @@ final class StampSteps {
             notes.addAll(part.notes());
             problems.addAll(part.problems());
             leftOut.addAll(part.leftOut());
+            subStacksLeftOut.addAll(part.subStacksLeftOut());
             withPlaces |= part.withPlaces();
         }
         AdesPsv.Context settings = MpcExport.context(workspace.config());
@@ -400,6 +437,7 @@ final class StampSteps {
         }
         result.put("notes", notes);
         if (withPlaces) result.put("placesLeftOut", leftOut);
+        if (!subStacksLeftOut.isEmpty()) result.put("subStacksLeftOut", subStacksLeftOut);
         result.put("problems", problems);
         return result;
     }

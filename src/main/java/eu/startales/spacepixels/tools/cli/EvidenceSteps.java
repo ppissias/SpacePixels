@@ -80,6 +80,7 @@ final class EvidenceSteps {
             ades = Files.readString(adesFile.toPath(), StandardCharsets.UTF_8);
             result.put("exportProblems", export.get("problems"));
             if (export.containsKey("placesLeftOut")) result.put("placesLeftOut", export.get("placesLeftOut"));
+            if (export.containsKey("subStacksLeftOut")) result.put("subStacksLeftOut", export.get("subStacksLeftOut"));
         } finally {
             Files.deleteIfExists(adesFile.toPath());
         }
@@ -127,6 +128,20 @@ final class EvidenceSteps {
                 + "on the Gaia DR3 stars of those frames, at the Sun's colour. " + measured + " of " + positions + " positions "
                 + "have one; the others were too faint or flagged. In a stack, a frame that stands far out (a cosmic ray, a star "
                 + "left behind) is left out.");
+        for (int i = 0; i < parts.size(); i++) {
+            var weak = parts.get(i).subStacksLeftOut();
+            if (weak.isEmpty()) continue;
+            var times = new ArrayList<String>();
+            for (var m : weak) {
+                Object snr = m.get("snr");
+                times.add(String.valueOf(m.get("time")).replace('T', ' ').replace("Z", " UTC")
+                        + (snr == null ? "" : String.format(java.util.Locale.ROOT, " (signal-to-noise %.1f)", ((Number) snr).doubleValue())));
+            }
+            notes.add(request.names().get(i) + ": " + weak.size() + (weak.size() == 1 ? " sub-stack position is" : " sub-stack positions are")
+                    + " left out of the ADES file as marginal detections (signal-to-noise below "
+                    + String.format(java.util.Locale.ROOT, "%.0f", io.github.ppissias.jtransient.core.SubStackAstrometry.CLEAR_SNR)
+                    + ", which the MPC asks not to report): " + String.join(", ", times) + ".");
+        }
         List<String> about = request.about() == null ? List.of() : paragraphs(Files.readString(request.about().toPath(), StandardCharsets.UTF_8));
         String by = request.by() != null ? request.by() : MpcExport.context(workspace.config()).submitter();
         String title = request.title() != null ? request.title() : "Evidence for " + String.join(", ", request.names());

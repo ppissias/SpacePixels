@@ -533,6 +533,30 @@ public class SpacePixelsCliTest {
                 .filter(line -> line.contains("Gaia3")).map(line -> line.split(java.util.regex.Pattern.quote("|"))[2].trim()).distinct().toList();
         assertEquals(psvText, 1, trkSubs.size());
         assertTrue(run("export", ft1, ft1, "--out", psv.getPath(), "--workspace", root.getPath()).exitCode != 0);
+
+        // A sub-stack that is not clear (here a measured signal-to-noise of -1: no detection) never reaches the file,
+        // ticked or not, even with --all-observations; it is listed with its reason.
+        entry.subStacks.get(1).snr = -1.0;
+        eu.startales.spacepixels.mpc.SavedMeasurements.save(bothReport, Map.of("FT1", entry, "FM1", fm1));
+        String weakTime = java.time.Instant.ofEpochMilli(entry.subStacks.get(1).observation.midpointMillis).toString();
+        for (String[] extra : new String[][]{{}, {"--all-observations"}}) {
+            var args = new java.util.ArrayList<>(List.of("export", ft1, "--out", psv.getPath(), "--workspace", root.getPath()));
+            args.addAll(List.of(extra));
+            Run weak = run(args.toArray(String[]::new));
+            assertEquals(weak.log + weak.json, 0, weak.exitCode);
+            assertEquals(weak.json.toString(), 2, weak.json.getAsJsonArray("objects").get(0).getAsJsonObject().get("observations").getAsInt());
+            var left = weak.json.getAsJsonArray("subStacksLeftOut");
+            assertEquals(weak.json.toString(), 1, left.size());
+            assertEquals(weakTime, left.get(0).getAsJsonObject().get("time").getAsString());
+            assertEquals(-1.0, left.get(0).getAsJsonObject().get("snr").getAsDouble(), 0);
+            assertTrue(weak.json.getAsJsonArray("notes").toString(), weak.json.getAsJsonArray("notes").toString().contains("marginal detection"));
+            assertEquals(2, Files.readAllLines(psv.toPath(), StandardCharsets.UTF_8).stream().filter(line -> line.contains("Gaia3")).count());
+        }
+        // With no clear sub-stack left, the object has nothing to report: a problem, not a silent empty tracklet.
+        for (var sub : entry.subStacks) sub.snr = 4.1;
+        eu.startales.spacepixels.mpc.SavedMeasurements.save(bothReport, Map.of("FT1", entry, "FM1", fm1));
+        Run none = run("export", ft1, "--out", psv.getPath(), "--workspace", root.getPath());
+        assertTrue(none.log + none.json, none.json.getAsJsonArray("problems").toString().contains("chosen for the file is clear"));
     }
 
     /**
