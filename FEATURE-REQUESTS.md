@@ -345,7 +345,7 @@ Read from the code, the workspace's `objects/*.object.json`, each detection repo
    - Within a session, sub-stacks are separate runs of consecutive frames (for example cut-outs 0–13, 14–26 and 27–40), each frame used once.
    - Every reported stack position is a measured centroid, as the code documents, not a point of the fitted path; item 1 is the case where that centroid measured noise.
 
-3. **Timestamps follow the right convention.** A single frame's time is `DATE-OBS + EXPTIME/2`. A sub-stack's time is the mean of its frames' mid-exposure times, and the frames are shifted along the motion to that same time. Left to check: a spot check of a few FITS headers (item 4 of the checks below).
+3. **Timestamps follow the right convention.** A single frame's time is `DATE-OBS + EXPTIME/2`. A sub-stack's time is the mean of its frames' mid-exposure times, and the frames are shifted along the motion to that same time. Checked against the FITS headers (item 4 of the checks below).
 
 4. **The magnitudes mix r and i under band G.** They are calibrated on the frames' Gaia DR3 stars with a colour term at the Sun's colour ([GaiaMagnitudes](src/main/java/eu/startales/spacepixels/mpc/GaiaMagnitudes.java)). That is a reasonable approximate G, but the pack does not say which filter each magnitude was measured in. Some pairs disagree more than asteroid colours explain: A10 gives 23.56 ± 0.22 in an i stack and 24.27 ± 0.20 in an r stack 6 minutes later, against an expected r − i of about 0.1–0.25.
 
@@ -378,7 +378,11 @@ Read from the code, the workspace's `objects/*.object.json`, each detection repo
    - The pack shows each magnitude's filter (summary, position table, CSV `filter` column), gives medians per filter, labels the magnitudes "approximate, Gaia G-referenced", and gives each object's colour from magnitudes in two filters at most 20 minutes apart.
    - r − i on 1 Nov 2024: A10 +0.61 ± 0.19 (3 pairs), S10310B −0.24 ± 0.30 (2 pairs), against about +0.1 to +0.25 for asteroids; A07, A08 and A11 have no close pairs.
    - An object whose r − i is more than 3σ outside the asteroid range (+0.10 to +0.25) keeps none of its magnitudes in the file (decided 2026-12-13); none does today. The band to report is a question for SARC, as the reporting plan already says.
-4. **Timestamp spot check.** For 2–3 frames per dataset, compare `DATE-OBS`, `MJD-OBS` and `EXPTIME` in the FITS header with the reported obsTime, and confirm that DECam's `DATE-OBS` is the shutter opening.
+4. **Timestamp check.** Done 2026-12-13, on every frame rather than a sample (header reads only):
+   - `DATE-OBS` is "DateTime of observation start (UTC)". In the files that kept DECam's full primary header (`TIMESYS = UTC`), `MJD-END − MJD-OBS` is exactly `EXPTIME` (120.000 s), so the exposure runs from `DATE-OBS` for `EXPTIME`, and its midpoint is `DATE-OBS + EXPTIME/2`. `MJD-OBS` agrees with `DATE-OBS` to 0.45 ms in all 2,617 original frames.
+   - The prepared frames carry the originals' times (to 0.5 ms), and each detection run's frame times agree with them to under 1 ms (millisecond truncation).
+   - Every obsTime in both ADES files is accounted for: 2024B has 12 single frames and 36 sub-stacks, DEEP has 32 and 12. Each single-frame time is its frame's mid-exposure time, and each sub-stack time is the mean of its own object's frames' mid-exposure times, to 1.5 ms. The exposure (`exp`) agrees too.
+   - Finding: 10 of 322 saved sub-stacks, none of them exported, were measured before 2026-12-09, when a path still included its points off the frame. Their `firstCutout`/`lastCutout` count those points, so they no longer index the object's current path (their times are right). Nothing reads saved indices today, but the sub-stack pictures planned below must take the frames from the saved times, or from frame numbers saved with the sub-stack, not from these indices.
 5. **Nights found along the orbit.** For A01's three such nights, show the control places beside the found place, and a fit without each of those nights.
 6. **Orbits again.** Refit after the removals, cross-check with Find_Orb where practical, and fit A01 with and without its two LoVoCCS positions.
 7. **Reporting checks again.** Schema check and MPC test service on the revised files; record the submission IDs and file checksums.
