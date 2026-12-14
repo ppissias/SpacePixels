@@ -19,7 +19,9 @@ import eu.startales.spacepixels.fits.WcsSolutionResolver;
 import eu.startales.spacepixels.fits.FitsInput;
 import io.github.ppissias.jtransient.config.DetectionConfig;
 import io.github.ppissias.jtransient.core.DataArea;
+import io.github.ppissias.jtransient.core.PixelEncoding;
 import io.github.ppissias.jtransient.core.SourceExtractor;
+import io.github.ppissias.jtransient.photometry.MovingObjectPhotometry;
 import nom.tam.fits.Fits;
 
 import java.io.File;
@@ -30,17 +32,18 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
 /**
  * Fits a {@link PlateSolutionCorrection} for a session: in every frame, the Gaia stars (moved to the frame's date) are
- * matched to the detected stars, a polynomial correction of order 1 to 3 is fitted to all frames together (the order
- * is the lowest that does as well as the best on frames left out of the fit), and then a shift (or, with many stars,
- * a linear correction) per frame on top. No correction is made when the header solution is already good (90 % of the
- * stars within {@value #GOOD_ENOUGH_P90_PX} px) or does as well as the best correction on the frames left out: the
- * result then has no {@link PlateSolutionCorrection#global}.
+ * matched to the detected unsaturated, stellar sources, a polynomial correction of order 1 to 3 is fitted to all frames
+ * together (the order is the lowest that does as well as the best on stars held out across all frames), and then a
+ * shift (or, with many stars, a linear correction) per frame on top. No correction is made when the header solution is
+ * already good (90 % of the stars within {@value #GOOD_ENOUGH_P90_PX} px) or does as well as the best correction on
+ * the held-out stars: the result then has no {@link PlateSolutionCorrection#global}.
  * The frames are read one at a time.
  */
 public final class PlateCorrectionFitter {
@@ -59,18 +62,29 @@ public final class PlateCorrectionFitter {
     static final int MAX_FRAMES = 300;
     /**
      * A lower order, or the header solution without a correction, counts as doing as well as the best order when its
-     * median distance on the frames left out of the fit is at most this much larger (3 %). Relative, because a header
+     * median distance on the stars held out of the fit is at most this much larger (3 %). Relative, because a header
      * solution can already be good to 0.1 px.
      */
     static final double ORDER_TOLERANCE = 0.03;
+    /** Number of spatial folds over distinct stars used to choose the polynomial order. */
+    static final int CV_FOLDS = 5;
+    /** Minimum distinct stars per polynomial coefficient required to fit or cross-validate an order. */
+    static final int MIN_STARS_PER_TERM = 3;
+    /**
+     * A higher order is rejected when its out-of-sample 90th-percentile distance degrades past the best lower order's
+     * by more than this fraction (25 %): guards against corner extrapolation on sparse fields.
+     */
+    static final double P90_REGRESSION_TOLERANCE = 0.25;
     /**
      * When 90 % of the stars are already this close to their Gaia positions with the header solution, no correction is
-     * made: what it could gain is far below what the labels, the cursor and the sky lookups can show.
+     * made: what it could gain is smaller than typical centroid scatter and astrometric noise.
      */
-    static final double GOOD_ENOUGH_P90_PX = 0.5;
+    static final double GOOD_ENOUGH_P90_PX = 0.25;
+    /** Detections wider than this multiple of the frame's median stellar FWHM are excluded as extended or blended. */
+    static final double MAX_STAR_FWHM_FACTOR = 1.7;
     private static final double SEARCH_RANGE = 80;
     private static final double MATCH_RADIUS = 4;
-    private static final double[] DEEPER_STARS = {17, 18.5};
+    private static final double[] DEEPER_STARS = {17, 18.5, 20.0};
     /** The frame stars are grown down to 3 sigma, kept fixed so that a change of the detection defaults does not move them. */
     private static final double STAR_GROW_SIGMA = 3.0;
 
@@ -104,19 +118,32 @@ public final class PlateCorrectionFitter {
         long epochMillis = catalogue.gaiaEpochMillis();
         List<SkyCatalogue.Star> stars = catalogue.stars;
         List<String> notes = new ArrayList<>();
-        if (countOnFrame(stars, header, width, height) < ENOUGH_STARS) {
-            for (double depth : DEEPER_STARS) {
-                if (depth <= catalogue.starMagnitudeLimit) {
+        int onFrame = countOnFrame(stars, header, width, height);
+        if (onFrame < ENOUGH_STARS) {
+            double currentDepth = catalogue.starMagnitudeLimit;
+            double fetchedDepth = Double.NaN;
+            for (int d = 0; d < DEEPER_STARS.length; d++) {
+                double depth = DEEPER_STARS[d];
+                if (depth <= currentDepth) {
                     continue;
+                }
+                boolean hasDeeper = d + 1 < DEEPER_STARS.length;
+                if (hasDeeper && depth - currentDepth < 1.0 && onFrame * 2 < ENOUGH_STARS) {
+                    continue; // A half-magnitude step cannot bridge a very sparse field; go to the next depth directly.
                 }
                 progress.update(String.format(Locale.US, "fetching %s stars to magnitude %.1f for the fit",
                         release.displayName(), depth));
                 stars = client.fetchStars(catalogue.field, depth, release);
-                notes.add(String.format(Locale.US, "Fitted to %s stars down to magnitude %.1f (the field has few brighter ones).",
-                        release.displayName(), depth));
-                if (countOnFrame(stars, header, width, height) >= ENOUGH_STARS) {
+                currentDepth = depth;
+                fetchedDepth = depth;
+                onFrame = countOnFrame(stars, header, width, height);
+                if (onFrame >= ENOUGH_STARS) {
                     break;
                 }
+            }
+            if (Double.isFinite(fetchedDepth)) {
+                notes.add(String.format(Locale.US, "Fitted to %s stars down to magnitude %.1f (the field has few brighter ones).",
+                        release.displayName(), fetchedDepth));
             }
         }
 
@@ -141,7 +168,8 @@ public final class PlateCorrectionFitter {
             DataArea frameArea = DataArea.ofFrame(data);
             List<DetectedObject> objects = DebugOutput.withEngineDiagnostics(() -> SourceExtractor.extractSources(data, 5.0, 5, starConfig,
                     frameArea, frameArea)).objects;
-            FramePairs pairs = FramePairs.match(file.getFileName(), stars, header, objects, width, height,
+            List<DetectedObject> stellar = filterStarDetections(objects, data);
+            FramePairs pairs = FramePairs.match(file.getFileName(), stars, header, stellar, width, height,
                     file.getObservationTimestamp(), epochMillis);
             if (pairs.size() >= MIN_FRAME_PAIRS) {
                 frames.add(pairs);
@@ -178,31 +206,84 @@ public final class PlateCorrectionFitter {
             return correction;
         }
 
-        // The order: fitted on half of the frames (or of the stars, with one frame), measured on the rest.
-        List<double[]> trainFrom = new ArrayList<>(), trainBy = new ArrayList<>(), testFrom = new ArrayList<>(), testBy = new ArrayList<>();
-        for (int f = 0; f < frames.size(); f++) {
-            FramePairs frame = frames.get(f);
-            for (int k = 0; k < frame.size(); k++) {
-                boolean train = frames.size() > 1 ? f % 2 == 0 : k % 2 == 0;
-                (train ? trainFrom : testFrom).add(frame.header.get(k));
-                (train ? trainBy : testBy).add(frame.displacement(k));
-            }
+        // The order: cross-validated by holding out distinct stars across all frames, so aligned multi-frame sessions
+        // test spatial generalization rather than re-evaluating the same star coordinates in even and odd frames.
+        List<StarGroup> starGroups = groupByStar(frames);
+        int distinctStars = starGroups.size();
+        int folds = Math.min(CV_FOLDS, distinctStars);
+        if (folds < 2) {
+            throw new IOException("too few stars matched for a fit.");
         }
         double[] testMedian = new double[4];
-        double best = Double.MAX_VALUE;
-        for (int order = 1; order <= 3; order++) {
-            PlateSolutionCorrection.Polynomial trial = PolynomialFit.fit(trainFrom, trainBy, order, cx, cy, scale);
-            testMedian[order] = trial == null ? Double.MAX_VALUE : residualMedian(testFrom, testBy, trial);
-            best = Math.min(best, testMedian[order]);
+        double[] testP90 = new double[4];
+        for (int ord = 1; ord <= 3; ord++) {
+            testMedian[ord] = Double.MAX_VALUE;
+            testP90[ord] = Double.MAX_VALUE;
+            int requiredStars = PlateSolutionCorrection.Polynomial.terms(ord) * MIN_STARS_PER_TERM;
+            if (distinctStars < requiredStars) {
+                continue;
+            }
+            List<Double> cvResiduals = new ArrayList<>();
+            boolean valid = true;
+            for (int fold = 0; fold < folds; fold++) {
+                List<double[]> trainFrom = new ArrayList<>(), trainBy = new ArrayList<>();
+                List<double[]> testFrom = new ArrayList<>(), testBy = new ArrayList<>();
+                int trainDistinct = 0;
+                for (int s = 0; s < distinctStars; s++) {
+                    StarGroup group = starGroups.get(s);
+                    boolean test = s % folds == fold;
+                    if (!test) {
+                        trainDistinct++;
+                    }
+                    List<double[]> dstFrom = test ? testFrom : trainFrom;
+                    List<double[]> dstBy = test ? testBy : trainBy;
+                    for (int m = 0; m < group.from.size(); m++) {
+                        dstFrom.add(group.from.get(m));
+                        dstBy.add(group.by.get(m));
+                    }
+                }
+                if (trainDistinct < requiredStars) {
+                    valid = false;
+                    break;
+                }
+                PlateSolutionCorrection.Polynomial trial = PolynomialFit.fit(trainFrom, trainBy, ord, cx, cy, scale);
+                if (trial == null) {
+                    valid = false;
+                    break;
+                }
+                cvResiduals.addAll(residuals(testFrom, testBy, trial));
+            }
+            if (valid && !cvResiduals.isEmpty()) {
+                Collections.sort(cvResiduals);
+                testMedian[ord] = cvResiduals.get(cvResiduals.size() / 2);
+                testP90[ord] = cvResiduals.get((int) (cvResiduals.size() * 0.9));
+            }
         }
+        double bestLowerP90 = Double.MAX_VALUE;
+        for (int ord = 1; ord <= 3; ord++) {
+            if (testMedian[ord] == Double.MAX_VALUE) {
+                continue;
+            }
+            if (ord > 1 && bestLowerP90 < Double.MAX_VALUE && testP90[ord] > bestLowerP90 * (1 + P90_REGRESSION_TOLERANCE)) {
+                testMedian[ord] = Double.MAX_VALUE;
+                continue;
+            }
+            bestLowerP90 = Math.min(bestLowerP90, testP90[ord]);
+        }
+        double best = Math.min(testMedian[1], Math.min(testMedian[2], testMedian[3]));
         if (best == Double.MAX_VALUE) {
             throw new IOException("too few stars matched for a fit.");
         }
         int order = 1;
-        while (testMedian[order] > best * (1 + ORDER_TOLERANCE)) {
+        while (order < 3 && testMedian[order] > best * (1 + ORDER_TOLERANCE)) {
             order++;
         }
-        double headerTestMedian = residualMedian(testFrom, testBy, null);
+        List<double[]> allFrom = new ArrayList<>(), allBy = new ArrayList<>();
+        for (StarGroup group : starGroups) {
+            allFrom.addAll(group.from);
+            allBy.addAll(group.by);
+        }
+        double headerTestMedian = residualMedian(allFrom, allBy, null);
         if (headerTestMedian <= best * (1 + ORDER_TOLERANCE)) {
             // On the stars left out of the fit, the header solution does as well as the best correction: none is made.
             notes.add(0, String.format(Locale.US, "The plate solution in the FITS header already matches the Gaia stars: "
@@ -211,10 +292,6 @@ public final class PlateCorrectionFitter {
             return correction;
         }
 
-        List<double[]> allFrom = new ArrayList<>(trainFrom);
-        allFrom.addAll(testFrom);
-        List<double[]> allBy = new ArrayList<>(trainBy);
-        allBy.addAll(testBy);
         PlateSolutionCorrection.Polynomial global = PolynomialFit.fit(allFrom, allBy, order, cx, cy, scale);
         if (global == null) {
             throw new IOException("the fit failed.");
@@ -305,6 +382,122 @@ public final class PlateCorrectionFitter {
         return count;
     }
 
+    /** One distinct catalogue star's matched observations across all frames of the session. */
+    private static final class StarGroup {
+        final List<double[]> from = new ArrayList<>();
+        final List<double[]> by = new ArrayList<>();
+        double sumX;
+        double sumY;
+
+        void add(double[] h, double[] d) {
+            from.add(h);
+            by.add(d);
+            sumX += h[0];
+            sumY += h[1];
+        }
+
+        double meanX() {
+            return sumX / from.size();
+        }
+
+        double meanY() {
+            return sumY / from.size();
+        }
+    }
+
+    /** Groups matched pairs by distinct star and orders them across the frame for spatially balanced folds. */
+    private static List<StarGroup> groupByStar(List<FramePairs> frames) {
+        Map<Long, StarGroup> byStar = new LinkedHashMap<>();
+        for (FramePairs frame : frames) {
+            for (int k = 0; k < frame.size(); k++) {
+                byStar.computeIfAbsent(frame.starKey(k), key -> new StarGroup())
+                        .add(frame.header.get(k), frame.displacement(k));
+            }
+        }
+        List<StarGroup> groups = new ArrayList<>(byStar.values());
+        groups.sort(Comparator.comparingDouble(StarGroup::meanY).thenComparingDouble(StarGroup::meanX));
+        return groups;
+    }
+
+    /**
+     * Filters extracted frame sources to unsaturated, stellar objects: flat-topped saturated stars and extended or
+     * blended sources bias astrometric centroids. Falls back to unfiltered sources when too few would survive.
+     */
+    static List<DetectedObject> filterStarDetections(List<DetectedObject> objects, short[][] data) {
+        List<DetectedObject> candidates = new ArrayList<>(objects.size());
+        for (DetectedObject o : objects) {
+            if (!o.isNoise && !o.isStreak) {
+                candidates.add(o);
+            }
+        }
+        if (data == null || data.length == 0 || data[0].length == 0 || candidates.size() < MIN_FRAME_PAIRS) {
+            return candidates;
+        }
+        double saturation = MovingObjectPhotometry.saturationThreshold(data);
+        List<DetectedObject> unsaturated = new ArrayList<>(candidates.size());
+        for (DetectedObject o : candidates) {
+            if (peakShifted(o, data) < saturation) {
+                unsaturated.add(o);
+            }
+        }
+        List<DetectedObject> base = unsaturated.size() >= MIN_FRAME_PAIRS ? unsaturated : candidates;
+
+        List<Double> brightFwhms = new ArrayList<>();
+        List<Double> allFwhms = new ArrayList<>();
+        for (DetectedObject o : base) {
+            if (o.fwhm > 0 && Double.isFinite(o.fwhm)) {
+                allFwhms.add(o.fwhm);
+                if (o.peakSigma <= 0 || o.peakSigma >= 15.0) {
+                    brightFwhms.add(o.fwhm);
+                }
+            }
+        }
+        List<Double> fwhmSample = brightFwhms.size() >= 10 ? brightFwhms : allFwhms;
+        if (fwhmSample.size() < 10) {
+            return base;
+        }
+        double medianFwhm = Statistics.upperMedian(fwhmSample);
+        if (!(medianFwhm > 0) || !Double.isFinite(medianFwhm)) {
+            return base;
+        }
+        double maxFwhm = medianFwhm * MAX_STAR_FWHM_FACTOR;
+        List<DetectedObject> stellar = new ArrayList<>(base.size());
+        for (DetectedObject o : base) {
+            if (!(o.fwhm > maxFwhm)) {
+                stellar.add(o);
+            }
+        }
+        return stellar.size() >= MIN_FRAME_PAIRS ? stellar : base;
+    }
+
+    /** Peak pixel value of a detection in JTransient's shifted positive domain. */
+    private static int peakShifted(DetectedObject object, short[][] data) {
+        int height = data.length;
+        int width = data[0].length;
+        int max = 0;
+        if (object.rawPixels != null && !object.rawPixels.isEmpty()) {
+            for (var p : object.rawPixels) {
+                if (p.y >= 0 && p.y < height && p.x >= 0 && p.x < width) {
+                    max = Math.max(max, PixelEncoding.toShiftedPositiveInt(data[p.y][p.x]));
+                }
+            }
+            return max;
+        }
+        int cx = (int) Math.round(object.x);
+        int cy = (int) Math.round(object.y);
+        for (int dy = -2; dy <= 2; dy++) {
+            int y = cy + dy;
+            if (y < 0 || y >= height) continue;
+            for (int dx = -2; dx <= 2; dx++) {
+                int x = cx + dx;
+                if (x >= 0 && x < width) {
+                    max = Math.max(max, PixelEncoding.toShiftedPositiveInt(data[y][x]));
+                }
+            }
+        }
+        return max;
+    }
+
     /** The frame's 16-bit data; for a colour frame its middle plane. Null for other data. */
     static short[][] readMono(File file) throws IOException {
         try (Fits fits = new Fits(file)) {
@@ -332,6 +525,8 @@ public final class PlateCorrectionFitter {
         /** Where the header solution puts each star, and where it was detected. */
         final List<double[]> header = new ArrayList<>();
         final List<double[]> detected = new ArrayList<>();
+        /** Index of the matched catalogue star when known, used to hold out the same star across all frames. */
+        final List<Integer> starIndex = new ArrayList<>();
 
         FramePairs(String name) {
             this.name = name;
@@ -343,6 +538,17 @@ public final class PlateCorrectionFitter {
 
         double[] displacement(int k) {
             return new double[]{detected.get(k)[0] - header.get(k)[0], detected.get(k)[1] - header.get(k)[1]};
+        }
+
+        /** Stable key identifying the same star across aligned frames. */
+        long starKey(int k) {
+            if (k < starIndex.size() && starIndex.get(k) >= 0) {
+                return starIndex.get(k);
+            }
+            double[] h = header.get(k);
+            long bx = Math.round(h[0] / 4.0);
+            long by = Math.round(h[1] / 4.0);
+            return (1L << 62) | ((bx & 0x3fffffffL) << 31) | (by & 0x7fffffffL);
         }
 
         /**
@@ -363,11 +569,12 @@ public final class PlateCorrectionFitter {
         static FramePairs match(String name, List<SkyCatalogue.Star> catalogue, WcsCoordinateTransformer solution,
                                 List<DetectedObject> objects, int width, int height, long timestamp, long epochMillis) {
             FramePairs result = new FramePairs(name);
-            List<double[]> stars = new ArrayList<>(); // x, y, G
-            for (SkyCatalogue.Star star : catalogue) {
+            List<double[]> stars = new ArrayList<>(); // x, y, G, catalogueIndex
+            for (int index = 0; index < catalogue.size(); index++) {
+                SkyCatalogue.Star star = catalogue.get(index);
                 double[] p = SkyProjection.starPixel(solution, star, timestamp, epochMillis);
                 if (p != null && p[0] >= 10 && p[1] >= 10 && p[0] <= width - 11 && p[1] <= height - 11) {
-                    stars.add(new double[]{p[0], p[1], star.g});
+                    stars.add(new double[]{p[0], p[1], star.g, index});
                 }
             }
             List<double[]> detections = new ArrayList<>(); // x, y, flux
@@ -460,6 +667,7 @@ public final class PlateCorrectionFitter {
             for (double[][] p : pairs(usable, grid, fit, offsetX, offsetY, MATCH_RADIUS)) {
                 result.header.add(new double[]{p[0][0], p[0][1]});
                 result.detected.add(new double[]{p[1][0], p[1][1]});
+                result.starIndex.add((int) Math.round(p[0][3]));
             }
             return result;
         }
