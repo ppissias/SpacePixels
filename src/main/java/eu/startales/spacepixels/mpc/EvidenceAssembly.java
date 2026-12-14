@@ -117,9 +117,20 @@ public final class EvidenceAssembly {
 
     /**
      * A night the object was found on along its orbit, for the known-object checks: its session, whether the known
-     * objects near the find were checked, when (null: not recorded), and those that move as it does.
+     * objects near the find were checked, when (null: not recorded), those that move as it does, and any problems that
+     * made the check incomplete.
      */
-    public record FoundCheck(String session, boolean checked, String checkedUtc, List<String> agreeing) { }
+    public record FoundCheck(String session, boolean checked, String checkedUtc, List<String> agreeing, List<String> problems) {
+        public FoundCheck {
+            agreeing = agreeing == null ? List.of() : List.copyOf(agreeing);
+            problems = problems == null ? List.of() : List.copyOf(problems);
+        }
+
+        /** Convenience constructor without recorded check problems. */
+        public FoundCheck(String session, boolean checked, String checkedUtc, List<String> agreeing) {
+            this(session, checked, checkedUtc, agreeing, List.of());
+        }
+    }
 
     private static final DateTimeFormatter LONG_DATE = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH).withZone(ZoneOffset.UTC);
 
@@ -660,9 +671,10 @@ public final class EvidenceAssembly {
     }
 
     /**
-     * What the known-object checks of an object's nights in the pack found, as two lines: the known objects near it on
-     * the nights it was detected on (each report's identification) and on the nights found along its orbit (their
-     * recorded checks), and the MPC's Isolated Tracklet File on the detected nights.
+     * What the known-object checks of an object's nights in the pack found, as two detailed records: the known objects
+     * near it on the nights it was detected on (each report's {@code identify} check) and on the nights found along its
+     * orbit (their recorded checks), and the MPC's Isolated Tracklet File on the detected nights, each stating the
+     * services queried, check/snapshot dates, search radius, magnitude limit and result.
      */
     public static List<String> knownObjectChecks(String name, EvidencePack.ObjectEvidence o, List<DetectedCheck> detected,
                                                  List<FoundCheck> found) {
@@ -671,8 +683,11 @@ public final class EvidenceAssembly {
         for (var n : o.nights()) nightOf.put(n.session(), n.night().date());
         java.util.function.Function<String, String> night = s -> nightOf.getOrDefault(s, s);
         List<String> unchecked = new ArrayList<>(), itfUnchecked = new ArrayList<>(), nearby = new ArrayList<>(), agreeing = new ArrayList<>();
+        List<String> partialKnown = new ArrayList<>(), partialItf = new ArrayList<>();
         List<String> itfMatches = new ArrayList<>();
-        TreeSet<String> dates = new TreeSet<>(), snapshots = new TreeSet<>();
+        TreeSet<String> dates = new TreeSet<>(), itfDates = new TreeSet<>(), snapshots = new TreeSet<>();
+        int checkedKnownNights = 0, checkedItfNights = 0;
+        int maxNearbyDays = 0;
         for (DetectedCheck d : detected) {
             String session = d.session(), id = d.objectId();
             if (!nightOf.containsKey(session)) continue;
@@ -681,7 +696,13 @@ public final class EvidenceAssembly {
             if (identify == null || !identify.covers(id)) {
                 unchecked.add(night.apply(session));
             } else {
-                dates.add(identify.atUtc);
+                checkedKnownNights++;
+                if (identify.atUtc != null && !identify.atUtc.isBlank()) dates.add(identify.atUtc);
+                if (!identify.isComplete()) {
+                    String detail = identify.problems == null || identify.problems.isEmpty()
+                            ? "incomplete" : String.join("; ", identify.problems);
+                    partialKnown.add(night.apply(session) + " (" + detail + ")");
+                }
                 var matches = identify.matches == null ? null : identify.matches.get(id);
                 if (matches != null) {
                     for (var m : matches) {
@@ -699,7 +720,15 @@ public final class EvidenceAssembly {
             if (itf == null || !itf.covers(id)) {
                 itfUnchecked.add(night.apply(session));
             } else {
-                if (itf.snapshotTimeUtc != null) snapshots.add(itf.snapshotTimeUtc);
+                checkedItfNights++;
+                if (itf.atUtc != null && !itf.atUtc.isBlank()) itfDates.add(itf.atUtc);
+                if (itf.snapshotTimeUtc != null && !itf.snapshotTimeUtc.isBlank()) snapshots.add(itf.snapshotTimeUtc);
+                maxNearbyDays = Math.max(maxNearbyDays, itf.effectiveNearbyDays());
+                if (!itf.isComplete()) {
+                    String detail = itf.problems == null || itf.problems.isEmpty()
+                            ? "incomplete" : String.join("; ", itf.problems);
+                    partialItf.add(night.apply(session) + " (" + detail + ")");
+                }
                 var matched = itf.matches == null ? null : itf.matches.get(id);
                 if (matched != null && matched.sameNight != null) {
                     for (var m : matched.sameNight) {
@@ -711,28 +740,57 @@ public final class EvidenceAssembly {
         for (FoundCheck f : found) {
             if (!nightOf.containsKey(f.session())) continue;
             if (!f.checked()) { unchecked.add(night.apply(f.session())); continue; }
-            if (f.checkedUtc() != null) dates.add(f.checkedUtc());
+            checkedKnownNights++;
+            if (f.checkedUtc() != null && !f.checkedUtc().isBlank()) dates.add(f.checkedUtc());
+            if (!f.problems().isEmpty()) {
+                partialKnown.add(night.apply(f.session()) + " (" + String.join("; ", f.problems()) + ")");
+            }
             for (String a : f.agreeing()) agreeing.add(a + " moves the same way on " + night.apply(f.session()));
         }
         List<String> out = new ArrayList<>();
-        StringBuilder known = new StringBuilder(name + ", known objects");
-        if (!dates.isEmpty()) known.append(" (checked ").append(LONG_DATE.format(Instant.parse(dates.last()))).append(")");
-        known.append(": ");
-        if (agreeing.isEmpty()) known.append("no known object moves the same way near it");
-        else known.append(String.join("; ", agreeing));
-        if (!unchecked.isEmpty()) known.append("; not checked on ").append(String.join(", ", new TreeSet<>(unchecked)));
+        StringBuilder known = new StringBuilder(name).append(", known objects (JPL SB-Ident, IMCCE SkyBoT, JPL Horizons; radius ")
+                .append(Math.round(NearbyKnown.RADIUS_ARCSEC)).append("″, no magnitude limit");
+        String knownDates = formatDateSpan(dates);
+        if (knownDates != null) known.append("; checked ").append(knownDates);
+        known.append("): ");
+        if (checkedKnownNights == 0) {
+            known.append(unchecked.isEmpty() ? "not checked" : "not checked on " + String.join(", ", new TreeSet<>(unchecked)));
+        } else {
+            if (agreeing.isEmpty()) known.append("no known object moves the same way near it");
+            else known.append(String.join("; ", agreeing));
+            if (!unchecked.isEmpty()) known.append("; not checked on ").append(String.join(", ", new TreeSet<>(unchecked)));
+            if (!partialKnown.isEmpty()) known.append("; incomplete on ").append(String.join(", ", partialKnown));
+        }
         known.append(".");
         if (!nearby.isEmpty()) known.append(" Nearby: ").append(String.join("; ", nearby)).append(".");
         out.add(known.toString());
-        StringBuilder itf = new StringBuilder(name + ", MPC Isolated Tracklet File");
-        if (!snapshots.isEmpty()) itf.append(" (snapshot ").append(snapshots.last().replace("T", " ").replaceAll(":\\d\\d(\\.\\d+)?Z$", " UTC")).append(")");
-        itf.append(": ");
-        if (itfMatches.isEmpty()) itf.append(snapshots.isEmpty() ? "not checked" : "no tracklet on its detected nights matches it");
-        else itf.append("matching tracklets ").append(String.join(", ", itfMatches));
-        if (!itfUnchecked.isEmpty() && !snapshots.isEmpty()) itf.append("; not checked on ").append(String.join(", ", new TreeSet<>(itfUnchecked)));
+
+        int nearbyDays = maxNearbyDays > 0 ? maxNearbyDays : MpcItfCatalog.DEFAULT_NEARBY_DAYS;
+        StringBuilder itf = new StringBuilder(name).append(", MPC Isolated Tracklet File (itf.txt.gz; radius ")
+                .append(Math.round(MpcItfCatalog.SAME_NIGHT_RADIUS_ARCSEC)).append("″ same-night, ±")
+                .append(nearbyDays).append(" d nearby, no magnitude limit");
+        String itfDateSpan = formatDateSpan(itfDates);
+        if (itfDateSpan != null) itf.append("; checked ").append(itfDateSpan);
+        if (!snapshots.isEmpty()) itf.append(", snapshot ").append(snapshots.last().replace("T", " ").replaceAll(":\\d\\d(\\.\\d+)?Z$", " UTC"));
+        itf.append("): ");
+        if (checkedItfNights == 0) {
+            itf.append("not checked");
+        } else {
+            if (itfMatches.isEmpty()) itf.append("no tracklet on its detected nights matches it");
+            else itf.append("matching tracklets ").append(String.join(", ", itfMatches));
+            if (!itfUnchecked.isEmpty()) itf.append("; not checked on ").append(String.join(", ", new TreeSet<>(itfUnchecked)));
+            if (!partialItf.isEmpty()) itf.append("; incomplete on ").append(String.join(", ", partialItf));
+        }
         itf.append(".");
         out.add(itf.toString());
         return out;
+    }
+
+    private static String formatDateSpan(TreeSet<String> isoInstants) {
+        if (isoInstants == null || isoInstants.isEmpty()) return null;
+        String first = LONG_DATE.format(Instant.parse(isoInstants.first()));
+        String last = LONG_DATE.format(Instant.parse(isoInstants.last()));
+        return first.equals(last) ? first : first + " – " + last;
     }
 
     /**

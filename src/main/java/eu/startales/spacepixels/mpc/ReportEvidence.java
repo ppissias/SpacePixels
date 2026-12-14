@@ -182,7 +182,8 @@ public final class ReportEvidence {
             String session = EvidenceAssembly.session(night.report());
             RecoveryReport.Info recovery = RecoveryReport.load(night.report());
             if (recovery == null) detected.add(new EvidenceAssembly.DetectedCheck(session, night.report(), night.objectId()));
-            else found.add(new EvidenceAssembly.FoundCheck(session, recovery.knownObjectsChecked(), null, recovery.agreeingKnown()));
+            else found.add(new EvidenceAssembly.FoundCheck(session, recovery.knownObjectsChecked(), null, recovery.agreeingKnown(),
+                    recovery.knownProblems()));
         }
         return EvidenceAssembly.knownObjectChecks(name, evidence, detected, found);
     }

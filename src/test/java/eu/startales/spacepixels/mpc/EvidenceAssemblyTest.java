@@ -1,5 +1,6 @@
 package eu.startales.spacepixels.mpc;
 
+import eu.startales.spacepixels.evidence.EvidencePictures;
 import eu.startales.spacepixels.fits.FitsFileInformation;
 import org.junit.Rule;
 import org.junit.Test;
@@ -16,6 +17,7 @@ import java.util.Map;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
 /**
  * Tests {@link EvidenceAssembly} provenance extraction: per-position S/N, source-frame matching by saved mid-exposure
@@ -167,5 +169,66 @@ public class EvidenceAssemblyTest {
         assertEquals("2024-11-01_tracking1_i_N4", one.dataset());
         assertEquals(137, one.singleFrames().positions());
         assertNull(one.subStacks());
+    }
+
+    /** Known-object and ITF check records state services, dates, search radius, magnitude limit, results and partial problems. */
+    @Test
+    public void knownObjectChecksIncludeServicesRadiusMagnitudeLimitAndProblems() throws Exception {
+        File report = temporary.newFolder("detections_1");
+        Files.writeString(new File(report, IdentificationChecks.FILE_NAME).toPath(), """
+                {
+                  "schemaVersion": 2,
+                  "results": {
+                    "identify": {
+                      "atUtc": "2026-12-11T20:08:31Z",
+                      "by": "identify",
+                      "checkedObjects": ["FM1"],
+                      "complete": true,
+                      "knownBodiesFetched": 6,
+                      "matches": {
+                        "FM1": [
+                          { "name": "(2008 EY115)", "magnitude": 23.8, "offsetArcsec": 31.0,
+                            "rateDifferenceArcsecPerHour": 13.4, "motionAgrees": false }
+                        ]
+                      }
+                    },
+                    "itf": {
+                      "atUtc": "2026-12-11T20:21:33Z",
+                      "by": "itf",
+                      "checkedObjects": ["FM1"],
+                      "complete": true,
+                      "snapshotTimeUtc": "2026-12-11T19:27:14Z",
+                      "linesScanned": 8953532,
+                      "candidateTracklets": 119011,
+                      "nearbyDays": 15,
+                      "matches": {}
+                    }
+                  }
+                }
+                """, StandardCharsets.UTF_8);
+        var n1 = new EvidencePack.NightEvidence("sess1",
+                new EvidencePictures.Night("2024-11-01", "00:00–04:00 UTC", "40 frames", "r", "N4", null, 0.26, null, null),
+                null, null, null, "detected", 3, null);
+        var n2 = new EvidencePack.NightEvidence("sess2",
+                new EvidencePictures.Night("2024-11-03", "00:00–04:00 UTC", "40 frames", "r", "N4", null, 0.26, null, null),
+                null, null, null, "found along the orbit", 2, null);
+        var obj = new EvidencePack.ObjectEvidence("A11", "S10310G", null, List.of(n1, n2), List.of(), List.of());
+
+        List<String> lines = EvidenceAssembly.knownObjectChecks("A11", obj,
+                List.of(new EvidenceAssembly.DetectedCheck("sess1", report, "FM1")),
+                List.of(new EvidenceAssembly.FoundCheck("sess2", true, "2026-12-11T20:13:18Z", List.of(), List.of("SkyBoT timed out"))));
+        assertEquals(2, lines.size());
+        String known = lines.get(0);
+        assertTrue(known, known.contains("JPL SB-Ident, IMCCE SkyBoT, JPL Horizons"));
+        assertTrue(known, known.contains("radius 60″, no magnitude limit"));
+        assertTrue(known, known.contains("checked 11 Dec 2026"));
+        assertTrue(known, known.contains("no known object moves the same way near it"));
+        assertTrue(known, known.contains("incomplete on 2024-11-03 (SkyBoT timed out)"));
+        assertTrue(known, known.contains("(2008 EY115) (V 23.8) was 31″ away"));
+
+        String itf = lines.get(1);
+        assertTrue(itf, itf.contains("itf.txt.gz; radius 30″ same-night, ±15 d nearby, no magnitude limit"));
+        assertTrue(itf, itf.contains("checked 11 Dec 2026, snapshot 2026-12-11 19:27 UTC"));
+        assertTrue(itf, itf.contains("no tracklet on its detected nights matches it"));
     }
 }

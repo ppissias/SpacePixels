@@ -264,7 +264,7 @@ final class EvidenceSteps {
         }
         List<EvidenceAssembly.FoundCheck> found = new ArrayList<>();
         for (LinkedObjects.Visit v : objectFile.visits) {
-            found.add(new EvidenceAssembly.FoundCheck(v.session, v.knownObjectsChecked, v.knownCheckedUtc, v.agreeingKnown));
+            found.add(new EvidenceAssembly.FoundCheck(v.session, v.knownObjectsChecked, v.knownCheckedUtc, v.agreeingKnown, v.knownProblems));
         }
         return EvidenceAssembly.knownObjectChecks(name, o, detected, found);
     }
