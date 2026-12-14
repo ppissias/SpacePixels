@@ -106,6 +106,7 @@ public final class ReportEvidence {
      * @param nights      its nights, this night first
      * @param ownNights   its nights' frames with its own positions, for pictures without an orbit
      * @param orbit       its orbit as fitted in the window, or null
+     * @param magnitudes  the magnitudes of the observations in the file
      * @param latitude    the site's latitude when the frames do not say
      * @param longitude   the site's longitude, likewise
      * @param altitude    the site's altitude, likewise
@@ -113,7 +114,8 @@ public final class ReportEvidence {
      * @throws IOException when the workspace's {@code mpc_context.json} cannot be read
      */
     public static EvidenceAssembly.Input input(String name, List<AdesPsv.Tracklet> tracklets, List<ReportNight> nights,
-                                               List<NightInput> ownNights, TargetedSearch.Fitted orbit, String latitude,
+                                               List<NightInput> ownNights, TargetedSearch.Fitted orbit,
+                                               Map<MpcObservation, AdesPsv.Photometry> magnitudes, String latitude,
                                                String longitude, String altitude, double cloudSpread) throws IOException {
         MpcContextFile context = nights.isEmpty() ? null : MpcContextFile.find(nights.getFirst().report());
         Map<Long, String> sessionAt = new HashMap<>();
@@ -143,7 +145,7 @@ public final class ReportEvidence {
                 if (session != null) sessionOf.put(o, session);
             }
         }
-        return new EvidenceAssembly.Input(name, tracklets, sessionOf, detections, detected, places, prepared, observers, Map.of(),
+        return new EvidenceAssembly.Input(name, tracklets, sessionOf, detections, detected, places, prepared, observers, magnitudes,
                 latitude, longitude, altitude, cloudSpread, MAX_FRAMES, orbit, ownNights);
     }
 

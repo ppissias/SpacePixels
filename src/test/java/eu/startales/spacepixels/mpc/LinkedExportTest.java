@@ -151,4 +151,33 @@ public class LinkedExportTest {
         }
         return new LinkedExport.Night(night, object, observations, observations, record);
     }
+
+    @Test
+    public void weakSubStacksStayOutOfTheFileTickedOrNot() {
+        MpcObservation a = new MpcObservation(1, 1_000, 60_000, 0, 0, 10.0, 0.0, 0.1, 0.1, "Gaia3", "K");
+        MpcObservation b = new MpcObservation(2, 2_000, 60_000, 0, 0, 10.1, 0.0, 0.1, 0.1, "Gaia3", "K");
+        MpcObservation c = new MpcObservation(3, 3_000, 60_000, 0, 0, 10.2, 0.0, 0.1, 0.1, "Gaia3", "K");
+        var stacks = List.of(subStack(a, 12.0), subStack(b, 1.3), subStack(c, 8.0));
+        var clear = LinkedExport.clearOnly(List.of(a, b, c), stacks);
+        assertEquals(List.of(a, c), clear.kept());
+        assertEquals(1, clear.leftOut().size());
+        assertEquals(2_000, clear.leftOut().getFirst().midpointMillis());
+        assertEquals(1.3, clear.leftOut().getFirst().snr(), 1e-9);
+        assertTrue(clear.anyWeak());
+        assertEquals("the weak sub-stack is not reportable, chosen or not", List.of(a, c), LinkedExport.reportable(List.of(a, b, c), stacks));
+        var unticked = LinkedExport.clearOnly(List.of(a), stacks);
+        assertEquals(List.of(a), unticked.kept());
+        assertTrue("an unticked weak sub-stack leaves nothing out", unticked.leftOut().isEmpty());
+        var none = LinkedExport.clearOnly(List.of(a, c), List.of());
+        assertEquals(List.of(a, c), none.kept());
+        assertTrue(!none.anyWeak());
+    }
+
+    private static SavedMeasurements.SavedSubStack subStack(MpcObservation o, double snr) {
+        var s = new SavedMeasurements.SavedSubStack();
+        s.midpointMillis = o.midpointMillis();
+        s.snr = snr;
+        s.observation = SavedMeasurements.SavedObservation.from(o);
+        return s;
+    }
 }

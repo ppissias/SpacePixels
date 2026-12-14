@@ -16,6 +16,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * How the nights of one object go into an MPC file: the one rule the Asteroids & Comets window and the command line's
@@ -131,6 +132,55 @@ public final class LinkedExport {
             }
         }
         return trkSub;
+    }
+
+    /** A sub-stack left out of the file: its time, its signal-to-noise (null: none measured) and why. */
+    public record WeakSubStack(long midpointMillis, Double snr, String reason) { }
+
+    /**
+     * A night's chosen observations without its weak sub-stacks ({@code kept}), those left out, and whether the night
+     * has any weak sub-stack at all, chosen or not.
+     */
+    public record Clear(List<MpcObservation> kept, List<WeakSubStack> leftOut, boolean anyWeak) { }
+
+    /**
+     * The observations chosen on a night without the faint mover's sub-stacks that do not show it clearly (signal-to-noise
+     * below {@code SubStackAstrometry.CLEAR_SNR}, or none measured; {@link SavedMeasurements.SavedSubStack#weakness}):
+     * the MPC asks not to report marginal detections, so they stay out of the file, ticked or not.
+     */
+    public static Clear clearOnly(List<MpcObservation> chosen, List<SavedMeasurements.SavedSubStack> subStacks) {
+        Map<Long, String> weak = SavedMeasurements.weakSubStacks(subStacks);
+        if (weak.isEmpty()) return new Clear(chosen, List.of(), false);
+        List<MpcObservation> kept = new ArrayList<>();
+        List<WeakSubStack> leftOut = new ArrayList<>();
+        for (MpcObservation observation : chosen) {
+            String why = weak.get(observation.midpointMillis());
+            if (why == null) {
+                kept.add(observation);
+                continue;
+            }
+            Double snr = subStacks.stream().filter(sub -> sub != null && sub.observation != null
+                    && sub.observation.midpointMillis == observation.midpointMillis()).map(sub -> sub.snr).findFirst().orElse(null);
+            leftOut.add(new WeakSubStack(observation.midpointMillis(), snr, why));
+        }
+        return new Clear(kept, leftOut, true);
+    }
+
+    /** A night's positions that may be reported: its observations without its weak sub-stacks. */
+    public static List<MpcObservation> reportable(List<MpcObservation> observations, List<SavedMeasurements.SavedSubStack> subStacks) {
+        Map<Long, String> weak = SavedMeasurements.weakSubStacks(subStacks);
+        return observations.stream().filter(x -> !weak.containsKey(x.midpointMillis())).toList();
+    }
+
+    /** The note for a sub-stack left out of the file; {@code label} names the object's night. */
+    public static String leftOutNote(String label, WeakSubStack weak) {
+        return label + ": the sub-stack at " + Instant.ofEpochMilli(weak.midpointMillis()) + " is left out: " + weak.reason()
+                + ". The MPC asks not to report marginal detections.";
+    }
+
+    /** The problem when none of the sub-stacks chosen on a night is clear; {@code label} names the object's night. */
+    public static String noneClearProblem(String label) {
+        return label + ": none of the sub-stacks chosen for the file is clear, so it has no position to report. Leave this night out.";
     }
 
     /** How many of the other nights go into the file with {@code own} night. */

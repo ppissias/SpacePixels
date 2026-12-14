@@ -11,6 +11,7 @@ package eu.startales.spacepixels.gui;
 
 import eu.startales.spacepixels.evidence.EvidencePictures;
 import eu.startales.spacepixels.mpc.EvidenceAssembly;
+import eu.startales.spacepixels.mpc.ExportMagnitudes;
 import eu.startales.spacepixels.mpc.EvidencePack;
 import eu.startales.spacepixels.mpc.RecoveryReport;
 import eu.startales.spacepixels.mpc.ReportEvidence;
@@ -71,6 +72,7 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -356,6 +358,26 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
     private final WrappingHelpLabel stationLabel = new WrappingHelpLabel(" ", 260);
     private final JTextArea problemsArea = new JTextArea(4, 30);
     private final JTextArea psvArea = new JTextArea(12, 30);
+    /** Moves while the magnitudes of the file are measured. */
+    private final JProgressBar magnitudeBar = new JProgressBar();
+    /** What the magnitudes of the file are: measuring, how many, or why there are none. */
+    private final JLabel magnitudeLabel = new JLabel(" ");
+    /** Measures the magnitudes of the shown file; null when none runs. */
+    private SwingWorker<ExportMagnitudes.Result, Void> magnitudeWorker;
+    /** The file's objects and observations the magnitudes are, or are being, measured for; null with no file. */
+    private Object magnitudeKey;
+    /** The finished measurement for {@link #magnitudeKey}, or null while it runs or when there is none. */
+    private ExportMagnitudes.Result magnitudes;
+    /** The context and tracklets of the shown file, to write it again with its magnitudes. */
+    private AdesPsv.Context shownContext;
+    private List<AdesPsv.Tracklet> shownTracklets = List.of();
+    /** The sub-stacks left out of the shown file, by object, for the evidence pack's notes. */
+    private Map<String, List<Map<String, Object>>> shownWeakSubStacks = Map.of();
+    /** Each night's measurement, kept while the window is open: by the positions measured together. */
+    private final Map<List<MpcObservation>, eu.startales.spacepixels.mpc.GaiaMagnitudes.Result> magnitudeCache =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    /** Each session's frames for the magnitudes, kept while the window is open: by prepared folder. */
+    private final Map<File, ExportMagnitudes.Frames> magnitudeFrames = new java.util.concurrent.ConcurrentHashMap<>();
     /** What keeps the MPC file from being written, as the last refresh found it (empty when it is ready); EDT only. */
     private List<String> exportProblems = List.of();
     private final JButton copyButton = new JButton("Copy");
@@ -1127,6 +1149,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
      * reads each object's nights again with their animations.
      */
     private void exportEvidencePack() {
+        if (packBlocker() == null && !magnitudesSettled("Export evidence pack")) return;
         String ades = psvArea.getText();
         List<ReportedObjects.ReportedObject> objects = report.objects().stream()
                 .filter(o -> Boolean.TRUE.equals(exported.get(o.id()))).toList();
@@ -1172,6 +1195,10 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         AppConfig config = settings.getConfig();
         String latitude = config.siteLat, longitude = config.siteLong, altitude = config.siteAltitude;
         double cloudLimit = cloudSpread.getAsDouble();
+        Map<MpcObservation, AdesPsv.Photometry> packMagnitudes = magnitudes == null ? Map.of() : magnitudes.photometry();
+        List<Map<String, Object>> colourLeftOut = magnitudes == null ? List.of() : magnitudes.leftOut();
+        Map<String, List<Map<String, Object>>> weakSubStacks = new LinkedHashMap<>();
+        for (var o : objects) weakSubStacks.put(packName(o), shownWeakSubStacks.getOrDefault(o.id(), List.of()));
         String packTitle = title.getText().isBlank() ? "Evidence for " + String.join(", ", names) : title.getText().strip();
         String packSubtitle = subtitle.getText().isBlank() ? null : subtitle.getText().strip();
         String preparedBy = by.getText().isBlank() ? null : by.getText().strip();
@@ -1184,14 +1211,14 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                 List<String> checks = new ArrayList<>();
                 PrintStream quiet = new PrintStream(java.io.OutputStream.nullOutputStream(), true, java.nio.charset.StandardCharsets.UTF_8);
                 for (PackObject p : packObjects) {
-                    var input = ReportEvidence.input(p.name(), p.tracklets(), p.nights(), p.ownNights(), p.orbit(), latitude,
-                            longitude, altitude, cloudLimit);
+                    var input = ReportEvidence.input(p.name(), p.tracklets(), p.nights(), p.ownNights(), p.orbit(), packMagnitudes,
+                            latitude, longitude, altitude, cloudLimit);
                     var o = EvidenceAssembly.object(input, quiet);
                     if (o.orbit() == null) o = withNotes(o, p.ownNotes());
                     evidence.add(o);
                     checks.addAll(ReportEvidence.knownObjectChecks(p.name(), o, p.nights()));
                 }
-                List<String> notes = EvidenceAssembly.packNotes(evidence, Map.of(), List.of());
+                List<String> notes = EvidenceAssembly.packNotes(evidence, weakSubStacks, colourLeftOut);
                 var pack = new EvidencePack.Pack(folder.getName(), packTitle, packSubtitle, preparedBy,
                         "SpacePixels " + eu.startales.spacepixels.util.BuildInfo.version("spacepixels")
                                 + " (https://github.com/ppissias/SpacePixels)", List.of(), evidence, ades, checks, notes);
@@ -1231,9 +1258,10 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
 
     /** Gathers an object's pack input on the EDT, from the MPC file's rules, its linked nights and its orbit. */
     private PackObject packObject(ReportedObjects.ReportedObject object) {
-        var chosen = chosenObservations(object);
-        var others = nightsOf(object.id());
-        var inFile = LinkedExport.tracklet(object.id(), thisNight(object, chosen), chosen, others, thisNightOnly.contains(object.id()));
+        ExportNights file = exportNights(object);
+        var chosen = file.own().chosen();
+        var others = file.others();
+        var inFile = LinkedExport.tracklet(object.id(), file.own(), chosen, others, thisNightOnly.contains(object.id()));
         ObservingSite thisSite = resolvedSite();
         List<ReportEvidence.ReportNight> nights = new ArrayList<>();
         nights.add(new ReportEvidence.ReportNight(report.folder(), object.id(), List.copyOf(chosen), thisSite));
@@ -1733,7 +1761,19 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         psvScroll.setPreferredSize(new Dimension(UiStyle.space(320), psvHeight));
         psvScroll.setMaximumSize(new Dimension(Integer.MAX_VALUE, psvHeight));
         panel.add(psvScroll);
-        copyButton.addActionListener(e -> Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(psvArea.getText()), null));
+        magnitudeBar.setIndeterminate(true);
+        magnitudeBar.setVisible(false);
+        magnitudeBar.setPreferredSize(new Dimension(UiStyle.space(60), magnitudeBar.getPreferredSize().height));
+        magnitudeLabel.setForeground(UiStyle.helpColor());
+        JPanel magnitudeRow = new JPanel(new FlowLayout(FlowLayout.LEFT, UiStyle.space(6), UiStyle.space(2)));
+        magnitudeRow.add(magnitudeBar);
+        magnitudeRow.add(magnitudeLabel);
+        magnitudeRow.setAlignmentX(LEFT_ALIGNMENT);
+        magnitudeRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, magnitudeRow.getPreferredSize().height));
+        panel.add(magnitudeRow);
+        copyButton.addActionListener(e -> {
+            if (magnitudesSettled("Copy")) Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(psvArea.getText()), null);
+        });
         saveButton.addActionListener(e -> savePsv());
         JPanel exportButtons = new JPanel(new FlowLayout(FlowLayout.LEFT, UiStyle.space(6), 0));
         exportButtons.add(copyButton);
@@ -2724,11 +2764,24 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         var tracklets = new ArrayList<AdesPsv.Tracklet>();
         var problems = new ArrayList<String>();
         var notes = new ArrayList<String>();
+        Map<String, List<Map<String, Object>>> weakByObject = new LinkedHashMap<>();
+        Map<MpcObservation, List<MpcObservation>> measuredWith = new HashMap<>();
+        Map<MpcObservation, String> sessionOf = new HashMap<>();
+        Map<String, File> preparedOf = new HashMap<>();
         for (int i = 0; i < report.objects().size(); i++) {
             var object = report.objects().get(i);
             if (!Boolean.TRUE.equals(exported.get(object.id()))) continue;
-            var chosen = chosenObservations(object);
-            var inFile = LinkedExport.tracklet(object.id(), thisNight(object, chosen), chosen, nightsOf(object.id()),
+            ExportNights nights = exportNights(object);
+            notes.addAll(nights.notes());
+            problems.addAll(nights.problems());
+            weakByObject.put(object.id(), nights.weak());
+            measuredWith.putAll(nights.measuredWith());
+            nights.reportOf().forEach((o, folder) -> {
+                String session = EvidenceAssembly.session(folder);
+                sessionOf.put(o, session);
+                preparedOf.putIfAbsent(session, folder.getAbsoluteFile().getParentFile());
+            });
+            var inFile = LinkedExport.tracklet(object.id(), nights.own(), nights.own().chosen(), nights.others(),
                     thisNightOnly.contains(object.id()));
             notes.addAll(inFile.notes());
             problems.addAll(inFile.problems());
@@ -2738,14 +2791,6 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         if (!lacking.isEmpty()) {
             problems.add(String.join(", ", lacking) + ": this report has no detection sizes and signal-to-noise, so the uncertainties "
                     + "would count only the plate error. Detect again to export.");
-        }
-        for (var object : report.objects()) {
-            if (!Boolean.TRUE.equals(exported.get(object.id()))) continue;
-            var stacks = subStacks.getOrDefault(object.id(), List.of());
-            for (int k = 0; k < stacks.size(); k++) {
-                if (!stacks.get(k).clear()) problems.add(object.id() + " is weak in sub-stack " + (k + 1) + ": " + stacks.get(k).problem()
-                        + ". The MPC asks not to report marginal detections.");
-            }
         }
         if (reduction.reduction() == null) problems.add(reduction.problem());
         else if (correctionChangedSinceOpening()) problems.add("The plate correction was fitted again after this window opened: "
@@ -2763,7 +2808,16 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                 : String.join("\n", problems));
         problemsArea.setCaretPosition(0);
         boolean ready = problems.isEmpty();
-        psvArea.setText(ready ? AdesPsv.write(context, tracklets) : "");
+        shownWeakSubStacks = weakByObject;
+        if (ready) {
+            shownContext = context;
+            shownTracklets = List.copyOf(tracklets);
+            updateMagnitudes(shownTracklets, sessionOf, measuredWith, preparedOf);
+            psvArea.setText(shownFile());
+        } else {
+            stopMagnitudes();
+            psvArea.setText("");
+        }
         psvArea.setCaretPosition(0);
         copyButton.setEnabled(ready);
         saveButton.setEnabled(ready);
@@ -2771,6 +2825,147 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         mpcTestButton.setEnabled(ready);
         exportProblems = List.copyOf(problems);
         updatePackButton();
+    }
+
+    /**
+     * An object's nights as the file takes them: each night's chosen observations without its weak sub-stacks (left out
+     * with a note, as {@code export} does), the notes and problems that gives, the sub-stacks left out (time and
+     * signal-to-noise), each night's reportable positions measured together for the magnitudes, and the report folder of
+     * every observation.
+     */
+    private record ExportNights(LinkedExport.Night own, List<LinkedExport.Night> others, List<String> notes, List<String> problems,
+                                List<Map<String, Object>> weak, Map<MpcObservation, List<MpcObservation>> measuredWith,
+                                Map<MpcObservation, File> reportOf) { }
+
+    /** The object's nights as the file takes them ({@link ExportNights}). */
+    private ExportNights exportNights(ReportedObjects.ReportedObject object) {
+        List<String> notes = new ArrayList<>(), problems = new ArrayList<>();
+        List<Map<String, Object>> weak = new ArrayList<>();
+        Map<MpcObservation, List<MpcObservation>> measuredWith = new HashMap<>();
+        Map<MpcObservation, File> reportOf = new HashMap<>();
+        List<MpcObservation> all = observations.getOrDefault(object.id(), List.of());
+        var stacks = subStacks.get(object.id());
+        List<SavedMeasurements.SavedSubStack> saved = object.measured() || stacks == null ? List.of()
+                : SavedMeasurements.pairSubStacks(stacks, all);
+        var own = thisNight(object, clearOf(object.id(), chosenObservations(object), saved, notes, problems, weak));
+        together(all, saved, report.folder(), measuredWith, reportOf);
+        List<LinkedExport.Night> others = new ArrayList<>();
+        for (LinkedExport.Night n : nightsOf(object.id())) {
+            var entry = n.night().savedMeasurements() == null ? null : n.night().savedMeasurements().get(n.object().id());
+            List<SavedMeasurements.SavedSubStack> nightSaved = n.object().measured() || entry == null || entry.subStacks == null
+                    ? List.of() : entry.subStacks;
+            List<MpcObservation> kept = clearOf(object.id() + " on " + n.name(), n.chosen(), nightSaved, notes, problems, weak);
+            others.add(kept == n.chosen() ? n : new LinkedExport.Night(n.night(), n.object(), n.observations(), kept, n.record()));
+            together(n.observations(), nightSaved, n.night().report().folder(), measuredWith, reportOf);
+        }
+        return new ExportNights(own, others, notes, problems, weak, measuredWith, reportOf);
+    }
+
+    /** A night's chosen observations without its weak sub-stacks ({@link LinkedExport#clearOnly}), noting each left out. */
+    private static List<MpcObservation> clearOf(String label, List<MpcObservation> chosen, List<SavedMeasurements.SavedSubStack> saved,
+                                                List<String> notes, List<String> problems, List<Map<String, Object>> weak) {
+        LinkedExport.Clear clear = LinkedExport.clearOnly(chosen, saved);
+        for (LinkedExport.WeakSubStack w : clear.leftOut()) {
+            notes.add(LinkedExport.leftOutNote(label, w));
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("time", Instant.ofEpochMilli(w.midpointMillis()).toString());
+            if (w.snr() != null) m.put("snr", w.snr());
+            weak.add(m);
+        }
+        if (!clear.anyWeak()) return chosen;
+        if (clear.kept().isEmpty() && !chosen.isEmpty()) problems.add(LinkedExport.noneClearProblem(label));
+        return clear.kept();
+    }
+
+    /** Records a night's reportable positions as measured together, and its report folder, for each of its observations. */
+    private static void together(List<MpcObservation> nightObservations, List<SavedMeasurements.SavedSubStack> saved, File reportFolder,
+                                 Map<MpcObservation, List<MpcObservation>> measuredWith, Map<MpcObservation, File> reportOf) {
+        List<MpcObservation> reportable = LinkedExport.reportable(nightObservations, saved);
+        for (MpcObservation o : nightObservations) {
+            measuredWith.put(o, reportable);
+            reportOf.put(o, reportFolder);
+        }
+    }
+
+    /** The shown file's text, with its magnitudes once they are measured. */
+    private String shownFile() {
+        if (shownContext == null) return "";
+        return AdesPsv.write(List.of(new AdesPsv.Block(shownContext, shownTracklets)), magnitudes == null ? Map.of() : magnitudes.photometry());
+    }
+
+    /**
+     * Measures the magnitudes of the file's observations on a worker ({@link ExportMagnitudes}), unless they are measured,
+     * or being measured, for the same objects and observations; the indicator moves meanwhile, and the file is written
+     * again with them when they are ready. Each night's measurement and each session's frames are kept while the window
+     * is open, so ticking positions does not read the frames again.
+     */
+    private void updateMagnitudes(List<AdesPsv.Tracklet> tracklets, Map<MpcObservation, String> sessionOf,
+                                  Map<MpcObservation, List<MpcObservation>> measuredWith, Map<String, File> preparedOf) {
+        List<Object> key = new ArrayList<>();
+        for (AdesPsv.Tracklet t : tracklets) key.add(java.util.Arrays.asList(t.permID(), t.provID(), t.trkSub(), t.observations()));
+        if (key.equals(magnitudeKey)) return;
+        stopMagnitudes();
+        magnitudeKey = key;
+        if (tracklets.isEmpty()) return;
+        int positions = tracklets.stream().mapToInt(t -> t.observations().size()).sum();
+        AppConfig config = settings.getConfig().copy();
+        magnitudeBar.setVisible(true);
+        magnitudeLabel.setText("Measuring magnitudes…");
+        magnitudeWorker = new SwingWorker<>() {
+            @Override protected ExportMagnitudes.Result doInBackground() {
+                java.util.function.BooleanSupplier stop = () -> closed || isCancelled();
+                PrintStream quiet = new PrintStream(java.io.OutputStream.nullOutputStream(), true, StandardCharsets.UTF_8);
+                return ExportMagnitudes.measure(tracklets, sessionOf, measuredWith, session -> {
+                    File prepared = preparedOf.get(session);
+                    if (prepared == null) return ExportMagnitudes.Frames.none("The session's frames were not found.");
+                    var frames = magnitudeFrames.get(prepared);
+                    if (frames == null) {
+                        frames = ExportMagnitudes.frames(prepared, config);
+                        if (!stop.getAsBoolean()) magnitudeFrames.put(prepared, frames);
+                    }
+                    return frames;
+                }, magnitudeCache, quiet, stop);
+            }
+
+            @Override protected void done() {
+                if (magnitudeWorker != this) return;
+                magnitudeWorker = null;
+                magnitudeBar.setVisible(false);
+                if (closed || isCancelled() || !key.equals(magnitudeKey)) return;
+                try {
+                    magnitudes = get();
+                    magnitudeLabel.setText(ExportMagnitudes.summary(magnitudes, positions));
+                    psvArea.setText(shownFile());
+                    psvArea.setCaretPosition(0);
+                } catch (Exception e) {
+                    magnitudeLabel.setText("The magnitudes could not be measured: " + message(e));
+                }
+            }
+        };
+        magnitudeWorker.execute();
+    }
+
+    /** Stops measuring the magnitudes and forgets them: the file they were for is gone or has changed. */
+    private void stopMagnitudes() {
+        if (magnitudeWorker != null) magnitudeWorker.cancel(true);
+        magnitudeWorker = null;
+        magnitudeKey = null;
+        magnitudes = null;
+        magnitudeBar.setVisible(false);
+        magnitudeLabel.setText(" ");
+    }
+
+    /**
+     * Whether an action on the file may go ahead: at once when its magnitudes are not being measured; otherwise when
+     * the user chooses to go on without them rather than wait.
+     */
+    private boolean magnitudesSettled(String action) {
+        if (magnitudeWorker == null) return true;
+        Object[] options = {"Wait", "Go on without magnitudes"};
+        int choice = JOptionPane.showOptionDialog(this, "The magnitudes are still being measured, so the file has none yet.\n"
+                        + "Wait for them (the file is updated when they are ready), or go on with positions only?", action,
+                JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, options, options[0]);
+        return choice == 1;
     }
 
     /** Checks the shown file against the ADES schema on a worker, fetching the schema on first use. */
@@ -2803,6 +2998,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
 
     /** After the user agrees, sends the shown file and the e-mail address to the MPC's test service and shows its answer. */
     private void testWithMpc() {
+        if (!magnitudesSettled("Test with the MPC")) return;
         String psv = psvArea.getText();
         String address = email.getText().trim();
         if (psv.isBlank()) return;
@@ -3698,6 +3894,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
 
     /** Writes the file where the user chooses. */
     private void savePsv() {
+        if (!magnitudesSettled("Save .psv")) return;
         JFileChooser chooser = WindowSizing.fileChooser(report.folder());
         chooser.setSelectedFile(new File(report.folder(), "mpc_observations.psv"));
         if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
@@ -5400,6 +5597,8 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         if (!closed) {
             closed = true;
             generation.incrementAndGet();
+            if (magnitudeWorker != null) magnitudeWorker.cancel(true);
+            magnitudeWorker = null;
             playTimer.stop();
             if (orbitWindow != null) {
                 orbitWindow.dispose();

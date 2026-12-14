@@ -1334,9 +1334,9 @@ public class SpacePixelsCliTest {
         var night = List.of(a, b, c);
         Map<eu.startales.spacepixels.mpc.MpcObservation, List<eu.startales.spacepixels.mpc.MpcObservation>> with =
                 Map.of(a, night, b, night, c, night);
-        assertEquals(List.of(b, c, a), StampSteps.measuredTogether(List.of(a, b), with));
-        assertEquals(List.of(b, c, a), StampSteps.measuredTogether(List.of(a), with));
-        assertEquals(List.of(alone), StampSteps.measuredTogether(List.of(alone), with));
+        assertEquals(List.of(b, c, a), eu.startales.spacepixels.mpc.ExportMagnitudes.measuredTogether(List.of(a, b), with));
+        assertEquals(List.of(b, c, a), eu.startales.spacepixels.mpc.ExportMagnitudes.measuredTogether(List.of(a), with));
+        assertEquals(List.of(alone), eu.startales.spacepixels.mpc.ExportMagnitudes.measuredTogether(List.of(alone), with));
     }
 
     @Test public void everyCommandAndOptionIsDocumented() throws Exception {

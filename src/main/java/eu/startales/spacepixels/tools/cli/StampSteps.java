@@ -1,23 +1,16 @@
 package eu.startales.spacepixels.tools.cli;
 
 import eu.startales.spacepixels.board.Cutouts;
-import eu.startales.spacepixels.evidence.NightFacts;
 import eu.startales.spacepixels.fits.FitsFileInformation;
 import eu.startales.spacepixels.fits.FitsImportService;
 import eu.startales.spacepixels.mpc.AdesPsv;
-import eu.startales.spacepixels.fits.WcsSolutionResolver;
 import eu.startales.spacepixels.mpc.AdesValidation;
 import eu.startales.spacepixels.mpc.AstrometricReduction;
 import eu.startales.spacepixels.mpc.GaiaMagnitudes;
-import eu.startales.spacepixels.platesolve.PlateSolutionCorrection;
-import eu.startales.spacepixels.skycatalog.PhotometryStars;
-import eu.startales.spacepixels.skycatalog.SkyCatalogue;
-import eu.startales.spacepixels.skycatalog.SkyCatalogueClient;
-import eu.startales.spacepixels.skycatalog.SkyCatalogueStore;
+import eu.startales.spacepixels.mpc.ExportMagnitudes;
 import eu.startales.spacepixels.mpc.FaintMoverSubStacks;
 import eu.startales.spacepixels.mpc.IdentificationChecks;
 import eu.startales.spacepixels.mpc.LinkedExport;
-import eu.startales.spacepixels.mpc.MagnitudeColours;
 import eu.startales.spacepixels.mpc.MpcContextFile;
 import eu.startales.spacepixels.mpc.MpcExport;
 import eu.startales.spacepixels.mpc.MpcObservation;
@@ -190,32 +183,21 @@ final class StampSteps {
             List<MpcObservation> chosen = allObservations ? observations
                     : SavedMeasurements.selectedOrDefault(observations, night.savedMeasurements().get(o.id()));
             // A sub-stack that is not clear is a marginal detection, or none: it stays out, ticked or not.
-            Map<Long, String> weak = SavedMeasurements.weakSubStacks(subStacks);
-            if (!weak.isEmpty()) {
-                var kept = new ArrayList<MpcObservation>();
-                for (MpcObservation observation : chosen) {
-                    String why = weak.get(observation.midpointMillis());
-                    if (why == null) {
-                        kept.add(observation);
-                        continue;
-                    }
-                    Map<String, Object> m = new LinkedHashMap<>();
-                    m.put("key", key);
-                    m.put("time", java.time.Instant.ofEpochMilli(observation.midpointMillis()).toString());
-                    Double snr = subStacks.stream().filter(sub -> sub != null && sub.observation != null
-                            && sub.observation.midpointMillis == observation.midpointMillis()).map(sub -> sub.snr).findFirst().orElse(null);
-                    if (snr != null) m.put("snr", WorkspaceSession.round(snr));
-                    m.put("reason", why);
-                    subStacksLeftOut.add(m);
-                    notes.add(key + ": the sub-stack at " + m.get("time") + " is left out: " + why
-                            + ". The MPC asks not to report marginal detections.");
-                }
-                chosen = kept;
-                if (chosen.isEmpty()) {
-                    problems.add(key + ": none of the sub-stacks chosen for the file is clear, so it has no position to report. Leave this night out.");
-                }
+            LinkedExport.Clear clear = LinkedExport.clearOnly(chosen, subStacks);
+            for (LinkedExport.WeakSubStack weak : clear.leftOut()) {
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("key", key);
+                m.put("time", java.time.Instant.ofEpochMilli(weak.midpointMillis()).toString());
+                if (weak.snr() != null) m.put("snr", WorkspaceSession.round(weak.snr()));
+                m.put("reason", weak.reason());
+                subStacksLeftOut.add(m);
+                notes.add(LinkedExport.leftOutNote(key, weak));
             }
-            List<MpcObservation> reportable = observations.stream().filter(x -> !weak.containsKey(x.midpointMillis())).toList();
+            if (clear.anyWeak()) {
+                chosen = clear.kept();
+                if (chosen.isEmpty()) problems.add(LinkedExport.noneClearProblem(key));
+            }
+            List<MpcObservation> reportable = LinkedExport.reportable(observations, subStacks);
             for (MpcObservation x : observations) measuredWith.put(x, reportable);
             nights.add(new LinkedExport.Night(night, o, observations, chosen, MpcRecords.load(folder).get(o.id())));
             for (MpcObservation observation : observations) sessionOf.put(observation, key.substring(0, slash));
@@ -464,163 +446,26 @@ final class StampSteps {
         return result;
     }
 
-    /** A session's inputs for the magnitudes, or why it has none. */
-    private record MagnitudeSession(GaiaMagnitudes.Session session, GaiaMagnitudes.DeeperStars deeper, String problem) {
-        /** The filter of the session's frames (the FITS FILTER card's first word), or null when they do not say. */
-        String filter() {
-            return session == null ? null : StampSteps.filter(session.files());
-        }
-    }
-
-    /** The filter of a session's frames, as its first frame's header gives it ({@link NightFacts#filter}), or null. */
-    static String filter(FitsFileInformation[] files) {
-        return files == null || files.length == 0 || files[0] == null ? null : NightFacts.filter(files[0].getFitsHeader());
-    }
-
     /**
-     * Measures the Gaia G magnitude of every observation of the tracklets on its session's frames, per object and
-     * session, and lists for each what was measured (in {@code measured}). The measurement takes in all the reportable
-     * positions of the object on that night ({@code measuredWith}; an observation without an entry stands for itself):
-     * the motion, the comparison stars and the median of the frames around the path all come from them, so a magnitude
-     * does not change when another position of the night is left out of the file. An object whose colour no asteroid
-     * has ({@link MagnitudeColours.Colour#notAnAsteroids()}) keeps none of its magnitudes: it is listed in
-     * {@code leftOut} with the reason.
+     * The magnitudes of the tracklets' observations ({@link ExportMagnitudes#measure}), from each session's prepared
+     * frames in the workspace; {@code measured} and {@code leftOut} get what the measurement says.
      */
     static Map<MpcObservation, AdesPsv.Photometry> magnitudes(Workspace workspace, List<AdesPsv.Tracklet> tracklets,
                                                               Map<MpcObservation, String> sessionOf,
                                                               Map<MpcObservation, List<MpcObservation>> measuredWith,
                                                               List<Map<String, Object>> measured, List<Map<String, Object>> leftOut,
                                                               PrintStream log) {
-        Map<MpcObservation, AdesPsv.Photometry> photometry = new HashMap<>();
-        Map<String, MagnitudeSession> sessions = new HashMap<>();
-        for (AdesPsv.Tracklet t : tracklets) {
-            List<MagnitudeColours.Measured> objectMagnitudes = new ArrayList<>();
-            List<Map<String, Object>> objectEntries = new ArrayList<>();
-            Map<String, List<MpcObservation>> bySession = new LinkedHashMap<>();
-            for (MpcObservation o : t.observations()) {
-                String session = sessionOf.get(o);
-                if (session != null) bySession.computeIfAbsent(session, k -> new ArrayList<>()).add(o);
+        ExportMagnitudes.Result result = ExportMagnitudes.measure(tracklets, sessionOf, measuredWith, name -> {
+            try {
+                return ExportMagnitudes.frames(workspace.sessions(List.of(name)).getFirst().prepared(), workspace.config());
+            } catch (Exception failure) {
+                return ExportMagnitudes.Frames.none("The session's frames could not be read: " + failure.getMessage());
             }
-            String name = t.permID() != null && !t.permID().isBlank() ? t.permID().trim()
-                    : t.provID() != null && !t.provID().isBlank() ? t.provID().trim() : t.trkSub();
-            for (var entry : bySession.entrySet()) {
-                Map<String, Object> m = new LinkedHashMap<>();
-                m.put("object", name);
-                m.put("session", entry.getKey());
-                m.put("observations", entry.getValue().size());
-                MagnitudeSession inputs = sessions.computeIfAbsent(entry.getKey(), k -> magnitudeSession(workspace, k));
-                if (inputs.problem() != null) {
-                    m.put("measured", 0);
-                    m.put("notes", List.of(inputs.problem()));
-                    measured.add(m);
-                    continue;
-                }
-                log.println(name + ": magnitudes on " + entry.getKey());
-                try {
-                    List<MpcObservation> exported = entry.getValue();
-                    List<MpcObservation> night = measuredTogether(exported, measuredWith);
-                    GaiaMagnitudes.Result result = GaiaMagnitudes.measure(inputs.session(), night, inputs.deeper(), () -> false);
-                    List<Double> values = new ArrayList<>();
-                    List<String> times = new ArrayList<>();
-                    for (MpcObservation o : exported) {
-                        GaiaMagnitudes.Magnitude g = result.magnitudes().get(o);
-                        if (g == null) continue;
-                        photometry.put(o, new AdesPsv.Photometry(g.mag(), g.rms(), GaiaMagnitudes.BAND, AstrometricReduction.GAIA_DR3));
-                        objectMagnitudes.add(new MagnitudeColours.Measured(o.midpointMillis(), inputs.filter(), g.mag(), g.rms()));
-                        values.add(Math.round(g.mag() * 100) / 100.0);
-                        times.add(java.time.Instant.ofEpochMilli(o.midpointMillis()).toString());
-                    }
-                    m.put("measured", values.size());
-                    m.put("measuredWith", night.size());
-                    m.put("comparisonStars", result.comparisonStars());
-                    if (Double.isFinite(result.colourTerm())) m.put("colourTerm", Math.round(result.colourTerm() * 1000) / 1000.0);
-                    m.put("g", values);
-                    m.put("times", times);
-                    if (inputs.filter() != null) m.put("filter", inputs.filter());
-                    if (!result.notes().isEmpty()) m.put("notes", result.notes());
-                } catch (Exception failure) {
-                    m.put("measured", 0);
-                    m.put("notes", List.of("The magnitudes could not be measured: " + failure.getMessage()));
-                }
-                measured.add(m);
-                objectEntries.add(m);
-            }
-            for (MagnitudeColours.Colour colour : MagnitudeColours.of(objectMagnitudes)) {
-                String why = colour.notAnAsteroids();
-                if (why == null) continue;
-                for (MpcObservation o : t.observations()) photometry.remove(o);
-                for (Map<String, Object> m : objectEntries) m.put("leftOut", true);
-                Map<String, Object> out = new LinkedHashMap<>();
-                out.put("object", name);
-                out.put("colour", colour.text());
-                out.put("reason", why);
-                leftOut.add(out);
-                break;
-            }
-        }
-        return photometry;
+        }, null, log, () -> false);
+        measured.addAll(result.measured());
+        leftOut.addAll(result.leftOut());
+        return result.photometry();
     }
-
-    /**
-     * The positions measured together with {@code exported} (one object's observations on one session) for the
-     * magnitudes: all the reportable positions of that night given for any of them in {@code measuredWith}, with
-     * {@code exported} itself, each once, in time order.
-     */
-    static List<MpcObservation> measuredTogether(List<MpcObservation> exported, Map<MpcObservation, List<MpcObservation>> measuredWith) {
-        var all = new java.util.LinkedHashSet<MpcObservation>();
-        for (MpcObservation o : exported) all.addAll(measuredWith.getOrDefault(o, List.of(o)));
-        all.addAll(exported);
-        List<MpcObservation> night = new ArrayList<>(all);
-        night.sort(java.util.Comparator.comparingLong(MpcObservation::midpointMillis));
-        return night;
-    }
-
-    /** The frames, plate solution and Gaia stars of a session for the magnitudes, or why it has none. */
-    private static MagnitudeSession magnitudeSession(Workspace workspace, String name) {
-        try {
-            File folder = workspace.sessions(List.of(name)).getFirst().prepared();
-            FitsFileInformation[] files;
-            try (FitsImportService importer = new FitsImportService(folder, null)) { files = importer.readHeaders(); }
-            var resolved = WcsSolutionResolver.resolveUncorrected(null, files);
-            PlateSolutionCorrection correction = PlateSolutionCorrection.load(folder);
-            var reduction = AstrometricReduction.create(resolved == null ? null : resolved.getTransformer(), correction, files);
-            if (reduction.reduction() == null) return new MagnitudeSession(null, null, reduction.problem());
-            SkyCatalogue catalogue = SkyCatalogueStore.load(folder);
-            if (catalogue == null) return new MagnitudeSession(null, null, "The session has no saved Gaia catalogue.");
-            if (!reduction.reduction().isMpcAdesAccepted()) {
-                return new MagnitudeSession(null, null, "Magnitudes are calibrated on Gaia DR3 only.");
-            }
-            FitsFileInformation middle = files[files.length / 2];
-            var wcs = correction.apply(resolved.getTransformer(), middle.getFileName(), middle.getSizeWidth(), middle.getSizeHeight());
-            var session = new GaiaMagnitudes.Session(files, wcs, PhotometryStars.candidates(catalogue), catalogue.gaiaEpochMillis(),
-                    GaiaMagnitudes.fromFiles(files), Double.NaN);
-            GaiaMagnitudes.DeeperStars deeper = null;
-            if (catalogue.field != null && catalogue.field.widthDeg * catalogue.field.heightDeg <= DEEPER_FIELD_SQUARE_DEGREES) {
-                List<SkyCatalogue.Star> fetched = new ArrayList<>();
-                boolean[] tried = {false};
-                deeper = () -> {
-                    if (!tried[0]) {
-                        tried[0] = true;
-                        try {
-                            fetched.addAll(new SkyCatalogueClient(workspace.config()).fetchStars(catalogue.field, DEEPER_STARS, catalogue.gaiaRelease()));
-                        } catch (InterruptedException interrupted) {
-                            Thread.currentThread().interrupt();
-                            throw new java.io.IOException("interrupted", interrupted);
-                        }
-                    }
-                    return fetched;
-                };
-            }
-            return new MagnitudeSession(session, deeper, null);
-        } catch (Exception failure) {
-            return new MagnitudeSession(null, null, "The session's frames could not be read: " + failure.getMessage());
-        }
-    }
-
-    /** Gaia depth fetched for comparison stars when the saved catalogue has too few usable ones, as the window does. */
-    static final double DEEPER_STARS = 20.0;
-    /** Largest field, in square degrees, for that fetch. */
-    static final double DEEPER_FIELD_SQUARE_DEGREES = 1.0;
 
     /** The workspace's MPC context file ({@link MpcContextFile}), or null when it has none. */
     static MpcContextFile contextFile(Workspace workspace) {

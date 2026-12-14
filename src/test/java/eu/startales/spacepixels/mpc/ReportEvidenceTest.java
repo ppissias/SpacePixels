@@ -137,7 +137,7 @@ public class ReportEvidenceTest {
         var tracklet = new AdesPsv.Tracklet(null, null, "S000001", List.of(a, b, c));
         var input = ReportEvidence.input("A01", List.of(tracklet), List.of(
                 new ReportEvidence.ReportNight(detection, "T9", List.of(a, b), null),
-                new ReportEvidence.ReportNight(recovery, "R1", List.of(c), null)), List.of(), null, null, null, null, 0.22);
+                new ReportEvidence.ReportNight(recovery, "R1", List.of(c), null)), List.of(), null, java.util.Map.of(), null, null, null, 0.22);
         assertEquals(java.util.Set.of("2022-08-24_field"), input.detected());
         assertEquals(List.of(a, b), input.detections().stream().map(OrbitDetermination.SitedObservation::observation).toList());
         assertEquals(1, input.places().size());
