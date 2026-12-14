@@ -15,6 +15,7 @@ Every item here is a proposal until the maintainer decides on it. When an item i
 | [SP-26](#sp-26-review-of-the-sky-catalogue-fallback-services) | Unify sky-catalogue fallback chains (Item 6) | Medium | Small |
 | [SP-27](#sp-27-asteroids--comets-window-review) | Asteroids & Comets window: Compute orbit vs "This night only" | Medium | Decide first |
 | [SP-28](#sp-28-the-windows-live-session-as-the-input-snapshot) | The window's live session as the input snapshot (open from F41) | Low | Decide first |
+| [SP-29](#sp-29-one-evidence-pack-for-the-window-and-the-command-line) | One evidence pack for the window and the command line | Medium | Medium, 3 stages |
 
 Keep dependency maintenance (`SP-21`, `SP-22`) separate from refactorings, according to each item's timing.
 
@@ -56,3 +57,14 @@ SpacePixels' part covers GUI/CLI output, `DebugOutput` (which currently sits bes
 ### SP-28. The window's live session as the input snapshot
 
 **Open from F41 (2026-12-02).** The [entry-point rules](DEVELOPER.md#entry-points-to-the-engine) give each operation one pipeline that starts from an input snapshot. Today `DetectionOperation.Request` splits `forFolder(File)` from `forSession(FitsFileInformation[], SkySnapshot)`, and `ReportRunContext.capture` branches on whether a live `SkySnapshot` was passed, while quality control and Auto-Tune still pass exclusions separately. Still to decide: whether the window's live-session values (unsaved edits, the session's sidecars held in memory) become that single snapshot passed to the shared pipeline, as F41 proposed. F41's other steps are done.
+
+### SP-29. One evidence pack for the window and the command line
+
+**Decided 2026-12-14.** The maintainer asked to align the two evidence packs under the shared-code principle. Both write through `EvidencePack` and draw with `MotionStacks` and `EvidencePictures`, but each builds an object's contents its own way: the Asteroids & Comets window with `ReportEvidence.object`, from its report and linked nights, and the command line with `EvidenceSteps.object`, from the workspace's object files. Every evidence feature since the window's pack went into the command line only, so the window's pack has no magnitudes, filters or colours, no program and observers, no known-object checks or MPC test records, no notes on sub-stacks left out, and no section for nights found along the orbit; its pictures follow the object's detected positions, the command line's the orbit's path. The window's MPC file also comes from other code than `export` (no magnitudes; a weak sub-stack blocks the file instead of being left out). Only gathering the input needs to differ: the window has one report with its linked nights and the user's ticks; the command line has the object files, with places found along the orbit.
+
+Stages, each committed on its own:
+
+1. **Shared assembly (behaviour unchanged).** Move the assembly of an object's evidence (orbit, nights and their pictures along the orbit, positions with offsets, filters, magnitudes, nights found along the orbit, notes) and the pack's general notes into `mpc.EvidenceAssembly`. Its input is neutral: each session's fitted observations with their sites, which sessions were detected, each night's prepared folder, the observations in the file, programs and observers, magnitudes, the site, the cloud limit and the frame cap. The command line gathers that from the workspace. Check: an evidence pack built before and after is the same apart from its date.
+2. **The window uses it.** The window gathers the same input from its report and linked nights (a linked recovery report is a night found along the orbit), fits the orbit with the same fitter, and reads programs and observers from the workspace's `mpc_context.json` when the report lies in one. The known-object checks read each report's saved checks, so both front ends share them. The window's pack then matches the command line's, except magnitudes until stage 3. The window's Evidence tab keeps following the object's positions, since it has no orbit for a single night.
+3. **One export.** The window's MPC file is written by the same rules as `export` (weak sub-stacks left out, magnitudes measured with the whole night), so both packs hold the same file.
+
