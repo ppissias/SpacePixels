@@ -446,6 +446,15 @@ final class LinkSteps {
         return out;
     }
 
+    /** The profile's faint-mover cloud limit, else the default. */
+    static double cloudSpread(Workspace workspace) {
+        try {
+            return workspace.profile().getDetectionConfig().faintMoverCloudSpread;
+        } catch (Exception noProfile) {
+            return new io.github.ppissias.jtransient.config.DetectionConfig().faintMoverCloudSpread;
+        }
+    }
+
     /** A verdict of {@link TargetedSearch#search}. */
     static final String FOUND = TargetedSearch.FOUND, POSSIBLE = TargetedSearch.POSSIBLE, NOT_FOUND = TargetedSearch.NOT_FOUND;
 
@@ -461,19 +470,7 @@ final class LinkSteps {
     /** As {@link #search(Workspace, WorkspaceSession, SessionPath, OrbitDetermination.Solution, Double, PrintStream)}, beyond the limit when asked. */
     static TargetedSearch.Result search(Workspace workspace, WorkspaceSession session, SessionPath onPath, OrbitDetermination.Solution solution,
                            Double radiusArcsec, boolean wholeEllipse, PrintStream log) throws Exception {
-        double cloudSpread = new io.github.ppissias.jtransient.config.DetectionConfig().faintMoverCloudSpread;
-        try {
-            cloudSpread = workspace.profile().getDetectionConfig().faintMoverCloudSpread;
-        } catch (Exception noProfile) {
-            // Without a profile, the default limit.
-        }
-        if (onPath.frames().size() >= 3) {
-            log.println(session.name() + ": searching " + onPath.frames().size() + " frames"
-                    + (radiusArcsec != null ? " within " + Math.round(radiusArcsec) + "\" of the prediction"
-                    : " over the prediction's uncertainty (±" + TargetedSearch.arc(TargetedSearch.uncertaintyArcsec(onPath)) + ")"
-                    + (wholeEllipse && TargetedSearch.uncertaintyArcsec(onPath) > PredictionReach.SEARCHABLE_ARCSEC
-                    ? ", beyond the targeted search's " + TargetedSearch.arc(PredictionReach.SEARCHABLE_ARCSEC) + " as asked: less sensitive" : "")));
-        }
-        return TargetedSearch.search(onPath, solution, radiusArcsec, wholeEllipse, cloudSpread);
+        double cloudSpread = cloudSpread(workspace);
+        return TargetedSearch.search(session.name(), onPath, solution, radiusArcsec, wholeEllipse, cloudSpread, log);
     }
 }

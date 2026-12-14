@@ -386,6 +386,22 @@ public final class TargetedSearch {
         return search(onPath, plan(onPath, solution, radiusArcsec, wholeEllipse), cloudSpread);
     }
 
+    /**
+     * As {@link #search(SessionPath, OrbitDetermination.Solution, Double, boolean, double)}, saying in {@code log} what
+     * is searched in the session named {@code session}.
+     */
+    public static Result search(String session, SessionPath onPath, OrbitDetermination.Solution solution, Double radiusArcsec,
+                                boolean wholeEllipse, double cloudSpread, java.io.PrintStream log) throws Exception {
+        if (onPath.frames().size() >= 3) {
+            log.println(session + ": searching " + onPath.frames().size() + " frames"
+                    + (radiusArcsec != null ? " within " + Math.round(radiusArcsec) + "\" of the prediction"
+                    : " over the prediction's uncertainty (±" + arc(uncertaintyArcsec(onPath)) + ")"
+                    + (wholeEllipse && uncertaintyArcsec(onPath) > PredictionReach.SEARCHABLE_ARCSEC
+                    ? ", beyond the targeted search's " + arc(PredictionReach.SEARCHABLE_ARCSEC) + " as asked: less sensitive" : "")));
+        }
+        return search(onPath, solution, radiusArcsec, wholeEllipse, cloudSpread);
+    }
+
     /** Runs a plan (see {@link #plan}). */
     public static Result search(SessionPath onPath, Plan plan, double cloudSpread) throws Exception {
         if (plan.refusal() != null) return plan.notSearched();
