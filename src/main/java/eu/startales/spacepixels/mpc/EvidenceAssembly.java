@@ -13,10 +13,13 @@ import eu.startales.spacepixels.evidence.FileFrames;
 import eu.startales.spacepixels.evidence.MotionStacks;
 import eu.startales.spacepixels.evidence.NightFacts;
 import eu.startales.spacepixels.fits.ObservingSite;
+import eu.startales.spacepixels.preparation.PreparedFolders;
 
 import java.io.File;
 import java.io.PrintStream;
 import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -60,21 +63,65 @@ public final class EvidenceAssembly {
      * @param altitude    the site's altitude, likewise
      * @param cloudSpread the faint-mover search's cloud limit, for the searches along the orbit
      * @param maxFrames   the frames used at most for a night's pictures
+     * @param orbit       the orbit to show, as the user fitted it (null: fitted here to the detections and places)
+     * @param ownNights   each night's frames with the object's own positions, for pictures that follow them when there
+     *                    is no orbit (an object of one night); may be empty
      */
     public record Input(String name, List<AdesPsv.Tracklet> tracklets, Map<MpcObservation, String> sessionOf,
                         List<OrbitDetermination.SitedObservation> detections, Set<String> detected, List<Place> places,
                         Map<String, File> prepared, Map<String, Observers> observers,
                         Map<MpcObservation, AdesPsv.Photometry> magnitudes, String latitude, String longitude, String altitude,
-                        double cloudSpread, int maxFrames) { }
+                        double cloudSpread, int maxFrames, TargetedSearch.Fitted orbit, List<ReportEvidence.NightInput> ownNights) {
+        public Input {
+            ownNights = ownNights == null ? List.of() : List.copyOf(ownNights);
+        }
+    }
+
+    /** A night the object was detected on, for the known-object checks: its session, its report folder and its ID there. */
+    public record DetectedCheck(String session, File report, String objectId) { }
+
+    /**
+     * A night the object was found on along its orbit, for the known-object checks: its session, whether the known
+     * objects near the find were checked, when (null: not recorded), and those that move as it does.
+     */
+    public record FoundCheck(String session, boolean checked, String checkedUtc, List<String> agreeing) { }
+
+    private static final DateTimeFormatter LONG_DATE = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH).withZone(ZoneOffset.UTC);
+
+    /**
+     * A report's session, as workspaces and {@code mpc_context.json} name it: the folder that holds its prepared
+     * folder, else the folder that holds the report.
+     */
+    public static String session(File report) {
+        File prepared = report.getAbsoluteFile().getParentFile();
+        if (prepared == null) return report.getName();
+        File session = prepared.getParentFile();
+        return prepared.getName().startsWith(PreparedFolders.PREFIX) && session != null ? session.getName() : prepared.getName();
+    }
 
     /** One object's evidence: its orbit, nights (pictures along the orbit) and positions with their offsets from the orbit. */
     public static EvidencePack.ObjectEvidence object(Input in, PrintStream log) throws Exception {
         List<OrbitDetermination.SitedObservation> joint = new ArrayList<>(in.detections());
         for (Place p : in.places()) joint.add(p.observation());
         joint.sort(Comparator.comparingLong(o -> o.observation().midpointMillis()));
-        OrbitDetermination.Solution solution = OrbitDetermination.fitSited(joint);
+        List<String> notes = new ArrayList<>();
+        TargetedSearch.Fitted solution = in.orbit();
+        if (solution == null) {
+            Set<String> seen = new TreeSet<>(in.detected());
+            for (Place p : in.places()) seen.add(p.session());
+            if (in.ownNights().isEmpty()) {
+                solution = TargetedSearch.Fitted.of(OrbitDetermination.fitSited(joint));
+            } else if (seen.size() > 1) {
+                try {
+                    solution = TargetedSearch.Fitted.of(OrbitDetermination.fitSited(joint));
+                } catch (Exception failure) {
+                    notes.add("No orbit could be fitted (" + failure.getMessage() + "), so the pictures follow the object's measured positions.");
+                }
+            }
+        }
+        if (solution == null) return alongPositions(in, notes);
         var orbit = solution.orbit();
-        var fitted = new EvidencePack.Orbit(orbit.a(), orbit.e(), orbit.i(), orbit.epochIso().substring(0, 10), orbit.rmsArcsec());
+        var fitted = orbit(orbit);
         List<MpcObservation> observations = new ArrayList<>();
         String trkSub = null;
         for (AdesPsv.Tracklet t : in.tracklets()) {
@@ -82,12 +129,12 @@ public final class EvidenceAssembly {
             if (trkSub == null) trkSub = t.permID() != null ? t.permID() : t.provID() != null ? t.provID() : t.trkSub();
         }
         observations.sort(Comparator.comparingLong(MpcObservation::midpointMillis));
-        List<String> sessions = new ArrayList<>(new LinkedHashSet<>(observations.stream().map(in.sessionOf()::get).toList()));
+        List<String> sessions = new ArrayList<>(new LinkedHashSet<>(observations.stream().map(in.sessionOf()::get)
+                .filter(java.util.Objects::nonNull).toList()));
         Set<String> detected = new TreeSet<>(in.detected());
         Map<String, TargetedSearch.SessionPath> paths = new LinkedHashMap<>();
         Map<String, String> filters = new LinkedHashMap<>();
         List<EvidencePack.NightEvidence> nights = new ArrayList<>();
-        List<String> notes = new ArrayList<>();
         var fallback = joint.getFirst().site();
         for (String session : sessions) {
             TargetedSearch.SessionPath path = path(solution, in, session, fallback);
@@ -152,7 +199,7 @@ public final class EvidenceAssembly {
     }
 
     /** Where an orbit falls in a session's prepared frames ({@link TargetedSearch#path}); null without prepared frames. */
-    private static TargetedSearch.SessionPath path(OrbitDetermination.Solution solution, Input in, String session,
+    private static TargetedSearch.SessionPath path(TargetedSearch.Fitted solution, Input in, String session,
                                                    ObservingSite fallback) throws Exception {
         File prepared = in.prepared().get(session);
         if (prepared == null) return null;
@@ -177,7 +224,7 @@ public final class EvidenceAssembly {
         String controls = TargetedSearch.CONTROLS_NONE;
         List<float[][]> stacks = List.of();
         if (detectedOnly != null) {
-            TargetedSearch.SessionPath path = path(detectedOnly, in, session, fallback);
+            TargetedSearch.SessionPath path = path(TargetedSearch.Fitted.of(detectedOnly), in, session, fallback);
             if (path == null || path.frames().isEmpty()) {
                 problem = path == null ? "the session has no plate solution" : "the orbit from the detected nights falls on none of its frames";
             } else {
@@ -203,7 +250,7 @@ public final class EvidenceAssembly {
             joint.sort(Comparator.comparingLong(o -> o.observation().midpointMillis()));
             OrbitDetermination.Solution solution = OrbitDetermination.fitSited(joint);
             var o = solution.orbit();
-            without = new EvidencePack.Orbit(o.a(), o.e(), o.i(), o.epochIso().substring(0, 10), o.rmsArcsec());
+            without = orbit(o);
             for (MpcObservation m : mine) {
                 var p = RecoveryEphemeris.predict(o, solution.recoverySamples(), Instant.ofEpochMilli(m.midpointMillis()), site);
                 if (p == null) continue;
@@ -245,6 +292,130 @@ public final class EvidenceAssembly {
             stacks.add(MotionStacks.trio(source, points, r.starWidthPixels()).motion());
         }
         return stacks;
+    }
+
+    /** An orbit as a pack shows it. */
+    static EvidencePack.Orbit orbit(FindOrb.Orbit o) {
+        String epoch = o.epochIso() == null ? "" : o.epochIso().substring(0, Math.min(10, o.epochIso().length()));
+        return new EvidencePack.Orbit(o.a(), o.e(), o.i(), epoch, o.rmsArcsec() == null ? Double.NaN : o.rmsArcsec());
+    }
+
+    /**
+     * The evidence of an object without an orbit: each night's pictures along the object's own positions
+     * ({@link ReportEvidence#pictures}), and its positions in the file without offsets.
+     */
+    static EvidencePack.ObjectEvidence alongPositions(Input in, List<String> notes) throws Exception {
+        List<MpcObservation> observations = new ArrayList<>();
+        String trkSub = null;
+        for (AdesPsv.Tracklet t : in.tracklets()) {
+            observations.addAll(t.observations());
+            if (trkSub == null) trkSub = t.permID() != null ? t.permID() : t.provID() != null ? t.provID() : t.trkSub();
+        }
+        observations.sort(Comparator.comparingLong(MpcObservation::midpointMillis));
+        Map<String, ReportEvidence.NightInput> bySession = new LinkedHashMap<>();
+        Map<String, String> filters = new LinkedHashMap<>();
+        List<EvidencePack.NightEvidence> nights = new ArrayList<>();
+        for (ReportEvidence.NightInput night : in.ownNights()) {
+            bySession.putIfAbsent(night.session(), night);
+            if (night.files().length > 0) filters.putIfAbsent(night.session(), NightFacts.filter(night.files()[0].getFitsHeader()));
+            List<MpcObservation> mine = observations.stream().filter(o -> night.session().equals(in.sessionOf().get(o))).toList();
+            try {
+                ReportEvidence.NightPictures pictures = ReportEvidence.pictures(night, in.maxFrames(), true);
+                Observers who = in.observers().get(night.session());
+                String how = in.detected().contains(night.session()) ? "detected" : "found along the orbit";
+                nights.add(new EvidencePack.NightEvidence(night.session(), pictures.night(), pictures.steps(),
+                        who == null ? null : who.program(), who == null ? null : who.observers(), how, mine.size(),
+                        EvidencePack.motion(mine)));
+            } catch (IllegalArgumentException | java.io.IOException e) {
+                notes.add("No pictures of " + night.session() + ": " + e.getMessage() + ".");
+            }
+        }
+        nights.sort(Comparator.comparing(n -> n.night().date()));
+        List<EvidencePack.Position> positions = new ArrayList<>();
+        for (MpcObservation o : observations) {
+            String session = in.sessionOf().get(o);
+            var night = bySession.get(session);
+            Observers who = in.observers().get(session);
+            positions.add(EvidencePack.position(o, null, night == null ? null : night.site(), who == null ? null : who.program(),
+                    who == null ? null : who.observers(), in.magnitudes().get(o), filters.get(session)));
+        }
+        return new EvidencePack.ObjectEvidence(in.name(), trkSub, null, nights, positions, notes, List.of());
+    }
+
+    /**
+     * What the known-object checks of an object's nights in the pack found, as two lines: the known objects near it on
+     * the nights it was detected on (each report's identification) and on the nights found along its orbit (their
+     * recorded checks), and the MPC's Isolated Tracklet File on the detected nights.
+     */
+    public static List<String> knownObjectChecks(String name, EvidencePack.ObjectEvidence o, List<DetectedCheck> detected,
+                                                 List<FoundCheck> found) {
+        // Nights are named by their dates; only the nights in the pack count.
+        Map<String, String> nightOf = new LinkedHashMap<>();
+        for (var n : o.nights()) nightOf.put(n.session(), n.night().date());
+        java.util.function.Function<String, String> night = s -> nightOf.getOrDefault(s, s);
+        List<String> unchecked = new ArrayList<>(), itfUnchecked = new ArrayList<>(), nearby = new ArrayList<>(), agreeing = new ArrayList<>();
+        List<String> itfMatches = new ArrayList<>();
+        TreeSet<String> dates = new TreeSet<>(), snapshots = new TreeSet<>();
+        for (DetectedCheck d : detected) {
+            String session = d.session(), id = d.objectId();
+            if (!nightOf.containsKey(session)) continue;
+            var checks = IdentificationChecks.load(d.report());
+            var identify = checks == null ? null : checks.identifyResult();
+            if (identify == null || !identify.covers(id)) {
+                unchecked.add(night.apply(session));
+            } else {
+                dates.add(identify.atUtc);
+                var matches = identify.matches == null ? null : identify.matches.get(id);
+                if (matches != null) {
+                    for (var m : matches) {
+                        String what = m.name + (m.magnitude == null ? "" : String.format(Locale.ROOT, " (V %.1f)", m.magnitude));
+                        if (m.motionAgrees) {
+                            agreeing.add(String.format(Locale.ROOT, "%s moves the same way %.0f″ away on %s", what, m.offsetArcsec, night.apply(session)));
+                        } else {
+                            nearby.add(String.format(Locale.ROOT, "on %s, %s was %.0f″ away, but its motion differs by %.1f″/h",
+                                    night.apply(session), what, m.offsetArcsec, m.rateDifferenceArcsecPerHour));
+                        }
+                    }
+                }
+            }
+            var itf = checks == null ? null : checks.itfResult();
+            if (itf == null || !itf.covers(id)) {
+                itfUnchecked.add(night.apply(session));
+            } else {
+                if (itf.snapshotTimeUtc != null) snapshots.add(itf.snapshotTimeUtc);
+                var matched = itf.matches == null ? null : itf.matches.get(id);
+                if (matched != null && matched.sameNight != null) {
+                    for (var m : matched.sameNight) {
+                        if (m.tracklet != null) itfMatches.add(m.tracklet.trackletId + " on " + night.apply(session));
+                    }
+                }
+            }
+        }
+        for (FoundCheck f : found) {
+            if (!nightOf.containsKey(f.session())) continue;
+            if (!f.checked()) { unchecked.add(night.apply(f.session())); continue; }
+            if (f.checkedUtc() != null) dates.add(f.checkedUtc());
+            for (String a : f.agreeing()) agreeing.add(a + " moves the same way on " + night.apply(f.session()));
+        }
+        List<String> out = new ArrayList<>();
+        StringBuilder known = new StringBuilder(name + ", known objects");
+        if (!dates.isEmpty()) known.append(" (checked ").append(LONG_DATE.format(Instant.parse(dates.last()))).append(")");
+        known.append(": ");
+        if (agreeing.isEmpty()) known.append("no known object moves the same way near it");
+        else known.append(String.join("; ", agreeing));
+        if (!unchecked.isEmpty()) known.append("; not checked on ").append(String.join(", ", new TreeSet<>(unchecked)));
+        known.append(".");
+        if (!nearby.isEmpty()) known.append(" Nearby: ").append(String.join("; ", nearby)).append(".");
+        out.add(known.toString());
+        StringBuilder itf = new StringBuilder(name + ", MPC Isolated Tracklet File");
+        if (!snapshots.isEmpty()) itf.append(" (snapshot ").append(snapshots.last().replace("T", " ").replaceAll(":\\d\\d(\\.\\d+)?Z$", " UTC")).append(")");
+        itf.append(": ");
+        if (itfMatches.isEmpty()) itf.append(snapshots.isEmpty() ? "not checked" : "no tracklet on its detected nights matches it");
+        else itf.append("matching tracklets ").append(String.join(", ", itfMatches));
+        if (!itfUnchecked.isEmpty() && !snapshots.isEmpty()) itf.append("; not checked on ").append(String.join(", ", new TreeSet<>(itfUnchecked)));
+        itf.append(".");
+        out.add(itf.toString());
+        return out;
     }
 
     /** Up to {@code max} of the frames, spread evenly from the first to the last. */

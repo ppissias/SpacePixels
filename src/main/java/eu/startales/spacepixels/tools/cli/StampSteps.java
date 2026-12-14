@@ -18,6 +18,7 @@ import eu.startales.spacepixels.mpc.FaintMoverSubStacks;
 import eu.startales.spacepixels.mpc.IdentificationChecks;
 import eu.startales.spacepixels.mpc.LinkedExport;
 import eu.startales.spacepixels.mpc.MagnitudeColours;
+import eu.startales.spacepixels.mpc.MpcContextFile;
 import eu.startales.spacepixels.mpc.MpcExport;
 import eu.startales.spacepixels.mpc.MpcObservation;
 import eu.startales.spacepixels.mpc.MpcRecords;
@@ -425,7 +426,7 @@ final class StampSteps {
             withPlaces |= part.withPlaces();
         }
         AdesPsv.Context settings = MpcExport.context(workspace.config());
-        MpcContextFile contextFile = MpcContextFile.read(workspace);
+        MpcContextFile contextFile = contextFile(workspace);
         List<AdesPsv.Block> blocks = contextFile == null ? List.of(new AdesPsv.Block(settings, tracklets))
                 : MpcContextFile.blocks(tracklets, o -> contextFile.context(settings, sessionOf.get(o)));
         var contextProblems = new LinkedHashSet<String>();
@@ -620,4 +621,13 @@ final class StampSteps {
     static final double DEEPER_STARS = 20.0;
     /** Largest field, in square degrees, for that fetch. */
     static final double DEEPER_FIELD_SQUARE_DEGREES = 1.0;
+
+    /** The workspace's MPC context file ({@link MpcContextFile}), or null when it has none. */
+    static MpcContextFile contextFile(Workspace workspace) {
+        try {
+            return MpcContextFile.read(workspace.root());
+        } catch (java.io.IOException bad) {
+            throw new CliException(CliException.INVALID_INPUT, bad.getMessage());
+        }
+    }
 }

@@ -1,6 +1,5 @@
 package eu.startales.spacepixels.tools.cli;
 
-import com.google.gson.Gson;
 import eu.startales.spacepixels.mpc.MpcObservation;
 import org.junit.Test;
 
@@ -10,8 +9,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 
 /**
- * The {@code evidence} command's helpers: paragraphs of an --about file, frames spread over a night, a night's motion,
- * and the program of a session from {@code mpc_context.json}.
+ * The {@code evidence} command's helpers: paragraphs of an --about file, frames spread over a night, and a night's motion.
  */
 public class EvidenceStepsTest {
     @Test
@@ -37,15 +35,5 @@ public class EvidenceStepsTest {
         MpcObservation b = new MpcObservation(2, 3_600_000, 60_000, 0, 0, 10.01, 0.0, 0.1, 0.1, "Gaia3", "");
         assertEquals("36.0″/h at 90°", EvidenceSteps.motion(List.of(a, b)));
         assertNull(EvidenceSteps.motion(List.of(a)));
-    }
-
-    @Test
-    public void aSessionsProgramComesFromItsObserverGroup() {
-        MpcContextFile file = new Gson().fromJson("""
-                { "observers": [ { "sessions": ["2022-08-23_*"], "names": ["A. Observer"], "program": "2019A-0001" },
-                                 { "sessions": ["*"], "names": ["B. Observer"] } ] }""", MpcContextFile.class);
-        assertEquals("2019A-0001", file.group("2022-08-23_field_S29").program);
-        assertNull(file.group("2022-08-24_field_S29").program);
-        assertEquals(List.of("B. Observer"), file.group("2022-08-24_field_S29").names);
     }
 }

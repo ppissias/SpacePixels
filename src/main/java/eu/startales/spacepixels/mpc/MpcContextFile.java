@@ -5,12 +5,10 @@
  * See the LICENSE file included in this distribution.
  *
  */
-package eu.startales.spacepixels.tools.cli;
+package eu.startales.spacepixels.mpc;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonParseException;
-import eu.startales.spacepixels.mpc.AdesPsv;
-import eu.startales.spacepixels.mpc.MpcObservation;
 
 import java.io.File;
 import java.io.IOException;
@@ -36,12 +34,12 @@ import java.util.regex.Pattern;
  * keeps the settings' observers. A group's {@code program} is shown in evidence packs ({@code evidence}). Every element
  * may be left out.
  */
-final class MpcContextFile {
+public final class MpcContextFile {
     /** The file's name in the workspace folder. */
-    static final String NAME = "mpc_context.json";
+    public static final String NAME = "mpc_context.json";
 
     /** The telescope, as ADES describes it. */
-    static final class Telescope {
+    public static final class Telescope {
         String design;
         Double aperture;
         String detector;
@@ -51,10 +49,10 @@ final class MpcContextFile {
      * Session name patterns, the people who took them and, for an evidence pack, the observing program they belong to
      * (optional).
      */
-    static final class Observers {
-        List<String> sessions;
-        List<String> names;
-        String program;
+    public static final class Observers {
+        public List<String> sessions;
+        public List<String> names;
+        public String program;
     }
 
     Telescope telescope;
@@ -64,9 +62,13 @@ final class MpcContextFile {
     String comment;
     List<Observers> observers;
 
-    /** The workspace's file, or null when it has none. */
-    static MpcContextFile read(Workspace workspace) throws IOException {
-        File file = new File(workspace.root(), NAME);
+    /**
+     * The file in {@code folder} (a workspace folder), or null when it has none.
+     *
+     * @throws IOException when the file cannot be read or is not a context file, saying why
+     */
+    public static MpcContextFile read(File folder) throws IOException {
+        File file = new File(folder, NAME);
         if (!file.isFile()) return null;
         try {
             MpcContextFile read = new Gson().fromJson(Files.readString(file.toPath(), StandardCharsets.UTF_8), MpcContextFile.class);
@@ -74,15 +76,26 @@ final class MpcContextFile {
             if (read.observers == null) read.observers = List.of();
             return read;
         } catch (JsonParseException | IOException bad) {
-            throw new CliException(CliException.INVALID_INPUT, file + " is not a readable MPC context file: " + bad.getMessage());
+            throw new IOException(file + " is not a readable MPC context file: " + bad.getMessage(), bad);
         }
+    }
+
+    /**
+     * The file of the workspace that holds {@code start} (a report or prepared folder in it): the nearest folder at or
+     * above {@code start} that has one; null when none has.
+     */
+    public static MpcContextFile find(File start) throws IOException {
+        for (File folder = start == null ? null : start.getAbsoluteFile(); folder != null; folder = folder.getParentFile()) {
+            if (new File(folder, NAME).isFile()) return read(folder);
+        }
+        return null;
     }
 
     /**
      * The context for a session: the settings' context with this file's telescope, mode and comment, and the
      * observers of the session's group.
      */
-    AdesPsv.Context context(AdesPsv.Context settings, String session) {
+    public AdesPsv.Context context(AdesPsv.Context settings, String session) {
         Observers group = group(session);
         List<String> people = group == null ? settings.observers()
                 : group.names.stream().filter(n -> n != null && !n.isBlank()).map(String::trim).toList();
@@ -95,7 +108,7 @@ final class MpcContextFile {
     }
 
     /** The first group with names whose patterns match the session, or null. */
-    Observers group(String session) {
+    public Observers group(String session) {
         for (Observers group : observers) {
             if (group == null || group.sessions == null || group.names == null) continue;
             if (group.sessions.stream().anyMatch(pattern -> matches(pattern, session))) return group;
@@ -115,7 +128,7 @@ final class MpcContextFile {
     }
 
     /** The sessions' contexts in first-seen order, as blocks: observations grouped by the context of their session. */
-    static List<AdesPsv.Block> blocks(List<AdesPsv.Tracklet> tracklets, Function<MpcObservation, AdesPsv.Context> contextOf) {
+    public static List<AdesPsv.Block> blocks(List<AdesPsv.Tracklet> tracklets, Function<MpcObservation, AdesPsv.Context> contextOf) {
         var contexts = new ArrayList<AdesPsv.Context>();
         var parts = new ArrayList<List<AdesPsv.Tracklet>>();
         var firstTimes = new ArrayList<Long>();

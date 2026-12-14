@@ -13,7 +13,7 @@ import eu.startales.spacepixels.evidence.MotionStacks;
 import eu.startales.spacepixels.mpc.AdesPsv;
 import eu.startales.spacepixels.mpc.EvidenceAssembly;
 import eu.startales.spacepixels.mpc.EvidencePack;
-import eu.startales.spacepixels.mpc.IdentificationChecks;
+import eu.startales.spacepixels.mpc.MpcContextFile;
 import eu.startales.spacepixels.mpc.MpcExport;
 import eu.startales.spacepixels.mpc.MpcObservation;
 import eu.startales.spacepixels.mpc.OrbitDetermination;
@@ -109,7 +109,7 @@ final class EvidenceSteps {
         }
         checks.addAll(mpcTests(workspace, request.names()));
 
-        MpcContextFile context = MpcContextFile.read(workspace);
+        MpcContextFile context = StampSteps.contextFile(workspace);
         List<EvidencePack.ObjectEvidence> objects = new ArrayList<>();
         List<Map<String, Object>> listed = new ArrayList<>();
         for (int i = 0; i < request.names().size(); i++) {
@@ -205,7 +205,7 @@ final class EvidenceSteps {
         var s = workspace.settings();
         var input = new EvidenceAssembly.Input(name, part.tracklets(), part.sessionOf(), LinkSteps.observations(workspace, target.keys(), log),
                 detected, places, prepared, observers, magnitudes, s.latitude, s.longitude, s.altitude, LinkSteps.cloudSpread(workspace),
-                maxFrames);
+                maxFrames, null, List.of());
         return EvidenceAssembly.object(input, log);
     }
 
@@ -245,74 +245,19 @@ final class EvidenceSteps {
     static List<String> knownObjectChecks(Workspace workspace, String name, EvidencePack.ObjectEvidence o) throws Exception {
         var target = LinkedObjects.target(workspace, List.of(), name);
         var objectFile = LinkedObjects.read(workspace, name);
-        // Nights are named by their dates; only the nights in the pack count.
-        Map<String, String> nightOf = new LinkedHashMap<>();
-        for (var n : o.nights()) nightOf.put(n.session(), n.night().date());
-        java.util.function.Function<String, String> night = s -> nightOf.getOrDefault(s, s);
-        List<String> unchecked = new ArrayList<>(), itfUnchecked = new ArrayList<>(), nearby = new ArrayList<>(), agreeing = new ArrayList<>();
-        List<String> itfMatches = new ArrayList<>();
-        TreeSet<String> dates = new TreeSet<>(), snapshots = new TreeSet<>();
+        Set<String> inPack = new TreeSet<>();
+        for (var n : o.nights()) inPack.add(n.session());
+        List<EvidenceAssembly.DetectedCheck> detected = new ArrayList<>();
         for (String key : target.keys()) {
             int slash = key.indexOf('/'), hash = key.indexOf('#');
             String session = key.substring(0, slash), report = key.substring(slash + 1, hash), id = key.substring(hash + 1);
-            if (!nightOf.containsKey(session)) continue;
-            var ws = workspace.sessions(List.of(session)).getFirst();
-            var checks = IdentificationChecks.load(new File(ws.prepared(), report));
-            var identify = checks == null ? null : checks.identifyResult();
-            if (identify == null || !identify.covers(id)) {
-                unchecked.add(night.apply(session));
-            } else {
-                dates.add(identify.atUtc);
-                var matches = identify.matches == null ? null : identify.matches.get(id);
-                if (matches != null) {
-                    for (var m : matches) {
-                        String what = m.name + (m.magnitude == null ? "" : String.format(Locale.ROOT, " (V %.1f)", m.magnitude));
-                        if (m.motionAgrees) {
-                            agreeing.add(String.format(Locale.ROOT, "%s moves the same way %.0f″ away on %s", what, m.offsetArcsec, night.apply(session)));
-                        } else {
-                            nearby.add(String.format(Locale.ROOT, "on %s, %s was %.0f″ away, but its motion differs by %.1f″/h",
-                                    night.apply(session), what, m.offsetArcsec, m.rateDifferenceArcsecPerHour));
-                        }
-                    }
-                }
-            }
-            var itf = checks == null ? null : checks.itfResult();
-            if (itf == null || !itf.covers(id)) {
-                itfUnchecked.add(night.apply(session));
-            } else {
-                if (itf.snapshotTimeUtc != null) snapshots.add(itf.snapshotTimeUtc);
-                var found = itf.matches == null ? null : itf.matches.get(id);
-                if (found != null && found.sameNight != null) {
-                    for (var m : found.sameNight) {
-                        if (m.tracklet != null) itfMatches.add(m.tracklet.trackletId + " on " + night.apply(session));
-                    }
-                }
-            }
+            if (!inPack.contains(session)) continue;
+            detected.add(new EvidenceAssembly.DetectedCheck(session, new File(workspace.sessions(List.of(session)).getFirst().prepared(), report), id));
         }
+        List<EvidenceAssembly.FoundCheck> found = new ArrayList<>();
         for (LinkedObjects.Visit v : objectFile.visits) {
-            if (!nightOf.containsKey(v.session)) continue;
-            if (!v.knownObjectsChecked) { unchecked.add(night.apply(v.session)); continue; }
-            if (v.knownCheckedUtc != null) dates.add(v.knownCheckedUtc);
-            for (String a : v.agreeingKnown) agreeing.add(a + " moves the same way on " + night.apply(v.session));
+            found.add(new EvidenceAssembly.FoundCheck(v.session, v.knownObjectsChecked, v.knownCheckedUtc, v.agreeingKnown));
         }
-        List<String> out = new ArrayList<>();
-        StringBuilder known = new StringBuilder(name + ", known objects");
-        if (!dates.isEmpty()) known.append(" (checked ").append(LONG_DATE.format(Instant.parse(dates.last()))).append(")");
-        known.append(": ");
-        if (agreeing.isEmpty()) known.append("no known object moves the same way near it");
-        else known.append(String.join("; ", agreeing));
-        if (!unchecked.isEmpty()) known.append("; not checked on ").append(String.join(", ", new TreeSet<>(unchecked)));
-        known.append(".");
-        if (!nearby.isEmpty()) known.append(" Nearby: ").append(String.join("; ", nearby)).append(".");
-        out.add(known.toString());
-        StringBuilder itf = new StringBuilder(name + ", MPC Isolated Tracklet File");
-        if (!snapshots.isEmpty()) itf.append(" (snapshot ").append(snapshots.last().replace("T", " ").replaceAll(":\\d\\d(\\.\\d+)?Z$", " UTC")).append(")");
-        itf.append(": ");
-        if (itfMatches.isEmpty()) itf.append(snapshots.isEmpty() ? "not checked" : "no tracklet on its detected nights matches it");
-        else itf.append("matching tracklets ").append(String.join(", ", itfMatches));
-        if (!itfUnchecked.isEmpty() && !snapshots.isEmpty()) itf.append("; not checked on ").append(String.join(", ", new TreeSet<>(itfUnchecked)));
-        itf.append(".");
-        out.add(itf.toString());
-        return out;
+        return EvidenceAssembly.knownObjectChecks(name, o, detected, found);
     }
 }

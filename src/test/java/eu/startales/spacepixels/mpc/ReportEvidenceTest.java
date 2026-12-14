@@ -120,4 +120,31 @@ public class ReportEvidenceTest {
     private static double gauss(double dx, double dy) {
         return Math.exp(-(dx * dx + dy * dy) / (2 * 1.5 * 1.5));
     }
+
+    @Test
+    public void reportsGiveTheSameInputAsAWorkspace() throws Exception {
+        File workspace = temporary.newFolder("workspace");
+        File detection = new File(workspace, "2022-08-24_field/prepared_1/detections_1");
+        File recovery = new File(workspace, "2022-08-27_field/prepared_1/recovery_1");
+        assertTrue(detection.mkdirs() && recovery.mkdirs());
+        java.nio.file.Files.writeString(new File(recovery, "report-data.json").toPath(),
+                "{ \"recovery\": { \"verdict\": \"found\", \"knownObjectsChecked\": true } }");
+        java.nio.file.Files.writeString(new File(workspace, MpcContextFile.NAME).toPath(),
+                "{ \"observers\": [ { \"sessions\": [\"2022-08-24_*\"], \"names\": [\"A. Observer\"], \"program\": \"P1\" } ] }");
+        MpcObservation a = new MpcObservation(1, START, 60_000, 0, 0, 10.0, 0.0, 0.1, 0.1, "Gaia3", "");
+        MpcObservation b = new MpcObservation(2, START + 3_600_000, 60_000, 0, 0, 10.01, 0.0, 0.1, 0.1, "Gaia3", "");
+        MpcObservation c = new MpcObservation(3, START + 3 * 86_400_000L, 60_000, 0, 0, 10.5, 0.0, 0.1, 0.1, "Gaia3", "");
+        var tracklet = new AdesPsv.Tracklet(null, null, "S000001", List.of(a, b, c));
+        var input = ReportEvidence.input("A01", List.of(tracklet), List.of(
+                new ReportEvidence.ReportNight(detection, "T9", List.of(a, b), null),
+                new ReportEvidence.ReportNight(recovery, "R1", List.of(c), null)), List.of(), null, null, null, null, 0.22);
+        assertEquals(java.util.Set.of("2022-08-24_field"), input.detected());
+        assertEquals(List.of(a, b), input.detections().stream().map(OrbitDetermination.SitedObservation::observation).toList());
+        assertEquals(1, input.places().size());
+        assertEquals("2022-08-27_field", input.places().getFirst().session());
+        assertEquals("2022-08-27_field", input.sessionOf().get(c));
+        assertEquals(detection.getParentFile(), input.prepared().get("2022-08-24_field"));
+        assertEquals("P1", input.observers().get("2022-08-24_field").program());
+        assertNull(input.observers().get("2022-08-27_field"));
+    }
 }

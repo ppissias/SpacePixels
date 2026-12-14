@@ -10,6 +10,7 @@
 package eu.startales.spacepixels.gui;
 
 import eu.startales.spacepixels.evidence.EvidencePictures;
+import eu.startales.spacepixels.mpc.EvidenceAssembly;
 import eu.startales.spacepixels.mpc.EvidencePack;
 import eu.startales.spacepixels.mpc.RecoveryReport;
 import eu.startales.spacepixels.mpc.ReportEvidence;
@@ -45,6 +46,7 @@ import eu.startales.spacepixels.mpc.RecoveryEphemeris;
 import eu.startales.spacepixels.util.SkyMath;
 import eu.startales.spacepixels.mpc.SavedMeasurements;
 import eu.startales.spacepixels.mpc.SavedOrbits;
+import eu.startales.spacepixels.mpc.TargetedSearch;
 import io.github.ppissias.jtransient.core.SubStackAstrometry;
 import eu.startales.spacepixels.platesolve.PlateSolutionCorrection;
 import eu.startales.spacepixels.session.ApplicationStorage;
@@ -61,6 +63,7 @@ import java.awt.datatransfer.StringSelection;
 import java.awt.geom.Ellipse2D;
 import java.awt.image.BufferedImage;
 import java.io.File;
+import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.time.Instant;
@@ -1024,10 +1027,9 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         return key.toString();
     }
 
-    /** A report's session: the name of the folder that holds the report folder. */
+    /** A report's session, as workspaces name it ({@link EvidenceAssembly#session}). */
     private static String sessionLabel(ReportedObjects.Report report) {
-        File parent = report.folder().getAbsoluteFile().getParentFile();
-        return parent == null ? report.folder().getName() : parent.getName();
+        return EvidenceAssembly.session(report.folder());
     }
 
     /** How the object was found on its night, for the evidence pack. */
@@ -1165,20 +1167,11 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         chooser.setSelectedFile(new File(report.folder(), "evidence_pack"));
         if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
         File folder = chooser.getSelectedFile();
-        Map<String, List<ReportEvidence.NightInput>> inputs = new java.util.LinkedHashMap<>();
-        Map<String, String> trkSubs = new HashMap<>();
-        Map<String, FindOrb.Orbit> fits = new HashMap<>();
-        List<String> skipped = new ArrayList<>();
-        for (var o : objects) {
-            List<ReportEvidence.NightInput> nights = new ArrayList<>();
-            evidenceInputs(o, nights, skipped);
-            inputs.put(o.id(), nights);
-            String trkSub = designation(o.id()) != null ? designation(o.id()) : exportedTrkSub(o);
-            if (trkSub != null) trkSubs.put(o.id(), trkSub);
-            if (orbits.get(o.id()) != null) fits.put(o.id(), orbits.get(o.id()));
-        }
-        Map<String, String> packNames = new HashMap<>();
-        for (var o : objects) packNames.put(o.id(), packName(o));
+        List<PackObject> packObjects = new ArrayList<>();
+        for (var o : objects) packObjects.add(packObject(o));
+        AppConfig config = settings.getConfig();
+        String latitude = config.siteLat, longitude = config.siteLong, altitude = config.siteAltitude;
+        double cloudLimit = cloudSpread.getAsDouble();
         String packTitle = title.getText().isBlank() ? "Evidence for " + String.join(", ", names) : title.getText().strip();
         String packSubtitle = subtitle.getText().isBlank() ? null : subtitle.getText().strip();
         String preparedBy = by.getText().isBlank() ? null : by.getText().strip();
@@ -1188,16 +1181,20 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
             @Override
             protected EvidencePack.Written doInBackground() throws Exception {
                 List<EvidencePack.ObjectEvidence> evidence = new ArrayList<>();
-                for (var entry : inputs.entrySet()) {
-                    String id = entry.getKey();
-                    evidence.add(ReportEvidence.object(packNames.get(id), trkSubs.get(id), fits.get(id), entry.getValue()));
+                List<String> checks = new ArrayList<>();
+                PrintStream quiet = new PrintStream(java.io.OutputStream.nullOutputStream(), true, java.nio.charset.StandardCharsets.UTF_8);
+                for (PackObject p : packObjects) {
+                    var input = ReportEvidence.input(p.name(), p.tracklets(), p.nights(), p.ownNights(), p.orbit(), latitude,
+                            longitude, altitude, cloudLimit);
+                    var o = EvidenceAssembly.object(input, quiet);
+                    if (o.orbit() == null) o = withNotes(o, p.ownNotes());
+                    evidence.add(o);
+                    checks.addAll(ReportEvidence.knownObjectChecks(p.name(), o, p.nights()));
                 }
-                List<String> notes = new ArrayList<>(skipped);
-                notes.add("Orbits from short arcs are preliminary; predictions far from these nights are uncertain.");
-                notes.add("Only positions are reported; no calibrated magnitudes were measured.");
+                List<String> notes = EvidenceAssembly.packNotes(evidence, Map.of(), List.of());
                 var pack = new EvidencePack.Pack(folder.getName(), packTitle, packSubtitle, preparedBy,
                         "SpacePixels " + eu.startales.spacepixels.util.BuildInfo.version("spacepixels")
-                                + " (https://github.com/ppissias/SpacePixels)", List.of(), evidence, ades, List.of(), notes);
+                                + " (https://github.com/ppissias/SpacePixels)", List.of(), evidence, ades, checks, notes);
                 return EvidencePack.write(pack, folder, new EvidencePack.Tools(EvidencePack.findFfmpeg(null),
                         EvidencePack.findBrowser(null)));
             }
@@ -1222,6 +1219,42 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                 }
             }
         }.execute();
+    }
+
+    /**
+     * What the evidence pack of one object is built from, as the window holds it: its name in the pack, its tracklets in
+     * the MPC file, its nights (this night first), its nights' frames with its own positions and the notes on those
+     * without pictures (for a pack without an orbit), and its orbit as fitted here (null: none).
+     */
+    private record PackObject(String name, List<AdesPsv.Tracklet> tracklets, List<ReportEvidence.ReportNight> nights,
+                              List<ReportEvidence.NightInput> ownNights, List<String> ownNotes, TargetedSearch.Fitted orbit) { }
+
+    /** Gathers an object's pack input on the EDT, from the MPC file's rules, its linked nights and its orbit. */
+    private PackObject packObject(ReportedObjects.ReportedObject object) {
+        var chosen = chosenObservations(object);
+        var others = nightsOf(object.id());
+        var inFile = LinkedExport.tracklet(object.id(), thisNight(object, chosen), chosen, others, thisNightOnly.contains(object.id()));
+        ObservingSite thisSite = resolvedSite();
+        List<ReportEvidence.ReportNight> nights = new ArrayList<>();
+        nights.add(new ReportEvidence.ReportNight(report.folder(), object.id(), List.copyOf(chosen), thisSite));
+        for (LinkedExport.Night n : others) {
+            nights.add(new ReportEvidence.ReportNight(n.night().report().folder(), n.object().id(), List.copyOf(n.chosen()),
+                    n.night().site() != null ? n.night().site() : thisSite));
+        }
+        List<ReportEvidence.NightInput> own = new ArrayList<>();
+        List<String> ownNotes = new ArrayList<>();
+        evidenceInputs(object, own, ownNotes);
+        FindOrb.Orbit orbit = orbits.get(object.id());
+        return new PackObject(packName(object), inFile.tracklet() == null ? List.of() : List.of(inFile.tracklet()), nights, own,
+                ownNotes, orbit == null ? null : new TargetedSearch.Fitted(orbit, orbitRecoverySamples.get(object.id())));
+    }
+
+    /** The evidence with further notes after its own. */
+    private static EvidencePack.ObjectEvidence withNotes(EvidencePack.ObjectEvidence o, List<String> notes) {
+        if (notes.isEmpty()) return o;
+        List<String> all = new ArrayList<>(o.notes());
+        all.addAll(notes);
+        return new EvidencePack.ObjectEvidence(o.name(), o.trkSub(), o.orbit(), o.nights(), o.positions(), all, o.found());
     }
 
     /** An object's name in an evidence pack: its MPC designation, else its tracklet ID, else its finding ID. */

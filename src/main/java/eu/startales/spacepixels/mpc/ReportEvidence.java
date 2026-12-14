@@ -9,16 +9,23 @@ import eu.startales.spacepixels.fits.ObservingSite;
 import eu.startales.spacepixels.fits.WcsCoordinateTransformer;
 
 import java.io.File;
+import java.io.IOException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.TreeSet;
 
 /**
  * Evidence of a reported object from its detection reports, as the Asteroids &amp; Comets window holds them: one night per
- * report, the object's positions in that report's frames and the observations chosen for the MPC. The command line
- * builds the same {@link EvidencePack.ObjectEvidence} from a workspace's linked objects.
+ * report, the object's positions in that report's frames and the observations chosen for the MPC. It gathers what
+ * {@link EvidenceAssembly} builds the pack's evidence from, as the command line gathers it from a workspace's linked
+ * objects, so both make the same pack.
  */
 public final class ReportEvidence {
     /** The frames used at most for a night's pictures, spread evenly over its path. */
@@ -83,35 +90,78 @@ public final class ReportEvidence {
     }
 
     /**
-     * The evidence of an object: its nights' pictures, its chosen observations with their offsets from the orbit (none
-     * without one), and a note for each night whose pictures could not be made.
-     *
-     * @param name   the object's name in the pack
-     * @param trkSub its tracklet ID or designation, or null
-     * @param orbit  its orbit, or null
-     * @param nights its nights, this night first
+     * One night of an object as the window has it: its report folder (a recovery report for a night found along the
+     * orbit), the object's ID there, the observations chosen for the MPC and the night's site.
      */
-    public static EvidencePack.ObjectEvidence object(String name, String trkSub, FindOrb.Orbit orbit, List<NightInput> nights)
-            throws Exception {
-        List<EvidencePack.NightEvidence> out = new ArrayList<>();
-        List<EvidencePack.Position> positions = new ArrayList<>();
-        List<String> notes = new ArrayList<>();
-        for (NightInput night : nights) {
-            try {
-                NightPictures pictures = pictures(night, MAX_FRAMES, true);
-                out.add(new EvidencePack.NightEvidence(night.session(), pictures.night(), pictures.steps(), null, null,
-                        night.how(), night.chosen().size(), EvidencePack.motion(sortedObservations(night.chosen()))));
-            } catch (IllegalArgumentException | java.io.IOException e) {
-                notes.add("No pictures of " + night.session() + ": " + e.getMessage() + ".");
+    public record ReportNight(File report, String objectId, List<MpcObservation> chosen, ObservingSite site) { }
+
+    /**
+     * What the evidence of an object is built from ({@link EvidenceAssembly#object}), from its nights' reports: each
+     * report's session ({@link EvidenceAssembly#session}) and prepared frames (the folder that holds the report), a
+     * recovery report's observations as places found along the orbit and the others' as detections, and the programs
+     * and observers of the workspace's {@code mpc_context.json} when the reports lie in a workspace that has one.
+     *
+     * @param name        the object's name in the pack
+     * @param tracklets   its tracklets in the MPC file
+     * @param nights      its nights, this night first
+     * @param ownNights   its nights' frames with its own positions, for pictures without an orbit
+     * @param orbit       its orbit as fitted in the window, or null
+     * @param latitude    the site's latitude when the frames do not say
+     * @param longitude   the site's longitude, likewise
+     * @param altitude    the site's altitude, likewise
+     * @param cloudSpread the faint-mover search's cloud limit
+     * @throws IOException when the workspace's {@code mpc_context.json} cannot be read
+     */
+    public static EvidenceAssembly.Input input(String name, List<AdesPsv.Tracklet> tracklets, List<ReportNight> nights,
+                                               List<NightInput> ownNights, TargetedSearch.Fitted orbit, String latitude,
+                                               String longitude, String altitude, double cloudSpread) throws IOException {
+        MpcContextFile context = nights.isEmpty() ? null : MpcContextFile.find(nights.getFirst().report());
+        Map<Long, String> sessionAt = new HashMap<>();
+        List<OrbitDetermination.SitedObservation> detections = new ArrayList<>();
+        Set<String> detected = new TreeSet<>();
+        List<EvidenceAssembly.Place> places = new ArrayList<>();
+        Map<String, File> prepared = new LinkedHashMap<>();
+        Map<String, EvidenceAssembly.Observers> observers = new LinkedHashMap<>();
+        for (ReportNight night : nights) {
+            String session = EvidenceAssembly.session(night.report());
+            prepared.putIfAbsent(session, night.report().getAbsoluteFile().getParentFile());
+            var group = context == null ? null : context.group(session);
+            if (group != null) observers.putIfAbsent(session, new EvidenceAssembly.Observers(group.program, String.join(", ", group.names)));
+            boolean found = RecoveryReport.load(night.report()) != null;
+            if (!found) detected.add(session);
+            for (MpcObservation o : night.chosen()) {
+                sessionAt.put(o.midpointMillis(), session);
+                var sited = new OrbitDetermination.SitedObservation(o, night.site());
+                if (found) places.add(new EvidenceAssembly.Place(session, sited)); else detections.add(sited);
             }
-            for (MpcObservation o : night.chosen()) positions.add(EvidencePack.position(o, orbit, night.site(), null, null));
         }
-        positions.sort(Comparator.comparing(EvidencePack.Position::time));
-        out.sort(Comparator.comparing(n -> n.night().date()));
-        EvidencePack.Orbit fitted = orbit == null ? null : new EvidencePack.Orbit(orbit.a(), orbit.e(), orbit.i(),
-                orbit.epochIso() == null ? "" : orbit.epochIso().substring(0, Math.min(10, orbit.epochIso().length())),
-                orbit.rmsArcsec() == null ? Double.NaN : orbit.rmsArcsec());
-        return new EvidencePack.ObjectEvidence(name, trkSub, fitted, out, positions, notes);
+        detections.sort(Comparator.comparingLong(o -> o.observation().midpointMillis()));
+        Map<MpcObservation, String> sessionOf = new HashMap<>();
+        for (AdesPsv.Tracklet t : tracklets) {
+            for (MpcObservation o : t.observations()) {
+                String session = sessionAt.get(o.midpointMillis());
+                if (session != null) sessionOf.put(o, session);
+            }
+        }
+        return new EvidenceAssembly.Input(name, tracklets, sessionOf, detections, detected, places, prepared, observers, Map.of(),
+                latitude, longitude, altitude, cloudSpread, MAX_FRAMES, orbit, ownNights);
+    }
+
+    /**
+     * The known-object checks of an object's nights in its pack ({@link EvidenceAssembly#knownObjectChecks}): each
+     * detection report's identification and Isolated Tracklet File checks, and each recovery report's check of the known
+     * objects near the find.
+     */
+    public static List<String> knownObjectChecks(String name, EvidencePack.ObjectEvidence evidence, List<ReportNight> nights) {
+        List<EvidenceAssembly.DetectedCheck> detected = new ArrayList<>();
+        List<EvidenceAssembly.FoundCheck> found = new ArrayList<>();
+        for (ReportNight night : nights) {
+            String session = EvidenceAssembly.session(night.report());
+            RecoveryReport.Info recovery = RecoveryReport.load(night.report());
+            if (recovery == null) detected.add(new EvidenceAssembly.DetectedCheck(session, night.report(), night.objectId()));
+            else found.add(new EvidenceAssembly.FoundCheck(session, recovery.knownObjectsChecked(), null, recovery.agreeingKnown()));
+        }
+        return EvidenceAssembly.knownObjectChecks(name, evidence, detected, found);
     }
 
     /** The night's star width: the median of the object's measured widths, else the recorded one, else 3 pixels. */
@@ -137,12 +187,6 @@ public final class ReportEvidence {
         List<ReportedObjects.Position> unique = new ArrayList<>();
         for (var p : out) if (unique.isEmpty() || unique.getLast().frameNumber() != p.frameNumber()) unique.add(p);
         return unique;
-    }
-
-    private static List<MpcObservation> sortedObservations(List<MpcObservation> observations) {
-        List<MpcObservation> out = new ArrayList<>(observations);
-        out.sort(Comparator.comparingLong(MpcObservation::midpointMillis));
-        return out;
     }
 
     private static <T> List<T> spread(List<T> items, int max) {
