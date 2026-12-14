@@ -16,7 +16,7 @@ A request is a proposal until the maintainer decides on it. A settled choice is 
 | [F38](#f38-agent-board-the-agent-shows-results-and-the-user-reviews-them) | Agent board: the agent shows results and the user reviews them | Steps 1–2 and Board drill-down into HTML report & standalone Asteroids & Comets implemented (2026-12-09); later steps deferred |
 | [F40](#f40-sessions-with-changing-transparency-and-seeing) | Sessions with changing transparency and seeing | Report & Asteroids & Comets frame evening-out implemented (2026-12-07); main-window blink, cloudy tracks, seeing-adaptive mask and main-window chip remain |
 | [F45](#f45-faster-and-more-resilient-solar-system-predictions) | Faster and more resilient solar-system predictions | Stage 1 and within-session Horizons reuse implemented (2026-12-03, 2026-12-05); stages 2–4 remain |
-| [F57](#f57-scientific-validation-of-the-decam-evidence-packs) | Scientific validation of the DECam evidence packs | In progress: checks 1–6 done (2026-12-13/14), the window's pack and MPC file built as the command line's (SP-29, complete); left: evidence additions, the CCD S24 offset, the pack rebuild and check 7 (see *Still to do*) |
+| [F57](#f57-scientific-validation-of-the-decam-evidence-packs) | Scientific validation of the DECam evidence packs | In progress (2026-12-14): checks 1–6 done, SP-29 complete; next: evidence additions, the CCD S24 offset, a window click-through, then the pack rebuild and check 7 (see *Status and next steps*) |
 
 Registration quality is owned by JTransient: [registration quality](../JTransient/FEATURE-REQUESTS.md#pt-5-registration-quality-and-shared-jitter-tolerances). ST-7 is closed: the maintainer confirmed that the [existing single faint-streak retention](../JTransient/ALGORITHM.md#135-faint-streak-search), using the shared elongation/size and shape checks, meets the request; no separate threshold is needed. The requested [plain-English scientific photometry overview](../JTransient/ALGORITHM.md#photometry-in-plain-english) is now in the algorithm reference. Application settings, reports and callers must follow any agreed engine changes in the same work.
 
@@ -402,23 +402,48 @@ Read from the code, the workspace's `objects/*.object.json`, each detection repo
    - Against SpacePixels' fits, the 92 reported positions lie within 1, 2 and 3 of their σ for 53 %, 88 % and 96 % (a two-dimensional normal distribution gives 39 %, 86 % and 99 %), so the σ fits the scatter, with a slightly heavy tail. Four are 3σ or more from their orbit: A09 3 Nov 03:29:14 (single frame, 0.48″, 4.1σ), A07 1 Nov 02:48:38 (single frame, 0.42″, 3.5σ; Find_Orb leaves it out too), A08 1 Nov 03:42:56.909 (r sub-stack, 0.33″, 3.0σ) and A09 3 Nov 00:53:15 (single frame, 0.37″, 3.0σ). Their frames were looked at (cut-outs, 2026-12-14): none has a visible cause (no star, cosmic ray, edge or artefact near; the A08 sub-stack shows the object in both halves), so all four stay. Three of the four are the faintest single frames (detection SNR 7–8), whose scatter of 0.4–0.5″ suggests the σ model is slightly optimistic there.
 7. **Reporting checks again.** Schema check and MPC test service on the revised files; record the submission IDs and file checksums.
 
-### Still to do (2026-12-14)
+### Status and next steps (2026-12-14)
 
-Since SP-29, the window and the command line build their packs in one place (`EvidenceAssembly`), so each addition below goes there once and appears in both. In order:
+**Where it stands.**
+
+| Part | State | Commits |
+|---|---|---|
+| Check 1, weak sub-stacks out of the file | Done | 06640ff |
+| Check 2, known-asteroid O − C (`offsets`) | Done; the CCD S24 offset is still open | df042ca |
+| Check 3, magnitudes, filters, colours, colour rule | Done | f0dfde1, 4d59aae |
+| Check 4, timestamps | Done | 94c8390 |
+| Check 5, nights found along the orbit (pack section) | Done | a2adcfd |
+| Check 6, orbits again; four positions ≥ 3σ inspected, all kept | Done | fe26431, 6af3019 |
+| SP-29, one pack and one MPC file for the window and the command line | Complete | d1a60b5, ec04f06, 4d922b2 |
+| Evidence additions | Not started | |
+| Pack rebuild and check 7 | Waiting for the end | |
+
+- **The packs have not been rebuilt.** The 12 Dec packs are still the only full ones. A rebuild will already differ from them in these ways:
+  - three weak sub-stack positions are left out (check 1);
+  - magnitudes move by up to 0.4 mag, and A08's i stack at 00:58:35 loses its magnitude (check 3);
+  - filters and colours are shown (check 3);
+  - A01 gains its found-night section (check 5).
+- **Since SP-29, the window and the command line share the pack and the MPC file.** `EvidenceAssembly` builds the pack, and `LinkedExport.clearOnly` with `ExportMagnitudes` builds the file. So each evidence addition below is made once and appears in both.
+- **How the work has been checked so far:** targeted tests and light runs in a scratch folder, comparing the A01 and A07+A10 packs and both DECam exports before and after each change; no regression runs. A harness can open the window unseen, but only on a scratch copy of a session: on opening, the window measures and saves its first object's light curve, which would write into the dataset.
+
+**Next steps, in order:**
 
 1. **Evidence additions** (*Evidence to add*, below), each its own commit, checked with targeted tests and a scratch pack, not a rebuild:
-   - the provenance table, one row per position;
-   - one picture per sub-stack, with its frames taken from the saved times or frame numbers, never from the saved cutout indices (check 4);
+   - the provenance table, one row per position: filter, its own SNR, single frame or sub-stack, the files and their `DATE-OBS`;
+   - one picture per sub-stack, labelled with its time and SNR. Take its frames from the saved times or frame numbers, never from the saved cut-out indices (check 4);
    - the known-asteroid O − C table per dataset (check 2), from the `offsets` command;
    - the record of each known-object search, with the DAD line;
    - reproducibility: version and git commit, the detection settings, checksums of the exported files.
-2. **The CCD S24 offset** (check 2): 63655 (2001 QV113) is about 0.27″, 0.27″ off on every frame on 28 Aug 2022, and A01's 27 Aug positions, also on S24, sit +0.25″ in RA. Look for a local plate-correction error or a blend. Explain it in the pack, or fix it and measure again.
-3. **SP-29 stage 3**: done 2026-12-14. The window's MPC file now follows the export rules (weak sub-stacks left out, magnitudes measured with the whole night, best effort), so the window's file and pack carry the same magnitudes as `export`.
-4. **Click through the window's Export evidence pack…** once the machine is free. Its dialogs have not been run since SP-29; only its input and assembly were checked headless.
-5. **Rebuild both packs once**, into new folders, when the machine is free; the 12 Dec packs stay as the baseline. Then:
+2. **The CCD S24 offset** (check 2). 63655 (2001 QV113) is about 0.27″, 0.27″ off on every frame on 28 Aug 2022. A01's 27 Aug positions, also on S24, sit +0.25″ in RA. Look for a local plate-correction error or a blend; explain it in the pack, or fix it and measure again.
+3. **Click through the window** once the machine is free. Its dialogs have not been run since SP-29; only its input, assembly and export were checked, headless. Check:
+   - the moving bar while magnitudes are measured, and the line after it;
+   - the *Wait* / *Go on without magnitudes* question on **Copy**, **Save .psv…**, **Test with the MPC…** and **Export evidence pack…**;
+   - the note for a weak sub-stack left out;
+   - a pack with a linked recovery report (its found-night section), and the programs from `mpc_context.json`.
+4. **Rebuild both packs once**, into new folders, when the machine is free; the 12 Dec packs stay as the baseline. Then:
    - compare before and after: every change to a position, magnitude or orbit (acceptance);
    - look again at the sub-stacks with SNR 5–8 (A11 on 1 Nov; check 1).
-6. **Check 7** on the rebuilt ADES files: the schema check and the MPC test service; record the submission IDs and the files' checksums in the packs.
+5. **Check 7** on the rebuilt ADES files: the schema check and the MPC test service. Record the submission IDs and the files' checksums in the packs.
 
 Not part of this work: a real MPC submission, or any contact with the observing teams.
 
