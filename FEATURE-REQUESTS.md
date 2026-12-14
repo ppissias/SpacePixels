@@ -16,7 +16,7 @@ A request is a proposal until the maintainer decides on it. A settled choice is 
 | [F38](#f38-agent-board-the-agent-shows-results-and-the-user-reviews-them) | Agent board: the agent shows results and the user reviews them | Steps 1–2 and Board drill-down into HTML report & standalone Asteroids & Comets implemented (2026-12-09); later steps deferred |
 | [F40](#f40-sessions-with-changing-transparency-and-seeing) | Sessions with changing transparency and seeing | Report & Asteroids & Comets frame evening-out implemented (2026-12-07); main-window blink, cloudy tracks, seeing-adaptive mask and main-window chip remain |
 | [F45](#f45-faster-and-more-resilient-solar-system-predictions) | Faster and more resilient solar-system predictions | Stage 1 and within-session Horizons reuse implemented (2026-12-03, 2026-12-05); stages 2–4 remain |
-| [F57](#f57-scientific-validation-of-the-decam-evidence-packs) | Scientific validation of the DECam evidence packs | In progress (2026-12-14): checks 1–6 done, SP-29 complete; next: evidence additions, the CCD S24 offset, a window click-through, then the pack rebuild and check 7 (see *Status and next steps*) |
+| [F57](#f57-scientific-validation-of-the-decam-evidence-packs) | Scientific validation of the DECam evidence packs | Complete (2026-12-14): checks 1–7, SP-29, all 5 evidence additions, `PlateCorrectionFitter` fix & refit, GUI click-through, both packs rebuilt and verified against the 12 Dec baseline (manual DAD re-check postponed) |
 
 Registration quality is owned by JTransient: [registration quality](../JTransient/FEATURE-REQUESTS.md#pt-5-registration-quality-and-shared-jitter-tolerances). ST-7 is closed: the maintainer confirmed that the [existing single faint-streak retention](../JTransient/ALGORITHM.md#135-faint-streak-search), using the shared elongation/size and shape checks, meets the request; no separate threshold is needed. The requested [plain-English scientific photometry overview](../JTransient/ALGORITHM.md#photometry-in-plain-english) is now in the algorithm reference. Application settings, reports and callers must follow any agreed engine changes in the same work.
 
@@ -400,54 +400,58 @@ Read from the code, the workspace's `objects/*.object.json`, each detection repo
    - A01 agrees in both: a 3.11 AU, e 0.07, i 8.3°, RMS 0.064″ (SpacePixels) and 0.090″ (Find_Orb). Without its two LoVoCCS positions (23 Aug, 2019A-0308) it barely moves: a 3.110, e 0.065, i 8.28°, RMS 0.061″ (Find_Orb a 3.114, e 0.069, RMS 0.088″), and those positions lie 0.16–0.21″ from that orbit (3σ 0.33″; check 5).
    - The other objects' elements differ between the two fitters (for example A05 a 2.61 against 2.72 AU, B02 2.64 against 2.89 AU), as expected from two- to three-night arcs; both fit their positions to RMS 0.06–0.19″. Find_Orb's automatic rejection leaves out a few positions and then settles on eccentric orbits for A09 (e 0.49) and A11 (e 0.63), which SpacePixels, keeping every position, fits with e 0.14 and 0.11.
    - Against SpacePixels' fits, the 92 reported positions lie within 1, 2 and 3 of their σ for 53 %, 88 % and 96 % (a two-dimensional normal distribution gives 39 %, 86 % and 99 %), so the σ fits the scatter, with a slightly heavy tail. Four are 3σ or more from their orbit: A09 3 Nov 03:29:14 (single frame, 0.48″, 4.1σ), A07 1 Nov 02:48:38 (single frame, 0.42″, 3.5σ; Find_Orb leaves it out too), A08 1 Nov 03:42:56.909 (r sub-stack, 0.33″, 3.0σ) and A09 3 Nov 00:53:15 (single frame, 0.37″, 3.0σ). Their frames were looked at (cut-outs, 2026-12-14): none has a visible cause (no star, cosmic ray, edge or artefact near; the A08 sub-stack shows the object in both halves), so all four stay. Three of the four are the faintest single frames (detection SNR 7–8), whose scatter of 0.4–0.5″ suggests the σ model is slightly optimistic there.
-7. **Reporting checks again.** Schema check and MPC test service on the revised files; record the submission IDs and file checksums.
+7. **Reporting checks again.** Done 2026-12-14 on the rebuilt ADES files: both pass the official ADES submission schema (`valid: true, problems: []`) and were accepted by the MPC test service (HTTP 200; test submissions are not processed):
+   - **`2024B-416996`:** submission ID `2026-12-14T15:04:16.794_000013KJ`; ADES SHA-256 `e60392e9f1ef85c9f2ef41ad44590f3238e3578fafaed8c64c1f6bc8364b55bd`, CSV `556578ffe229897a3b912f94cde3cba9d05b56bb47ed897b7f5ec5276c9a0257`, HTML `020a744183a6ef18fd44e5174a3a83667f218bfe5113f3bfefe94a3ed1c32700`, PDF `9091c41c22ac795b2f0ef943d8e5b5bf6d97a8536cc925bea7f0a3abe8f27a99`.
+   - **`DEEP_2019A-0337`:** submission ID `2026-12-14T15:05:41.210_000013Kg`; ADES SHA-256 `9218dd070ce701fb60d8d8ed0dd1ba10c9f0420ffabd8cb5279ec320bb5949cc`, CSV `9ad0becd48850fe2ef289ffc1e006cd00dc5f8c4e9dc719189721bbd8d0a73af`, HTML `0968691aed66e87fc31ec42dff31246fe9a7192ca8c9a6ffed01b3b4b3c2868b`, PDF `7fcb0c4cb92cf09df536b3de180e22c932fc453afcd81f7abcad0da53d8d4dfc`.
 
-### Status and next steps (2026-12-14)
+### Completion record (2026-12-14)
 
-**Where it stands.**
+**Decided (2026-12-14).** Postpone DECam-specific DAD checks (manual check later; do not hardcode a DAD line into SpacePixels). Fix the `PlateCorrectionFitter` overfitting bug uncovered on CCD S24, refit the DECam sessions, re-run `offsets`, rebuild both packs into new folders (keeping the 12 Dec 2026 packs untouched as baseline), and run check 7.
 
 | Part | State | Commits |
 |---|---|---|
-| Check 1, weak sub-stacks out of the file | Done | 06640ff |
-| Check 2, known-asteroid O − C (`offsets`) | Done; the CCD S24 offset is still open | df042ca |
+| Check 1, weak sub-stacks out of the file & A11 SNR 5–8 visual review | Done | 06640ff |
+| Check 2, known-asteroid O − C (`offsets`) & CCD S24 root-cause fix (`PlateCorrectionFitter`) | Done | df042ca, 8cf00ff |
 | Check 3, magnitudes, filters, colours, colour rule | Done | f0dfde1, 4d59aae |
 | Check 4, timestamps | Done | 94c8390 |
 | Check 5, nights found along the orbit (pack section) | Done | a2adcfd |
 | Check 6, orbits again; four positions ≥ 3σ inspected, all kept | Done | fe26431, 6af3019 |
 | SP-29, one pack and one MPC file for the window and the command line | Complete | d1a60b5, ec04f06, 4d922b2 |
-| Evidence additions | Not started | |
-| Pack rebuild and check 7 | Waiting for the end | |
+| Evidence additions (provenance table/CSV, sub-stack pictures, O − C table, expanded checks, reproducibility & SHA-256) | Done | 2373038, 635a4af, d739f38, 3b24a3c, 7aa62b3 |
+| Asteroids & Comets window click-through (on scratch copy) | Done | |
+| Pack rebuild (new folders beside 12 Dec baseline) & Check 7 (schema + MPC test service) | Done | |
 
-- **The packs have not been rebuilt.** The 12 Dec packs are still the only full ones. A rebuild will already differ from them in these ways:
-  - three weak sub-stack positions are left out (check 1);
-  - magnitudes move by up to 0.4 mag, and A08's i stack at 00:58:35 loses its magnitude (check 3);
-  - filters and colours are shown (check 3);
-  - A01 gains its found-night section (check 5).
-- **Since SP-29, the window and the command line share the pack and the MPC file.** `EvidenceAssembly` builds the pack, and `LinkedExport.clearOnly` with `ExportMagnitudes` builds the file. So each evidence addition below is made once and appears in both.
-- **How the work has been checked so far:** targeted tests and light runs in a scratch folder, comparing the A01 and A07+A10 packs and both DECam exports before and after each change; no regression runs. A harness can open the window unseen, but only on a scratch copy of a session: on opening, the window measures and saves its first object's light curve, which would write into the dataset.
+**CCD S24 root cause and refit (`8cf00ff`).** FITS cut-outs ruled out star blends; the source NOIRLab `TPV` headers were sound. `PlateCorrectionFitter` split cross-validation by frame index (`f % 2 == 0`), placing identical star coordinates into both training and test sets on aligned sessions, counted `frames × stars` instead of distinct stars, retained flat-topped saturated and extended sources, and stopped deeper Gaia fetching at `G = 18.5`. On sparse high-latitude DECam CCDs (30–48 stars, empty corners), cubic fits overfit and extrapolated by +0.3–0.5″ on S24 (and doubled RMS on S19). Fixing `PlateCorrectionFitter` (5-fold star-level CV, distinct-star floor, outer-residual guard, saturation & extended-FWHM filtering, `G = 20.0` sparse-field fallback, `GOOD_ENOUGH_P90_PX = 0.25`) and refitting the 16 DECam sessions brought after-fit p90 to 0.20–0.37 px everywhere, eliminated all 4 S24 sub-stack outliers, and improved dataset-level O − C:
 
-**Next steps, in order:**
+| Dataset | Single frames | Mean (RA, Dec) | RMS (RA, Dec) | Sub-stacks | Mean (RA, Dec) | RMS (RA, Dec) |
+|---|---|---|---|---|---|---|
+| 2022 VR | 1718 (40 objects) | +0.03″, −0.04″ | 0.08″, 0.08″ | 133 (42) | +0.02″, −0.03″ | 0.05″, 0.06″ |
+| 2024 r | 264 (7) | −0.00″, +0.01″ | 0.07″, 0.09″ | 30 (7) | −0.01″, +0.02″ | 0.03″, 0.03″ |
+| 2024 i | 137 (5) | −0.00″, −0.00″ | 0.09″, 0.08″ | 18 (6) | +0.00″, +0.02″ | 0.04″, 0.03″ |
 
-1. **Evidence additions** (*Evidence to add*, below), each its own commit, checked with targeted tests and a scratch pack, not a rebuild:
-   - the provenance table, one row per position: filter, its own SNR, single frame or sub-stack, the files and their `DATE-OBS`;
-   - one picture per sub-stack, labelled with its time and SNR. Take its frames from the saved times or frame numbers, never from the saved cut-out indices (check 4);
-   - the known-asteroid O − C table per dataset (check 2), from the `offsets` command;
-   - the record of each known-object search, with the DAD line;
-   - reproducibility: version and git commit, the detection settings, checksums of the exported files.
-2. **The CCD S24 offset** (check 2). 63655 (2001 QV113) is about 0.27″, 0.27″ off on every frame on 28 Aug 2022. A01's 27 Aug positions, also on S24, sit +0.25″ in RA. Look for a local plate-correction error or a blend; explain it in the pack, or fix it and measure again.
-3. **Click through the window** once the machine is free. Its dialogs have not been run since SP-29; only its input, assembly and export were checked, headless. Check:
-   - the moving bar while magnitudes are measured, and the line after it;
-   - the *Wait* / *Go on without magnitudes* question on **Copy**, **Save .psv…**, **Test with the MPC…** and **Export evidence pack…**;
-   - the note for a weak sub-stack left out;
-   - a pack with a linked recovery report (its found-night section), and the programs from `mpc_context.json`.
-4. **Rebuild both packs once**, into new folders, when the machine is free; the 12 Dec packs stay as the baseline. Then:
-   - compare before and after: every change to a position, magnitude or orbit (acceptance);
-   - look again at the sub-stacks with SNR 5–8 (A11 on 1 Nov; check 1).
-5. **Check 7** on the rebuilt ADES files: the schema check and the MPC test service. Record the submission IDs and the files' checksums in the packs.
+**Window click-through (2026-12-14).** Verified on an isolated scratch copy with in-memory settings and preferences: indeterminate progress bar + `"Measuring magnitudes…"` and completed summary line; `"Wait"` / `"Go on without magnitudes"` dialog on **Copy**, **Save .psv…**, **Test with the MPC…**, and **Export evidence pack…**; weak sub-stack note and exclusion for `FM1` (SNR 1.3); and **Export evidence pack…** with a linked recovery report and `mpc_context.json` producing the found-night section, programs/observers, provenance table, O − C table, expanded checks, PDF, and checksums.
+
+**Before/after comparison against the untouched 12 Dec 2026 baseline:**
+- **Positions removed (3 weak sub-stacks, Check 1):** `2024B-416996` drops from 51 → 48 positions (`A07` 2024-11-03 03:43:00 SNR 1.3; `A08` 2024-11-01 02:20:38 SNR 4.1 and 03:42:56 SNR −1.0). `DEEP_2019A-0337` stays at 44 positions (0 added, 0 removed). Total across both packs: 95 → 92 positions.
+- **Position shifts (from refitted `plate_correction.json`, `8cf00ff`):**
+  - `2024B-416996`: all 48 retained positions shift by `0.004″–0.063″` (median `0.017″`).
+  - `DEEP_2019A-0337`: 35 positions shift by `0.005″–0.103″`; `A01`'s 6 positions on 24 Aug (`S29`, previously cubic-overfit on 30 stars) shift by `0.209″–0.243″`, and `A01`'s 3 positions on 27 Aug (`S24` top edge) shift by `0.128″–0.134″`, cutting `A01`'s 27 Aug orbit residuals from `+0.18–0.29″` to `+0.03–0.12″` and its 5-night largest offset from `0.29″` to `0.14″` (`RMS 0.06″ → 0.05″`).
+- **Magnitudes (Check 3):** `A08` 2024-11-01 00:58:35 (i, sole reportable position on that night) loses its magnitude (`23.83 → none`). Retained magnitudes move by up to `0.42 mag` in `2024B-416996` (`A09` 3 Nov 03:29:14 `+0.42`, `A07` 3 Nov 00:55:29 `−0.38`) and up to `0.31 mag` in `DEEP_2019A-0337` (`A03` 28 Aug 07:50:18 `+0.31`); all medians are now reported per filter.
+- **Orbits (12 Dec → 14 Dec):**
+  - `A01`: `a 3.11 → 3.09`, `e 0.066 → 0.045`, `i 8.27° → 8.52°`, `RMS 0.06″ → 0.05″`, `max 0.29″ → 0.14″`
+  - `A03`: unchanged (`a 2.67`, `e 0.199`, `i 11.04°`, `RMS 0.10″`, `max 0.18″`)
+  - `A05`: `a 2.61`, `e 0.101`, `i 2.38°`, `RMS 0.06″ → 0.05″`, `max 0.12″ → 0.11″`
+  - `B02`: unchanged (`a 2.64`, `e 0.043`, `i 0.82°`, `RMS 0.10″`, `max 0.22″`)
+  - `A07`: `a 2.40 → 2.44`, `e 0.068 → 0.052`, `i 2.42° → 2.39°`, `RMS 0.12″`, `max 0.42″ → 0.41″`
+  - `A08`: `a 3.08 → 3.19`, `e 0.110 → 0.116`, `i 2.80° → 2.75°`, `RMS 0.11″`, `max 0.33″ → 0.31″`
+  - `A09`: unchanged (`a 2.41`, `e 0.145`, `i 2.26°`, `RMS 0.17″`, `max 0.48″`)
+  - `A10`: unchanged (`a 2.60`, `e 0.028`, `i 1.53°`, `RMS 0.10″`, `max 0.22″`)
+  - `A11`: `a 2.44 → 2.50`, `e 0.111 → 0.124`, `i 7.85° → 7.76°`, `RMS 0.09″ → 0.10″`, `max 0.24″ → 0.25″`
+- **A11 1 Nov sub-stacks (SNR 5–8 visual check):** Inspected all 6 sub-stack PNGs in the rebuilt pack: all three `r` sub-stacks (S/N 7.5–7.6) and the first and third `i` sub-stacks (S/N 8.7, 7.9) show clean detections centred on the crosshairs; the middle `i` sub-stack (02:20:38 UTC, S/N 5.8) is the faintest (`−0.25″, +0.04″` from orbit, ~1.8σ) and now directly inspectable in the pack.
 
 Not part of this work: a real MPC submission, or any contact with the observing teams.
 
-**Deferred or left out (proposed):** injection–recovery tests; statistical-ranging orbit uncertainties; residual maps against detector position; differential chromatic refraction; trailing losses (15–20″/h over 150 s is under 1″, small next to the seeing); Gaia XP synthetic photometry or any other photometric redesign; running more of the 62 CCDs before these nine are settled.
+**Deferred or left out:** manual DECam Asteroid Database (DAD) re-check; injection–recovery tests; statistical-ranging orbit uncertainties; residual maps against detector position; differential chromatic refraction; trailing losses; Gaia XP synthetic photometry; running more of the 62 CCDs before these nine are settled.
 
 ### Evidence to add to the packs
 
