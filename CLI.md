@@ -431,8 +431,9 @@ Each observation gets a magnitude in Gaia G (ADES `mag`, `rmsMag`, `band` G and 
 
 ```
 spacepixels-cli evidence --object <name,...> --out <folder> [--title <text>] [--subtitle <text>] [--by <text>]
-                         [--about <file.txt>] [--frames <n>] [--ffmpeg <program>] [--browser <program>]
-                         [--no-video] [--no-pdf] [--check-schema] [--test-mpc <e-mail>] [--workspace <folder>]
+                         [--about <file.txt>] [--offsets <[label=]file.json>]... [--frames <n>] [--ffmpeg <program>]
+                         [--browser <program>] [--no-video] [--no-pdf] [--check-schema] [--test-mpc <e-mail>]
+                         [--workspace <folder>]
 ```
 
 Writes an evidence pack of linked objects (see [`object`](#object)) into the folder: what the people whose data the objects were found in, or anyone checking a report, need to judge them. Every file's name starts with the folder's name:
@@ -445,7 +446,7 @@ Writes an evidence pack of linked objects (see [`object`](#object)) into the fol
 
 The pictures follow the orbit fitted to the object's detections and places, through each session's plate solution, on up to `--frames` frames a night (40, spread evenly). Each frame is shifted by whole pixels; each stack leaves out every pixel's highest and lowest value from five frames on, so cosmic-ray hits do not show, and shows the cores of bright stars, which do not subtract cleanly, as background. The static sky is each pixel's median over the frames; when the object moves less than four star widths over them, or there are fewer than three, that median would hold the object too, so the third picture is left out with the reason, and the animation shows the frames as they are. A path longer than 800 pixels gets no animation. Pictures are 101 pixels across, with two ticks beside the object, a scale bar, and north and east.
 
-The checks come from what the workspace holds: the known-object checks of each detection's report (`identify`) and of the object's recovered visits (`identify --object`), with any known object that passes near but moves differently; the Isolated Tracklet File checks (`itf`); and the latest MPC test of each object (`export --test-mpc`). `--check-schema` and `--test-mpc` work as for `export`, on the pack's ADES file. `--title`, `--subtitle` and `--by` (default: the submitter in your settings) head the summary; `--about` adds paragraphs about the data from a text file, separated by blank lines.
+The checks come from what the workspace holds: the known-object checks of each detection's report (`identify`) and of the object's recovered visits (`identify --object`), with any known object that passes near but moves differently; the Isolated Tracklet File checks (`itf`); the latest MPC test of each object (`export --test-mpc`); and an absolute-astrometry table of known asteroids against JPL Horizons (O − C) per dataset, read from one or more `--offsets <[label=]file.json>` files written by [`offsets`](#offsets) (or computed directly from the detected sessions' saved Horizons predictions when `--offsets` is omitted). `--check-schema` and `--test-mpc` work as for `export`, on the pack's ADES file. `--title`, `--subtitle` and `--by` (default: the submitter in your settings) head the summary; `--about` adds paragraphs about the data from a text file, separated by blank lines.
 
 ```json
 { "schema": { "valid": true, "problems": [] },

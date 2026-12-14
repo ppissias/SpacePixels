@@ -184,18 +184,22 @@ final class Help {
                       kept in the objects' files for 'evidence'. Nothing is ever sent to the real MPC service.""";
             case "evidence": return """
                     evidence --object <name,...> --out <folder> [--title <text>] [--subtitle <text>] [--by <text>]
-                             [--about <file.txt>] [--frames <n>] [--ffmpeg <program>] [--browser <program>]
-                             [--no-video] [--no-pdf] [--check-schema] [--test-mpc <e-mail>] [--workspace <folder>]
+                             [--about <file.txt>] [--offsets <[label=]file.json>]... [--frames <n>] [--ffmpeg <program>]
+                             [--browser <program>] [--no-video] [--no-pdf] [--check-schema] [--test-mpc <e-mail>]
+                             [--workspace <folder>]
                       Writes an evidence pack of linked objects into the folder, for the people whose data they are in
                       or for a report: a summary (HTML, and PDF printed by Edge or Chrome when found), the ADES file
                       'export --object' would write, the positions with their offsets from the orbit (CSV), and per
                       object the three-way pictures of every night (stacked on the stars, along the motion, and with
-                      the static sky subtracted), the object on each night, an animated GIF per night and, with
-                      ffmpeg, an MP4; then a README and two zips, everything and the summary with the astrometry.
-                      Files are named after the folder. --frames: frames per night for the pictures (default 40,
-                      spread evenly). --about: paragraphs about the data, separated by blank lines. --by: who
-                      prepared it (default: the submitter in your settings). --check-schema and --test-mpc as for
-                      export; earlier tests recorded by export are listed too, with the known-object and ITF checks.""";
+                      the static sky subtracted), the object on each night, one labelled picture per reported sub-stack,
+                      an animated GIF per night and, with ffmpeg, an MP4; then a README and two zips, everything and
+                      the summary with the astrometry. Files are named after the folder. --frames: frames per night for
+                      the pictures (default 40, spread evenly). --about: paragraphs about the data, separated by blank
+                      lines. --offsets: one or more JSON files written by 'offsets' (repeatable, with optional dataset
+                      label) to include a known-asteroid O - C astrometry table; omitted, the pack summarises the
+                      detected sessions' saved Horizons predictions directly. --by: who prepared it (default: the
+                      submitter in your settings). --check-schema and --test-mpc as for export; earlier tests recorded
+                      by export are listed too, with the known-object and ITF checks.""";
             case "exclude": return """
                     exclude [<session>] [--folder <dir>] [--frames <n or file,...>] [--board <frame-check board>]
                             [--include] [--clear] [--workspace <folder>]

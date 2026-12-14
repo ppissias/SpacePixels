@@ -65,12 +65,37 @@ public final class EvidencePack {
     private EvidencePack() { }
 
     /**
+     * One mode's (single frames or sub-stacks) known-asteroid O − C statistics against JPL Horizons: position count,
+     * distinct known objects, mean and RMS in RA·cos(Dec) and Dec (arcseconds), median total offset, and outlier count.
+     */
+    public record OffsetStats(int positions, int objects, double meanRaArcsec, double meanDecArcsec,
+                              double rmsRaArcsec, double rmsDecArcsec, double medianTotalArcsec, int outliers) { }
+
+    /**
+     * One dataset's known-asteroid O − C summary against JPL Horizons (from {@code offsets}): its dataset label,
+     * single-frame statistics and sub-stack statistics (either may be null when none were measured).
+     */
+    public record DatasetOffsets(String dataset, OffsetStats singleFrames, OffsetStats subStacks) { }
+
+    /**
      * A pack: its {@code key} (the start of every file's name), title and subtitle, who prepared it ({@code preparedBy},
      * e.g. a name and an e-mail address) with which software, paragraphs about the data, its objects, the ADES file's
-     * text, the checks made and general notes (each an HTML-free sentence or paragraph).
+     * text, the checks made, general notes (each an HTML-free sentence or paragraph), and optional known-asteroid
+     * O − C astrometric checks per dataset.
      */
     public record Pack(String key, String title, String subtitle, String preparedBy, String software, List<String> about,
-                       List<ObjectEvidence> objects, String ades, List<String> checks, List<String> notes) { }
+                       List<ObjectEvidence> objects, String ades, List<String> checks, List<String> notes,
+                       List<DatasetOffsets> offsets) {
+        public Pack {
+            offsets = offsets == null ? List.of() : List.copyOf(offsets);
+        }
+
+        /** Convenience constructor without a known-asteroid O − C table. */
+        public Pack(String key, String title, String subtitle, String preparedBy, String software, List<String> about,
+                    List<ObjectEvidence> objects, String ades, List<String> checks, List<String> notes) {
+            this(key, title, subtitle, preparedBy, software, about, objects, ades, checks, notes, List.of());
+        }
+    }
 
     /** A preliminary orbit: semi-major axis, eccentricity, inclination, epoch (ISO date) and the fit's RMS in arcseconds. */
     public record Orbit(double aAu, double e, double iDegrees, String epoch, double rmsArcsec) { }
@@ -741,10 +766,16 @@ public final class EvidencePack {
                 detection, the predicted path is searched directly in the frames; a place found there is compared with
                 control places beside it.</li></ul>
                 """);
-        if (!pack.checks().isEmpty()) {
-            h.append("<h2>Checks</h2><ul>");
-            for (String c : pack.checks()) h.append("<li>").append(esc(c)).append("</li>");
-            h.append("</ul>\n");
+        if (!pack.checks().isEmpty() || !pack.offsets().isEmpty()) {
+            h.append("<h2>Checks</h2>");
+            if (!pack.checks().isEmpty()) {
+                h.append("<ul>");
+                for (String c : pack.checks()) h.append("<li>").append(esc(c)).append("</li>");
+                h.append("</ul>\n");
+            }
+            if (!pack.offsets().isEmpty()) {
+                appendOffsets(h, pack.offsets());
+            }
         }
         if (!pack.notes().isEmpty()) {
             h.append("<h2>Notes</h2><ul>");
@@ -788,6 +819,38 @@ public final class EvidencePack {
 
     private static String num(Object text) {
         return "<td class=\"n\">" + esc(String.valueOf(text)) + "</td>";
+    }
+
+    /** Known-asteroid O − C table (observed minus JPL Horizons) per dataset, under Checks. */
+    private static void appendOffsets(StringBuilder h, List<DatasetOffsets> offsets) {
+        h.append("<h3>Absolute astrometry: known asteroids vs JPL Horizons (O − C)</h3>"
+                + "<table><tr><th>Dataset</th><th class=\"n\">Single frames</th><th class=\"n\">Mean (RA, Dec)</th>"
+                + "<th class=\"n\">RMS (RA, Dec)</th><th class=\"n\">Sub-stacks</th><th class=\"n\">Mean (RA, Dec)</th>"
+                + "<th class=\"n\">RMS (RA, Dec)</th></tr>\n");
+        for (DatasetOffsets d : offsets) {
+            h.append("<tr><td>").append(esc(d.dataset())).append("</td>");
+            appendOffsetCells(h, d.singleFrames());
+            appendOffsetCells(h, d.subStacks());
+            h.append("</tr>\n");
+        }
+        h.append("</table><div class=\"cap\">Observed minus computed (O − C) offsets of known asteroids with JPL Horizons "
+                + "orbits (prediction 3σ ≤ 1.0″), measured with the same reduction as the reported objects. Offsets are in "
+                + "RA·cos(Dec) and Dec; RMS is about zero (includes the mean).</div>\n");
+    }
+
+    private static void appendOffsetCells(StringBuilder h, OffsetStats s) {
+        if (s == null || s.positions() <= 0) {
+            h.append(num("–")).append(num("–")).append(num("–"));
+            return;
+        }
+        String count = s.positions() + " (" + s.objects() + (s.objects() == 1 ? " object)" : " objects)");
+        double meanRa = Math.abs(s.meanRaArcsec()) < 0.005 ? 0.0 : s.meanRaArcsec();
+        double meanDec = Math.abs(s.meanDecArcsec()) < 0.005 ? 0.0 : s.meanDecArcsec();
+        String mean = Double.isFinite(meanRa) && Double.isFinite(meanDec)
+                ? String.format(Locale.ROOT, "%+.2f″, %+.2f″", meanRa, meanDec) : "–";
+        String rms = Double.isFinite(s.rmsRaArcsec()) && Double.isFinite(s.rmsDecArcsec())
+                ? String.format(Locale.ROOT, "%.2f″, %.2f″", s.rmsRaArcsec(), s.rmsDecArcsec()) : "–";
+        h.append(num(count)).append(num(mean)).append(num(rms));
     }
 
     private static double arcDays(ObjectEvidence o) {

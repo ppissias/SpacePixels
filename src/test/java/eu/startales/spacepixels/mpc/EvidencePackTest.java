@@ -245,4 +245,26 @@ public class EvidencePackTest {
             assertTrue(full.getEntry("TEST/images/A03/A03_substack_02_2024-11-01_034256.png") != null);
         }
     }
+
+    /** Known-asteroid O − C statistics render as a table under Checks for each dataset. */
+    @Test
+    public void knownAsteroidOffsetsTableAppearsUnderChecks() throws Exception {
+        var base = pack();
+        List<EvidencePack.DatasetOffsets> offsets = List.of(
+                new EvidencePack.DatasetOffsets("2024 r",
+                        new EvidencePack.OffsetStats(264, 7, -0.01, 0.01, 0.08, 0.09, 0.09, 0),
+                        new EvidencePack.OffsetStats(30, 7, -0.02, 0.02, 0.04, 0.04, 0.05, 0)),
+                new EvidencePack.DatasetOffsets("2024 i",
+                        new EvidencePack.OffsetStats(137, 5, -0.01, 0.00, 0.10, 0.07, 0.08, 0),
+                        null));
+        var pack = new EvidencePack.Pack(base.key(), base.title(), base.subtitle(), base.preparedBy(), base.software(), base.about(),
+                base.objects(), base.ades(), base.checks(), base.notes(), offsets);
+        File folder = temporary.newFolder("OFFSETS");
+        EvidencePack.write(pack, folder, new EvidencePack.Tools(null, null));
+        String html = Files.readString(new File(folder, "TEST_summary.html").toPath(), StandardCharsets.UTF_8);
+        assertTrue(html.contains("Absolute astrometry: known asteroids vs JPL Horizons (O − C)"));
+        assertTrue(html.contains("2024 r") && html.contains("264 (7 objects)") && html.contains("-0.01″, +0.01″")
+                && html.contains("0.08″, 0.09″") && html.contains("30 (7 objects)") && html.contains("0.04″, 0.04″"));
+        assertTrue(html.contains("2024 i") && html.contains("137 (5 objects)"));
+    }
 }

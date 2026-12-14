@@ -7,6 +7,9 @@
  */
 package eu.startales.spacepixels.mpc;
 
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import eu.startales.spacepixels.board.BoardFrames;
 import eu.startales.spacepixels.evidence.EvidencePictures;
 import eu.startales.spacepixels.evidence.FileFrames;
@@ -16,13 +19,19 @@ import eu.startales.spacepixels.fits.FitsFileInformation;
 import eu.startales.spacepixels.fits.FitsImportService;
 import eu.startales.spacepixels.fits.ObservingSite;
 import eu.startales.spacepixels.preparation.PreparedFolders;
+import eu.startales.spacepixels.solarsystem.SolarSystemObjects;
+import eu.startales.spacepixels.solarsystem.SolarSystemStore;
 
 import java.io.File;
+import java.io.IOException;
 import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -724,6 +733,118 @@ public final class EvidenceAssembly {
         itf.append(".");
         out.add(itf.toString());
         return out;
+    }
+
+    /**
+     * Reads one dataset's known-asteroid O − C summary from a JSON file written by {@code spacepixels-cli offsets}.
+     * When {@code label} is null or blank, uses the single session name when only one session is in the file, else the
+     * file's name without {@code .json}.
+     *
+     * @throws IOException when the file cannot be read or does not contain a {@code summary} object
+     */
+    public static EvidencePack.DatasetOffsets readOffsets(String label, File jsonFile) throws IOException {
+        if (jsonFile == null || !jsonFile.isFile()) {
+            throw new IOException("Offsets file not found: " + jsonFile);
+        }
+        String text = Files.readString(jsonFile.toPath(), StandardCharsets.UTF_8);
+        JsonElement parsed = JsonParser.parseString(text);
+        if (!parsed.isJsonObject()) throw new IOException(jsonFile.getName() + " is not a JSON object.");
+        JsonObject root = parsed.getAsJsonObject();
+        JsonObject summary = root.has("summary") && root.get("summary").isJsonObject()
+                ? root.getAsJsonObject("summary") : null;
+        if (summary == null) throw new IOException(jsonFile.getName() + " has no 'summary' section from 'offsets'.");
+        String dataset = label == null || label.isBlank() ? inferOffsetsLabel(root, jsonFile) : label.strip();
+        EvidencePack.OffsetStats single = parseOffsetStats(summary.get("singleFrames"));
+        EvidencePack.OffsetStats stacks = parseOffsetStats(summary.get("subStacks"));
+        return new EvidencePack.DatasetOffsets(dataset, single, stacks);
+    }
+
+    private static String inferOffsetsLabel(JsonObject root, File jsonFile) {
+        if (root.has("sessions") && root.get("sessions").isJsonArray()) {
+            var arr = root.getAsJsonArray("sessions");
+            if (arr.size() == 1 && arr.get(0).isJsonObject() && arr.get(0).getAsJsonObject().has("name")) {
+                String name = arr.get(0).getAsJsonObject().get("name").getAsString();
+                if (name != null && !name.isBlank()) return name;
+            }
+        }
+        String name = jsonFile.getName();
+        return name.toLowerCase(Locale.ROOT).endsWith(".json") ? name.substring(0, name.length() - 5) : name;
+    }
+
+    private static EvidencePack.OffsetStats parseOffsetStats(JsonElement element) {
+        if (element == null || !element.isJsonObject()) return null;
+        JsonObject o = element.getAsJsonObject();
+        int positions = jsonInt(o, "positions");
+        if (positions <= 0) return null;
+        int objects = jsonInt(o, "objects");
+        int outliers = o.has("outliers") && o.get("outliers").isJsonArray() ? o.getAsJsonArray("outliers").size() : 0;
+        return new EvidencePack.OffsetStats(positions, objects,
+                jsonDouble(o, "meanRaArcsec"), jsonDouble(o, "meanDecArcsec"),
+                jsonDouble(o, "rmsRaArcsec"), jsonDouble(o, "rmsDecArcsec"),
+                jsonDouble(o, "medianTotalArcsec"), outliers);
+    }
+
+    private static int jsonInt(JsonObject o, String key) {
+        return o.has(key) && o.get(key).isJsonPrimitive() && o.get(key).getAsJsonPrimitive().isNumber()
+                ? o.get(key).getAsInt() : 0;
+    }
+
+    private static double jsonDouble(JsonObject o, String key) {
+        return o.has(key) && o.get(key).isJsonPrimitive() && o.get(key).getAsJsonPrimitive().isNumber()
+                ? o.get(key).getAsDouble() : Double.NaN;
+    }
+
+    /**
+     * Computes lightweight known-asteroid O − C summaries (single frames and any already-saved faint-mover sub-stacks;
+     * no FITS pixel reads) for the distinct sessions of {@code reportFolders} that have saved Horizons predictions and
+     * known objects. Recovery reports are skipped.
+     */
+    public static List<EvidencePack.DatasetOffsets> offsetsFromReports(Collection<File> reportFolders,
+                                                                       String latitude, String longitude, String altitude) {
+        if (reportFolders == null || reportFolders.isEmpty()) return List.of();
+        Map<String, List<File>> bySession = new LinkedHashMap<>();
+        Set<File> seen = new LinkedHashSet<>();
+        for (File folder : reportFolders) {
+            if (folder == null || !folder.isDirectory()) continue;
+            File abs = folder.getAbsoluteFile();
+            if (!seen.add(abs) || RecoveryReport.load(abs) != null) continue;
+            bySession.computeIfAbsent(session(abs), k -> new ArrayList<>()).add(abs);
+        }
+        List<EvidencePack.DatasetOffsets> out = new ArrayList<>();
+        for (var entry : bySession.entrySet()) {
+            File prepared = entry.getValue().getFirst().getParentFile();
+            SolarSystemObjects predictions = prepared == null ? null : SolarSystemStore.load(prepared);
+            if (predictions == null) continue;
+            List<KnownOffsets.Offset> offsets = new ArrayList<>();
+            for (File folder : entry.getValue()) {
+                try {
+                    NightLinks.Night night = NightLinks.open(folder, latitude, longitude, altitude);
+                    for (ReportedObjects.ReportedObject o : night.report().objects()) {
+                        if (!ReportedObjects.KNOWN.equals(o.status())) continue;
+                        SolarSystemObjects.Body body = KnownOffsets.body(predictions, o.names());
+                        if (body == null || body.orbitSolution == null) continue;
+                        List<MpcObservation> reported = night.observations(o);
+                        if (reported.isEmpty()) continue;
+                        offsets.addAll(KnownOffsets.offsets(o.id(), body, reported, !o.measured()));
+                    }
+                } catch (Exception ignored) { /* best-effort check */ }
+            }
+            EvidencePack.OffsetStats single = toOffsetStats(offsets.stream().filter(o -> !o.subStack()).toList());
+            EvidencePack.OffsetStats stacks = toOffsetStats(offsets.stream().filter(KnownOffsets.Offset::subStack).toList());
+            if (single != null || stacks != null) {
+                out.add(new EvidencePack.DatasetOffsets(entry.getKey(), single, stacks));
+            }
+        }
+        return out;
+    }
+
+    private static EvidencePack.OffsetStats toOffsetStats(List<KnownOffsets.Offset> offsets) {
+        if (offsets.isEmpty()) return null;
+        KnownOffsets.Summary s = KnownOffsets.summarize(offsets);
+        if (s.count() <= 0) return null;
+        int objects = (int) offsets.stream().filter(KnownOffsets.Offset::predictionGood).map(KnownOffsets.Offset::name).distinct().count();
+        return new EvidencePack.OffsetStats(s.count(), objects, s.meanRaArcsec(), s.meanDecArcsec(),
+                s.rmsRaArcsec(), s.rmsDecArcsec(), s.medianTotalArcsec(), s.outliers().size());
     }
 
     /** Up to {@code max} of the frames, spread evenly from the first to the last. */

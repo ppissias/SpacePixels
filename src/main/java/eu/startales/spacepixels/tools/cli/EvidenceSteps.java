@@ -51,7 +51,13 @@ final class EvidenceSteps {
 
     /** What the command was asked for. */
     record Request(List<String> names, File out, String title, String subtitle, String by, File about, int frames,
-                   File ffmpeg, File browser, boolean video, boolean pdf, boolean checkSchema, String testEmail) { }
+                   File ffmpeg, File browser, boolean video, boolean pdf, boolean checkSchema, String testEmail,
+                   List<String> offsetSpecs) {
+        Request(List<String> names, File out, String title, String subtitle, String by, File about, int frames,
+                File ffmpeg, File browser, boolean video, boolean pdf, boolean checkSchema, String testEmail) {
+            this(names, out, title, subtitle, by, about, frames, ffmpeg, browser, video, pdf, checkSchema, testEmail, List.of());
+        }
+    }
 
     /** Writes the evidence pack and lists what it holds and what was left out. */
     static Map<String, Object> evidence(Workspace workspace, Request request, PrintStream log) throws Exception {
@@ -129,13 +135,15 @@ final class EvidenceSteps {
         }
         Map<String, List<Map<String, Object>>> weak = new LinkedHashMap<>();
         for (int i = 0; i < parts.size(); i++) weak.put(request.names().get(i), parts.get(i).subStacksLeftOut());
+        List<EvidencePack.DatasetOffsets> offsets = resolveOffsets(workspace, request, objects);
+        if (!offsets.isEmpty()) result.put("knownOffsets", offsets.stream().map(EvidenceSteps::describeOffsets).toList());
         List<String> notes = EvidenceAssembly.packNotes(objects, weak, magnitudesLeftOut);
         List<String> about = request.about() == null ? List.of() : paragraphs(Files.readString(request.about().toPath(), StandardCharsets.UTF_8));
         String by = request.by() != null ? request.by() : MpcExport.context(workspace.config()).submitter();
         String title = request.title() != null ? request.title() : "Evidence for " + String.join(", ", request.names());
         var pack = new EvidencePack.Pack(key, title, request.subtitle(), by,
                 "SpacePixels " + BuildInfo.version("spacepixels") + " (https://github.com/ppissias/SpacePixels)", about,
-                objects, ades, checks, notes);
+                objects, ades, checks, notes, offsets);
         File ffmpeg = request.video() ? EvidencePack.findFfmpeg(request.ffmpeg()) : null;
         File browser = request.pdf() ? EvidencePack.findBrowser(request.browser()) : null;
         EvidencePack.Written written = EvidencePack.write(pack, request.out(), new EvidencePack.Tools(ffmpeg, browser));
@@ -259,5 +267,62 @@ final class EvidenceSteps {
             found.add(new EvidenceAssembly.FoundCheck(v.session, v.knownObjectsChecked, v.knownCheckedUtc, v.agreeingKnown));
         }
         return EvidenceAssembly.knownObjectChecks(name, o, detected, found);
+    }
+
+    /**
+     * Resolves known-asteroid O − C datasets for the pack: from explicit {@code --offsets} JSON files when supplied
+     * (each {@code [label=]<file.json>}), else automatically from the detection reports of the objects in the pack.
+     */
+    private static List<EvidencePack.DatasetOffsets> resolveOffsets(Workspace workspace, Request request,
+                                                                    List<EvidencePack.ObjectEvidence> objects) throws Exception {
+        if (request.offsetSpecs() != null && !request.offsetSpecs().isEmpty()) {
+            List<EvidencePack.DatasetOffsets> out = new ArrayList<>();
+            for (String spec : request.offsetSpecs()) {
+                if (spec == null || spec.isBlank()) continue;
+                int eq = spec.indexOf('=');
+                String label = eq > 0 ? spec.substring(0, eq).strip() : null;
+                File file = new File(eq > 0 ? spec.substring(eq + 1).strip() : spec.strip());
+                try {
+                    out.add(EvidenceAssembly.readOffsets(label, file));
+                } catch (Exception bad) {
+                    throw new CliException(CliException.INVALID_INPUT, "--offsets " + spec + ": " + bad.getMessage());
+                }
+            }
+            return out;
+        }
+        Set<File> reports = new LinkedHashSet<>();
+        for (int i = 0; i < request.names().size(); i++) {
+            var target = LinkedObjects.target(workspace, List.of(), request.names().get(i));
+            Set<String> inPack = new TreeSet<>();
+            for (var n : objects.get(i).nights()) inPack.add(n.session());
+            for (String key : target.keys()) {
+                int slash = key.indexOf('/'), hash = key.indexOf('#');
+                String session = key.substring(0, slash), report = key.substring(slash + 1, hash);
+                if (!inPack.contains(session)) continue;
+                reports.add(new File(workspace.sessions(List.of(session)).getFirst().prepared(), report));
+            }
+        }
+        var s = workspace.settings();
+        return EvidenceAssembly.offsetsFromReports(reports, s.latitude, s.longitude, s.altitude);
+    }
+
+    /** One dataset's O − C summary for the command's JSON output. */
+    private static Map<String, Object> describeOffsets(EvidencePack.DatasetOffsets d) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("dataset", d.dataset());
+        if (d.singleFrames() != null) m.put("singleFrames", describeOffsetStats(d.singleFrames()));
+        if (d.subStacks() != null) m.put("subStacks", describeOffsetStats(d.subStacks()));
+        return m;
+    }
+
+    private static Map<String, Object> describeOffsetStats(EvidencePack.OffsetStats s) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("positions", s.positions());
+        m.put("objects", s.objects());
+        m.put("meanRaArcsec", WorkspaceSession.round(s.meanRaArcsec()));
+        m.put("meanDecArcsec", WorkspaceSession.round(s.meanDecArcsec()));
+        m.put("rmsRaArcsec", WorkspaceSession.round(s.rmsRaArcsec()));
+        m.put("rmsDecArcsec", WorkspaceSession.round(s.rmsDecArcsec()));
+        return m;
     }
 }

@@ -1,8 +1,13 @@
 package eu.startales.spacepixels.mpc;
 
 import eu.startales.spacepixels.fits.FitsFileInformation;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
@@ -10,6 +15,7 @@ import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 
 /**
  * Tests {@link EvidenceAssembly} provenance extraction: per-position S/N, source-frame matching by saved mid-exposure
@@ -17,6 +23,7 @@ import static org.junit.Assert.assertNotNull;
  */
 public class EvidenceAssemblyTest {
     private static final long START = Instant.parse("2024-11-01T00:00:00Z").toEpochMilli();
+    @Rule public final TemporaryFolder temporary = new TemporaryFolder();
 
     /** A sub-stack whose session had a QC-rejected frame in the middle matches its exact kept path frames by time. */
     @Test
@@ -109,5 +116,56 @@ public class EvidenceAssemblyTest {
         List<FitsFileInformation> recFrames = EvidenceAssembly.framesOf(recoveryObs, files, recSrc);
         assertEquals(List.of("frame_1.fit", "frame_2.fit"),
                 recFrames.stream().map(f -> EvidenceAssembly.sourceFrame(f).fileName()).toList());
+    }
+
+    /** Offsets JSON written by {@code spacepixels-cli offsets} parses single-frame and sub-stack summaries cleanly. */
+    @Test
+    public void readsOffsetsSummaryJson() throws Exception {
+        File json = temporary.newFile("2024_r.json");
+        Files.writeString(json.toPath(), """
+                {
+                  "command": "offsets",
+                  "sessions": [ { "name": "2024-11-01_tracking1_r_N4" }, { "name": "2024-11-03_tracking2_r_N4" } ],
+                  "summary": {
+                    "singleFrames": {
+                      "positions": 264, "objects": 7,
+                      "meanRaArcsec": -0.01, "meanDecArcsec": 0.01,
+                      "rmsRaArcsec": 0.08, "rmsDecArcsec": 0.09,
+                      "medianTotalArcsec": 0.09, "outliers": []
+                    },
+                    "subStacks": {
+                      "positions": 30, "objects": 7,
+                      "meanRaArcsec": -0.02, "meanDecArcsec": 0.02,
+                      "rmsRaArcsec": 0.04, "rmsDecArcsec": 0.04,
+                      "medianTotalArcsec": 0.05, "outliers": []
+                    }
+                  }
+                }
+                """, StandardCharsets.UTF_8);
+        EvidencePack.DatasetOffsets named = EvidenceAssembly.readOffsets("2024 r", json);
+        assertEquals("2024 r", named.dataset());
+        assertEquals(264, named.singleFrames().positions());
+        assertEquals(7, named.singleFrames().objects());
+        assertEquals(-0.01, named.singleFrames().meanRaArcsec(), 1e-9);
+        assertEquals(30, named.subStacks().positions());
+        assertEquals(0.04, named.subStacks().rmsDecArcsec(), 1e-9);
+
+        EvidencePack.DatasetOffsets inferred = EvidenceAssembly.readOffsets(null, json);
+        assertEquals("2024_r", inferred.dataset());
+
+        File singleOnly = temporary.newFile("single.json");
+        Files.writeString(singleOnly.toPath(), """
+                {
+                  "sessions": [ { "name": "2024-11-01_tracking1_i_N4" } ],
+                  "summary": {
+                    "singleFrames": { "positions": 137, "objects": 5, "meanRaArcsec": -0.01, "meanDecArcsec": 0.0,
+                                      "rmsRaArcsec": 0.10, "rmsDecArcsec": 0.07, "medianTotalArcsec": 0.08, "outliers": [] }
+                  }
+                }
+                """, StandardCharsets.UTF_8);
+        EvidencePack.DatasetOffsets one = EvidenceAssembly.readOffsets(null, singleOnly);
+        assertEquals("2024-11-01_tracking1_i_N4", one.dataset());
+        assertEquals(137, one.singleFrames().positions());
+        assertNull(one.subStacks());
     }
 }

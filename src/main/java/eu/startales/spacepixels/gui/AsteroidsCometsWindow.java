@@ -1210,6 +1210,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                 List<EvidencePack.ObjectEvidence> evidence = new ArrayList<>();
                 List<String> checks = new ArrayList<>();
                 PrintStream quiet = new PrintStream(java.io.OutputStream.nullOutputStream(), true, java.nio.charset.StandardCharsets.UTF_8);
+                List<File> reportFolders = new ArrayList<>();
                 for (PackObject p : packObjects) {
                     var input = ReportEvidence.input(p.name(), p.tracklets(), p.nights(), p.ownNights(), p.orbit(), packMagnitudes,
                             latitude, longitude, altitude, cloudLimit);
@@ -1217,11 +1218,13 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                     if (o.orbit() == null) o = withNotes(o, p.ownNotes());
                     evidence.add(o);
                     checks.addAll(ReportEvidence.knownObjectChecks(p.name(), o, p.nights()));
+                    for (var n : p.nights()) reportFolders.add(n.report());
                 }
+                List<EvidencePack.DatasetOffsets> offsets = EvidenceAssembly.offsetsFromReports(reportFolders, latitude, longitude, altitude);
                 List<String> notes = EvidenceAssembly.packNotes(evidence, weakSubStacks, colourLeftOut);
                 var pack = new EvidencePack.Pack(folder.getName(), packTitle, packSubtitle, preparedBy,
                         "SpacePixels " + eu.startales.spacepixels.util.BuildInfo.version("spacepixels")
-                                + " (https://github.com/ppissias/SpacePixels)", List.of(), evidence, ades, checks, notes);
+                                + " (https://github.com/ppissias/SpacePixels)", List.of(), evidence, ades, checks, notes, offsets);
                 return EvidencePack.write(pack, folder, new EvidencePack.Tools(EvidencePack.findFfmpeg(null),
                         EvidencePack.findBrowser(null)));
             }

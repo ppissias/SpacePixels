@@ -318,7 +318,7 @@ public final class SpacePixelsCli {
                         a.option("subtitle"), a.option("by"), a.option("about") == null ? null : new File(a.option("about")), frames,
                         a.option("ffmpeg") == null ? null : new File(a.option("ffmpeg")),
                         a.option("browser") == null ? null : new File(a.option("browser")), !a.flag("no-video"), !a.flag("no-pdf"),
-                        a.flag("check-schema"), a.option("test-mpc"));
+                        a.flag("check-schema"), a.option("test-mpc"), a.values("offsets"));
                 document.putAll(EvidenceSteps.evidence(workspace, request, log));
                 return CliException.OK;
             }
@@ -670,11 +670,12 @@ public final class SpacePixelsCli {
         }
     }
 
-    /** A command, its options ({@code --name value} or a flag) and its positional arguments (session names). */
-    record Arguments(String command, Map<String, String> options, List<String> positional) {
+    /** A command, its options ({@code --name value} or a flag), all values for repeated options, and its positional arguments. */
+    record Arguments(String command, Map<String, String> options, Map<String, List<String>> repeated, List<String> positional) {
         static Arguments parse(String[] args) {
             String command = null;
             Map<String, String> options = new HashMap<>();
+            Map<String, List<String>> repeated = new HashMap<>();
             List<String> positional = new ArrayList<>();
             for (int i = 0; i < args.length; i++) {
                 String arg = args[i];
@@ -691,7 +692,9 @@ public final class SpacePixelsCli {
                         if (i + 1 >= args.length) throw new CliException(CliException.INVALID_INPUT, "--" + name + " needs a value.");
                         value = args[++i];
                     }
-                    options.put(name, value == null ? "" : value);
+                    String stored = value == null ? "" : value;
+                    options.put(name, stored);
+                    repeated.computeIfAbsent(name, k -> new ArrayList<>()).add(stored);
                 } else if (command == null) {
                     command = arg.toLowerCase(Locale.ROOT);
                 } else {
@@ -699,7 +702,7 @@ public final class SpacePixelsCli {
                 }
             }
             // Trimmed: keys and names are often pasted from earlier output, with stray line ends.
-            return new Arguments(command, options, positional.stream().map(String::strip).filter(p -> !p.isEmpty()).toList());
+            return new Arguments(command, options, repeated, positional.stream().map(String::strip).filter(p -> !p.isEmpty()).toList());
         }
 
         /**
@@ -720,6 +723,12 @@ public final class SpacePixelsCli {
         }
 
         String option(String name) { return options.get(name); }
+
+        /** Every value passed for a repeatable option, in order; empty when not given. */
+        List<String> values(String name) {
+            List<String> list = repeated.get(name);
+            return list == null ? List.of() : List.copyOf(list);
+        }
 
         boolean flag(String name) { return options.containsKey(name); }
 
