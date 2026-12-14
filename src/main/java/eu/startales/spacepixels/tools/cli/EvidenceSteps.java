@@ -135,21 +135,23 @@ final class EvidenceSteps {
         }
         Map<String, List<Map<String, Object>>> weak = new LinkedHashMap<>();
         for (int i = 0; i < parts.size(); i++) weak.put(request.names().get(i), parts.get(i).subStacksLeftOut());
-        List<EvidencePack.DatasetOffsets> offsets = resolveOffsets(workspace, request, objects);
+        Set<File> detectedReports = detectedReports(workspace, request, objects);
+        List<EvidencePack.DatasetOffsets> offsets = resolveOffsets(workspace, request, detectedReports);
         if (!offsets.isEmpty()) result.put("knownOffsets", offsets.stream().map(EvidenceSteps::describeOffsets).toList());
+        List<EvidencePack.DetectionSettings> detectionSettings = EvidenceAssembly.detectionSettingsFromReports(detectedReports);
         List<String> notes = EvidenceAssembly.packNotes(objects, weak, magnitudesLeftOut);
         List<String> about = request.about() == null ? List.of() : paragraphs(Files.readString(request.about().toPath(), StandardCharsets.UTF_8));
         String by = request.by() != null ? request.by() : MpcExport.context(workspace.config()).submitter();
         String title = request.title() != null ? request.title() : "Evidence for " + String.join(", ", request.names());
-        var pack = new EvidencePack.Pack(key, title, request.subtitle(), by,
-                "SpacePixels " + BuildInfo.version("spacepixels") + " (https://github.com/ppissias/SpacePixels)", about,
-                objects, ades, checks, notes, offsets);
+        var pack = new EvidencePack.Pack(key, title, request.subtitle(), by, BuildInfo.softwareLabel(), about,
+                objects, ades, checks, notes, offsets, detectionSettings);
         File ffmpeg = request.video() ? EvidencePack.findFfmpeg(request.ffmpeg()) : null;
         File browser = request.pdf() ? EvidencePack.findBrowser(request.browser()) : null;
         EvidencePack.Written written = EvidencePack.write(pack, request.out(), new EvidencePack.Tools(ffmpeg, browser));
         result.put("folder", written.folder().getPath());
         result.put("datapack", written.full().getPath());
         result.put("summaryAndAstrometry", written.small().getPath());
+        result.put("checksums", written.checksums());
         result.put("objects", listed);
         List<String> leftOut = new ArrayList<>(written.leftOut());
         if (!request.video()) leftOut.add("Videos: not made (--no-video).");
@@ -269,12 +271,30 @@ final class EvidenceSteps {
         return EvidenceAssembly.knownObjectChecks(name, o, detected, found);
     }
 
+    /** Distinct detection report folders for the nights included in the pack. */
+    private static Set<File> detectedReports(Workspace workspace, Request request,
+                                             List<EvidencePack.ObjectEvidence> objects) throws Exception {
+        Set<File> reports = new LinkedHashSet<>();
+        for (int i = 0; i < request.names().size(); i++) {
+            var target = LinkedObjects.target(workspace, List.of(), request.names().get(i));
+            Set<String> inPack = new TreeSet<>();
+            for (var n : objects.get(i).nights()) inPack.add(n.session());
+            for (String key : target.keys()) {
+                int slash = key.indexOf('/'), hash = key.indexOf('#');
+                String session = key.substring(0, slash), report = key.substring(slash + 1, hash);
+                if (!inPack.contains(session)) continue;
+                reports.add(new File(workspace.sessions(List.of(session)).getFirst().prepared(), report));
+            }
+        }
+        return reports;
+    }
+
     /**
      * Resolves known-asteroid O − C datasets for the pack: from explicit {@code --offsets} JSON files when supplied
      * (each {@code [label=]<file.json>}), else automatically from the detection reports of the objects in the pack.
      */
     private static List<EvidencePack.DatasetOffsets> resolveOffsets(Workspace workspace, Request request,
-                                                                    List<EvidencePack.ObjectEvidence> objects) throws Exception {
+                                                                    Set<File> reports) throws Exception {
         if (request.offsetSpecs() != null && !request.offsetSpecs().isEmpty()) {
             List<EvidencePack.DatasetOffsets> out = new ArrayList<>();
             for (String spec : request.offsetSpecs()) {
@@ -289,18 +309,6 @@ final class EvidenceSteps {
                 }
             }
             return out;
-        }
-        Set<File> reports = new LinkedHashSet<>();
-        for (int i = 0; i < request.names().size(); i++) {
-            var target = LinkedObjects.target(workspace, List.of(), request.names().get(i));
-            Set<String> inPack = new TreeSet<>();
-            for (var n : objects.get(i).nights()) inPack.add(n.session());
-            for (String key : target.keys()) {
-                int slash = key.indexOf('/'), hash = key.indexOf('#');
-                String session = key.substring(0, slash), report = key.substring(slash + 1, hash);
-                if (!inPack.contains(session)) continue;
-                reports.add(new File(workspace.sessions(List.of(session)).getFirst().prepared(), report));
-            }
         }
         var s = workspace.settings();
         return EvidenceAssembly.offsetsFromReports(reports, s.latitude, s.longitude, s.altitude);

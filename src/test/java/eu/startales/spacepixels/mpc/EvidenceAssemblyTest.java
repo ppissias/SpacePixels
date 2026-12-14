@@ -231,4 +231,31 @@ public class EvidenceAssemblyTest {
         assertTrue(itf, itf.contains("checked 11 Dec 2026, snapshot 2026-12-11 19:27 UTC"));
         assertTrue(itf, itf.contains("no tracklet on its detected nights matches it"));
     }
+
+    /** Detection settings are collected once per detected session, skipping recovery reports. */
+    @Test
+    public void collectsDetectionSettingsFromDetectedReportsOnly() throws Exception {
+        File det = new File(temporary.getRoot(), "2024-11-01_r/prepared_1/detections_1");
+        File rec = new File(temporary.getRoot(), "2024-11-02_r/prepared_1/recovery_1");
+        assertTrue(det.mkdirs() && rec.mkdirs());
+        Files.writeString(new File(det, "detection_config.json").toPath(), """
+                { "detectionSigmaMultiplier": 2.75, "growSigmaMultiplier": 2.0, "minDetectionPixels": 9,
+                  "masterSigmaMultiplier": 1.5, "masterGrowSigmaMultiplier": 1.0, "masterMinDetectionPixels": 3,
+                  "starFwhmPixels": 4.89, "maxStarJitter": 2.25, "enableFaintMoverSearch": true, "faintMoverMinScore": 7.5 }
+                """, StandardCharsets.UTF_8);
+        Files.writeString(new File(det, "report-data.json").toPath(),
+                "{\"spacePixelsVersion\":\"2026.12-01\",\"jTransientVersion\":\"1.1.5\"}", StandardCharsets.UTF_8);
+        Files.writeString(new File(rec, "report-data.json").toPath(),
+                "{\"recovery\":{\"verdict\":\"found\"}}", StandardCharsets.UTF_8);
+        Files.writeString(new File(rec, "detection_config.json").toPath(), "{}", StandardCharsets.UTF_8);
+
+        List<EvidencePack.DetectionSettings> list = EvidenceAssembly.detectionSettingsFromReports(List.of(det, det, rec));
+        assertEquals(1, list.size());
+        var ds = list.getFirst();
+        assertEquals("2024-11-01_r", ds.session());
+        assertEquals("2024-11-01_r_detection_config.json", ds.fileName());
+        assertTrue(ds.summary(), ds.summary().contains("frame 2.75σ / grow 2.00σ / 9 px")
+                && ds.summary().contains("FWHM 4.89 px")
+                && ds.summary().contains("SpacePixels 2026.12-01 / JTransient 1.1.5"));
+    }
 }

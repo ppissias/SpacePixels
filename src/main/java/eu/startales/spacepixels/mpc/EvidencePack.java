@@ -13,6 +13,7 @@ import eu.startales.spacepixels.evidence.EvidencePictures;
 import eu.startales.spacepixels.evidence.MotionStacks;
 import eu.startales.spacepixels.fits.ObservingSite;
 import eu.startales.spacepixels.report.GifSequenceWriter;
+import eu.startales.spacepixels.util.BuildInfo;
 
 import javax.imageio.ImageIO;
 import javax.imageio.stream.FileImageOutputStream;
@@ -28,6 +29,7 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -78,22 +80,36 @@ public final class EvidencePack {
     public record DatasetOffsets(String dataset, OffsetStats singleFrames, OffsetStats subStacks) { }
 
     /**
+     * One session's saved detection settings ({@code detection_config.json}) included for reproducibility: the session
+     * name, file name inside {@code settings/}, raw JSON contents, and a concise human-readable summary of key settings.
+     */
+    public record DetectionSettings(String session, String fileName, String json, String summary) { }
+
+    /**
      * A pack: its {@code key} (the start of every file's name), title and subtitle, who prepared it ({@code preparedBy},
      * e.g. a name and an e-mail address) with which software, paragraphs about the data, its objects, the ADES file's
-     * text, the checks made, general notes (each an HTML-free sentence or paragraph), and optional known-asteroid
-     * O − C astrometric checks per dataset.
+     * text, the checks made, general notes (each an HTML-free sentence or paragraph), optional known-asteroid O − C
+     * astrometric checks per dataset, and per-session detection settings for reproducibility.
      */
     public record Pack(String key, String title, String subtitle, String preparedBy, String software, List<String> about,
                        List<ObjectEvidence> objects, String ades, List<String> checks, List<String> notes,
-                       List<DatasetOffsets> offsets) {
+                       List<DatasetOffsets> offsets, List<DetectionSettings> detectionSettings) {
         public Pack {
             offsets = offsets == null ? List.of() : List.copyOf(offsets);
+            detectionSettings = detectionSettings == null ? List.of() : List.copyOf(detectionSettings);
         }
 
-        /** Convenience constructor without a known-asteroid O − C table. */
+        /** Convenience constructor without detection settings. */
+        public Pack(String key, String title, String subtitle, String preparedBy, String software, List<String> about,
+                    List<ObjectEvidence> objects, String ades, List<String> checks, List<String> notes,
+                    List<DatasetOffsets> offsets) {
+            this(key, title, subtitle, preparedBy, software, about, objects, ades, checks, notes, offsets, List.of());
+        }
+
+        /** Convenience constructor without a known-asteroid O − C table or detection settings. */
         public Pack(String key, String title, String subtitle, String preparedBy, String software, List<String> about,
                     List<ObjectEvidence> objects, String ades, List<String> checks, List<String> notes) {
-            this(key, title, subtitle, preparedBy, software, about, objects, ades, checks, notes, List.of());
+            this(key, title, subtitle, preparedBy, software, about, objects, ades, checks, notes, List.of(), List.of());
         }
     }
 
@@ -205,8 +221,17 @@ public final class EvidencePack {
      */
     public record Tools(File ffmpeg, File browser) { }
 
-    /** What was written: the folder, the two zips, and the parts left out with the reasons. */
-    public record Written(File folder, File full, File small, List<String> leftOut) { }
+    /** What was written: the folder, the two zips, the parts left out with reasons, and SHA-256 checksums of the exported files. */
+    public record Written(File folder, File full, File small, List<String> leftOut, Map<String, String> checksums) {
+        public Written {
+            checksums = checksums == null ? Map.of() : java.util.Collections.unmodifiableMap(new LinkedHashMap<>(checksums));
+        }
+
+        /** Convenience constructor without checksums. */
+        public Written(File folder, File full, File small, List<String> leftOut) {
+            this(folder, full, small, leftOut, Map.of());
+        }
+    }
 
     /** The rate and position angle between a night's first and last positions, as text; null with fewer than two. */
     public static String motion(List<MpcObservation> night) {
@@ -311,6 +336,23 @@ public final class EvidencePack {
         Files.writeString(ades.toPath(), pack.ades(), StandardCharsets.UTF_8);
         File csv = new File(folder, key + "_positions.csv");
         Files.writeString(csv.toPath(), csv(pack), StandardCharsets.UTF_8);
+        List<File> settingsFiles = new ArrayList<>();
+        Map<String, String> dataChecksums = new LinkedHashMap<>();
+        dataChecksums.put(ades.getName(), sha256(ades));
+        dataChecksums.put(csv.getName(), sha256(csv));
+        if (!pack.detectionSettings().isEmpty()) {
+            File settingsDir = new File(folder, "settings");
+            Files.createDirectories(settingsDir.toPath());
+            Set<String> writtenNames = new LinkedHashSet<>();
+            for (DetectionSettings ds : pack.detectionSettings()) {
+                if (ds == null || ds.fileName() == null || ds.fileName().isBlank() || ds.json() == null || ds.json().isBlank()) continue;
+                if (!writtenNames.add(ds.fileName())) continue;
+                File cfg = new File(settingsDir, ds.fileName());
+                Files.writeString(cfg.toPath(), ds.json(), StandardCharsets.UTF_8);
+                settingsFiles.add(cfg);
+                dataChecksums.put("settings/" + ds.fileName(), sha256(cfg));
+            }
+        }
         List<File> pictures = new ArrayList<>();
         for (ObjectEvidence o : pack.objects()) {
             File images = new File(new File(folder, "images"), o.name());
@@ -360,7 +402,7 @@ public final class EvidencePack {
         }
         if (tools.ffmpeg() == null) leftOut.add("Videos: ffmpeg was not found (put it on the PATH or name it with --ffmpeg).");
         File html = new File(folder, key + "_summary.html");
-        Files.writeString(html.toPath(), html(pack, folder), StandardCharsets.UTF_8);
+        Files.writeString(html.toPath(), html(pack, folder, dataChecksums), StandardCharsets.UTF_8);
         File pdf = new File(folder, key + "_summary.pdf");
         Files.deleteIfExists(pdf.toPath());
         if (tools.browser() == null) {
@@ -369,21 +411,43 @@ public final class EvidencePack {
             String problem = pdf(html, pdf, tools.browser());
             if (problem != null) leftOut.add("PDF: " + problem);
         }
+        Map<String, String> allChecksums = new LinkedHashMap<>();
+        allChecksums.put(ades.getName(), dataChecksums.get(ades.getName()));
+        allChecksums.put(csv.getName(), dataChecksums.get(csv.getName()));
+        allChecksums.put(html.getName(), sha256(html));
+        if (pdf.isFile()) allChecksums.put(pdf.getName(), sha256(pdf));
+        for (File cfg : settingsFiles) allChecksums.put("settings/" + cfg.getName(), dataChecksums.get("settings/" + cfg.getName()));
+        File checksumsFile = new File(folder, key + "_checksums.sha256");
+        StringBuilder sums = new StringBuilder();
+        allChecksums.forEach((rel, hex) -> sums.append(hex).append("  ").append(rel).append("\n"));
+        Files.writeString(checksumsFile.toPath(), sums.toString(), StandardCharsets.UTF_8);
         File readme = new File(folder, "README.txt");
-        Files.writeString(readme.toPath(), readme(pack, pdf.isFile()).replace("\n", "\r\n"), StandardCharsets.UTF_8);
+        Files.writeString(readme.toPath(), readme(pack, pdf.isFile(), !settingsFiles.isEmpty()).replace("\n", "\r\n"), StandardCharsets.UTF_8);
         File summary = pdf.isFile() ? pdf : html;
         files.add(summary);
         if (pdf.isFile()) files.add(html);
         files.add(ades);
         files.add(csv);
+        files.add(checksumsFile);
         files.add(readme);
         File full = new File(folder, key + "_datapack.zip");
         List<File> all = new ArrayList<>(files);
+        all.addAll(settingsFiles);
         all.addAll(pictures);
         zip(full, folder, all, key);
         File small = new File(folder, key + "_summary_and_astrometry.zip");
-        zip(small, folder, List.of(summary, ades, csv, readme), key);
-        return new Written(folder, full, small, leftOut);
+        zip(small, folder, List.of(summary, ades, csv, checksumsFile, readme), key);
+        return new Written(folder, full, small, leftOut, allChecksums);
+    }
+
+    /** Computes the lowercase hex SHA-256 checksum of a file. */
+    static String sha256(File file) throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        byte[] bytes = Files.readAllBytes(file.toPath());
+        byte[] digest = md.digest(bytes);
+        StringBuilder hex = new StringBuilder(digest.length * 2);
+        for (byte b : digest) hex.append(String.format(Locale.ROOT, "%02x", b & 0xff));
+        return hex.toString();
     }
 
     /** The positions as a table: one row per position, with the program, observers, offset from the orbit, magnitude and provenance. */
@@ -719,8 +783,8 @@ public final class EvidencePack {
             ul { margin: 1mm 0 2mm 5mm; padding-left: 4mm; } li { margin: 0.6mm 0; }
             """;
 
-    /** The summary page: overview, data, method, checks, notes, files, then a section per object, its pictures embedded. */
-    static String html(Pack pack, File folder) throws IOException {
+    /** The summary page: overview, data, method, checks, notes, reproducibility, files, then a section per object. */
+    static String html(Pack pack, File folder, Map<String, String> checksums) throws IOException {
         StringBuilder h = new StringBuilder("<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>")
                 .append(esc(pack.title())).append("</title><style>").append(CSS).append("</style></head><body>\n");
         h.append("<h1>").append(esc(pack.title())).append("</h1>");
@@ -782,10 +846,14 @@ public final class EvidencePack {
             for (String c : pack.notes()) h.append("<li>").append(esc(c)).append("</li>");
             h.append("</ul>\n");
         }
+        appendReproducibility(h, pack, checksums);
         h.append("<h2>Files</h2><ul><li><b>").append(esc(pack.key())).append("_astrometry_ADES.psv</b>: the observations as "
                 + "they would go to the MPC (ADES, PSV).</li><li><b>").append(esc(pack.key())).append("_positions.csv</b>: the "
                 + "same positions, with the program, observers, offset from the orbit"
                 + (hasMagnitudes(pack) ? ", magnitude" : "") + ", per-position S/N and source FITS files.</li>"
+                + "<li><b>").append(esc(pack.key())).append("_checksums.sha256</b>: SHA-256 checksums of the exported files.</li>"
+                + (!pack.detectionSettings().isEmpty()
+                        ? "<li><b>settings/</b>: each detected session's saved <code>detection_config.json</code>.</li>" : "")
                 + "<li><b>images/&lt;object&gt;/</b>: the evidence, nights and per-sub-stack pictures shown here, and an animated GIF per "
                 + "night.</li><li><b>video/</b>: where made, an MP4 per object with every night's animation in turn.</li></ul>\n");
         h.append("""
@@ -851,6 +919,28 @@ public final class EvidencePack {
         String rms = Double.isFinite(s.rmsRaArcsec()) && Double.isFinite(s.rmsDecArcsec())
                 ? String.format(Locale.ROOT, "%.2f″, %.2f″", s.rmsRaArcsec(), s.rmsDecArcsec()) : "–";
         h.append(num(count)).append(num(mean)).append(num(rms));
+    }
+
+    /** Reproducibility section: software version/commit, per-session detection settings, and SHA-256 file checksums. */
+    private static void appendReproducibility(StringBuilder h, Pack pack, Map<String, String> checksums) {
+        h.append("<h2>Reproducibility</h2><ul><li><b>Software:</b> ").append(esc(pack.software()))
+                .append("; JTransient ").append(esc(BuildInfo.version("jtransient"))).append(".</li></ul>\n");
+        if (!pack.detectionSettings().isEmpty()) {
+            h.append("<h3>Detection settings</h3><table><tr><th>Session</th><th>Key parameters</th><th>Config file</th></tr>\n");
+            for (DetectionSettings ds : pack.detectionSettings()) {
+                h.append("<tr><td style=\"white-space:nowrap\">").append(esc(ds.session())).append("</td><td>")
+                        .append(esc(ds.summary())).append("</td><td class=\"files\">settings/")
+                        .append(esc(ds.fileName())).append("</td></tr>\n");
+            }
+            h.append("</table>\n");
+        }
+        if (checksums != null && !checksums.isEmpty()) {
+            h.append("<h3>Exported file checksums (SHA-256)</h3><table><tr><th>File</th><th>SHA-256</th></tr>\n");
+            checksums.forEach((rel, hex) -> h.append("<tr><td class=\"files\">").append(esc(rel))
+                    .append("</td><td class=\"files\">").append(esc(hex)).append("</td></tr>\n"));
+            h.append("</table><div class=\"cap\">Full file checksums (including the HTML and PDF summaries) are also written to ")
+                    .append(esc(pack.key())).append("_checksums.sha256.</div>\n");
+        }
     }
 
     private static double arcDays(ObjectEvidence o) {
@@ -1069,7 +1159,7 @@ public final class EvidencePack {
     }
 
     /** The README: what each file is. */
-    static String readme(Pack pack, boolean pdf) {
+    static String readme(Pack pack, boolean pdf, boolean hasSettings) {
         String k = pack.key();
         StringBuilder r = new StringBuilder(pack.title()).append('\n');
         if (pack.subtitle() != null) r.append(pack.subtitle()).append('\n');
@@ -1081,6 +1171,8 @@ public final class EvidencePack {
         r.append(k).append("_astrometry_ADES.psv    The observations as they would go to the MPC (ADES, PSV).\n");
         r.append(k).append("_positions.csv    The same positions, with program, observers, offset from the orbit")
                 .append(hasMagnitudes(pack) ? ", magnitude" : "").append(", S/N and source FITS files.\n");
+        r.append(k).append("_checksums.sha256    SHA-256 checksums of the exported files.\n");
+        if (hasSettings) r.append("settings/    Each detected session's saved detection_config.json.\n");
         r.append("images/<object>/    Evidence, nights and per-sub-stack pictures (PNG), and an animated GIF per night.\n");
         r.append("video/    Where made: an MP4 per object (").append(VIDEO_WIDTH).append('x').append(VIDEO_HEIGHT)
                 .append("), every night's animation in turn.\n");

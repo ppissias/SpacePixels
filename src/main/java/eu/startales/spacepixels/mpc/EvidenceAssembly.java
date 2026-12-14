@@ -905,6 +905,89 @@ public final class EvidenceAssembly {
                 s.rmsRaArcsec(), s.rmsDecArcsec(), s.medianTotalArcsec(), s.outliers().size());
     }
 
+    /**
+     * Collects each distinct detected session's saved {@code detection_config.json} (and a concise parameter summary)
+     * from {@code reportFolders} for pack reproducibility. Recovery reports and reports without a saved config are skipped.
+     */
+    public static List<EvidencePack.DetectionSettings> detectionSettingsFromReports(Collection<File> reportFolders) {
+        if (reportFolders == null || reportFolders.isEmpty()) return List.of();
+        Map<String, File> bySession = new LinkedHashMap<>();
+        for (File folder : reportFolders) {
+            if (folder == null || !folder.isDirectory()) continue;
+            File abs = folder.getAbsoluteFile();
+            if (RecoveryReport.load(abs) != null) continue;
+            File cfg = new File(abs, "detection_config.json");
+            if (!cfg.isFile()) continue;
+            bySession.putIfAbsent(session(abs), abs);
+        }
+        List<EvidencePack.DetectionSettings> out = new ArrayList<>();
+        for (var entry : bySession.entrySet()) {
+            String sess = entry.getKey();
+            File report = entry.getValue();
+            try {
+                String json = Files.readString(new File(report, "detection_config.json").toPath(), StandardCharsets.UTF_8);
+                String summary = summarizeDetectionConfig(json, report);
+                String safeName = sess.replaceAll("[^A-Za-z0-9._-]", "_") + "_detection_config.json";
+                out.add(new EvidencePack.DetectionSettings(sess, safeName, json, summary));
+            } catch (IOException ignored) { /* skip unreadable config */ }
+        }
+        return out;
+    }
+
+    /** Concise human-readable summary of core detection and faint-mover parameters from {@code detection_config.json}. */
+    static String summarizeDetectionConfig(String json, File reportFolder) {
+        try {
+            JsonElement parsed = JsonParser.parseString(json);
+            if (!parsed.isJsonObject()) return "Saved detection configuration";
+            JsonObject c = parsed.getAsJsonObject();
+            List<String> parts = new ArrayList<>();
+            double det = jsonDouble(c, "detectionSigmaMultiplier");
+            double grow = jsonDouble(c, "growSigmaMultiplier");
+            int minPx = jsonInt(c, "minDetectionPixels");
+            if (Double.isFinite(det) && Double.isFinite(grow) && minPx > 0) {
+                parts.add(String.format(Locale.ROOT, "frame %.2fσ / grow %.2fσ / %d px", det, grow, minPx));
+            }
+            double mDet = jsonDouble(c, "masterSigmaMultiplier");
+            double mGrow = jsonDouble(c, "masterGrowSigmaMultiplier");
+            int mMin = jsonInt(c, "masterMinDetectionPixels");
+            if (Double.isFinite(mDet) && Double.isFinite(mGrow) && mMin > 0) {
+                parts.add(String.format(Locale.ROOT, "master %.2fσ / %.2fσ / %d px", mDet, mGrow, mMin));
+            }
+            double fwhm = jsonDouble(c, "starFwhmPixels");
+            double jitter = jsonDouble(c, "maxStarJitter");
+            if (Double.isFinite(fwhm) && Double.isFinite(jitter)) {
+                parts.add(String.format(Locale.ROOT, "FWHM %.2f px, jitter %.2f px", fwhm, jitter));
+            }
+            boolean fm = c.has("enableFaintMoverSearch") && c.get("enableFaintMoverSearch").isJsonPrimitive()
+                    && c.get("enableFaintMoverSearch").getAsBoolean();
+            boolean tfm = c.has("enableTrailedFaintMoverSearch") && c.get("enableTrailedFaintMoverSearch").isJsonPrimitive()
+                    && c.get("enableTrailedFaintMoverSearch").getAsBoolean();
+            if (fm || tfm) {
+                String mode = fm && tfm ? "point+trailed" : fm ? "point" : "trailed";
+                double score = jsonDouble(c, "faintMoverMinScore");
+                parts.add("faint movers " + mode + (Double.isFinite(score) ? String.format(Locale.ROOT, " (score ≥ %.1f)", score) : ""));
+            }
+            if (reportFolder != null) {
+                File data = new File(reportFolder, "report-data.json");
+                if (data.isFile()) {
+                    try {
+                        JsonObject rd = JsonParser.parseString(Files.readString(data.toPath(), StandardCharsets.UTF_8)).getAsJsonObject();
+                        String sp = rd.has("spacePixelsVersion") && rd.get("spacePixelsVersion").isJsonPrimitive()
+                                ? rd.get("spacePixelsVersion").getAsString() : null;
+                        String jt = rd.has("jTransientVersion") && rd.get("jTransientVersion").isJsonPrimitive()
+                                ? rd.get("jTransientVersion").getAsString() : null;
+                        if (sp != null && !sp.isBlank()) {
+                            parts.add("detected with SpacePixels " + sp + (jt != null && !jt.isBlank() ? " / JTransient " + jt : ""));
+                        }
+                    } catch (Exception ignored) { /* version note optional */ }
+                }
+            }
+            return parts.isEmpty() ? "Saved detection configuration" : String.join("; ", parts);
+        } catch (Exception ignored) {
+            return "Saved detection configuration";
+        }
+    }
+
     /** Up to {@code max} of the frames, spread evenly from the first to the last. */
     public static <T> List<T> spread(List<T> frames, int max) {
         if (frames.size() <= max) return frames;

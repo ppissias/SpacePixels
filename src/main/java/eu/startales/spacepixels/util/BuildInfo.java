@@ -33,4 +33,20 @@ public final class BuildInfo {
     public static String version(String component) {
         return BUILD.getProperty(component, "development");
     }
+
+    /** The short git commit hash this build came from, or null when built outside git. */
+    public static String gitCommit() {
+        String raw = BUILD.getProperty("gitCommit");
+        if (raw == null) return null;
+        String trimmed = raw.trim();
+        return trimmed.isEmpty() || trimmed.startsWith("${") ? null : trimmed;
+    }
+
+    /** Human-readable software provenance string including version, git commit (when available), and project URL. */
+    public static String softwareLabel() {
+        String commit = gitCommit();
+        return "SpacePixels " + version("spacepixels")
+                + (commit != null ? " (commit " + commit + ")" : "")
+                + " (https://github.com/ppissias/SpacePixels)";
+    }
 }

@@ -54,7 +54,8 @@ public class EvidencePackTest {
     public void writesEveryFileWithoutExternalTools() throws Exception {
         File folder = temporary.newFolder("TEST");
         EvidencePack.Written written = EvidencePack.write(pack(), folder, new EvidencePack.Tools(null, null));
-        for (String name : List.of("TEST_summary.html", "TEST_astrometry_ADES.psv", "TEST_positions.csv", "README.txt",
+        for (String name : List.of("TEST_summary.html", "TEST_astrometry_ADES.psv", "TEST_positions.csv",
+                "TEST_checksums.sha256", "README.txt",
                 "images/A03/A03_evidence.png", "images/A03/A03_nights.png", "images/A03/A03_2022-08-24.gif")) {
             assertTrue(name, new File(folder, name).isFile());
         }
@@ -86,10 +87,16 @@ public class EvidencePackTest {
         try (ZipFile full = new ZipFile(written.full()); ZipFile small = new ZipFile(written.small())) {
             assertTrue(full.getEntry("TEST/images/A03/A03_2022-08-24.gif") != null);
             assertTrue(full.getEntry("TEST/TEST_summary.html") != null);
+            assertTrue(full.getEntry("TEST/TEST_checksums.sha256") != null);
             assertNull("the zips are not zipped", full.getEntry("TEST/TEST_datapack.zip"));
-            assertEquals(4, small.size());
+            assertEquals(5, small.size());
             assertTrue(small.getEntry("TEST/TEST_astrometry_ADES.psv") != null);
+            assertTrue(small.getEntry("TEST/TEST_checksums.sha256") != null);
         }
+        assertEquals(EvidencePack.sha256(new File(folder, "TEST_astrometry_ADES.psv")),
+                written.checksums().get("TEST_astrometry_ADES.psv"));
+        assertTrue(html.contains("<h2>Reproducibility</h2>")
+                && html.contains(written.checksums().get("TEST_astrometry_ADES.psv")));
     }
 
     /**
@@ -266,5 +273,32 @@ public class EvidencePackTest {
         assertTrue(html.contains("2024 r") && html.contains("264 (7 objects)") && html.contains("-0.01″, +0.01″")
                 && html.contains("0.08″, 0.09″") && html.contains("30 (7 objects)") && html.contains("0.04″, 0.04″"));
         assertTrue(html.contains("2024 i") && html.contains("137 (5 objects)"));
+    }
+
+    /** Reproducibility includes per-session detection_config.json under settings/, HTML table and SHA-256 checksums. */
+    @Test
+    public void reproducibilityWritesDetectionSettingsAndSha256Checksums() throws Exception {
+        var base = pack();
+        var cfg = new EvidencePack.DetectionSettings("2024-11-01_r", "2024-11-01_r_detection_config.json",
+                "{\"detectionSigmaMultiplier\": 2.75}\n", "frame 2.75σ / grow 2.00σ / 9 px");
+        var pack = new EvidencePack.Pack(base.key(), base.title(), base.subtitle(), base.preparedBy(), base.software(), base.about(),
+                base.objects(), base.ades(), base.checks(), base.notes(), List.of(), List.of(cfg));
+        File folder = temporary.newFolder("REPRO");
+        EvidencePack.Written written = EvidencePack.write(pack, folder, new EvidencePack.Tools(null, null));
+
+        File cfgFile = new File(folder, "settings/2024-11-01_r_detection_config.json");
+        assertTrue(cfgFile.isFile());
+        String cfgHash = EvidencePack.sha256(cfgFile);
+        assertEquals(64, cfgHash.length());
+        assertEquals(cfgHash, written.checksums().get("settings/2024-11-01_r_detection_config.json"));
+        String sums = Files.readString(new File(folder, "TEST_checksums.sha256").toPath(), StandardCharsets.UTF_8);
+        assertTrue(sums.contains(cfgHash + "  settings/2024-11-01_r_detection_config.json"));
+        assertTrue(sums.contains(written.checksums().get("TEST_summary.html") + "  TEST_summary.html"));
+        String html = Files.readString(new File(folder, "TEST_summary.html").toPath(), StandardCharsets.UTF_8);
+        assertTrue(html.contains("Detection settings") && html.contains("frame 2.75σ / grow 2.00σ / 9 px")
+                && html.contains(cfgHash));
+        try (ZipFile full = new ZipFile(written.full())) {
+            assertTrue(full.getEntry("TEST/settings/2024-11-01_r_detection_config.json") != null);
+        }
     }
 }

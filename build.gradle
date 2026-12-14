@@ -123,10 +123,33 @@ tasks.named('processResources') {
         runtimeClasspath.resolvedConfiguration.resolvedArtifacts
                 .find { it.moduleVersion.id.group == 'io.github.ppissias.jtransient' }?.moduleVersion?.id?.version ?: 'local'
     }
+    def gitCommit = providers.provider {
+        File head = project.file('.git/HEAD')
+        if (!head.isFile()) return ''
+        String text = head.text.trim()
+        String hash = text
+        if (text.startsWith('ref:')) {
+            String ref = text.substring(4).trim()
+            File refFile = project.file(".git/$ref")
+            if (refFile.isFile()) {
+                hash = refFile.text.trim()
+            } else {
+                File packed = project.file('.git/packed-refs')
+                if (packed.isFile()) {
+                    String match = packed.readLines().find { !it.startsWith('#') && !it.startsWith('^') && it.endsWith(" $ref") }
+                    hash = match ? match.split(/\s+/)[0] : ''
+                } else {
+                    hash = ''
+                }
+            }
+        }
+        return hash ==~ /[0-9a-fA-F]{7,40}/ ? hash.substring(0, 7).toLowerCase(Locale.ROOT) : ''
+    }
     inputs.property('appVersion', appVersion)
     inputs.property('engineVersion', engineVersion)
+    inputs.property('gitCommit', gitCommit)
     filesMatching('spacepixels-build.properties') {
-        expand(appVersion: appVersion, engineVersion: engineVersion.get())
+        expand(appVersion: appVersion, engineVersion: engineVersion.get(), gitCommit: gitCommit.get())
     }
 }
 

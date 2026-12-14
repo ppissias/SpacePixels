@@ -1221,10 +1221,11 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                     for (var n : p.nights()) reportFolders.add(n.report());
                 }
                 List<EvidencePack.DatasetOffsets> offsets = EvidenceAssembly.offsetsFromReports(reportFolders, latitude, longitude, altitude);
+                List<EvidencePack.DetectionSettings> detectionSettings = EvidenceAssembly.detectionSettingsFromReports(reportFolders);
                 List<String> notes = EvidenceAssembly.packNotes(evidence, weakSubStacks, colourLeftOut);
                 var pack = new EvidencePack.Pack(folder.getName(), packTitle, packSubtitle, preparedBy,
-                        "SpacePixels " + eu.startales.spacepixels.util.BuildInfo.version("spacepixels")
-                                + " (https://github.com/ppissias/SpacePixels)", List.of(), evidence, ades, checks, notes, offsets);
+                        eu.startales.spacepixels.util.BuildInfo.softwareLabel(), List.of(), evidence, ades, checks, notes,
+                        offsets, detectionSettings);
                 return EvidencePack.write(pack, folder, new EvidencePack.Tools(EvidencePack.findFfmpeg(null),
                         EvidencePack.findBrowser(null)));
             }
