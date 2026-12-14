@@ -16,7 +16,7 @@ A request is a proposal until the maintainer decides on it. A settled choice is 
 | [F38](#f38-agent-board-the-agent-shows-results-and-the-user-reviews-them) | Agent board: the agent shows results and the user reviews them | Steps 1–2 and Board drill-down into HTML report & standalone Asteroids & Comets implemented (2026-12-09); later steps deferred |
 | [F40](#f40-sessions-with-changing-transparency-and-seeing) | Sessions with changing transparency and seeing | Report & Asteroids & Comets frame evening-out implemented (2026-12-07); main-window blink, cloudy tracks, seeing-adaptive mask and main-window chip remain |
 | [F45](#f45-faster-and-more-resilient-solar-system-predictions) | Faster and more resilient solar-system predictions | Stage 1 and within-session Horizons reuse implemented (2026-12-03, 2026-12-05); stages 2–4 remain |
-| [F57](#f57-scientific-validation-of-the-decam-evidence-packs) | Scientific validation of the DECam evidence packs | Assessed 2026-12-13: one export defect found (weak sub-stacks reported, with too small an uncertainty); checks and pack additions proposed, nothing decided |
+| [F57](#f57-scientific-validation-of-the-decam-evidence-packs) | Scientific validation of the DECam evidence packs | In progress: checks 1–6 done (2026-12-13/14), the window's pack built as the command line's (SP-29); left: evidence additions, the CCD S24 offset, the pack rebuild and check 7 (see *Still to do*) |
 
 Registration quality is owned by JTransient: [registration quality](../JTransient/FEATURE-REQUESTS.md#pt-5-registration-quality-and-shared-jitter-tolerances). ST-7 is closed: the maintainer confirmed that the [existing single faint-streak retention](../JTransient/ALGORITHM.md#135-faint-streak-search), using the shared elongation/size and shape checks, meets the request; no separate threshold is needed. The requested [plain-English scientific photometry overview](../JTransient/ALGORITHM.md#photometry-in-plain-english) is now in the algorithm reference. Application settings, reports and callers must follow any agreed engine changes in the same work.
 
@@ -361,7 +361,7 @@ Read from the code, the workspace's `objects/*.object.json`, each detection repo
 
 1. **Report only clear sub-stacks.** Done 2026-12-13: the command-line export (and so the evidence pack) leaves out a faint mover's sub-stack that is not clear, judged again from its saved SNR, and lists it under `subStacksLeftOut`; `AstrometricReduction` gives no observation for a measured SNR ≤ 0. Re-exporting both packs' ADES files left out exactly the three positions above; every other position and σ is unchanged, and the DEEP file is byte-identical. Still to do:
    - Rebuild the two packs into a new folder, then look again at the sub-stacks with SNR 5–8 (A11's on 1 Nov). The sub-stack noise comes from the scatter of resampled pixels, which are correlated, so these SNRs are probably somewhat optimistic.
-   - The Asteroids & Comets window blocks on a weak sub-stack of an exported object even when that position is unticked, so unticking does not clear the problem.
+   - The Asteroids & Comets window blocks on a weak sub-stack of an exported object even when that position is unticked, so unticking does not clear the problem. Stage 3 of SP-29 would fix this, by writing the window's file with the export rules.
 2. **Known-asteroid offsets (O − C).** Done 2026-12-13 as the `offsets` command: every Known object with a Horizons orbit in the saved predictions, single frames and (with `--sub-stacks`) sub-stacks, against Horizons for the site. It took under a minute for all three datasets, in a 1.5 GB heap. Results, mean and RMS in RA·cos(Dec) and Dec:
 
    | Dataset | Single frames | Mean | RMS | Sub-stacks | Mean | RMS |
@@ -383,7 +383,7 @@ Read from the code, the workspace's `objects/*.object.json`, each detection repo
    - The prepared frames carry the originals' times (to 0.5 ms), and each detection run's frame times agree with them to under 1 ms (millisecond truncation).
    - Every obsTime in both ADES files is accounted for: 2024B has 12 single frames and 36 sub-stacks, DEEP has 32 and 12. Each single-frame time is its frame's mid-exposure time, and each sub-stack time is the mean of its own object's frames' mid-exposure times, to 1.5 ms. The exposure (`exp`) agrees too.
    - Finding: 10 of 322 saved sub-stacks, none of them exported, were measured before 2026-12-09, when a path still included its points off the frame. Their `firstCutout`/`lastCutout` count those points, so they no longer index the object's current path (their times are right). Nothing reads saved indices today, but the sub-stack pictures planned below must take the frames from the saved times, or from frame numbers saved with the sub-stack, not from these indices.
-5. **Nights found along the orbit.** Done 2026-12-14. The command-line pack now shows, for each night found along the orbit, the search from the detected nights alone with every control place's signal-to-noise, a picture of the place found beside the control places, and the night's positions against the orbit fitted without it (the window's **Export evidence pack…** does not yet). The board's path searches, repeated with `recover` on the orbit from A01's two detected nights only (T9 on 24 Aug, T6 on 28 Aug), give the same results:
+5. **Nights found along the orbit.** Done 2026-12-14. The command-line pack now shows, for each night found along the orbit, the search from the detected nights alone with every control place's signal-to-noise, a picture of the place found beside the control places, and the night's positions against the orbit fitted without it (since SP-29 the window's **Export evidence pack…** shows it too, for a linked recovery report). The board's path searches, repeated with `recover` on the orbit from A01's two detected nights only (T9 on 24 Aug, T6 on 28 Aug), give the same results:
 
    | Night | Frames | Places tried | SNR | Control SNRs | Offset from prediction | 3σ uncertainty |
    |---|---|---|---|---|---|---|
@@ -401,6 +401,26 @@ Read from the code, the workspace's `objects/*.object.json`, each detection repo
    - The other objects' elements differ between the two fitters (for example A05 a 2.61 against 2.72 AU, B02 2.64 against 2.89 AU), as expected from two- to three-night arcs; both fit their positions to RMS 0.06–0.19″. Find_Orb's automatic rejection leaves out a few positions and then settles on eccentric orbits for A09 (e 0.49) and A11 (e 0.63), which SpacePixels, keeping every position, fits with e 0.14 and 0.11.
    - Against SpacePixels' fits, the 92 reported positions lie within 1, 2 and 3 of their σ for 53 %, 88 % and 96 % (a two-dimensional normal distribution gives 39 %, 86 % and 99 %), so the σ fits the scatter, with a slightly heavy tail. Four are 3σ or more from their orbit: A09 3 Nov 03:29:14 (single frame, 0.48″, 4.1σ), A07 1 Nov 02:48:38 (single frame, 0.42″, 3.5σ; Find_Orb leaves it out too), A08 1 Nov 03:42:56.909 (r sub-stack, 0.33″, 3.0σ) and A09 3 Nov 00:53:15 (single frame, 0.37″, 3.0σ). Their frames were looked at (cut-outs, 2026-12-14): none has a visible cause (no star, cosmic ray, edge or artefact near; the A08 sub-stack shows the object in both halves), so all four stay. Three of the four are the faintest single frames (detection SNR 7–8), whose scatter of 0.4–0.5″ suggests the σ model is slightly optimistic there.
 7. **Reporting checks again.** Schema check and MPC test service on the revised files; record the submission IDs and file checksums.
+
+### Still to do (2026-12-14)
+
+Since SP-29, the window and the command line build their packs in one place (`EvidenceAssembly`), so each addition below goes there once and appears in both. In order:
+
+1. **Evidence additions** (*Evidence to add*, below), each its own commit, checked with targeted tests and a scratch pack, not a rebuild:
+   - the provenance table, one row per position;
+   - one picture per sub-stack, with its frames taken from the saved times or frame numbers, never from the saved cutout indices (check 4);
+   - the known-asteroid O − C table per dataset (check 2), from the `offsets` command;
+   - the record of each known-object search, with the DAD line;
+   - reproducibility: version and git commit, the detection settings, checksums of the exported files.
+2. **The CCD S24 offset** (check 2): 63655 (2001 QV113) is about 0.27″, 0.27″ off on every frame on 28 Aug 2022, and A01's 27 Aug positions, also on S24, sit +0.25″ in RA. Look for a local plate-correction error or a blend. Explain it in the pack, or fix it and measure again.
+3. **Decide SP-29 stage 3**: the window's MPC file written by the export rules (weak sub-stacks left out, magnitudes measured with the whole night). It needs its own go-ahead. Until then, the window's file and pack have no magnitudes, and the window blocks on a weak sub-stack (check 1).
+4. **Click through the window's Export evidence pack…** once the machine is free. Its dialogs have not been run since SP-29; only its input and assembly were checked headless.
+5. **Rebuild both packs once**, into new folders, when the machine is free; the 12 Dec packs stay as the baseline. Then:
+   - compare before and after: every change to a position, magnitude or orbit (acceptance);
+   - look again at the sub-stacks with SNR 5–8 (A11 on 1 Nov; check 1).
+6. **Check 7** on the rebuilt ADES files: the schema check and the MPC test service; record the submission IDs and the files' checksums in the packs.
+
+Not part of this work: a real MPC submission, or any contact with the observing teams.
 
 **Deferred or left out (proposed):** injection–recovery tests; statistical-ranging orbit uncertainties; residual maps against detector position; differential chromatic refraction; trailing losses (15–20″/h over 150 s is under 1″, small next to the seeing); Gaia XP synthetic photometry or any other photometric redesign; running more of the 62 CCDs before these nine are settled.
 
@@ -422,7 +442,7 @@ Read from the code, the workspace's `objects/*.object.json`, each detection repo
   - SpacePixels version and git commit
   - the detection settings (`detection_config.json` is already saved per report)
   - checksums of the exported files
-- **The magnitude label** from check 3, on each magnitude.
+- **The magnitude label** from check 3, on each magnitude. Done with check 3.
 
 **Acceptance.**
 - No position with sub-stack SNR below `CLEAR_SNR`, or with a measured SNR ≤ 0, reaches an ADES file through any export path.
