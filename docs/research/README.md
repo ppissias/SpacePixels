@@ -2,6 +2,7 @@
 
 Application report investigations:
 
+- [DECam evidence-pack scientific validation (2026-12-14)](2026-12-14-decam-evidence-validation.md): retired F57 validation of the nine DECam candidates (checks 1–7, `PlateCorrectionFitter` overfitting fix and refit, before/after comparison against the 12 Dec 2026 baseline, and evidence-pack additions).
 - [Field inventory, faint-mover identification and display scale (2026-11-05)](2026-11-05-report-review.md): Klangwolke-2's 11-versus-nine catalogue discrepancy, query depth and report presentation.
 
 The coordinated slow-mover collection is maintained with the detection engine:
