@@ -120,14 +120,34 @@ public final class EvidencePack {
                                 String observers, String how, int positions, String motion) { }
 
     /**
+     * One FITS exposure that went into a reported position: its original file name (without any local directory path,
+     * from {@code SPORIGIN} when present, else the frame's file name) and its FITS {@code DATE-OBS} (exposure start,
+     * UTC; null when unknown).
+     */
+    public record SourceFrame(String fileName, String dateObs) { }
+
+    /**
      * One reported position: time, RA and Dec in degrees, uncertainty in arcseconds (as reported, {@link AdesPsv#reported}), exposure in seconds, whether it
      * was measured on a stack, its offset from the orbit in RA (times cos Dec) and Dec in arcseconds (NaN when not
      * known), the program and observers of its night, its Gaia G magnitude with its uncertainty as in the ADES file
-     * (NaN without one), and the filter its frames were taken through (null when they do not say).
+     * (NaN without one), the filter its frames were taken through (null when they do not say), that position's own
+     * centroid signal-to-noise (null when unknown), and the FITS exposures that went into it (empty when unknown).
      */
     public record Position(Instant time, double raDegrees, double decDegrees, double sigmaArcsec, double exposureSeconds,
                            boolean stack, double offsetRaArcsec, double offsetDecArcsec, String program, String observers,
-                           double magnitude, double magnitudeError, String filter) {
+                           double magnitude, double magnitudeError, String filter, Double snr, List<SourceFrame> frames) {
+        public Position {
+            frames = frames == null ? List.of() : List.copyOf(frames);
+        }
+
+        /** Convenience constructor without position signal-to-noise or source-frame provenance. */
+        public Position(Instant time, double raDegrees, double decDegrees, double sigmaArcsec, double exposureSeconds,
+                        boolean stack, double offsetRaArcsec, double offsetDecArcsec, String program, String observers,
+                        double magnitude, double magnitudeError, String filter) {
+            this(time, raDegrees, decDegrees, sigmaArcsec, exposureSeconds, stack, offsetRaArcsec, offsetDecArcsec,
+                    program, observers, magnitude, magnitudeError, filter, null, List.of());
+        }
+
         /** The offset from the orbit, arcseconds. */
         public double offsetArcsec() {
             return Math.hypot(offsetRaArcsec, offsetDecArcsec);
@@ -169,6 +189,15 @@ public final class EvidencePack {
      */
     public static Position position(MpcObservation o, FindOrb.Orbit orbit, ObservingSite site, String program, String observers,
                                     AdesPsv.Photometry magnitude, String filter) {
+        return position(o, orbit, site, program, observers, magnitude, filter, null, List.of());
+    }
+
+    /**
+     * As {@link #position(MpcObservation, FindOrb.Orbit, ObservingSite, String, String, AdesPsv.Photometry, String)},
+     * with that position's own signal-to-noise (null: unknown) and the FITS frames that went into it.
+     */
+    public static Position position(MpcObservation o, FindOrb.Orbit orbit, ObservingSite site, String program, String observers,
+                                    AdesPsv.Photometry magnitude, String filter, Double snr, List<SourceFrame> frames) {
         double dRa = Double.NaN, dDec = Double.NaN;
         var predicted = orbit == null || site == null ? null
                 : RecoveryEphemeris.direction(orbit, Instant.ofEpochMilli(o.midpointMillis()), site);
@@ -179,7 +208,7 @@ public final class EvidencePack {
         return new Position(Instant.ofEpochMilli(o.midpointMillis()), o.raDegrees(), o.decDegrees(),
                 AdesPsv.reported(o.rmsRaArcsec()), o.exposureMillis() / 1000.0, o.notes() != null && o.notes().contains("K"),
                 dRa, dDec, program, observers, magnitude == null ? Double.NaN : Math.round(magnitude.mag() * 100) / 100.0,
-                magnitude == null ? Double.NaN : Math.max(0.01, Math.round(magnitude.rmsMag() * 100) / 100.0), filter);
+                magnitude == null ? Double.NaN : Math.max(0.01, Math.round(magnitude.rmsMag() * 100) / 100.0), filter, snr, frames);
     }
 
     private static double wrap(double degrees) {
@@ -305,20 +334,37 @@ public final class EvidencePack {
         return new Written(folder, full, small, leftOut);
     }
 
-    /** The positions as a table: one row per position, with the program, the observers and the offset from the orbit. */
+    /** The positions as a table: one row per position, with the program, observers, offset from the orbit, magnitude and provenance. */
     static String csv(Pack pack) {
         StringBuilder out = new StringBuilder("object,trkSub,obsTime_utc,ra_deg,dec_deg,sigma_arcsec,exposure_s,stack,"
-                + "program,observers,minus_orbit_ra_arcsec,minus_orbit_dec_arcsec,filter,mag_G,rms_mag\r\n");
+                + "program,observers,minus_orbit_ra_arcsec,minus_orbit_dec_arcsec,filter,mag_G,rms_mag,snr,frame_count,fits_files\r\n");
         for (ObjectEvidence o : pack.objects()) {
             for (Position p : o.positions()) {
                 out.append(String.join(",", cell(o.name()), cell(o.trkSub()), p.time().toString(),
                         String.format(Locale.ROOT, "%.7f", p.raDegrees()), String.format(Locale.ROOT, "%.7f", p.decDegrees()),
                         String.format(Locale.ROOT, "%.3f", p.sigmaArcsec()), String.format(Locale.ROOT, "%.0f", p.exposureSeconds()),
                         p.stack() ? "yes" : "no", cell(p.program()), cell(p.observers()), number(p.offsetRaArcsec()),
-                        number(p.offsetDecArcsec()), cell(p.filter()), magnitude(p.magnitude()), magnitude(p.magnitudeError()))).append("\r\n");
+                        number(p.offsetDecArcsec()), cell(p.filter()), magnitude(p.magnitude()), magnitude(p.magnitudeError()),
+                        snrText(p.snr()), p.frames().isEmpty() ? "" : String.valueOf(p.frames().size()),
+                        cell(formatSourceFrames(p.frames())))).append("\r\n");
             }
         }
         return out.toString();
+    }
+
+    private static String snrText(Double v) {
+        return v != null && Double.isFinite(v) ? String.format(Locale.ROOT, "%.1f", v) : "";
+    }
+
+    /** Formats source FITS frames as {@code fileName (DATE-OBS)}, separated by semicolons. */
+    static String formatSourceFrames(List<SourceFrame> frames) {
+        if (frames == null || frames.isEmpty()) return "";
+        List<String> parts = new ArrayList<>(frames.size());
+        for (SourceFrame f : frames) {
+            if (f == null || f.fileName() == null || f.fileName().isBlank()) continue;
+            parts.add(f.dateObs() != null && !f.dateObs().isBlank() ? f.fileName() + " (" + f.dateObs() + ")" : f.fileName());
+        }
+        return String.join("; ", parts);
     }
 
     private static String magnitude(double v) {
@@ -615,6 +661,7 @@ public final class EvidencePack {
             img { max-width: 100%; display: block; margin: 2mm 0; }
             .cap { color: #555; font-size: 8.4pt; margin: -1mm 0 3mm; }
             .note { background: #f6f7fa; border-left: 3px solid #9aa3c0; padding: 2mm 3mm; margin: 2mm 0 3mm; }
+            .files { font-family: Consolas, "Cascadia Mono", monospace; font-size: 7.2pt; line-height: 1.3; overflow-wrap: anywhere; }
             ul { margin: 1mm 0 2mm 5mm; padding-left: 4mm; } li { margin: 0.6mm 0; }
             """;
 
@@ -677,8 +724,8 @@ public final class EvidencePack {
         }
         h.append("<h2>Files</h2><ul><li><b>").append(esc(pack.key())).append("_astrometry_ADES.psv</b>: the observations as "
                 + "they would go to the MPC (ADES, PSV).</li><li><b>").append(esc(pack.key())).append("_positions.csv</b>: the "
-                + "same positions, with the program, the observers and each position's offset from the orbit"
-                + (hasMagnitudes(pack) ? " and magnitude" : "") + ".</li>"
+                + "same positions, with the program, observers, offset from the orbit"
+                + (hasMagnitudes(pack) ? ", magnitude" : "") + ", per-position S/N and source FITS files.</li>"
                 + "<li><b>images/&lt;object&gt;/</b>: the evidence and nights pictures shown here, and an animated GIF per "
                 + "night.</li><li><b>video/</b>: where made, an MP4 per object with every night's animation in turn.</li></ul>\n");
         h.append("""
@@ -852,6 +899,7 @@ public final class EvidencePack {
             }
             h.append("</div>\n");
         }
+        appendProvenance(h, o);
         for (String note : o.notes()) h.append("<div class=\"note\">").append(esc(note)).append("</div>\n");
         for (FoundNight f : o.found()) appendFound(h, o, f, folder);
         File evidence = new File(folder, "images/" + o.name() + "/" + o.name() + "_evidence.png");
@@ -860,6 +908,30 @@ public final class EvidencePack {
                 .append("%\" alt=\"").append(esc(o.name())).append(" evidence\">");
         h.append("<div class=\"cap\">The same frames stacked on the stars, along the motion, and along the motion with the "
                 + "static sky subtracted.</div>\n");
+    }
+
+    /** Per-position provenance table: filter, that position's own S/N, single frame or sub-stack, and source FITS files with DATE-OBS. */
+    private static void appendProvenance(StringBuilder h, ObjectEvidence o) {
+        if (o.positions().isEmpty()) return;
+        h.append("<h3>Position provenance</h3><table><tr><th>Time (UTC)</th><th>Filter</th><th class=\"n\">S/N</th>"
+                + "<th>Measured on</th><th>FITS files (DATE-OBS)</th></tr>\n");
+        for (Position p : o.positions()) {
+            String filter = p.filter() == null || p.filter().isBlank() ? "–" : p.filter();
+            String snr = p.snr() != null && Double.isFinite(p.snr()) ? String.format(Locale.ROOT, "%.1f", p.snr()) : "–";
+            String how = p.stack()
+                    ? (p.frames().isEmpty() ? "sub-stack" : "sub-stack (" + p.frames().size() + " frames)")
+                    : "single frame";
+            String files = formatSourceFrames(p.frames());
+            h.append("<tr><td style=\"white-space:nowrap\">").append(p.time().toString().replace("T", " ").replace("Z", "")).append("</td>")
+                    .append("<td>").append(esc(filter)).append("</td>")
+                    .append(num(snr))
+                    .append("<td style=\"white-space:nowrap\">").append(esc(how)).append("</td>")
+                    .append(files.isEmpty() ? "<td>–</td>" : "<td class=\"files\">" + esc(files) + "</td>")
+                    .append("</tr>\n");
+        }
+        h.append("</table><div class=\"cap\">Each row matches one reported position: its filter, that position's own "
+                + "centroid S/N (not the whole night's stack), whether it was measured on a single frame or a sub-stack, "
+                + "and the original FITS file name(s) with header DATE-OBS (exposure start, UTC).</div>\n");
     }
 
     /** The README: what each file is. */
@@ -873,8 +945,8 @@ public final class EvidencePack {
         r.append(pdf ? k + "_summary.pdf" : k + "_summary.html").append("    Start here: the objects, how they were found, the checks, pictures and positions.\n");
         if (pdf) r.append(k).append("_summary.html    The same summary as a web page.\n");
         r.append(k).append("_astrometry_ADES.psv    The observations as they would go to the MPC (ADES, PSV).\n");
-        r.append(k).append("_positions.csv    The same positions, with program, observers and offset from the orbit")
-                .append(hasMagnitudes(pack) ? ", and magnitude.\n" : ".\n");
+        r.append(k).append("_positions.csv    The same positions, with program, observers, offset from the orbit")
+                .append(hasMagnitudes(pack) ? ", magnitude" : "").append(", S/N and source FITS files.\n");
         r.append("images/<object>/    Evidence and nights pictures (PNG), and an animated GIF per night.\n");
         r.append("video/    Where made: an MP4 per object (").append(VIDEO_WIDTH).append('x').append(VIDEO_HEIGHT)
                 .append("), every night's animation in turn.\n");

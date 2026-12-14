@@ -39,7 +39,9 @@ public class EvidencePackTest {
                 "detected", 2, "52.0″/h at 95°");
         List<EvidencePack.Position> positions = new ArrayList<>();
         positions.add(new EvidencePack.Position(Instant.parse("2022-08-24T05:52:58.469Z"), 357.1327035, -1.7882107, 0.113, 3960,
-                true, -0.013, -0.016, "2019A-0001", "A. Observer", 24.31, 0.12, "VR"));
+                true, -0.013, -0.016, "2019A-0001", "A. Observer", 24.31, 0.12, "VR", 16.4,
+                List.of(new EvidencePack.SourceFrame("c4d_220824_051222.fit", "2022-08-24T05:12:22.149"),
+                        new EvidencePack.SourceFrame("c4d_220824_051522.fit", "2022-08-24T05:15:22.150"))));
         positions.add(new EvidencePack.Position(Instant.parse("2022-08-24T08:40:27.721Z"), 357.1109903, -1.7869862, 0.113, 120,
                 false, Double.NaN, Double.NaN, "2019A-0001", "A. Observer, B. Observer", Double.NaN, Double.NaN, null));
         var object = new EvidencePack.ObjectEvidence("A03", "S082409", new EvidencePack.Orbit(2.61, 0.12, 5.4, "2022-08-26", 0.08),
@@ -69,11 +71,17 @@ public class EvidencePackTest {
         assertEquals(3, csv.size());
         assertTrue(csv.get(1), csv.get(1).startsWith("A03,S082409,2022-08-24T05:52:58.469Z,357.1327035,-1.7882107,0.113,3960,yes"));
         assertTrue("a cell with a comma is quoted", csv.get(2).contains("\"A. Observer, B. Observer\""));
-        assertTrue("no offset, filter or magnitude when unknown", csv.get(2).endsWith(",,,,,"));
-        assertTrue(csv.get(0), csv.get(0).endsWith(",filter,mag_G,rms_mag"));
-        assertTrue(csv.get(1), csv.get(1).endsWith(",VR,24.31,0.12"));
+        assertTrue("no offset, filter, magnitude or provenance when unknown", csv.get(2).endsWith(",,,,,,,,"));
+        assertTrue(csv.get(0), csv.get(0).endsWith(",filter,mag_G,rms_mag,snr,frame_count,fits_files"));
+        assertTrue(csv.get(1), csv.get(1).endsWith(",VR,24.31,0.12,16.4,2,c4d_220824_051222.fit (2022-08-24T05:12:22.149); c4d_220824_051522.fit (2022-08-24T05:15:22.150)"));
         assertTrue("the summary's median G and the position's G, each with its filter", html.contains("G (median, by filter)")
                 && html.contains("24.3 (VR)<") && html.contains("24.31 ± 0.12 (VR)") && html.contains("Gaia G-referenced"));
+        assertTrue("the provenance table lists per-position filter, S/N, stack count and source FITS files",
+                html.contains("Position provenance")
+                        && html.contains("sub-stack (2 frames)")
+                        && html.contains("single frame")
+                        && html.contains("16.4")
+                        && html.contains("c4d_220824_051222.fit (2022-08-24T05:12:22.149); c4d_220824_051522.fit (2022-08-24T05:15:22.150)"));
 
         try (ZipFile full = new ZipFile(written.full()); ZipFile small = new ZipFile(written.small())) {
             assertTrue(full.getEntry("TEST/images/A03/A03_2022-08-24.gif") != null);

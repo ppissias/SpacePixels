@@ -12,6 +12,8 @@ import eu.startales.spacepixels.evidence.EvidencePictures;
 import eu.startales.spacepixels.evidence.FileFrames;
 import eu.startales.spacepixels.evidence.MotionStacks;
 import eu.startales.spacepixels.evidence.NightFacts;
+import eu.startales.spacepixels.fits.FitsFileInformation;
+import eu.startales.spacepixels.fits.FitsImportService;
 import eu.startales.spacepixels.fits.ObservingSite;
 import eu.startales.spacepixels.preparation.PreparedFolders;
 
@@ -47,6 +49,17 @@ public final class EvidenceAssembly {
     public record Observers(String program, String observers) { }
 
     /**
+     * Provenance of one reported observation, gathered from its detection report or recovery place: its own centroid
+     * signal-to-noise (null when unknown), the number of frames stacked for a sub-stack (null when single or unknown),
+     * and the one-based frame numbers of the object's kept path in that session (empty when none, e.g. a recovery).
+     */
+    public record ObservationSource(Double snr, Integer frameCount, List<Integer> pathFrames) {
+        public ObservationSource {
+            pathFrames = pathFrames == null ? List.of() : List.copyOf(pathFrames);
+        }
+    }
+
+    /**
      * What an object's evidence is built from.
      *
      * @param name        the object's name in the pack
@@ -66,14 +79,27 @@ public final class EvidenceAssembly {
      * @param orbit       the orbit to show, as the user fitted it (null: fitted here to the detections and places)
      * @param ownNights   each night's frames with the object's own positions, for pictures that follow them when there
      *                    is no orbit (an object of one night); may be empty
+     * @param sources     per-observation provenance (own S/N, sub-stack frame count, kept path frame numbers); may be empty
      */
     public record Input(String name, List<AdesPsv.Tracklet> tracklets, Map<MpcObservation, String> sessionOf,
                         List<OrbitDetermination.SitedObservation> detections, Set<String> detected, List<Place> places,
                         Map<String, File> prepared, Map<String, Observers> observers,
                         Map<MpcObservation, AdesPsv.Photometry> magnitudes, String latitude, String longitude, String altitude,
-                        double cloudSpread, int maxFrames, TargetedSearch.Fitted orbit, List<ReportEvidence.NightInput> ownNights) {
+                        double cloudSpread, int maxFrames, TargetedSearch.Fitted orbit, List<ReportEvidence.NightInput> ownNights,
+                        Map<MpcObservation, ObservationSource> sources) {
         public Input {
             ownNights = ownNights == null ? List.of() : List.copyOf(ownNights);
+            sources = sources == null ? Map.of() : Map.copyOf(sources);
+        }
+
+        /** Convenience constructor without per-observation provenance. */
+        public Input(String name, List<AdesPsv.Tracklet> tracklets, Map<MpcObservation, String> sessionOf,
+                     List<OrbitDetermination.SitedObservation> detections, Set<String> detected, List<Place> places,
+                     Map<String, File> prepared, Map<String, Observers> observers,
+                     Map<MpcObservation, AdesPsv.Photometry> magnitudes, String latitude, String longitude, String altitude,
+                     double cloudSpread, int maxFrames, TargetedSearch.Fitted orbit, List<ReportEvidence.NightInput> ownNights) {
+            this(name, tracklets, sessionOf, detections, detected, places, prepared, observers, magnitudes, latitude, longitude,
+                    altitude, cloudSpread, maxFrames, orbit, ownNights, Map.of());
         }
     }
 
@@ -161,14 +187,34 @@ public final class EvidenceAssembly {
                     who == null ? null : who.program(), who == null ? null : who.observers(), how, mine.size(),
                     EvidencePack.motion(mine)));
         }
+        Map<String, FitsFileInformation[]> sessionFiles = new LinkedHashMap<>();
+        for (String session : sessions) {
+            var path = paths.get(session);
+            if (path != null && path.files() != null) {
+                sessionFiles.put(session, path.files());
+            } else {
+                File dir = in.prepared().get(session);
+                if (dir != null && dir.isDirectory()) {
+                    try (FitsImportService importer = new FitsImportService(dir, null)) {
+                        sessionFiles.put(session, importer.readHeaders());
+                    } catch (Exception ignored) { /* best-effort header provenance */ }
+                }
+            }
+        }
         List<EvidencePack.Position> positions = new ArrayList<>();
         for (MpcObservation o : observations) {
             String session = in.sessionOf().get(o);
             var path = paths.get(session);
             var site = path != null && path.site() != null ? path.site() : fallback;
             Observers who = in.observers().get(session);
+            ObservationSource src = in.sources().get(o);
+            List<FitsFileInformation> usedFrames = framesOf(o, sessionFiles.get(session), src);
+            List<EvidencePack.SourceFrame> sourceFrames = usedFrames.stream().map(EvidenceAssembly::sourceFrame).toList();
+            String filter = filters.get(session);
+            if (filter == null && !usedFrames.isEmpty()) filter = NightFacts.filter(usedFrames.getFirst().getFitsHeader());
             positions.add(EvidencePack.position(o, orbit, site, who == null ? null : who.program(),
-                    who == null ? null : who.observers(), in.magnitudes().get(o), filters.get(session)));
+                    who == null ? null : who.observers(), in.magnitudes().get(o), filter,
+                    src == null ? null : src.snr(), sourceFrames));
         }
         if (in.places().stream().anyMatch(p -> !detected.contains(p.session()))) {
             notes.add("\"Found along the orbit\": on that night the object was not detected by the night's own search, but "
@@ -336,10 +382,179 @@ public final class EvidenceAssembly {
             String session = in.sessionOf().get(o);
             var night = bySession.get(session);
             Observers who = in.observers().get(session);
+            ObservationSource src = in.sources().get(o);
+            FitsFileInformation[] files = night == null ? null : night.files();
+            List<FitsFileInformation> usedFrames = framesOf(o, files, src);
+            List<EvidencePack.SourceFrame> sourceFrames = usedFrames.stream().map(EvidenceAssembly::sourceFrame).toList();
+            String filter = filters.get(session);
+            if (filter == null && !usedFrames.isEmpty()) filter = NightFacts.filter(usedFrames.getFirst().getFitsHeader());
             positions.add(EvidencePack.position(o, null, night == null ? null : night.site(), who == null ? null : who.program(),
-                    who == null ? null : who.observers(), in.magnitudes().get(o), filters.get(session)));
+                    who == null ? null : who.observers(), in.magnitudes().get(o), filter,
+                    src == null ? null : src.snr(), sourceFrames));
         }
         return new EvidencePack.ObjectEvidence(in.name(), trkSub, null, nights, positions, notes, List.of());
+    }
+
+    /**
+     * Extracts per-observation provenance (own S/N, sub-stack frame count, and kept path frame numbers) for one
+     * reported object's observations, shared between the CLI and the Asteroids &amp; Comets window.
+     */
+    public static Map<MpcObservation, ObservationSource> sourcesForReport(ReportedObjects.ReportedObject object,
+                                                                          List<MpcObservation> observations,
+                                                                          List<SavedMeasurements.SavedSubStack> subStacks) {
+        if (object == null || observations == null || observations.isEmpty()) return Map.of();
+        Map<MpcObservation, ObservationSource> out = new LinkedHashMap<>();
+        if (object.measured()) {
+            for (MpcObservation o : observations) {
+                boolean stack = o.notes() != null && o.notes().contains("K");
+                ReportedObjects.Position matched = null;
+                for (ReportedObjects.Position p : object.positions()) {
+                    if (stack) {
+                        if (p.stacked() && p.midpointMillis() != null && p.midpointMillis() == o.midpointMillis()) {
+                            matched = p;
+                            break;
+                        }
+                    } else if (!p.stacked() && p.frameNumber() == o.frameNumber()) {
+                        matched = p;
+                        break;
+                    }
+                }
+                if (matched != null) {
+                    out.put(o, new ObservationSource(matched.snr(), stack ? matched.stackedFrames() : 1, List.of()));
+                }
+            }
+            return out;
+        }
+        Set<Integer> kept = new TreeSet<>();
+        for (ReportedObjects.Position p : object.positions()) if (p.frameNumber() > 0) kept.add(p.frameNumber());
+        List<Integer> pathFrames = List.copyOf(kept);
+        for (MpcObservation o : observations) {
+            SavedMeasurements.SavedSubStack matched = null;
+            if (subStacks != null) {
+                for (SavedMeasurements.SavedSubStack s : subStacks) {
+                    if (s == null) continue;
+                    if (s.midpointMillis == o.midpointMillis()
+                            || (s.observation != null && s.observation.midpointMillis == o.midpointMillis())) {
+                        matched = s;
+                        break;
+                    }
+                }
+            }
+            Double snr = matched == null ? null : matched.snr;
+            Integer count = matched != null && matched.frames > 0 ? matched.frames : null;
+            out.put(o, new ObservationSource(snr, count, pathFrames));
+        }
+        return out;
+    }
+
+    /**
+     * Resolves the exact session frames (in time order) that went into a reported observation, using frame mid-exposure
+     * times and kept path frame numbers — never saved cut-out indices. Single frames match by frame number (checked
+     * against midpoint) or nearest midpoint within 2 s; sub-stacks match the consecutive run of frames whose mean
+     * mid-exposure time is closest to the observation's midpoint, preferring the object's kept path frames when given
+     * (so frames rejected by quality control are not included).
+     */
+    public static List<FitsFileInformation> framesOf(MpcObservation o, FitsFileInformation[] sessionFiles,
+                                                     ObservationSource source) {
+        if (o == null || sessionFiles == null || sessionFiles.length == 0) return List.of();
+        boolean stack = o.notes() != null && o.notes().contains("K");
+        if (!stack) {
+            int idx = o.frameNumber() - 1;
+            if (idx >= 0 && idx < sessionFiles.length && sessionFiles[idx] != null) {
+                long mid = midpointMillis(sessionFiles[idx]);
+                if (mid != Long.MIN_VALUE && Math.abs(mid - o.midpointMillis()) <= 2_000L) {
+                    return List.of(sessionFiles[idx]);
+                }
+            }
+            FitsFileInformation best = null;
+            long bestDiff = Long.MAX_VALUE;
+            for (FitsFileInformation f : sessionFiles) {
+                if (f == null) continue;
+                long mid = midpointMillis(f);
+                if (mid == Long.MIN_VALUE) continue;
+                long diff = Math.abs(mid - o.midpointMillis());
+                if (diff < bestDiff) { bestDiff = diff; best = f; }
+            }
+            return best != null && bestDiff <= 2_000L ? List.of(best) : List.of();
+        }
+        List<FitsFileInformation> allPool = new ArrayList<>();
+        for (FitsFileInformation f : sessionFiles) {
+            if (f != null && midpointMillis(f) != Long.MIN_VALUE) allPool.add(f);
+        }
+        allPool.sort(Comparator.comparingLong(EvidenceAssembly::midpointMillis));
+        if (allPool.isEmpty()) return List.of();
+        List<FitsFileInformation> pathPool = new ArrayList<>();
+        if (source != null && !source.pathFrames().isEmpty()) {
+            Set<Integer> seen = new TreeSet<>(source.pathFrames());
+            for (int fn : seen) {
+                int idx = fn - 1;
+                if (idx >= 0 && idx < sessionFiles.length && sessionFiles[idx] != null
+                        && midpointMillis(sessionFiles[idx]) != Long.MIN_VALUE) {
+                    pathPool.add(sessionFiles[idx]);
+                }
+            }
+            pathPool.sort(Comparator.comparingLong(EvidenceAssembly::midpointMillis));
+        }
+        List<FitsFileInformation> refPool = pathPool.isEmpty() ? allPool : pathPool;
+        long[] exps = refPool.stream().mapToLong(f -> Math.max(0L, f.getExposureDurationMillis())).sorted().toArray();
+        long typical = Math.max(1L, exps[exps.length / 2]);
+        int count = source != null && source.frameCount() != null && source.frameCount() > 0
+                ? source.frameCount()
+                : Math.max(1, (int) Math.round(o.exposureMillis() / (double) typical));
+        RunMatch pathMatch = pathPool.size() >= count ? bestRun(pathPool, count, o.midpointMillis()) : null;
+        RunMatch chosen = pathMatch;
+        if (chosen == null || chosen.distanceMillis() > 5_000.0) {
+            RunMatch allMatch = allPool.size() >= count ? bestRun(allPool, count, o.midpointMillis()) : null;
+            if (allMatch != null && (chosen == null || allMatch.distanceMillis() < chosen.distanceMillis())) {
+                chosen = allMatch;
+            }
+        }
+        double tolerance = Math.max(2_000.0, typical);
+        return chosen != null && chosen.distanceMillis() <= tolerance ? chosen.frames() : List.of();
+    }
+
+    private record RunMatch(List<FitsFileInformation> frames, double distanceMillis) { }
+
+    private static RunMatch bestRun(List<FitsFileInformation> pool, int count, long targetMidpoint) {
+        int bestStart = -1;
+        double bestDist = Double.MAX_VALUE;
+        for (int s = 0; s + count <= pool.size(); s++) {
+            double sum = 0;
+            for (int k = s; k < s + count; k++) sum += midpointMillis(pool.get(k));
+            double dist = Math.abs(sum / count - targetMidpoint);
+            if (dist < bestDist) { bestDist = dist; bestStart = s; }
+        }
+        return bestStart < 0 ? null : new RunMatch(List.copyOf(pool.subList(bestStart, bestStart + count)), bestDist);
+    }
+
+    private static long midpointMillis(FitsFileInformation file) {
+        if (file == null || file.getObservationTimestamp() <= 0) return Long.MIN_VALUE;
+        return file.getObservationTimestamp() + Math.max(0L, file.getExposureDurationMillis()) / 2L;
+    }
+
+    /** Extracts a frame's provenance (original file name without local directory path, and FITS {@code DATE-OBS}). */
+    public static EvidencePack.SourceFrame sourceFrame(FitsFileInformation file) {
+        if (file == null) return new EvidencePack.SourceFrame("", null);
+        Map<String, String> header = file.getFitsHeader();
+        String origin = header == null ? null : cleanCard(header.get("SPORIGIN"));
+        String name = baseName(origin != null ? origin : file.getFileName());
+        String dateObs = header == null ? null : cleanCard(header.get("DATE-OBS"));
+        if (dateObs == null && file.getObservationTimestamp() > 0) {
+            dateObs = Instant.ofEpochMilli(file.getObservationTimestamp()).toString();
+        }
+        return new EvidencePack.SourceFrame(name, dateObs);
+    }
+
+    private static String cleanCard(String value) {
+        if (value == null) return null;
+        String v = value.replace("'", "").strip();
+        return v.isEmpty() ? null : v;
+    }
+
+    private static String baseName(String path) {
+        if (path == null) return "";
+        int slash = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+        return slash >= 0 ? path.substring(slash + 1) : path;
     }
 
     /**

@@ -6,6 +6,7 @@ import eu.startales.spacepixels.fits.FitsImportService;
 import eu.startales.spacepixels.mpc.AdesPsv;
 import eu.startales.spacepixels.mpc.AdesValidation;
 import eu.startales.spacepixels.mpc.AstrometricReduction;
+import eu.startales.spacepixels.mpc.EvidenceAssembly;
 import eu.startales.spacepixels.mpc.GaiaMagnitudes;
 import eu.startales.spacepixels.mpc.ExportMagnitudes;
 import eu.startales.spacepixels.mpc.FaintMoverSubStacks;
@@ -137,7 +138,8 @@ final class StampSteps {
      */
     record Part(List<AdesPsv.Tracklet> tracklets, Map<MpcObservation, String> sessionOf, List<Map<String, Object>> objects,
                 List<String> notes, List<String> problems, List<Map<String, Object>> leftOut, boolean withPlaces,
-                List<Map<String, Object>> subStacksLeftOut, Map<MpcObservation, List<MpcObservation>> measuredWith) { }
+                List<Map<String, Object>> subStacksLeftOut, Map<MpcObservation, List<MpcObservation>> measuredWith,
+                Map<MpcObservation, EvidenceAssembly.ObservationSource> sources) { }
 
     /** Works out one part of an export, as {@link #export(Workspace, List, File, boolean, boolean, List, List, PrintStream)} writes it. */
     static Part part(Workspace workspace, List<String> keys, boolean allObservations, boolean oneObject,
@@ -152,6 +154,7 @@ final class StampSteps {
         Map<MpcObservation, String> sessionOf = new HashMap<>();
         List<Map<String, Object>> subStacksLeftOut = new ArrayList<>();
         Map<MpcObservation, List<MpcObservation>> measuredWith = new HashMap<>();
+        Map<MpcObservation, EvidenceAssembly.ObservationSource> sources = new HashMap<>();
         for (String key : keys) {
             int slash = key.indexOf('/'), hash = key.indexOf('#');
             if (slash < 0 || hash < slash) throw new CliException(CliException.INVALID_INPUT, "Not an object key (session/report#id): " + key);
@@ -199,6 +202,7 @@ final class StampSteps {
             }
             List<MpcObservation> reportable = LinkedExport.reportable(observations, subStacks);
             for (MpcObservation x : observations) measuredWith.put(x, reportable);
+            sources.putAll(EvidenceAssembly.sourcesForReport(o, observations, subStacks));
             nights.add(new LinkedExport.Night(night, o, observations, chosen, MpcRecords.load(folder).get(o.id())));
             for (MpcObservation observation : observations) sessionOf.put(observation, key.substring(0, slash));
             for (MpcObservation observation : chosen) sessionOf.put(observation, key.substring(0, slash));
@@ -291,6 +295,7 @@ final class StampSteps {
             }
             extra.add(observation);
             sessionOf.put(observation, p.session);
+            sources.put(observation, new EvidenceAssembly.ObservationSource(p.snr, p.stack ? null : 1, List.of()));
         }
         List<LinkedExport.Tracklet> exported = new ArrayList<>();
         if (oneObject) {
@@ -338,7 +343,7 @@ final class StampSteps {
                             + ", until the MPC defines an accepted DR4 astCat code. Run 'solve --gaia dr3' on the "
                             + "session to refit its plate correction before exporting for the MPC.");
         }
-        return new Part(tracklets, sessionOf, objects, notes, problems, leftOut, !places.isEmpty(), subStacksLeftOut, measuredWith);
+        return new Part(tracklets, sessionOf, objects, notes, problems, leftOut, !places.isEmpty(), subStacksLeftOut, measuredWith, sources);
     }
 
     /**

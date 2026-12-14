@@ -205,7 +205,7 @@ final class EvidenceSteps {
         var s = workspace.settings();
         var input = new EvidenceAssembly.Input(name, part.tracklets(), part.sessionOf(), LinkSteps.observations(workspace, target.keys(), log),
                 detected, places, prepared, observers, magnitudes, s.latitude, s.longitude, s.altitude, LinkSteps.cloudSpread(workspace),
-                maxFrames, null, List.of());
+                maxFrames, null, List.of(), part.sources());
         return EvidenceAssembly.object(input, log);
     }
 

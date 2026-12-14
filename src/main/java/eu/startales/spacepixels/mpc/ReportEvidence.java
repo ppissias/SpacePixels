@@ -124,6 +124,7 @@ public final class ReportEvidence {
         List<EvidenceAssembly.Place> places = new ArrayList<>();
         Map<String, File> prepared = new LinkedHashMap<>();
         Map<String, EvidenceAssembly.Observers> observers = new LinkedHashMap<>();
+        Map<MpcObservation, EvidenceAssembly.ObservationSource> sources = new HashMap<>();
         for (ReportNight night : nights) {
             String session = EvidenceAssembly.session(night.report());
             prepared.putIfAbsent(session, night.report().getAbsoluteFile().getParentFile());
@@ -136,6 +137,7 @@ public final class ReportEvidence {
                 var sited = new OrbitDetermination.SitedObservation(o, night.site());
                 if (found) places.add(new EvidenceAssembly.Place(session, sited)); else detections.add(sited);
             }
+            addReportSources(night, sources);
         }
         detections.sort(Comparator.comparingLong(o -> o.observation().midpointMillis()));
         Map<MpcObservation, String> sessionOf = new HashMap<>();
@@ -146,7 +148,26 @@ public final class ReportEvidence {
             }
         }
         return new EvidenceAssembly.Input(name, tracklets, sessionOf, detections, detected, places, prepared, observers, magnitudes,
-                latitude, longitude, altitude, cloudSpread, MAX_FRAMES, orbit, ownNights);
+                latitude, longitude, altitude, cloudSpread, MAX_FRAMES, orbit, ownNights, sources);
+    }
+
+    /** Loads per-position provenance (own S/N, sub-stack frame count, kept path frames) for a report night when available. */
+    private static void addReportSources(ReportNight night, Map<MpcObservation, EvidenceAssembly.ObservationSource> out) {
+        if (night.report() == null || night.chosen() == null || night.chosen().isEmpty()) return;
+        File data = new File(night.report(), "report-data.json");
+        if (!data.isFile()) return;
+        try {
+            ReportedObjects.Report rep = ReportedObjects.load(night.report());
+            ReportedObjects.ReportedObject obj = rep.objects().stream()
+                    .filter(o -> o.id().equals(night.objectId())).findFirst().orElse(null);
+            if (obj == null) return;
+            SavedMeasurements.Entry saved = SavedMeasurements.load(night.report()).get(obj.id());
+            List<SavedMeasurements.SavedSubStack> subStacks = obj.measured() || saved == null || saved.subStacks == null
+                    ? List.of() : saved.subStacks;
+            out.putAll(EvidenceAssembly.sourcesForReport(obj, night.chosen(), subStacks));
+        } catch (IOException | RuntimeException ignored) {
+            // Minimal or legacy report folders without full report-data.json simply omit provenance.
+        }
     }
 
     /**
