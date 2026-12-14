@@ -383,7 +383,7 @@ Read from the code, the workspace's `objects/*.object.json`, each detection repo
    - The prepared frames carry the originals' times (to 0.5 ms), and each detection run's frame times agree with them to under 1 ms (millisecond truncation).
    - Every obsTime in both ADES files is accounted for: 2024B has 12 single frames and 36 sub-stacks, DEEP has 32 and 12. Each single-frame time is its frame's mid-exposure time, and each sub-stack time is the mean of its own object's frames' mid-exposure times, to 1.5 ms. The exposure (`exp`) agrees too.
    - Finding: 10 of 322 saved sub-stacks, none of them exported, were measured before 2026-12-09, when a path still included its points off the frame. Their `firstCutout`/`lastCutout` count those points, so they no longer index the object's current path (their times are right). Nothing reads saved indices today, but the sub-stack pictures planned below must take the frames from the saved times, or from frame numbers saved with the sub-stack, not from these indices.
-5. **Nights found along the orbit.** Checked 2026-12-14; the pack does not show it yet (proposal below). The board's path searches, repeated with `recover` on the orbit from A01's two detected nights only (T9 on 24 Aug, T6 on 28 Aug), give the same results:
+5. **Nights found along the orbit.** Done 2026-12-14. The command-line pack now shows, for each night found along the orbit, the search from the detected nights alone with every control place's signal-to-noise, a picture of the place found beside the control places, and the night's positions against the orbit fitted without it (the window's **Export evidence pack…** does not yet). The board's path searches, repeated with `recover` on the orbit from A01's two detected nights only (T9 on 24 Aug, T6 on 28 Aug), give the same results:
 
    | Night | Frames | Places tried | SNR | Control SNRs | Offset from prediction | 3σ uncertainty |
    |---|---|---|---|---|---|---|
@@ -394,6 +394,7 @@ Read from the code, the workspace's `objects/*.object.json`, each detection repo
    - Each found place is 2.7–3.9 times the strongest control, and the object is clear in the single frames too (centroid SNR 13–24 on 22 Aug, 17 on 23 Aug, 8–15 on 27 Aug).
    - It moves as predicted: against the two-night orbit, each night's offset changes by at most 0.1″ from frame to frame, while the object moves about 4″ in that time.
    - Fits without each night (the other found nights' places kept) predict the left-out night's positions to within 0.12–0.19″ (22 Aug; 3σ 1.8″), 0.16–0.21″ (23 Aug; 3σ 0.33″) and 0.25–0.35″ (27 Aug; 3σ 0.46″). The orbit stays at a 3.10–3.12 AU, e 0.06–0.07, i 8.2–8.3°, RMS 0.05–0.065″.
+   - The pack's numbers for A01 are those above.
    - 27 Aug sits about +0.25″ in RA even in the fit to all nights. It is on CCD S24, like the 28 Aug detection and the 63655 offset in check 2, so it belongs to that investigation.
 6. **Orbits again.** Refit after the removals, cross-check with Find_Orb where practical, and fit A01 with and without its two LoVoCCS positions.
 7. **Reporting checks again.** Schema check and MPC test service on the revised files; record the submission IDs and file checksums.

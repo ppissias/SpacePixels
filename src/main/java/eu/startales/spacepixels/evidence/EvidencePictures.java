@@ -66,6 +66,12 @@ public final class EvidencePictures {
      * top, as the detection report shows frames, instead of at the bottom, as FITS stores them.
      */
     public static BufferedImage tile(float[][] stack, int scale, boolean annotate, Night night, boolean firstRowAtTop) {
+        return tile(stack, scale, annotate, night, firstRowAtTop, null);
+    }
+
+    /** As {@link #tile(float[][], int, boolean, Night, boolean)}, drawn with the given levels (null: the stack's own). */
+    private static BufferedImage tile(float[][] stack, int scale, boolean annotate, Night night, boolean firstRowAtTop,
+                                      Cutouts.Levels levels) {
         int side = MotionStacks.TILE * scale;
         BufferedImage out = new BufferedImage(side, side, BufferedImage.TYPE_INT_RGB);
         Graphics2D g = out.createGraphics();
@@ -76,7 +82,8 @@ public final class EvidencePictures {
                 g.fillRect(0, 0, side, side);
                 return out;
             }
-            g.drawImage(Cutouts.render(firstRowAtTop ? flipRows(stack) : stack), 0, 0, side, side, null);
+            float[][] shown = firstRowAtTop ? flipRows(stack) : stack;
+            g.drawImage(levels == null ? Cutouts.render(shown) : Cutouts.render(shown, levels, Cutouts.Stretch.FIXED), 0, 0, side, side, null);
             g.setColor(MARK);
             TickMarks.draw(g, side / 2.0, side / 2.0, scale);
             if (annotate) annotate(g, side, side, scale, night, firstRowAtTop);
@@ -167,6 +174,37 @@ public final class EvidencePictures {
                 g.setColor(new Color(200, 200, 205));
                 g.setFont(font(Math.max(11, Math.min(14, side / 16)), false));
                 wrap(g, "Not shown: " + night.trio().cleanOmitted() + ".", 2 * (side + gap) + 8, head + 24, side - 16);
+            }
+        } finally {
+            g.dispose();
+        }
+        return out;
+    }
+
+    /**
+     * A search's stacks along the motion side by side, enlarged {@code scale} times, each under its title, on a dark
+     * ground: the place found first, then the control places. Every stack is drawn from its own sky level with the
+     * noise σ of the first, so a control shows exactly what the place found would look like if it held only noise.
+     */
+    public static BufferedImage searchStrip(List<float[][]> stacks, List<String> titles, int scale) {
+        int side = MotionStacks.TILE * scale, gap = Math.max(6, 3 * scale), head = Math.max(18, 7 * scale);
+        int count = Math.max(1, stacks.size());
+        BufferedImage out = new BufferedImage(count * side + (count - 1) * gap, head + side, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = out.createGraphics();
+        try {
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            g.setColor(CAPTION_BACKGROUND);
+            g.fillRect(0, 0, out.getWidth(), out.getHeight());
+            float sigma = stacks.isEmpty() || stacks.getFirst() == null ? 1 : Cutouts.Levels.of(stacks.getFirst()).sigma();
+            g.setFont(font(Math.max(11, Math.min(16, side / 14)), true));
+            for (int c = 0; c < stacks.size(); c++) {
+                int x = c * (side + gap);
+                float[][] stack = stacks.get(c);
+                g.setColor(new Color(225, 225, 230));
+                g.drawString(c < titles.size() ? titles.get(c) : "", x + 2, head - 5);
+                var levels = stack == null ? null : new Cutouts.Levels(Cutouts.median(stack), sigma);
+                g.drawImage(tile(stack, scale, false, null, false, levels), x, head, null);
             }
         } finally {
             g.dispose();

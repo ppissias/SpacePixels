@@ -14,12 +14,14 @@ import eu.startales.spacepixels.evidence.EvidencePictures;
 import eu.startales.spacepixels.evidence.FileFrames;
 import eu.startales.spacepixels.evidence.MotionStacks;
 import eu.startales.spacepixels.evidence.NightFacts;
+import eu.startales.spacepixels.fits.ObservingSite;
 import eu.startales.spacepixels.mpc.AdesPsv;
 import eu.startales.spacepixels.mpc.EvidencePack;
 import eu.startales.spacepixels.mpc.IdentificationChecks;
 import eu.startales.spacepixels.mpc.MpcExport;
 import eu.startales.spacepixels.mpc.MpcObservation;
 import eu.startales.spacepixels.mpc.OrbitDetermination;
+import eu.startales.spacepixels.mpc.RecoveryEphemeris;
 import eu.startales.spacepixels.mpc.TargetedSearch;
 import eu.startales.spacepixels.util.BuildInfo;
 
@@ -128,6 +130,7 @@ final class EvidenceSteps {
             m.put("nights", EvidencePack.observingNights(o));
             m.put("positions", o.positions().size());
             var colours = EvidencePack.colours(o);
+            if (!o.found().isEmpty()) m.put("foundAlongOrbit", o.found().stream().map(EvidenceSteps::describe).toList());
             if (!colours.isEmpty()) m.put("colours", colours.stream().map(eu.startales.spacepixels.mpc.MagnitudeColours.Colour::text).toList());
             listed.add(m);
         }
@@ -179,6 +182,26 @@ final class EvidenceSteps {
         if (!request.pdf()) leftOut.add("PDF: not made (--no-pdf).");
         result.put("leftOut", leftOut);
         return result;
+    }
+
+    /** A night found along the orbit, for the command's output. */
+    static Map<String, Object> describe(EvidencePack.FoundNight f) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("night", f.date());
+        m.put("verdict", f.verdict());
+        if (f.snr() != null) {
+            m.put("snr", WorkspaceSession.round(f.snr()));
+            m.put("controlSnr", f.controlSnr().stream().map(WorkspaceSession::round).toList());
+            m.put("offsetArcsec", WorkspaceSession.round(f.offsetArcsec()));
+            m.put("uncertaintyArcsec", WorkspaceSession.round(f.uncertaintyArcsec()));
+            m.put("placesTried", f.placesTried());
+        }
+        if (!f.positions().isEmpty()) {
+            m.put("withoutThisNightLargestOffsetArcsec", WorkspaceSession.round(f.positions().stream()
+                    .mapToDouble(EvidencePack.LeftOut::offsetArcsec).max().orElse(Double.NaN)));
+        }
+        if (f.problem() != null) m.put("problem", f.problem());
+        return m;
     }
 
     /** Paragraphs of a text: blocks separated by blank lines, each joined into one line. */
@@ -255,7 +278,120 @@ final class EvidenceSteps {
             notes.add("\"Found along the orbit\": on that night the object was not detected by the night's own search, but "
                     + "found by searching the path predicted from the other nights.");
         }
-        return new EvidencePack.ObjectEvidence(name, trkSub, fitted, nights, positions, notes);
+        List<EvidencePack.FoundNight> found = new ArrayList<>();
+        List<String> foundSessions = sessions.stream().filter(s -> !detected.contains(s)).toList();
+        if (!foundSessions.isEmpty()) {
+            Map<String, String> dates = new LinkedHashMap<>();
+            for (EvidencePack.NightEvidence n : nights) dates.putIfAbsent(n.session(), n.night().date());
+            String from = "the nights it was detected on (" + String.join(", ", detected.stream().map(s -> dates.getOrDefault(s, s)).toList()) + ")";
+            OrbitDetermination.Solution detectedOnly = null;
+            String problem = null;
+            try {
+                detectedOnly = OrbitDetermination.fitSited(LinkSteps.observations(workspace, target.keys(), log));
+            } catch (Exception failure) {
+                problem = "no orbit could be fitted to the detected nights alone (" + failure.getMessage() + ")";
+            }
+            for (String session : foundSessions) {
+                var path = paths.get(session);
+                var site = path != null && path.site() != null ? path.site() : fallback;
+                List<MpcObservation> mine = observations.stream().filter(o -> session.equals(part.sessionOf().get(o))).toList();
+                found.add(foundNight(workspace, session, dates.getOrDefault(session, session), from, detectedOnly, problem,
+                        target.keys(), objectFile.places, mine, site, fallback, maxFrames, log));
+            }
+        }
+        return new EvidencePack.ObjectEvidence(name, trkSub, fitted, nights, positions, notes, found);
+    }
+
+    /**
+     * How a night without a detection was found: the search along the path predicted from the detected nights alone
+     * ({@code detectedOnly}; null with {@code problem} saying why there is none), as {@code recover} makes it, with the
+     * stacks at the place found and at the control places; and the night's reported positions ({@code mine}) against
+     * the orbit fitted to everything but this night (the detections and the places of the other nights).
+     */
+    static EvidencePack.FoundNight foundNight(Workspace workspace, String session, String date, String from,
+                                              OrbitDetermination.Solution detectedOnly, String problem, List<String> keys,
+                                              List<LinkedObjects.Place> places, List<MpcObservation> mine, ObservingSite site,
+                                              ObservingSite fallback, int maxFrames, PrintStream log) throws Exception {
+        String verdict = "not searched";
+        int frames = 0, motions = 0;
+        long tried = 0;
+        double uncertainty = Double.NaN, offset = Double.NaN;
+        Double snr = null;
+        List<Double> controlSnr = List.of();
+        String controls = TargetedSearch.CONTROLS_NONE;
+        List<float[][]> stacks = List.of();
+        var ws = workspace.sessions(List.of(session)).getFirst();
+        if (detectedOnly != null) {
+            TargetedSearch.SessionPath path = LinkSteps.path(detectedOnly, workspace, fallback, ws);
+            if (path == null || path.frames().isEmpty()) {
+                problem = path == null ? "the session has no plate solution" : "the orbit from the detected nights falls on none of its frames";
+            } else {
+                TargetedSearch.Result r = LinkSteps.search(workspace, ws, path, detectedOnly, null, log);
+                verdict = r.verdict();
+                frames = r.framesOnPath();
+                tried = r.offsets();
+                motions = r.motions();
+                uncertainty = r.uncertaintyArcsec();
+                snr = r.snr();
+                offset = r.offsetArcsec();
+                controlSnr = r.controlSnr();
+                controls = r.controls();
+                if (snr == null) problem = r.verdict();
+                else stacks = searchStacks(path, r, maxFrames);
+            }
+        }
+        EvidencePack.Orbit without = null;
+        List<EvidencePack.LeftOut> positions = new ArrayList<>();
+        try {
+            List<OrbitDetermination.SitedObservation> joint = keys.isEmpty() ? new ArrayList<>() : LinkSteps.observations(workspace, keys, log);
+            for (LinkedObjects.Place p : places) {
+                if (!session.equals(p.session)) joint.add(new OrbitDetermination.SitedObservation(p.observation(), p.site()));
+            }
+            joint.sort(Comparator.comparingLong(o -> o.observation().midpointMillis()));
+            OrbitDetermination.Solution solution = OrbitDetermination.fitSited(joint);
+            var o = solution.orbit();
+            without = new EvidencePack.Orbit(o.a(), o.e(), o.i(), o.epochIso().substring(0, 10), o.rmsArcsec());
+            for (MpcObservation m : mine) {
+                var p = RecoveryEphemeris.predict(o, solution.recoverySamples(), Instant.ofEpochMilli(m.midpointMillis()), site);
+                if (p == null) continue;
+                double dRa = m.raDegrees() - p.direction().ra();
+                if (dRa > 180) dRa -= 360;
+                if (dRa < -180) dRa += 360;
+                positions.add(new EvidencePack.LeftOut(Instant.ofEpochMilli(m.midpointMillis()),
+                        dRa * Math.cos(Math.toRadians(m.decDegrees())) * 3600, (m.decDegrees() - p.direction().dec()) * 3600,
+                        p.ellipse() == null ? Double.NaN : p.ellipse().semiMajorArcmin() * 60));
+            }
+        } catch (Exception failure) {
+            String why = "no orbit could be fitted without this night (" + failure.getMessage() + ")";
+            problem = problem == null ? why : problem + "; " + why;
+        }
+        return new EvidencePack.FoundNight(session, date, from, verdict, frames, tried, motions, uncertainty, snr, offset,
+                controlSnr, controls, stacks, without, positions, problem);
+    }
+
+    /**
+     * The frames of a search stacked along the motion (up to {@code maxFrames}, spread over the path), at the place
+     * found and then at each control place beside the searched region, each centred on its path.
+     */
+    static List<float[][]> searchStacks(TargetedSearch.SessionPath path, TargetedSearch.Result r, int maxFrames) throws Exception {
+        int n = path.frames().size(), take = Math.min(maxFrames, n);
+        List<Integer> used = new ArrayList<>();
+        for (int i = 0; i < take; i++) used.add(take == 1 ? n / 2 : (int) Math.round(i * (n - 1.0) / (take - 1)));
+        List<File> files = new ArrayList<>();
+        for (int i : used) files.add(new File(path.frames().get(i).file().getFilePath()));
+        var source = new FileFrames(files);
+        List<List<double[]>> paths = new ArrayList<>();
+        List<double[]> foundPath = new ArrayList<>();
+        for (int i = 0; i < n; i++) foundPath.add(r.at(i));
+        paths.add(foundPath);
+        paths.addAll(r.controlPaths());
+        List<float[][]> stacks = new ArrayList<>();
+        for (List<double[]> along : paths) {
+            List<MotionStacks.Point> points = new ArrayList<>();
+            for (int i : used) points.add(new MotionStacks.Point(along.get(i)[0], along.get(i)[1], path.frames().get(i).time().toEpochMilli()));
+            stacks.add(MotionStacks.trio(source, points, r.starWidthPixels()).motion());
+        }
+        return stacks;
     }
 
     /** Up to {@code max} of the frames, spread evenly from the first to the last. */

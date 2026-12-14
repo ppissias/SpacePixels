@@ -73,9 +73,43 @@ public final class EvidencePack {
     /** A preliminary orbit: semi-major axis, eccentricity, inclination, epoch (ISO date) and the fit's RMS in arcseconds. */
     public record Orbit(double aAu, double e, double iDegrees, String epoch, double rmsArcsec) { }
 
-    /** One object: its name, its tracklet ID, its orbit, its nights, its reported positions and notes about it. */
+    /**
+     * One object: its name, its tracklet ID, its orbit, its nights, its reported positions, notes about it, and how each
+     * night it was not detected on was found along the orbit.
+     */
     public record ObjectEvidence(String name, String trkSub, Orbit orbit, List<NightEvidence> nights, List<Position> positions,
-                                 List<String> notes) { }
+                                 List<String> notes, List<FoundNight> found) {
+        /** An object without nights found along the orbit. */
+        public ObjectEvidence(String name, String trkSub, Orbit orbit, List<NightEvidence> nights, List<Position> positions,
+                              List<String> notes) {
+            this(name, trkSub, orbit, nights, positions, notes, List.of());
+        }
+    }
+
+    /**
+     * How a night without a detection was found: the session and its date, the nights whose orbit was searched along
+     * (the detected ones only, so the night does not predict itself), and that search ({@link TargetedSearch}): its
+     * verdict, the frames on the path, the places tried, the motions followed, the prediction's 3σ uncertainty, the
+     * signal-to-noise of the best place and its offset from the prediction, the control places' signal-to-noise and
+     * where they were ({@link TargetedSearch#CONTROLS_BESIDE} or another), and the stacks along the motion at the place
+     * found and at each control place beside the region (empty when there are none). Then the orbit fitted without this
+     * night ({@code without}, null when it could not be fitted) and the night's reported positions against it.
+     * {@code problem} says why the search or the fit could not be made (null when both were).
+     */
+    public record FoundNight(String session, String date, String predictedFrom, String verdict, int frames, long placesTried,
+                             int motions, double uncertaintyArcsec, Double snr, double offsetArcsec, List<Double> controlSnr,
+                             String controls, List<float[][]> stacks, Orbit without, List<LeftOut> positions, String problem) { }
+
+    /**
+     * A reported position of a night found along the orbit, against the orbit fitted without that night: its time, its
+     * offset in RA (times cos Dec) and Dec in arcseconds, and the prediction's 3σ uncertainty there (semi-major axis).
+     */
+    public record LeftOut(Instant time, double offsetRaArcsec, double offsetDecArcsec, double uncertaintyArcsec) {
+        /** The offset, arcseconds. */
+        public double offsetArcsec() {
+            return Math.hypot(offsetRaArcsec, offsetDecArcsec);
+        }
+    }
 
     /**
      * One night of an object: the session, its pictures' description ({@link EvidencePictures.Night}), the steps of
@@ -214,6 +248,12 @@ public final class EvidencePack {
             ImageIO.write(EvidencePictures.strip(nights), "png", strip);
             pictures.add(evidence);
             pictures.add(strip);
+            for (FoundNight f : o.found()) {
+                if (f.stacks().isEmpty()) continue;
+                File search = searchPicture(folder, o, f);
+                ImageIO.write(EvidencePictures.searchStrip(f.stacks(), searchTitles(f), 2), "png", search);
+                pictures.add(search);
+            }
             List<List<BufferedImage>> animations = new ArrayList<>();
             for (NightEvidence n : o.nights()) {
                 if (n.steps() != null && !n.steps().steps().isEmpty() && !n.steps().starsRemoved()) {
@@ -681,6 +721,72 @@ public final class EvidencePack {
         return Duration.between(first, last).toSeconds() / 86400.0;
     }
 
+    /** The picture of a found night's search: the place found beside the control places. */
+    static File searchPicture(File folder, ObjectEvidence o, FoundNight f) {
+        return new File(folder, "images/" + o.name() + "/" + o.name() + "_" + fileDate(f.date()) + "_search.png");
+    }
+
+    /** The titles over a found night's stacks: the place found, then each control place, with their signal-to-noise. */
+    static List<String> searchTitles(FoundNight f) {
+        List<String> titles = new ArrayList<>();
+        titles.add(f.snr() == null ? "Found" : String.format(Locale.ROOT, "Found: S/N %.1f", f.snr()));
+        for (int i = 1; i < f.stacks().size(); i++) {
+            titles.add(i - 1 < f.controlSnr().size() ? String.format(Locale.ROOT, "Control %d: S/N %.1f", i, f.controlSnr().get(i - 1))
+                    : "Control " + i);
+        }
+        return titles;
+    }
+
+    /** A found night's search and its fit without the night, for the object's section. */
+    private static void appendFound(StringBuilder h, ObjectEvidence o, FoundNight f, File folder) throws IOException {
+        h.append("<h3>").append(esc(f.date())).append(": found along the orbit</h3><p>");
+        if (f.snr() == null) {
+            h.append("The path predicted from ").append(esc(f.predictedFrom())).append(" could not be searched again: ")
+                    .append(esc(f.problem() != null ? f.problem() : f.verdict())).append(".</p>\n");
+        } else {
+            h.append(String.format(Locale.ROOT, "The path predicted from %s alone was searched in %d frames over the "
+                            + "prediction's 3σ uncertainty (±%s): %,d places%s. The best place has a signal-to-noise ratio of "
+                            + "%.1f, %.2f″ from the prediction. ", esc(f.predictedFrom()), f.frames(),
+                    esc(TargetedSearch.arc(f.uncertaintyArcsec()).replace("\"", "″")), f.placesTried(),
+                    f.motions() > 1 ? ", following " + f.motions() + " motions" : "", f.snr(), f.offsetArcsec()));
+            if (f.controlSnr().isEmpty()) {
+                h.append("No control place could be searched.");
+            } else {
+                String values = String.join(", ", f.controlSnr().stream().map(v -> String.format(Locale.ROOT, "%.1f", v)).toList());
+                h.append(TargetedSearch.CONTROLS_BESIDE.equals(f.controls())
+                        ? "The same search at " + f.controlSnr().size() + " control places beside the searched region, with as "
+                        + "many places tried, reaches " + values + "."
+                        : "The best other peak of the same search reaches " + values + ".");
+            }
+            h.append(" Verdict: ").append(esc(f.verdict())).append(".</p>\n");
+            if (!f.stacks().isEmpty()) {
+                h.append("<img src=\"").append(dataUri(searchPicture(folder, o, f))).append("\" style=\"width:")
+                        .append(Math.min(100, 24 * f.stacks().size())).append("%\" alt=\"").append(esc(o.name()))
+                        .append(" found place and control places\">");
+                h.append("<div class=\"cap\">The frames stacked along the motion at the place found and at each control "
+                        + "place, the control at the motion and offset where its search peaked. Each is drawn from its own sky "
+                        + "level with the noise of the first, so a control shows what noise alone looks like.</div>\n");
+            }
+        }
+        if (f.without() == null) {
+            if (f.snr() != null && f.problem() != null) h.append("<p>").append(esc(f.problem())).append(".</p>\n");
+            return;
+        }
+        h.append(String.format(Locale.ROOT, "<p>Fitted without this night: a = %.2f AU, e = %.3f, i = %.2f°, fit RMS %.2f″. "
+                        + "Its reported positions against that orbit:</p>", f.without().aAu(), f.without().e(),
+                f.without().iDegrees(), f.without().rmsArcsec()));
+        h.append("<table><tr><th>Time (UTC, mid-exposure)</th><th class=\"n\">Offset (RA, Dec)</th><th class=\"n\">Offset</th>"
+                + "<th class=\"n\">3σ uncertainty there</th></tr>\n");
+        for (LeftOut p : f.positions()) {
+            h.append("<tr><td>").append(p.time().toString().replace("T", " ").replace("Z", "")).append("</td>")
+                    .append(num(String.format(Locale.ROOT, "%+.2f″, %+.2f″", p.offsetRaArcsec(), p.offsetDecArcsec())))
+                    .append(num(String.format(Locale.ROOT, "%.2f″", p.offsetArcsec())))
+                    .append(num(Double.isFinite(p.uncertaintyArcsec()) ? String.format(Locale.ROOT, "%.2f″", p.uncertaintyArcsec()) : "–"))
+                    .append("</tr>\n");
+        }
+        h.append("</table>\n");
+    }
+
     /** "2 nights" or, when a night had several visits, "2 nights (3 visits)". */
     static String nightsAndVisits(ObjectEvidence o) {
         int nights = observingNights(o).size(), visits = o.nights().size();
@@ -747,6 +853,7 @@ public final class EvidencePack {
             h.append("</div>\n");
         }
         for (String note : o.notes()) h.append("<div class=\"note\">").append(esc(note)).append("</div>\n");
+        for (FoundNight f : o.found()) appendFound(h, o, f, folder);
         File evidence = new File(folder, "images/" + o.name() + "/" + o.name() + "_evidence.png");
         h.append("<div class=\"page\"></div><h3>").append(esc(o.name())).append(": the evidence on each night</h3>");
         h.append("<img src=\"").append(dataUri(evidence)).append("\" style=\"width:").append(o.nights().size() <= 3 ? 100 : 86)

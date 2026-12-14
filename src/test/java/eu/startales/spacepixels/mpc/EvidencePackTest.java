@@ -84,6 +84,51 @@ public class EvidencePackTest {
         }
     }
 
+    /**
+     * A night found along the orbit gets its own part of the object's section: the search from the detected nights with
+     * every control's signal-to-noise, a picture of the place found beside the control places (the controls drawn with
+     * the found place's noise, so noise alone stays dark), and its positions against the orbit fitted without it.
+     */
+    @Test
+    public void aNightFoundAlongTheOrbitShowsItsControlsAndAFitWithoutIt() throws Exception {
+        SyntheticFrames frames = new SyntheticFrames(9, 150, 145, 10, 1, 20);
+        List<float[][]> stacks = new ArrayList<>();
+        stacks.add(MotionStacks.trio(frames, frames.path(), 3.5).motion());
+        for (int shift : new int[]{180, -120}) {
+            List<MotionStacks.Point> control = frames.path().stream()
+                    .map(p -> new MotionStacks.Point(p.x(), p.y() + shift, p.millis())).toList();
+            stacks.add(MotionStacks.trio(frames, control, 3.5).motion());
+        }
+        var leftOut = List.of(new EvidencePack.LeftOut(Instant.parse("2022-08-22T04:53:07.857Z"), 0.164, -0.092, 1.77),
+                new EvidencePack.LeftOut(Instant.parse("2022-08-22T05:03:03.254Z"), 0.073, -0.093, 1.77));
+        var found = new EvidencePack.FoundNight("2022-08-22_field_S30", "2022-08-22", "the nights it was detected on (2022-08-24)",
+                TargetedSearch.FOUND, 3, 13957, 1, 34.99, 16.7, 3.02, List.of(3.28, 4.28), TargetedSearch.CONTROLS_BESIDE, stacks,
+                new EvidencePack.Orbit(3.10, 0.057, 8.34, "2022-08-26", 0.065), leftOut, null);
+        var base = pack();
+        var o = base.objects().getFirst();
+        var object = new EvidencePack.ObjectEvidence(o.name(), o.trkSub(), o.orbit(), o.nights(), o.positions(), o.notes(), List.of(found));
+        var pack = new EvidencePack.Pack(base.key(), base.title(), base.subtitle(), base.preparedBy(), base.software(), base.about(),
+                List.of(object), base.ades(), base.checks(), base.notes());
+        File folder = temporary.newFolder("FOUND");
+        EvidencePack.write(pack, folder, new EvidencePack.Tools(null, null));
+
+        String html = Files.readString(new File(folder, "TEST_summary.html").toPath(), StandardCharsets.UTF_8);
+        assertTrue(html, html.contains("2022-08-22: found along the orbit"));
+        assertTrue(html, html.contains("predicted from the nights it was detected on (2022-08-24) alone was searched in 3 frames"));
+        assertTrue(html, html.contains("13,957 places") && html.contains("signal-to-noise ratio of 16.7, 3.02″ from the prediction"));
+        assertTrue(html, html.contains("at 2 control places beside the searched region, with as many places tried, reaches 3.3, 4.3."));
+        assertTrue(html, html.contains("Fitted without this night: a = 3.10 AU") && html.contains("+0.16″, -0.09″") && html.contains("1.77″"));
+
+        BufferedImage strip = ImageIO.read(new File(folder, "images/A03/A03_2022-08-22_search.png"));
+        int side = MotionStacks.TILE * 2, gap = 6, head = strip.getHeight() - side;
+        assertEquals(3 * side + 2 * gap, strip.getWidth());
+        int foundCentre = strip.getRGB(side / 2, head + side / 2) & 0xFF;
+        for (int c = 1; c < 3; c++) {
+            int controlCentre = strip.getRGB(c * (side + gap) + side / 2, head + side / 2) & 0xFF;
+            assertTrue("control " + c + ": " + controlCentre + " vs found " + foundCentre, controlCentre < foundCentre - 60);
+        }
+    }
+
     @Test
     public void gifsKeepTheMarksColour() throws Exception {
         File folder = temporary.newFolder("GIF");
