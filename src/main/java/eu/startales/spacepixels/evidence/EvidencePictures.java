@@ -294,6 +294,42 @@ public final class EvidencePictures {
     }
 
     /**
+     * One reported sub-stack as a standalone labelled picture, on white: the stack enlarged {@code scale} times with
+     * ticks at its centre (and scale bar and north/east when {@code night} gives them), and two or three caption lines
+     * below (UTC mid-exposure time in bold, signal-to-noise / frames / filter below, and an optional third note line).
+     */
+    public static BufferedImage subStack(float[][] stack, String timeLabel, String detailLabel, String noteLabel,
+                                         Night night, int scale) {
+        int tile = MotionStacks.TILE * scale, pad = 8;
+        int width = tile + 2 * pad;
+        boolean hasNote = noteLabel != null && !noteLabel.isBlank();
+        int footer = hasNote ? 78 : 58;
+        BufferedImage out = new BufferedImage(width, pad + tile + footer, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = out.createGraphics();
+        try {
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            g.setColor(Color.WHITE);
+            g.fillRect(0, 0, width, out.getHeight());
+            g.drawImage(tile(stack, scale, night != null, night), pad, pad, null);
+            g.setColor(new Color(20, 20, 20));
+            g.setFont(font(Math.max(12, Math.min(18, tile / 16)), true));
+            g.drawString(timeLabel == null ? "" : timeLabel, pad, pad + tile + 24);
+            g.setColor(new Color(70, 70, 70));
+            g.setFont(font(Math.max(11, Math.min(16, tile / 19)), false));
+            g.drawString(detailLabel == null ? "" : detailLabel, pad, pad + tile + 48);
+            if (hasNote) {
+                g.setColor(new Color(100, 100, 105));
+                g.setFont(font(Math.max(10, Math.min(14, tile / 21)), false));
+                g.drawString(noteLabel, pad, pad + tile + 68);
+            }
+        } finally {
+            g.dispose();
+        }
+        return out;
+    }
+
+    /**
      * One step of an animation: the window enlarged by a whole factor to about 600 pixels, the ticks beside the object,
      * the scale bar and north and east, and a caption of up to three lines below (the first bold).
      */

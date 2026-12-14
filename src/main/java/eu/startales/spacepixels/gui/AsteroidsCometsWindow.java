@@ -1282,7 +1282,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         if (notes.isEmpty()) return o;
         List<String> all = new ArrayList<>(o.notes());
         all.addAll(notes);
-        return new EvidencePack.ObjectEvidence(o.name(), o.trkSub(), o.orbit(), o.nights(), o.positions(), all, o.found());
+        return new EvidencePack.ObjectEvidence(o.name(), o.trkSub(), o.orbit(), o.nights(), o.positions(), all, o.found(), o.subStacks());
     }
 
     /** An object's name in an evidence pack: its MPC designation, else its tracklet ID, else its finding ID. */

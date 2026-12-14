@@ -162,6 +162,8 @@ public final class EvidenceAssembly {
         Map<String, String> filters = new LinkedHashMap<>();
         List<EvidencePack.NightEvidence> nights = new ArrayList<>();
         var fallback = joint.getFirst().site();
+        Map<String, EvidencePictures.Night> nightPictures = new LinkedHashMap<>();
+        Map<String, Double> starWidths = new LinkedHashMap<>();
         for (String session : sessions) {
             TargetedSearch.SessionPath path = path(solution, in, session, fallback);
             if (path == null || path.frames().isEmpty()) {
@@ -177,13 +179,16 @@ public final class EvidenceAssembly {
                 files.add(new File(f.file().getFilePath()));
             }
             double starWidth = BoardFrames.starWidth(files.get(files.size() / 2));
+            starWidths.put(session, starWidth);
             var source = new FileFrames(files);
             MotionStacks.Trio trio = MotionStacks.trio(source, points, starWidth);
             MotionStacks.Steps steps = MotionStacks.steps(source, points, starWidth);
             List<MpcObservation> mine = observations.stream().filter(o -> session.equals(in.sessionOf().get(o))).toList();
             Observers who = in.observers().get(session);
             String how = detected.contains(session) ? "detected" : "found along the orbit";
-            nights.add(new EvidencePack.NightEvidence(session, night(path, points, files.size(), trio), steps,
+            EvidencePictures.Night nightPic = night(path, points, files.size(), trio);
+            nightPictures.put(session, nightPic);
+            nights.add(new EvidencePack.NightEvidence(session, nightPic, steps,
                     who == null ? null : who.program(), who == null ? null : who.observers(), how, mine.size(),
                     EvidencePack.motion(mine)));
         }
@@ -202,6 +207,7 @@ public final class EvidenceAssembly {
             }
         }
         List<EvidencePack.Position> positions = new ArrayList<>();
+        List<EvidencePack.SubStackPicture> subStacks = new ArrayList<>();
         for (MpcObservation o : observations) {
             String session = in.sessionOf().get(o);
             var path = paths.get(session);
@@ -215,6 +221,12 @@ public final class EvidenceAssembly {
             positions.add(EvidencePack.position(o, orbit, site, who == null ? null : who.program(),
                     who == null ? null : who.observers(), in.magnitudes().get(o), filter,
                     src == null ? null : src.snr(), sourceFrames));
+            if (o.notes() != null && o.notes().contains("K") && path != null && !usedFrames.isEmpty()) {
+                EvidencePack.SubStackPicture pic = subStackFromOrbit(o, usedFrames, path, orbit, site,
+                        starWidths.getOrDefault(session, ReportEvidence.DEFAULT_STAR_WIDTH), filter,
+                        src == null ? null : src.snr(), nightPictures.get(session), in.maxFrames());
+                if (pic != null) subStacks.add(pic);
+            }
         }
         if (in.places().stream().anyMatch(p -> !detected.contains(p.session()))) {
             notes.add("\"Found along the orbit\": on that night the object was not detected by the night's own search, but "
@@ -241,7 +253,7 @@ public final class EvidenceAssembly {
                         fallback, log));
             }
         }
-        return new EvidencePack.ObjectEvidence(in.name(), trkSub, fitted, nights, positions, notes, found);
+        return new EvidencePack.ObjectEvidence(in.name(), trkSub, fitted, nights, positions, notes, found, subStacks);
     }
 
     /** Where an orbit falls in a session's prepared frames ({@link TargetedSearch#path}); null without prepared frames. */
@@ -360,6 +372,7 @@ public final class EvidenceAssembly {
         observations.sort(Comparator.comparingLong(MpcObservation::midpointMillis));
         Map<String, ReportEvidence.NightInput> bySession = new LinkedHashMap<>();
         Map<String, String> filters = new LinkedHashMap<>();
+        Map<String, EvidencePictures.Night> nightPictures = new LinkedHashMap<>();
         List<EvidencePack.NightEvidence> nights = new ArrayList<>();
         for (ReportEvidence.NightInput night : in.ownNights()) {
             bySession.putIfAbsent(night.session(), night);
@@ -369,6 +382,7 @@ public final class EvidenceAssembly {
                 ReportEvidence.NightPictures pictures = ReportEvidence.pictures(night, in.maxFrames(), true);
                 Observers who = in.observers().get(night.session());
                 String how = in.detected().contains(night.session()) ? "detected" : "found along the orbit";
+                nightPictures.put(night.session(), pictures.night());
                 nights.add(new EvidencePack.NightEvidence(night.session(), pictures.night(), pictures.steps(),
                         who == null ? null : who.program(), who == null ? null : who.observers(), how, mine.size(),
                         EvidencePack.motion(mine)));
@@ -378,6 +392,7 @@ public final class EvidenceAssembly {
         }
         nights.sort(Comparator.comparing(n -> n.night().date()));
         List<EvidencePack.Position> positions = new ArrayList<>();
+        List<EvidencePack.SubStackPicture> subStacks = new ArrayList<>();
         for (MpcObservation o : observations) {
             String session = in.sessionOf().get(o);
             var night = bySession.get(session);
@@ -391,8 +406,86 @@ public final class EvidenceAssembly {
             positions.add(EvidencePack.position(o, null, night == null ? null : night.site(), who == null ? null : who.program(),
                     who == null ? null : who.observers(), in.magnitudes().get(o), filter,
                     src == null ? null : src.snr(), sourceFrames));
+            if (o.notes() != null && o.notes().contains("K") && night != null && !usedFrames.isEmpty()) {
+                EvidencePack.SubStackPicture pic = subStackFromOwnNight(o, usedFrames, night, filter,
+                        src == null ? null : src.snr(), nightPictures.get(session), in.maxFrames());
+                if (pic != null) subStacks.add(pic);
+            }
         }
-        return new EvidencePack.ObjectEvidence(in.name(), trkSub, null, nights, positions, notes, List.of());
+        return new EvidencePack.ObjectEvidence(in.name(), trkSub, null, nights, positions, notes, List.of(), subStacks);
+    }
+
+    /**
+     * Builds one reported sub-stack's picture along the fitted orbit from the exact constituent frames returned by
+     * {@link #framesOf} (never from saved cut-out indices).
+     */
+    static EvidencePack.SubStackPicture subStackFromOrbit(MpcObservation o, List<FitsFileInformation> usedFrames,
+                                                          TargetedSearch.SessionPath path, FindOrb.Orbit orbit,
+                                                          ObservingSite site, double starWidth, String filter, Double snr,
+                                                          EvidencePictures.Night nightPic, int maxFrames) throws Exception {
+        Map<String, TargetedSearch.PathFrame> byPath = new LinkedHashMap<>();
+        Map<String, TargetedSearch.PathFrame> byName = new LinkedHashMap<>();
+        for (TargetedSearch.PathFrame pf : path.frames()) {
+            byPath.putIfAbsent(pf.file().getFilePath(), pf);
+            byName.putIfAbsent(pf.file().getFileName(), pf);
+        }
+        List<FitsFileInformation> sampled = spread(usedFrames, Math.max(1, maxFrames));
+        List<MotionStacks.Point> points = new ArrayList<>();
+        List<File> files = new ArrayList<>();
+        for (FitsFileInformation f : sampled) {
+            TargetedSearch.PathFrame pf = byPath.get(f.getFilePath());
+            if (pf == null) pf = byName.get(f.getFileName());
+            if (pf != null) {
+                points.add(new MotionStacks.Point(pf.x(), pf.y(), pf.time().toEpochMilli()));
+                files.add(new File(pf.file().getFilePath()));
+            } else if (path.wcs() != null && orbit != null && site != null) {
+                long mid = midpointMillis(f);
+                if (mid == Long.MIN_VALUE) continue;
+                var dir = RecoveryEphemeris.direction(orbit, Instant.ofEpochMilli(mid), site);
+                double[] xy = dir == null ? null : path.wcs().skyToPixel(dir.ra(), dir.dec());
+                if (xy != null && Double.isFinite(xy[0]) && Double.isFinite(xy[1])) {
+                    points.add(new MotionStacks.Point(xy[0], xy[1], mid));
+                    files.add(new File(f.getFilePath()));
+                }
+            }
+        }
+        if (files.isEmpty()) return null;
+        MotionStacks.Trio trio = MotionStacks.trio(new FileFrames(files), points, starWidth);
+        float[][] img = trio.clean() != null ? trio.clean() : trio.motion();
+        return new EvidencePack.SubStackPicture(Instant.ofEpochMilli(o.midpointMillis()), filter, snr, usedFrames.size(),
+                trio.clean() != null, img, nightPic);
+    }
+
+    /**
+     * Builds one reported sub-stack's picture for a single-night pack (without an orbit) from the object's own
+     * positions on the constituent frames returned by {@link #framesOf}.
+     */
+    static EvidencePack.SubStackPicture subStackFromOwnNight(MpcObservation o, List<FitsFileInformation> usedFrames,
+                                                             ReportEvidence.NightInput night, String filter, Double snr,
+                                                             EvidencePictures.Night nightPic, int maxFrames) throws Exception {
+        Map<String, ReportedObjects.Position> byPath = new LinkedHashMap<>();
+        FitsFileInformation[] allFiles = night.files();
+        for (ReportedObjects.Position p : night.object().positions()) {
+            int idx = p.frameNumber() - 1;
+            if (idx >= 0 && idx < allFiles.length && allFiles[idx] != null) {
+                byPath.putIfAbsent(allFiles[idx].getFilePath(), p);
+            }
+        }
+        List<FitsFileInformation> sampled = spread(usedFrames, Math.max(1, maxFrames));
+        List<MotionStacks.Point> points = new ArrayList<>();
+        List<File> files = new ArrayList<>();
+        for (FitsFileInformation f : sampled) {
+            ReportedObjects.Position p = byPath.get(f.getFilePath());
+            if (p == null) continue;
+            long mid = midpointMillis(f);
+            points.add(new MotionStacks.Point(p.x(), p.y(), mid == Long.MIN_VALUE ? p.frameNumber() : mid));
+            files.add(new File(f.getFilePath()));
+        }
+        if (files.isEmpty()) return null;
+        MotionStacks.Trio trio = MotionStacks.trio(new FileFrames(files), points, ReportEvidence.starWidth(night));
+        float[][] img = trio.clean() != null ? trio.clean() : trio.motion();
+        return new EvidencePack.SubStackPicture(Instant.ofEpochMilli(o.midpointMillis()), filter, snr, usedFrames.size(),
+                trio.clean() != null, img, nightPic);
     }
 
     /**

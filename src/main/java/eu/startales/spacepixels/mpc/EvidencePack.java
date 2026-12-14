@@ -58,6 +58,8 @@ public final class EvidencePack {
     /** Video frame size. */
     static final int VIDEO_WIDTH = 1920, VIDEO_HEIGHT = 1080;
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT).withZone(ZoneOffset.UTC);
+    private static final DateTimeFormatter SUBSTACK_LABEL_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.ROOT).withZone(ZoneOffset.UTC);
+    private static final DateTimeFormatter SUBSTACK_FILE_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd_HHmmss", Locale.ROOT).withZone(ZoneOffset.UTC);
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.ENGLISH).withZone(java.time.ZoneId.systemDefault());
 
     private EvidencePack() { }
@@ -74,15 +76,33 @@ public final class EvidencePack {
     public record Orbit(double aAu, double e, double iDegrees, String epoch, double rmsArcsec) { }
 
     /**
-     * One object: its name, its tracklet ID, its orbit, its nights, its reported positions, notes about it, and how each
-     * night it was not detected on was found along the orbit.
+     * One reported sub-stack's picture: its mid-exposure time, filter (null when unknown), centroid signal-to-noise
+     * (null when unknown), number of frames stacked, whether the static sky was subtracted, the stack along the motion
+     * (clean when subtracted, else motion), and the night's scale/orientation ({@link EvidencePictures.Night}, may be null).
+     */
+    public record SubStackPicture(Instant time, String filter, Double snr, int frames, boolean starsRemoved,
+                                  float[][] stack, EvidencePictures.Night night) { }
+
+    /**
+     * One object: its name, its tracklet ID, its orbit, its nights, its reported positions, notes about it, how each
+     * night it was not detected on was found along the orbit, and one picture per reported sub-stack.
      */
     public record ObjectEvidence(String name, String trkSub, Orbit orbit, List<NightEvidence> nights, List<Position> positions,
-                                 List<String> notes, List<FoundNight> found) {
-        /** An object without nights found along the orbit. */
+                                 List<String> notes, List<FoundNight> found, List<SubStackPicture> subStacks) {
+        public ObjectEvidence {
+            subStacks = subStacks == null ? List.of() : List.copyOf(subStacks);
+        }
+
+        /** An object without per-sub-stack pictures. */
+        public ObjectEvidence(String name, String trkSub, Orbit orbit, List<NightEvidence> nights, List<Position> positions,
+                              List<String> notes, List<FoundNight> found) {
+            this(name, trkSub, orbit, nights, positions, notes, found, List.of());
+        }
+
+        /** An object without nights found along the orbit or per-sub-stack pictures. */
         public ObjectEvidence(String name, String trkSub, Orbit orbit, List<NightEvidence> nights, List<Position> positions,
                               List<String> notes) {
-            this(name, trkSub, orbit, nights, positions, notes, List.of());
+            this(name, trkSub, orbit, nights, positions, notes, List.of(), List.of());
         }
     }
 
@@ -282,6 +302,13 @@ public final class EvidencePack {
                 File search = searchPicture(folder, o, f);
                 ImageIO.write(EvidencePictures.searchStrip(f.stacks(), searchTitles(f), 2), "png", search);
                 pictures.add(search);
+            }
+            for (int i = 0; i < o.subStacks().size(); i++) {
+                SubStackPicture s = o.subStacks().get(i);
+                if (s == null || s.stack() == null) continue;
+                File png = subStackPicture(folder, o, i, s);
+                ImageIO.write(renderSubStack(s), "png", png);
+                pictures.add(png);
             }
             List<List<BufferedImage>> animations = new ArrayList<>();
             for (NightEvidence n : o.nights()) {
@@ -662,6 +689,8 @@ public final class EvidencePack {
             .cap { color: #555; font-size: 8.4pt; margin: -1mm 0 3mm; }
             .note { background: #f6f7fa; border-left: 3px solid #9aa3c0; padding: 2mm 3mm; margin: 2mm 0 3mm; }
             .files { font-family: Consolas, "Cascadia Mono", monospace; font-size: 7.2pt; line-height: 1.3; overflow-wrap: anywhere; }
+            .substacks { display: flex; flex-wrap: wrap; gap: 3mm; margin: 2mm 0 3mm; }
+            .substacks img { width: 31%; min-width: 48mm; margin: 0; break-inside: avoid; }
             ul { margin: 1mm 0 2mm 5mm; padding-left: 4mm; } li { margin: 0.6mm 0; }
             """;
 
@@ -726,7 +755,7 @@ public final class EvidencePack {
                 + "they would go to the MPC (ADES, PSV).</li><li><b>").append(esc(pack.key())).append("_positions.csv</b>: the "
                 + "same positions, with the program, observers, offset from the orbit"
                 + (hasMagnitudes(pack) ? ", magnitude" : "") + ", per-position S/N and source FITS files.</li>"
-                + "<li><b>images/&lt;object&gt;/</b>: the evidence and nights pictures shown here, and an animated GIF per "
+                + "<li><b>images/&lt;object&gt;/</b>: the evidence, nights and per-sub-stack pictures shown here, and an animated GIF per "
                 + "night.</li><li><b>video/</b>: where made, an MP4 per object with every night's animation in turn.</li></ul>\n");
         h.append("""
                 <h3>How to read the pictures</h3><p>Each <b>evidence</b> picture shows the same frames three ways, centred
@@ -771,6 +800,27 @@ public final class EvidencePack {
     /** The picture of a found night's search: the place found beside the control places. */
     static File searchPicture(File folder, ObjectEvidence o, FoundNight f) {
         return new File(folder, "images/" + o.name() + "/" + o.name() + "_" + fileDate(f.date()) + "_search.png");
+    }
+
+    /** The standalone PNG file of one reported sub-stack (1-based index + UTC time for uniqueness across filters). */
+    static File subStackPicture(File folder, ObjectEvidence o, int index, SubStackPicture s) {
+        return new File(folder, "images/" + o.name() + "/" + o.name()
+                + String.format(Locale.ROOT, "_substack_%02d_%s.png", index + 1, SUBSTACK_FILE_TIME.format(s.time())));
+    }
+
+    /** Renders a reported sub-stack with its UTC time, centroid S/N, frame count and filter. */
+    static BufferedImage renderSubStack(SubStackPicture s) {
+        String timeLabel = SUBSTACK_LABEL_TIME.format(s.time()) + " UTC";
+        String snr = s.snr() != null && Double.isFinite(s.snr()) ? String.format(Locale.ROOT, "S/N %.1f", s.snr()) : "S/N –";
+        String frames = s.frames() > 0 ? s.frames() + (s.frames() == 1 ? " frame" : " frames") : "";
+        String filter = s.filter() != null && !s.filter().isBlank() ? s.filter() : "";
+        List<String> parts = new ArrayList<>();
+        parts.add(snr);
+        if (!frames.isEmpty()) parts.add(frames);
+        if (!filter.isEmpty()) parts.add(filter);
+        String detail = String.join(" · ", parts);
+        String note = s.starsRemoved() ? null : "stars not removed";
+        return EvidencePictures.subStack(s.stack(), timeLabel, detail, note, s.night(), 3);
     }
 
     /** The titles over a found night's stacks: the place found, then each control place, with their signal-to-noise. */
@@ -900,6 +950,7 @@ public final class EvidencePack {
             h.append("</div>\n");
         }
         appendProvenance(h, o);
+        appendSubStacks(h, o, folder);
         for (String note : o.notes()) h.append("<div class=\"note\">").append(esc(note)).append("</div>\n");
         for (FoundNight f : o.found()) appendFound(h, o, f, folder);
         File evidence = new File(folder, "images/" + o.name() + "/" + o.name() + "_evidence.png");
@@ -934,6 +985,26 @@ public final class EvidencePack {
                 + "and the original FITS file name(s) with header DATE-OBS (exposure start, UTC).</div>\n");
     }
 
+    /** One picture per reported sub-stack, labelled with its UTC time, centroid S/N, frame count and filter. */
+    private static void appendSubStacks(StringBuilder h, ObjectEvidence o, File folder) throws IOException {
+        List<Integer> drawn = new ArrayList<>();
+        for (int i = 0; i < o.subStacks().size(); i++) {
+            SubStackPicture s = o.subStacks().get(i);
+            if (s != null && s.stack() != null) drawn.add(i);
+        }
+        if (drawn.isEmpty()) return;
+        h.append("<h3>Reported sub-stacks</h3><div class=\"substacks\">\n");
+        for (int i : drawn) {
+            SubStackPicture s = o.subStacks().get(i);
+            File png = subStackPicture(folder, o, i, s);
+            h.append("<img src=\"").append(dataUri(png)).append("\" alt=\"").append(esc(o.name())).append(" sub-stack ")
+                    .append(SUBSTACK_LABEL_TIME.format(s.time())).append(" UTC\">\n");
+        }
+        h.append("</div><div class=\"cap\">One picture per reported sub-stack, stacked along the motion from that "
+                + "sub-stack's own frames (stars removed where the object moved far enough), labelled with its "
+                + "mid-exposure UTC time, centroid S/N, frame count and filter.</div>\n");
+    }
+
     /** The README: what each file is. */
     static String readme(Pack pack, boolean pdf) {
         String k = pack.key();
@@ -947,7 +1018,7 @@ public final class EvidencePack {
         r.append(k).append("_astrometry_ADES.psv    The observations as they would go to the MPC (ADES, PSV).\n");
         r.append(k).append("_positions.csv    The same positions, with program, observers, offset from the orbit")
                 .append(hasMagnitudes(pack) ? ", magnitude" : "").append(", S/N and source FITS files.\n");
-        r.append("images/<object>/    Evidence and nights pictures (PNG), and an animated GIF per night.\n");
+        r.append("images/<object>/    Evidence, nights and per-sub-stack pictures (PNG), and an animated GIF per night.\n");
         r.append("video/    Where made: an MP4 per object (").append(VIDEO_WIDTH).append('x').append(VIDEO_HEIGHT)
                 .append("), every night's animation in turn.\n");
         return r.toString();

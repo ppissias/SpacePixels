@@ -208,4 +208,41 @@ public class EvidencePackTest {
         assertEquals(1 / Math.sqrt(w1 + w2), ri.error(), 1e-9);
         assertTrue(ri.text(), ri.text().startsWith("r − i = +0.35 ± 0.18 (2 pairs)"));
     }
+
+    /** Each reported sub-stack gets its own labelled PNG (even when two filters share a timestamp second) and appears in HTML and the full zip. */
+    @Test
+    public void reportedSubStacksGetIndividualLabelledPictures() throws Exception {
+        SyntheticFrames frames = new SyntheticFrames(9, 150, 145, 10, 1, 20);
+        MotionStacks.Trio trio = MotionStacks.trio(frames, frames.path(), 3.5);
+        var night = new EvidencePictures.Night("2024-11-01", "00:00–04:20 UTC", "9 frames", "r", "N4", trio, 0.263,
+                new double[]{-1, 0}, new double[]{0, 1});
+        Instant sameSecond = Instant.parse("2024-11-01T03:42:56.909Z");
+        Instant sameSecondOtherFilter = Instant.parse("2024-11-01T03:42:56.963Z");
+        List<EvidencePack.SubStackPicture> subStacks = List.of(
+                new EvidencePack.SubStackPicture(sameSecond, "r", 12.3, 13, true, trio.clean(), night),
+                new EvidencePack.SubStackPicture(sameSecondOtherFilter, "i", 9.3, 14, false, trio.motion(), night));
+        var base = pack();
+        var o = base.objects().getFirst();
+        var object = new EvidencePack.ObjectEvidence(o.name(), o.trkSub(), o.orbit(), o.nights(), o.positions(), o.notes(),
+                List.of(), subStacks);
+        var pack = new EvidencePack.Pack(base.key(), base.title(), base.subtitle(), base.preparedBy(), base.software(), base.about(),
+                List.of(object), base.ades(), base.checks(), base.notes());
+        File folder = temporary.newFolder("SUBSTACKS");
+        EvidencePack.Written written = EvidencePack.write(pack, folder, new EvidencePack.Tools(null, null));
+
+        File p1 = new File(folder, "images/A03/A03_substack_01_2024-11-01_034256.png");
+        File p2 = new File(folder, "images/A03/A03_substack_02_2024-11-01_034256.png");
+        assertTrue(p1.isFile());
+        assertTrue(p2.isFile());
+        BufferedImage img1 = ImageIO.read(p1);
+        BufferedImage img2 = ImageIO.read(p2);
+        assertEquals(MotionStacks.TILE * 3 + 16, img1.getWidth());
+        assertTrue("stars-not-removed note adds a third label line", img2.getHeight() > img1.getHeight());
+        String html = Files.readString(new File(folder, "TEST_summary.html").toPath(), StandardCharsets.UTF_8);
+        assertTrue(html.contains("Reported sub-stacks") && html.contains("A03 sub-stack 2024-11-01 03:42:56 UTC"));
+        try (ZipFile full = new ZipFile(written.full())) {
+            assertTrue(full.getEntry("TEST/images/A03/A03_substack_01_2024-11-01_034256.png") != null);
+            assertTrue(full.getEntry("TEST/images/A03/A03_substack_02_2024-11-01_034256.png") != null);
+        }
+    }
 }
