@@ -74,5 +74,5 @@ Stages, each committed on its own:
    - the colour rule;
    - a failed measurement.
 
-   Measuring takes seconds per night, so the window shows the file at once and adds the magnitudes when they are measured. Still to decide: whether that happens as the file is shown, or only for **Save**, **Copy** and the pack.
+   Measuring takes seconds per night, so the window shows the file at once and adds the magnitudes when they are measured. The measuring starts as soon as the file is shown (decided 2026-12-14), on a worker, and runs again when the file changes. While it runs, a moving indicator next to the file says *Measuring magnitudes…*: an indeterminate progress bar like the one Identify all shows. **Save**, **Copy** and the pack wait for it to finish, or say that they would go out without magnitudes.
 
