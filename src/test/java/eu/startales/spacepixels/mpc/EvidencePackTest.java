@@ -55,7 +55,7 @@ public class EvidencePackTest {
         File folder = temporary.newFolder("TEST");
         EvidencePack.Written written = EvidencePack.write(pack(), folder, new EvidencePack.Tools(null, null));
         for (String name : List.of("TEST_summary.html", "TEST_astrometry_ADES.psv", "TEST_positions.csv",
-                "TEST_checksums.sha256", "README.txt",
+                "REPRODUCE.txt", "TEST_checksums.sha256", "README.txt",
                 "images/A03/A03_evidence.png", "images/A03/A03_nights.png", "images/A03/A03_2022-08-24.gif")) {
             assertTrue(name, new File(folder, name).isFile());
         }
@@ -87,10 +87,12 @@ public class EvidencePackTest {
         try (ZipFile full = new ZipFile(written.full()); ZipFile small = new ZipFile(written.small())) {
             assertTrue(full.getEntry("TEST/images/A03/A03_2022-08-24.gif") != null);
             assertTrue(full.getEntry("TEST/TEST_summary.html") != null);
+            assertTrue(full.getEntry("TEST/REPRODUCE.txt") != null);
             assertTrue(full.getEntry("TEST/TEST_checksums.sha256") != null);
             assertNull("the zips are not zipped", full.getEntry("TEST/TEST_datapack.zip"));
-            assertEquals(5, small.size());
+            assertEquals(6, small.size());
             assertTrue(small.getEntry("TEST/TEST_astrometry_ADES.psv") != null);
+            assertTrue(small.getEntry("TEST/REPRODUCE.txt") != null);
             assertTrue(small.getEntry("TEST/TEST_checksums.sha256") != null);
         }
         assertEquals(EvidencePack.sha256(new File(folder, "TEST_astrometry_ADES.psv")),
@@ -299,6 +301,74 @@ public class EvidencePackTest {
                 && html.contains(cfgHash));
         try (ZipFile full = new ZipFile(written.full())) {
             assertTrue(full.getEntry("TEST/settings/2024-11-01_r_detection_config.json") != null);
+        }
+    }
+
+    /** REPRODUCE.txt and manifests/ record data sources, per-session 16-bit preparation, CLI commands and checksums. */
+    @Test
+    public void reproduceFileIncludesDataSourcesPreparationManifestsAndCliCommands() throws Exception {
+        var base = pack();
+        var cfg = new EvidencePack.DetectionSettings("2022-08-24_S29", "2022-08-24_S29_detection_config.json",
+                "{\"detectionSigmaMultiplier\": 2.75}\n", "frame 2.75σ");
+        var sDetected = new EvidencePack.SessionProvenance("2022-08-24_S29", 115,
+                "Frames aligned: every frame within 1.0 px", "unsigned 16-bit monochrome (linear), scale 65535",
+                "Gaia DR3, fitted 2026-12-14, order-2 polynomial (applied), p90 0.25 px",
+                "115 data-quality masks in dq_masks/; 8 derived excluded areas", "detected",
+                "2022-08-24_S29_detection_config.json", "NONE", null, "offset", null, "dr3",
+                "2022-08-24_S29_manifest.csv", "file,source_url\nc4d_1.fits,https://example.org/1\n");
+        var sRecovered = new EvidencePack.SessionProvenance("2022-08-22_S30", 3,
+                "Aligned with siril 1.4.4 into prepared 16-bit sequence", "unsigned 16-bit monochrome (linear), scale 65535",
+                "Gaia DR3, fitted 2026-12-14, header WCS kept, p90 0.22 px",
+                "3 data-quality masks in dq_masks/", "found along the orbit", null,
+                "SIRIL", "siril 1.4.4", "offset", null, "dr3",
+                "2022-08-22_S30_manifest.csv", "file,source_url\nc4d_2.fits,https://example.org/2\n");
+        var found = new EvidencePack.FoundNight("2022-08-22_S30", "2022-08-22", "the nights it was detected on (2022-08-24)",
+                TargetedSearch.FOUND, 3, 1000, 1, 15.0, 12.0, 1.0, List.of(3.0), TargetedSearch.CONTROLS_BESIDE,
+                List.of(), null, List.of(), null);
+        var o0 = base.objects().getFirst();
+        var objWithFound = new EvidencePack.ObjectEvidence(o0.name(), o0.trkSub(), o0.orbit(), o0.nights(), o0.positions(),
+                o0.notes(), List.of(found));
+        var offsets = List.of(new EvidencePack.DatasetOffsets("2022 VR",
+                new EvidencePack.OffsetStats(100, 5, 0.01, -0.02, 0.08, 0.07, 0.08, 0), null));
+        var repro = new EvidencePack.Reproduction("W84", "Download InstCal ooi and ood files from NOIRLab Astro Data Archive.",
+                List.of(sDetected, sRecovered));
+        var pack = new EvidencePack.Pack(base.key(), base.title(), base.subtitle(), base.preparedBy(), base.software(),
+                base.about(), List.of(objWithFound), base.ades(), base.checks(), base.notes(), offsets, List.of(cfg), repro);
+
+        File folder = temporary.newFolder("REPRO_FULL");
+        EvidencePack.Written written = EvidencePack.write(pack, folder, new EvidencePack.Tools(null, null));
+
+        File reproFile = new File(folder, "REPRODUCE.txt");
+        File m1 = new File(folder, "manifests/2022-08-24_S29_manifest.csv");
+        File m2 = new File(folder, "manifests/2022-08-22_S30_manifest.csv");
+        assertTrue(reproFile.isFile() && m1.isFile() && m2.isFile());
+
+        String text = Files.readString(reproFile.toPath(), StandardCharsets.UTF_8);
+        assertTrue(text, text.contains("Download InstCal ooi and ood files from NOIRLab Astro Data Archive."));
+        assertTrue(text, text.contains("manifests/2022-08-24_S29_manifest.csv (115 frames)"));
+        assertTrue(text, text.contains("spacepixels-cli init <workspace> --site W84"));
+        assertTrue(text, text.contains("spacepixels-cli prepare 2022-08-24_S29 --workspace <workspace>"));
+        assertTrue(text, text.contains("spacepixels-cli prepare 2022-08-22_S30 --siril <siril-cli> --workspace <workspace>"));
+        assertTrue(text, text.contains("spacepixels-cli solve 2022-08-24_S29 2022-08-22_S30 --gaia dr3 --workspace <workspace>"));
+        assertTrue(text, text.contains("spacepixels-cli detect 2022-08-24_S29 --profile settings/2022-08-24_S29_detection_config.json --auto-tune off --workspace <workspace>"));
+        assertTrue(text, text.contains("spacepixels-cli recover --object A03 --session 2022-08-22_S30 --workspace <workspace>"));
+        assertTrue(text, text.contains("spacepixels-cli offsets 2022-08-24_S29 --sub-stacks --workspace <workspace> > offsets_2022_vr.json"));
+        assertTrue(text, text.contains("--reproduce <reproduce_notes.txt>"));
+        assertTrue(text, text.contains("Alignment tool recorded in preparation.json: siril 1.4.4."));
+        assertTrue(text, text.contains("sha256sum -c TEST_checksums.sha256"));
+
+        String html = Files.readString(new File(folder, "TEST_summary.html").toPath(), StandardCharsets.UTF_8);
+        assertTrue(html.contains("REPRODUCE.txt") && html.contains("manifests/"));
+        String readme = Files.readString(new File(folder, "README.txt").toPath(), StandardCharsets.UTF_8);
+        assertTrue(readme.contains("REPRODUCE.txt") && readme.contains("manifests/"));
+        String sums = Files.readString(new File(folder, "TEST_checksums.sha256").toPath(), StandardCharsets.UTF_8);
+        assertTrue(sums.contains(EvidencePack.sha256(reproFile) + "  REPRODUCE.txt"));
+        assertTrue(sums.contains(EvidencePack.sha256(m1) + "  manifests/2022-08-24_S29_manifest.csv"));
+        try (ZipFile full = new ZipFile(written.full()); ZipFile small = new ZipFile(written.small())) {
+            assertTrue(full.getEntry("TEST/REPRODUCE.txt") != null);
+            assertTrue(full.getEntry("TEST/manifests/2022-08-24_S29_manifest.csv") != null);
+            assertTrue(small.getEntry("TEST/REPRODUCE.txt") != null);
+            assertNull("manifests go only in the full datapack zip", small.getEntry("TEST/manifests/2022-08-24_S29_manifest.csv"));
         }
     }
 }

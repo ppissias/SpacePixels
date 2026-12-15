@@ -50,12 +50,20 @@ final class EvidenceSteps {
     private EvidenceSteps() { }
 
     /** What the command was asked for. */
-    record Request(List<String> names, File out, String title, String subtitle, String by, File about, int frames,
-                   File ffmpeg, File browser, boolean video, boolean pdf, boolean checkSchema, String testEmail,
-                   List<String> offsetSpecs) {
+    record Request(List<String> names, File out, String title, String subtitle, String by, File about, File reproduce,
+                   int frames, File ffmpeg, File browser, boolean video, boolean pdf, boolean checkSchema,
+                   String testEmail, List<String> offsetSpecs) {
+        Request(List<String> names, File out, String title, String subtitle, String by, File about, int frames,
+                File ffmpeg, File browser, boolean video, boolean pdf, boolean checkSchema, String testEmail,
+                List<String> offsetSpecs) {
+            this(names, out, title, subtitle, by, about, null, frames, ffmpeg, browser, video, pdf, checkSchema,
+                    testEmail, offsetSpecs);
+        }
+
         Request(List<String> names, File out, String title, String subtitle, String by, File about, int frames,
                 File ffmpeg, File browser, boolean video, boolean pdf, boolean checkSchema, String testEmail) {
-            this(names, out, title, subtitle, by, about, frames, ffmpeg, browser, video, pdf, checkSchema, testEmail, List.of());
+            this(names, out, title, subtitle, by, about, null, frames, ffmpeg, browser, video, pdf, checkSchema,
+                    testEmail, List.of());
         }
     }
 
@@ -139,12 +147,25 @@ final class EvidenceSteps {
         List<EvidencePack.DatasetOffsets> offsets = resolveOffsets(workspace, request, detectedReports);
         if (!offsets.isEmpty()) result.put("knownOffsets", offsets.stream().map(EvidenceSteps::describeOffsets).toList());
         List<EvidencePack.DetectionSettings> detectionSettings = EvidenceAssembly.detectionSettingsFromReports(detectedReports);
+        List<EvidencePack.SessionProvenance> sessionProvenance = sessionProvenance(workspace, request, objects, detectionSettings);
+        String reproduceNotes = null;
+        if (request.reproduce() != null) {
+            if (!request.reproduce().isFile()) {
+                throw new CliException(CliException.INVALID_INPUT, "--reproduce: file not found: " + request.reproduce());
+            }
+            reproduceNotes = Files.readString(request.reproduce().toPath(), StandardCharsets.UTF_8);
+        }
+        String observatoryCode = EvidenceAssembly.observatoryCode(ades);
+        if (observatoryCode == null && workspace.settings().observatoryCode != null && !workspace.settings().observatoryCode.isBlank()) {
+            observatoryCode = workspace.settings().observatoryCode.strip();
+        }
+        var reproduction = new EvidencePack.Reproduction(observatoryCode, reproduceNotes, sessionProvenance);
         List<String> notes = EvidenceAssembly.packNotes(objects, weak, magnitudesLeftOut);
         List<String> about = request.about() == null ? List.of() : paragraphs(Files.readString(request.about().toPath(), StandardCharsets.UTF_8));
         String by = request.by() != null ? request.by() : MpcExport.context(workspace.config()).submitter();
         String title = request.title() != null ? request.title() : "Evidence for " + String.join(", ", request.names());
         var pack = new EvidencePack.Pack(key, title, request.subtitle(), by, BuildInfo.softwareLabel(), about,
-                objects, ades, checks, notes, offsets, detectionSettings);
+                objects, ades, checks, notes, offsets, detectionSettings, reproduction);
         File ffmpeg = request.video() ? EvidencePack.findFfmpeg(request.ffmpeg()) : null;
         File browser = request.pdf() ? EvidencePack.findBrowser(request.browser()) : null;
         EvidencePack.Written written = EvidencePack.write(pack, request.out(), new EvidencePack.Tools(ffmpeg, browser));
@@ -287,6 +308,31 @@ final class EvidenceSteps {
             }
         }
         return reports;
+    }
+
+    /** Per-session preparation, conversion, astrometry, mask and archive-manifest provenance across all nights in the pack. */
+    private static List<EvidencePack.SessionProvenance> sessionProvenance(
+            Workspace workspace, Request request, List<EvidencePack.ObjectEvidence> objects,
+            List<EvidencePack.DetectionSettings> detectionSettings) throws Exception {
+        Set<String> detected = new LinkedHashSet<>();
+        for (String name : request.names()) {
+            var target = LinkedObjects.target(workspace, List.of(), name);
+            for (String key : target.keys()) detected.add(key.substring(0, key.indexOf('/')));
+        }
+        Map<String, File> preparedBySession = new LinkedHashMap<>();
+        Set<String> sessionNames = new TreeSet<>();
+        for (EvidencePack.ObjectEvidence o : objects) {
+            for (EvidencePack.NightEvidence n : o.nights()) {
+                if (n.session() != null && !n.session().isBlank()) sessionNames.add(n.session());
+            }
+        }
+        for (String session : sessionNames) {
+            List<WorkspaceSession> found = workspace.sessions(List.of(session));
+            if (!found.isEmpty() && found.getFirst().prepared() != null) {
+                preparedBySession.put(session, found.getFirst().prepared());
+            }
+        }
+        return EvidenceAssembly.sessionProvenance(preparedBySession, detected, detectionSettings);
     }
 
     /**

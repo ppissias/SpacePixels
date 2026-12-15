@@ -315,7 +315,8 @@ public final class SpacePixelsCli {
                     }
                 }
                 var request = new EvidenceSteps.Request(a.list("object"), new File(a.option("out")), a.option("title"),
-                        a.option("subtitle"), a.option("by"), a.option("about") == null ? null : new File(a.option("about")), frames,
+                        a.option("subtitle"), a.option("by"), a.option("about") == null ? null : new File(a.option("about")),
+                        a.option("reproduce") == null ? null : new File(a.option("reproduce")), frames,
                         a.option("ffmpeg") == null ? null : new File(a.option("ffmpeg")),
                         a.option("browser") == null ? null : new File(a.option("browser")), !a.flag("no-video"), !a.flag("no-pdf"),
                         a.flag("check-schema"), a.option("test-mpc"), a.values("offsets"));

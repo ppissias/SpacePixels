@@ -17,10 +17,15 @@ import eu.startales.spacepixels.evidence.MotionStacks;
 import eu.startales.spacepixels.evidence.NightFacts;
 import eu.startales.spacepixels.fits.FitsFileInformation;
 import eu.startales.spacepixels.fits.FitsImportService;
+import eu.startales.spacepixels.fits.FitsInput;
 import eu.startales.spacepixels.fits.ObservingSite;
+import eu.startales.spacepixels.platesolve.PlateSolutionCorrection;
 import eu.startales.spacepixels.preparation.PreparedFolders;
 import eu.startales.spacepixels.solarsystem.SolarSystemObjects;
 import eu.startales.spacepixels.solarsystem.SolarSystemStore;
+import nom.tam.fits.BasicHDU;
+import nom.tam.fits.Fits;
+import nom.tam.fits.Header;
 
 import java.io.File;
 import java.io.IOException;
@@ -927,11 +932,274 @@ public final class EvidenceAssembly {
             try {
                 String json = Files.readString(new File(report, "detection_config.json").toPath(), StandardCharsets.UTF_8);
                 String summary = summarizeDetectionConfig(json, report);
-                String safeName = sess.replaceAll("[^A-Za-z0-9._-]", "_") + "_detection_config.json";
+                String safeName = safeFilePrefix(sess) + "_detection_config.json";
                 out.add(new EvidencePack.DetectionSettings(sess, safeName, json, summary));
             } catch (IOException ignored) { /* skip unreadable config */ }
         }
         return out;
+    }
+
+    /** Extracts the MPC observatory code ({@code ! mpcCode <code>}) from an ADES PSV header, or null when absent. */
+    public static String observatoryCode(String ades) {
+        if (ades == null || ades.isBlank()) return null;
+        for (String line : ades.replace("\r", "").split("\n")) {
+            String trimmed = line.strip();
+            if (trimmed.startsWith("! mpcCode ")) {
+                String code = trimmed.substring("! mpcCode ".length()).strip();
+                return code.isEmpty() ? null : code;
+            }
+            if (trimmed.startsWith("permID")) break;
+        }
+        return null;
+    }
+
+    /**
+     * Collects per-session preparation, 16-bit scaling, plate-correction, mask and archive-manifest provenance from
+     * a set of detection or recovery report folders (used by the Asteroids &amp; Comets window).
+     */
+    public static List<EvidencePack.SessionProvenance> sessionProvenanceFromReports(
+            Collection<File> reportFolders, List<EvidencePack.DetectionSettings> detectionSettings) {
+        if (reportFolders == null || reportFolders.isEmpty()) return List.of();
+        Map<String, File> prepared = new LinkedHashMap<>();
+        Set<String> detected = new LinkedHashSet<>();
+        for (File folder : reportFolders) {
+            if (folder == null || !folder.isDirectory()) continue;
+            File abs = folder.getAbsoluteFile();
+            File parent = abs.getParentFile();
+            if (parent == null || !parent.isDirectory()) continue;
+            String sess = session(abs);
+            prepared.putIfAbsent(sess, parent);
+            if (RecoveryReport.load(abs) == null) detected.add(sess);
+        }
+        return sessionProvenance(prepared, detected, detectionSettings);
+    }
+
+    /**
+     * Collects per-session preparation, 16-bit conversion, astrometry, data-quality mask and source-manifest
+     * provenance for {@code REPRODUCE.txt}. Never copies local machine paths from {@code preparation.json} or
+     * manifests.
+     */
+    public static List<EvidencePack.SessionProvenance> sessionProvenance(
+            Map<String, File> preparedBySession, Set<String> detectedSessions,
+            List<EvidencePack.DetectionSettings> detectionSettings) {
+        if (preparedBySession == null || preparedBySession.isEmpty()) return List.of();
+        Map<String, String> configBySession = new LinkedHashMap<>();
+        if (detectionSettings != null) {
+            for (EvidencePack.DetectionSettings ds : detectionSettings) {
+                if (ds != null && ds.session() != null && ds.fileName() != null) {
+                    configBySession.putIfAbsent(ds.session(), ds.fileName());
+                }
+            }
+        }
+        List<EvidencePack.SessionProvenance> out = new ArrayList<>();
+        for (var entry : preparedBySession.entrySet()) {
+            String sess = entry.getKey();
+            File prepared = entry.getValue();
+            if (sess == null || sess.isBlank() || prepared == null || !prepared.isDirectory()) continue;
+            boolean isDetected = detectedSessions != null && detectedSessions.contains(sess);
+            String role = isDetected ? "detected" : "found along the orbit";
+            out.add(readSessionProvenance(sess, prepared.getAbsoluteFile(), role, configBySession.get(sess)));
+        }
+        return out;
+    }
+
+    private static EvidencePack.SessionProvenance readSessionProvenance(String sess, File prepared, String role, String configFile) {
+        File source = sourceFolderOf(prepared);
+        int frameCount = PreparedFolders.frames(prepared).length;
+        String engine = null, tool = null, prepSummary = null, convSummary = null;
+        String negOpt = null, outOpt = null;
+
+        File prepJson = new File(prepared, PreparedFolders.MANIFEST);
+        if (prepJson.isFile()) {
+            try {
+                JsonObject root = JsonParser.parseString(Files.readString(prepJson.toPath(), StandardCharsets.UTF_8)).getAsJsonObject();
+                engine = jsonString(root, "engine");
+                tool = jsonString(root, "tool");
+                String alignment = jsonString(root, "alignment");
+                int fc = jsonInt(root, "registeredFrameCount");
+                if (fc <= 0) fc = jsonInt(root, "frameCount");
+                if (fc <= 0) fc = jsonInt(root, "inputFrameCount");
+                if (fc > 0) frameCount = fc;
+
+                if ("SIRIL".equalsIgnoreCase(engine)) {
+                    prepSummary = "Aligned with " + (tool != null ? tool : "Siril") + " into prepared 16-bit sequence";
+                } else if ("SPACEPIXELS".equalsIgnoreCase(engine)) {
+                    prepSummary = "Aligned with SpacePixels star alignment" + (alignment != null ? " (" + alignment + ")" : "");
+                } else if ("NONE".equalsIgnoreCase(engine)) {
+                    prepSummary = alignment != null ? alignment : "Already aligned (used in place)";
+                } else if (alignment != null) {
+                    prepSummary = alignment;
+                }
+
+                if (root.has("scaling") && root.get("scaling").isJsonObject()) {
+                    JsonObject sc = root.getAsJsonObject("scaling");
+                    double mult = jsonDouble(root, "intensityMultiplier");
+                    if (!Double.isFinite(mult)) mult = jsonDouble(sc, "multiplier");
+                    double offset = jsonDouble(sc, "addedOffset");
+                    double min = jsonDouble(sc, "minimum");
+                    double max = jsonDouble(sc, "maximum");
+                    boolean keepNeg = jsonBool(sc, "keepNegative", true);
+                    boolean clip = jsonBool(sc, "clipExtremes", false);
+                    JsonObject scSum = sc.has("summary") && sc.get("summary").isJsonObject() ? sc.getAsJsonObject("summary") : null;
+                    boolean floatsInAdu = scSum != null && jsonBool(scSum, "floatsInAdu", false);
+                    negOpt = keepNeg ? "offset" : "clip";
+                    if (clip) outOpt = "clip";
+                    else if (scSum != null && (jsonInt(scSum, "below") > 0 || jsonInt(scSum, "above") > 0)) outOpt = "preserve";
+                    convSummary = formatScaling(mult, offset, min, max, floatsInAdu, clip, keepNeg);
+                }
+            } catch (Exception ignored) { /* best-effort provenance */ }
+        }
+        if (convSummary == null) {
+            convSummary = scalingFromFirstFrame(prepared);
+        }
+
+        // Plate correction & Gaia release provenance
+        String astrometry = null, gaiaOpt = null;
+        PlateSolutionCorrection corr = PlateSolutionCorrection.load(prepared);
+        if (corr != null) {
+            String rel = corr.gaiaRelease != null && !corr.gaiaRelease.isBlank() ? corr.gaiaRelease.toUpperCase(Locale.ROOT) : "DR3";
+            gaiaOpt = rel.toLowerCase(Locale.ROOT);
+            List<String> parts = new ArrayList<>();
+            parts.add("Gaia " + rel);
+            if (corr.fittedAtUtc != null && corr.fittedAtUtc.length() >= 10) parts.add("fitted " + corr.fittedAtUtc.substring(0, 10));
+            boolean hasGlobal = corr.global != null && corr.global.order > 0;
+            if (hasGlobal) {
+                parts.add("order-" + corr.global.order + " polynomial");
+            } else {
+                parts.add("header WCS kept");
+            }
+            if (corr.starsPerFrame > 0) parts.add(corr.starsPerFrame + " stars/frame");
+            double p90 = hasGlobal && Double.isFinite(corr.afterP90Px) ? corr.afterP90Px : corr.beforeP90Px;
+            if (Double.isFinite(p90) && p90 > 0) parts.add(String.format(Locale.ROOT, "p90 %.2f px", p90));
+            astrometry = String.join(", ", parts);
+        }
+
+        // Data-quality masks & excluded areas
+        String masks = summarizeMasks(prepared, source);
+
+        // Optional clean archive manifest (skip if absent, oversized, or containing local filesystem paths)
+        String manifestFileName = null, manifestCsv = null;
+        File manifestFile = source == null ? null : new File(source, "manifest.csv");
+        if (manifestFile != null && manifestFile.isFile() && manifestFile.length() > 0 && manifestFile.length() <= 2 * 1024 * 1024) {
+            try {
+                String text = Files.readString(manifestFile.toPath(), StandardCharsets.UTF_8);
+                if (!containsLocalPath(text)) {
+                    manifestFileName = safeFilePrefix(sess) + "_manifest.csv";
+                    manifestCsv = text;
+                }
+            } catch (IOException ignored) { /* manifest optional */ }
+        }
+
+        return new EvidencePack.SessionProvenance(sess, frameCount, prepSummary, convSummary, astrometry, masks, role,
+                configFile, engine, tool, negOpt, outOpt, gaiaOpt, manifestFileName, manifestCsv);
+    }
+
+    private static File sourceFolderOf(File prepared) {
+        if (prepared == null) return null;
+        if (prepared.getName().startsWith(PreparedFolders.PREFIX) && prepared.getParentFile() != null) {
+            return prepared.getParentFile();
+        }
+        return prepared;
+    }
+
+    private static String scalingFromFirstFrame(File prepared) {
+        File[] frames = PreparedFolders.frames(prepared);
+        if (frames.length == 0) {
+            try {
+                frames = FitsInput.list(prepared);
+            } catch (IOException ignored) {
+                return null;
+            }
+        }
+        if (frames.length == 0) return null;
+        try (Fits fits = new Fits(frames[0])) {
+            BasicHDU<?> hdu = FitsInput.getImageHDU(fits);
+            if (hdu == null) return null;
+            Header h = hdu.getHeader();
+            if (!h.containsKey("SPPSCALE")) {
+                int bitpix = h.getIntValue("BITPIX", 0);
+                return bitpix == 16 ? "16-bit FITS (no conversion scaling header)" : null;
+            }
+            double scale = h.getDoubleValue("SPPSCALE", Double.NaN);
+            double off = h.getDoubleValue("SPPOFF", 0.0);
+            double min = h.getDoubleValue("SPPMIN", Double.NaN);
+            double max = h.getDoubleValue("SPPMAX", Double.NaN);
+            boolean fAdu = h.getBooleanValue("SPPFADU", false);
+            boolean clip = h.getBooleanValue("SPPCLIP", false);
+            return formatScaling(scale, off, min, max, fAdu, clip, true);
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static String formatScaling(double scale, double offset, double min, double max,
+                                        boolean floatsInAdu, boolean clip, boolean keepNeg) {
+        List<String> parts = new ArrayList<>();
+        parts.add("unsigned 16-bit monochrome (linear)");
+        if (Double.isFinite(scale) && scale > 0) {
+            parts.add(String.format(Locale.ROOT, "scale %.6g", scale));
+        }
+        if (Double.isFinite(offset) && Math.abs(offset) > 1e-12) {
+            parts.add(String.format(Locale.ROOT, "offset %.6g", offset));
+        }
+        if (Double.isFinite(min) && Double.isFinite(max)) {
+            parts.add(String.format(Locale.ROOT, "observed range [%.4g, %.4g]", min, max));
+        }
+        if (floatsInAdu) parts.add("float ADU input");
+        parts.add(keepNeg ? "negatives offset-preserved" : "negatives clipped");
+        parts.add(clip ? "extremes clipped" : "no extreme clipping");
+        return String.join(", ", parts);
+    }
+
+    private static String summarizeMasks(File prepared, File source) {
+        int dqCount = 0;
+        if (source != null) {
+            File dqDir = new File(source, "dq_masks");
+            if (dqDir.isDirectory()) {
+                File[] files = dqDir.listFiles(File::isFile);
+                if (files != null) dqCount = files.length;
+            }
+        }
+        int derivedAreas = 0, manualAreas = 0;
+        File excluded = new File(prepared, "excluded_areas.json");
+        if (excluded.isFile()) {
+            try {
+                JsonObject root = JsonParser.parseString(Files.readString(excluded.toPath(), StandardCharsets.UTF_8)).getAsJsonObject();
+                if (root.has("areas") && root.get("areas").isJsonArray()) {
+                    for (JsonElement el : root.getAsJsonArray("areas")) {
+                        if (!el.isJsonObject()) continue;
+                        String src = jsonString(el.getAsJsonObject(), "source");
+                        if (src != null && src.toLowerCase(Locale.ROOT).contains("mask")) derivedAreas++;
+                        else manualAreas++;
+                    }
+                }
+            } catch (Exception ignored) { /* best-effort */ }
+        }
+        List<String> parts = new ArrayList<>();
+        if (dqCount > 0) parts.add(dqCount + " data-quality mask" + (dqCount == 1 ? "" : "s") + " in dq_masks/");
+        if (derivedAreas > 0) parts.add(derivedAreas + " derived excluded area" + (derivedAreas == 1 ? "" : "s"));
+        if (manualAreas > 0) parts.add(manualAreas + " manual excluded area" + (manualAreas == 1 ? "" : "s"));
+        return parts.isEmpty() ? null : String.join("; ", parts);
+    }
+
+    private static boolean containsLocalPath(String text) {
+        if (text == null) return false;
+        return java.util.regex.Pattern.compile("(?i)(?:^|[,\\s\"'])(?:[a-z]:\\\\|\\\\\\\\|/users/|/home/)").matcher(text).find();
+    }
+
+    private static String safeFilePrefix(String session) {
+        return session.replaceAll("[^A-Za-z0-9._-]", "_");
+    }
+
+    private static String jsonString(JsonObject o, String key) {
+        if (o == null || !o.has(key) || !o.get(key).isJsonPrimitive()) return null;
+        String s = o.get(key).getAsString();
+        return s == null || s.isBlank() ? null : s;
+    }
+
+    private static boolean jsonBool(JsonObject o, String key, boolean fallback) {
+        return o != null && o.has(key) && o.get(key).isJsonPrimitive() && o.get(key).getAsJsonPrimitive().isBoolean()
+                ? o.get(key).getAsBoolean() : fallback;
     }
 
     /** Concise human-readable summary of core detection and faint-mover parameters from {@code detection_config.json}. */

@@ -258,4 +258,69 @@ public class EvidenceAssemblyTest {
                 && ds.summary().contains("FWHM 4.89 px")
                 && ds.summary().contains("SpacePixels 2026.12-01 / JTransient 1.1.5"));
     }
+
+    /** Extracts observatory codes from ADES headers and gathers per-session preparation, astrometry, masks and safe manifests. */
+    @Test
+    public void gathersSessionProvenanceAndSkipsManifestsWithLocalPaths() throws Exception {
+        assertEquals("W84", EvidenceAssembly.observatoryCode("# version=2022\n# observatory\n! mpcCode W84\npermID |provID\n"));
+        assertNull(EvidenceAssembly.observatoryCode("# version=2022\npermID |provID\n"));
+
+        File cleanSrc = new File(temporary.getRoot(), "2024-11-01_r");
+        File cleanPrep = new File(cleanSrc, "prepared_20261203_072112");
+        File dq = new File(cleanSrc, "dq_masks");
+        assertTrue(cleanPrep.mkdirs() && dq.mkdirs());
+        Files.writeString(new File(dq, "m1.fits.fz").toPath(), "x", StandardCharsets.UTF_8);
+        Files.writeString(new File(cleanSrc, "manifest.csv").toPath(),
+                "local_file,retrieve_url\nc4d_1.fits.fz,https://astroarchive.noirlab.edu/api/retrieve/abc/\n", StandardCharsets.UTF_8);
+        Files.writeString(new File(cleanPrep, "preparation.json").toPath(), """
+                { "version": 1, "outcome": "COMPLETED", "engine": "SIRIL", "tool": "siril 1.4.4",
+                  "registeredFrameCount": 45, "intensityMultiplier": 65535.0,
+                  "scaling": { "minimum": 0.0, "maximum": 0.84, "multiplier": 1.0, "addedOffset": 0.0,
+                               "keepNegative": true, "clipExtremes": false,
+                               "summary": { "floatsInAdu": false, "below": 0, "above": 0 } } }
+                """, StandardCharsets.UTF_8);
+        Files.writeString(new File(cleanPrep, "plate_correction.json").toPath(), """
+                { "version": 1, "enabled": false, "fittedAtUtc": "2026-12-14T14:55:03Z", "gaiaRelease": "DR3",
+                  "solutionKey": "k", "width": 2046, "height": 4094,
+                  "global": { "order": 2, "cx": 1023.0, "cy": 2047.0, "scale": 2047.0,
+                              "ax": [0,0,0,0,0,0], "ay": [0,0,0,0,0,0] },
+                  "starsPerFrame": 120, "beforeP90Px": 0.90, "afterP90Px": 0.24 }
+                """, StandardCharsets.UTF_8);
+        Files.writeString(new File(cleanPrep, "excluded_areas.json").toPath(), """
+                { "version": 1, "width": 2046, "height": 4094,
+                  "areas": [ { "x": 0, "y": 0, "width": 20, "height": 100, "source": "data-quality masks" } ] }
+                """, StandardCharsets.UTF_8);
+
+        File leakySrc = new File(temporary.getRoot(), "2024-11-02_r");
+        File leakyPrep = new File(leakySrc, "prepared_20261203_080000");
+        assertTrue(leakyPrep.mkdirs());
+        Files.writeString(new File(leakySrc, "manifest.csv").toPath(),
+                "file,url\nC:\\Users\\private\\a.fits,https://example.org/a\n", StandardCharsets.UTF_8);
+
+        var prepMap = new java.util.LinkedHashMap<String, File>();
+        prepMap.put("2024-11-01_r", cleanPrep);
+        prepMap.put("2024-11-02_r", leakyPrep);
+        var cfg = new EvidencePack.DetectionSettings("2024-11-01_r", "2024-11-01_r_detection_config.json", "{}", "summary");
+        List<EvidencePack.SessionProvenance> list = EvidenceAssembly.sessionProvenance(prepMap, java.util.Set.of("2024-11-01_r"), List.of(cfg));
+        assertEquals(2, list.size());
+
+        var s1 = list.get(0);
+        assertEquals(45, s1.frameCount());
+        assertEquals("detected", s1.role());
+        assertEquals("SIRIL", s1.alignmentEngine());
+        assertEquals("siril 1.4.4", s1.alignmentTool());
+        assertEquals("dr3", s1.gaiaReleaseOption());
+        assertTrue(s1.preparation(), s1.preparation().contains("siril 1.4.4"));
+        assertTrue(s1.conversion(), s1.conversion().contains("unsigned 16-bit monochrome") && s1.conversion().contains("65535"));
+        assertTrue(s1.astrometry(), s1.astrometry().contains("Gaia DR3") && s1.astrometry().contains("order-2")
+                && s1.astrometry().contains("p90 0.24 px"));
+        assertTrue(s1.masks(), s1.masks().contains("1 data-quality mask") && s1.masks().contains("1 derived excluded area"));
+        assertEquals("2024-11-01_r_manifest.csv", s1.manifestFileName());
+        assertTrue(s1.manifestCsv().contains("https://astroarchive.noirlab.edu/api/retrieve/abc/"));
+
+        var s2 = list.get(1);
+        assertEquals("found along the orbit", s2.role());
+        assertNull("manifest containing local machine paths must be skipped", s2.manifestFileName());
+        assertNull(s2.manifestCsv());
+    }
 }

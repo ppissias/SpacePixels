@@ -86,30 +86,73 @@ public final class EvidencePack {
     public record DetectionSettings(String session, String fileName, String json, String summary) { }
 
     /**
+     * One session's preparation, 16-bit conversion, astrometry, data-quality mask and source-manifest provenance for
+     * {@code REPRODUCE.txt}: session name, frame count, preparation/alignment summary, 16-bit scaling summary,
+     * plate-correction summary, data-quality mask summary, role in this pack ({@code "detected"} or
+     * {@code "found along the orbit"}), saved detection config file under {@code settings/} (null when none),
+     * alignment engine ({@code "SIRIL"}, {@code "SPACEPIXELS"}, {@code "NONE"}, or null), alignment tool version
+     * (e.g. {@code "siril 1.4.4"}, null when none), CLI options matching the recorded conversion/astrometry
+     * ({@code negativeValuesOption}, {@code outliersOption}, {@code gaiaReleaseOption}; null when default/unknown),
+     * and an optional source-frame archive manifest copied under {@code manifests/} (filename and CSV contents, both
+     * null when absent or when the file contains local filesystem paths).
+     */
+    public record SessionProvenance(String session, int frameCount, String preparation, String conversion,
+                                    String astrometry, String masks, String role, String configFile,
+                                    String alignmentEngine, String alignmentTool, String negativeValuesOption,
+                                    String outliersOption, String gaiaReleaseOption,
+                                    String manifestFileName, String manifestCsv) { }
+
+    /**
+     * Structured reproducibility context written to {@code REPRODUCE.txt}: optional MPC observatory code (null when
+     * unknown), optional dataset-specific download/acquisition notes (from {@code --reproduce}, null when none), and
+     * per-session provenance across all sessions contributing to the pack.
+     */
+    public record Reproduction(String observatoryCode, String dataSourceNotes, List<SessionProvenance> sessions) {
+        public static final Reproduction EMPTY = new Reproduction(null, null, List.of());
+
+        public Reproduction {
+            sessions = sessions == null ? List.of() : List.copyOf(sessions);
+        }
+    }
+
+    /**
      * A pack: its {@code key} (the start of every file's name), title and subtitle, who prepared it ({@code preparedBy},
      * e.g. a name and an e-mail address) with which software, paragraphs about the data, its objects, the ADES file's
      * text, the checks made, general notes (each an HTML-free sentence or paragraph), optional known-asteroid O − C
-     * astrometric checks per dataset, and per-session detection settings for reproducibility.
+     * astrometric checks per dataset, per-session detection settings, and structured reproducibility context for
+     * {@code REPRODUCE.txt}.
      */
     public record Pack(String key, String title, String subtitle, String preparedBy, String software, List<String> about,
                        List<ObjectEvidence> objects, String ades, List<String> checks, List<String> notes,
-                       List<DatasetOffsets> offsets, List<DetectionSettings> detectionSettings) {
+                       List<DatasetOffsets> offsets, List<DetectionSettings> detectionSettings,
+                       Reproduction reproduction) {
         public Pack {
             offsets = offsets == null ? List.of() : List.copyOf(offsets);
             detectionSettings = detectionSettings == null ? List.of() : List.copyOf(detectionSettings);
+            reproduction = reproduction == null ? Reproduction.EMPTY : reproduction;
         }
 
-        /** Convenience constructor without detection settings. */
+        /** Convenience constructor without structured reproduction provenance. */
+        public Pack(String key, String title, String subtitle, String preparedBy, String software, List<String> about,
+                    List<ObjectEvidence> objects, String ades, List<String> checks, List<String> notes,
+                    List<DatasetOffsets> offsets, List<DetectionSettings> detectionSettings) {
+            this(key, title, subtitle, preparedBy, software, about, objects, ades, checks, notes, offsets,
+                    detectionSettings, Reproduction.EMPTY);
+        }
+
+        /** Convenience constructor without detection settings or structured reproduction provenance. */
         public Pack(String key, String title, String subtitle, String preparedBy, String software, List<String> about,
                     List<ObjectEvidence> objects, String ades, List<String> checks, List<String> notes,
                     List<DatasetOffsets> offsets) {
-            this(key, title, subtitle, preparedBy, software, about, objects, ades, checks, notes, offsets, List.of());
+            this(key, title, subtitle, preparedBy, software, about, objects, ades, checks, notes, offsets, List.of(),
+                    Reproduction.EMPTY);
         }
 
-        /** Convenience constructor without a known-asteroid O − C table or detection settings. */
+        /** Convenience constructor without a known-asteroid O − C table, detection settings or reproduction provenance. */
         public Pack(String key, String title, String subtitle, String preparedBy, String software, List<String> about,
                     List<ObjectEvidence> objects, String ades, List<String> checks, List<String> notes) {
-            this(key, title, subtitle, preparedBy, software, about, objects, ades, checks, notes, List.of(), List.of());
+            this(key, title, subtitle, preparedBy, software, about, objects, ades, checks, notes, List.of(), List.of(),
+                    Reproduction.EMPTY);
         }
     }
 
@@ -337,6 +380,7 @@ public final class EvidencePack {
         File csv = new File(folder, key + "_positions.csv");
         Files.writeString(csv.toPath(), csv(pack), StandardCharsets.UTF_8);
         List<File> settingsFiles = new ArrayList<>();
+        List<File> manifestFiles = new ArrayList<>();
         Map<String, String> dataChecksums = new LinkedHashMap<>();
         dataChecksums.put(ades.getName(), sha256(ades));
         dataChecksums.put(csv.getName(), sha256(csv));
@@ -353,6 +397,21 @@ public final class EvidencePack {
                 dataChecksums.put("settings/" + ds.fileName(), sha256(cfg));
             }
         }
+        Set<String> writtenManifests = new LinkedHashSet<>();
+        for (SessionProvenance sp : pack.reproduction().sessions()) {
+            if (sp == null || sp.manifestFileName() == null || sp.manifestFileName().isBlank()
+                    || sp.manifestCsv() == null || sp.manifestCsv().isBlank()) continue;
+            if (!writtenManifests.add(sp.manifestFileName())) continue;
+            File manifestsDir = new File(folder, "manifests");
+            Files.createDirectories(manifestsDir.toPath());
+            File mf = new File(manifestsDir, sp.manifestFileName());
+            Files.writeString(mf.toPath(), sp.manifestCsv(), StandardCharsets.UTF_8);
+            manifestFiles.add(mf);
+            dataChecksums.put("manifests/" + sp.manifestFileName(), sha256(mf));
+        }
+        File reproduceFile = new File(folder, "REPRODUCE.txt");
+        Files.writeString(reproduceFile.toPath(), reproduce(pack, !manifestFiles.isEmpty()).replace("\n", "\r\n"), StandardCharsets.UTF_8);
+        dataChecksums.put(reproduceFile.getName(), sha256(reproduceFile));
         List<File> pictures = new ArrayList<>();
         for (ObjectEvidence o : pack.objects()) {
             File images = new File(new File(folder, "images"), o.name());
@@ -414,29 +473,33 @@ public final class EvidencePack {
         Map<String, String> allChecksums = new LinkedHashMap<>();
         allChecksums.put(ades.getName(), dataChecksums.get(ades.getName()));
         allChecksums.put(csv.getName(), dataChecksums.get(csv.getName()));
+        allChecksums.put(reproduceFile.getName(), dataChecksums.get(reproduceFile.getName()));
         allChecksums.put(html.getName(), sha256(html));
         if (pdf.isFile()) allChecksums.put(pdf.getName(), sha256(pdf));
         for (File cfg : settingsFiles) allChecksums.put("settings/" + cfg.getName(), dataChecksums.get("settings/" + cfg.getName()));
+        for (File mf : manifestFiles) allChecksums.put("manifests/" + mf.getName(), dataChecksums.get("manifests/" + mf.getName()));
         File checksumsFile = new File(folder, key + "_checksums.sha256");
         StringBuilder sums = new StringBuilder();
         allChecksums.forEach((rel, hex) -> sums.append(hex).append("  ").append(rel).append("\n"));
         Files.writeString(checksumsFile.toPath(), sums.toString(), StandardCharsets.UTF_8);
         File readme = new File(folder, "README.txt");
-        Files.writeString(readme.toPath(), readme(pack, pdf.isFile(), !settingsFiles.isEmpty()).replace("\n", "\r\n"), StandardCharsets.UTF_8);
+        Files.writeString(readme.toPath(), readme(pack, pdf.isFile(), !settingsFiles.isEmpty(), !manifestFiles.isEmpty()).replace("\n", "\r\n"), StandardCharsets.UTF_8);
         File summary = pdf.isFile() ? pdf : html;
         files.add(summary);
         if (pdf.isFile()) files.add(html);
         files.add(ades);
         files.add(csv);
+        files.add(reproduceFile);
         files.add(checksumsFile);
         files.add(readme);
         File full = new File(folder, key + "_datapack.zip");
         List<File> all = new ArrayList<>(files);
         all.addAll(settingsFiles);
+        all.addAll(manifestFiles);
         all.addAll(pictures);
         zip(full, folder, all, key);
         File small = new File(folder, key + "_summary_and_astrometry.zip");
-        zip(small, folder, List.of(summary, ades, csv, checksumsFile, readme), key);
+        zip(small, folder, List.of(summary, ades, csv, reproduceFile, checksumsFile, readme), key);
         return new Written(folder, full, small, leftOut, allChecksums);
     }
 
@@ -847,13 +910,20 @@ public final class EvidencePack {
             h.append("</ul>\n");
         }
         appendReproducibility(h, pack, checksums);
+        boolean hasManifests = pack.reproduction().sessions().stream()
+                .anyMatch(s -> s != null && s.manifestFileName() != null && !s.manifestFileName().isBlank()
+                        && s.manifestCsv() != null && !s.manifestCsv().isBlank());
         h.append("<h2>Files</h2><ul><li><b>").append(esc(pack.key())).append("_astrometry_ADES.psv</b>: the observations as "
                 + "they would go to the MPC (ADES, PSV).</li><li><b>").append(esc(pack.key())).append("_positions.csv</b>: the "
                 + "same positions, with the program, observers, offset from the orbit"
                 + (hasMagnitudes(pack) ? ", magnitude" : "") + ", per-position S/N and source FITS files.</li>"
+                + "<li><b>REPRODUCE.txt</b>: step-by-step instructions to reproduce this pack from the original frames "
+                + "(source data, 16-bit preparation and <code>spacepixels-cli</code> commands).</li>"
                 + "<li><b>").append(esc(pack.key())).append("_checksums.sha256</b>: SHA-256 checksums of the exported files.</li>"
                 + (!pack.detectionSettings().isEmpty()
                         ? "<li><b>settings/</b>: each detected session's saved <code>detection_config.json</code>.</li>" : "")
+                + (hasManifests
+                        ? "<li><b>manifests/</b>: per-session archive frame manifests (original file names and retrieve URLs).</li>" : "")
                 + "<li><b>images/&lt;object&gt;/</b>: the evidence, nights and per-sub-stack pictures shown here, and an animated GIF per "
                 + "night.</li><li><b>video/</b>: where made, an MP4 per object with every night's animation in turn.</li></ul>\n");
         h.append("""
@@ -921,10 +991,16 @@ public final class EvidencePack {
         h.append(num(count)).append(num(mean)).append(num(rms));
     }
 
-    /** Reproducibility section: software version/commit, per-session detection settings, and SHA-256 file checksums. */
+    /** Reproducibility section: software version/commit, pointer to REPRODUCE.txt, per-session settings, and SHA-256 checksums. */
     private static void appendReproducibility(StringBuilder h, Pack pack, Map<String, String> checksums) {
+        boolean hasManifests = pack.reproduction().sessions().stream()
+                .anyMatch(s -> s != null && s.manifestFileName() != null && !s.manifestFileName().isBlank()
+                        && s.manifestCsv() != null && !s.manifestCsv().isBlank());
         h.append("<h2>Reproducibility</h2><ul><li><b>Software:</b> ").append(esc(pack.software()))
-                .append("; JTransient ").append(esc(BuildInfo.version("jtransient"))).append(".</li></ul>\n");
+                .append("; JTransient ").append(esc(BuildInfo.version("jtransient"))).append(".</li>"
+                + "<li><b>How to reproduce:</b> see <code>REPRODUCE.txt</code> for the original archive frames"
+                + (hasManifests ? " (with per-session manifests in <code>manifests/</code>)" : "")
+                + ", 16-bit FITS preparation details, and the <code>spacepixels-cli</code> commands.</li></ul>\n");
         if (!pack.detectionSettings().isEmpty()) {
             h.append("<h3>Detection settings</h3><table><tr><th>Session</th><th>Key parameters</th><th>Config file</th></tr>\n");
             for (DetectionSettings ds : pack.detectionSettings()) {
@@ -1159,7 +1235,7 @@ public final class EvidencePack {
     }
 
     /** The README: what each file is. */
-    static String readme(Pack pack, boolean pdf, boolean hasSettings) {
+    static String readme(Pack pack, boolean pdf, boolean hasSettings, boolean hasManifests) {
         String k = pack.key();
         StringBuilder r = new StringBuilder(pack.title()).append('\n');
         if (pack.subtitle() != null) r.append(pack.subtitle()).append('\n');
@@ -1171,11 +1247,258 @@ public final class EvidencePack {
         r.append(k).append("_astrometry_ADES.psv    The observations as they would go to the MPC (ADES, PSV).\n");
         r.append(k).append("_positions.csv    The same positions, with program, observers, offset from the orbit")
                 .append(hasMagnitudes(pack) ? ", magnitude" : "").append(", S/N and source FITS files.\n");
+        r.append("REPRODUCE.txt    Step-by-step instructions to reproduce this pack from the original frames.\n");
         r.append(k).append("_checksums.sha256    SHA-256 checksums of the exported files.\n");
         if (hasSettings) r.append("settings/    Each detected session's saved detection_config.json.\n");
+        if (hasManifests) r.append("manifests/    Per-session archive frame manifests (original file names and retrieve URLs).\n");
         r.append("images/<object>/    Evidence, nights and per-sub-stack pictures (PNG), and an animated GIF per night.\n");
         r.append("video/    Where made: an MP4 per object (").append(VIDEO_WIDTH).append('x').append(VIDEO_HEIGHT)
                 .append("), every night's animation in turn.\n");
         return r.toString();
+    }
+
+    /**
+     * Step-by-step plain-text reproduction guide ({@code REPRODUCE.txt}): original archive frames, 16-bit FITS
+     * conversion and preparation per session, copy-pasteable {@code spacepixels-cli} commands with generic paths,
+     * external tools and checksum verification.
+     */
+    static String reproduce(Pack pack, boolean hasManifests) {
+        Reproduction rep = pack.reproduction();
+        String k = pack.key();
+        StringBuilder out = new StringBuilder();
+        out.append("HOW TO REPRODUCE: ").append(pack.title()).append('\n');
+        if (pack.subtitle() != null && !pack.subtitle().isBlank()) out.append(pack.subtitle()).append('\n');
+        out.append("Prepared ").append(DATE.format(Instant.now()));
+        if (pack.preparedBy() != null && !pack.preparedBy().isBlank()) out.append(" by ").append(pack.preparedBy());
+        out.append(" with ").append(pack.software()).append("; JTransient ").append(BuildInfo.version("jtransient")).append(".\n\n");
+
+        // 1. Original data and archive frames
+        out.append("1. ORIGINAL FRAMES AND DATA SOURCES\n");
+        out.append("-----------------------------------\n");
+        if (rep.dataSourceNotes() != null && !rep.dataSourceNotes().isBlank()) {
+            out.append(rep.dataSourceNotes().replace("\r\n", "\n").replace("\r", "\n").strip()).append("\n\n");
+        }
+        out.append("Every reported position's original exposure filename(s) and header DATE-OBS (UTC exposure start)\n");
+        out.append("are listed in ").append(k).append("_positions.csv (fits_files column) and in the summary's Position\n");
+        out.append("provenance tables.\n");
+        if (hasManifests) {
+            out.append("\nPer-session archive manifests (exact filenames and retrieve URLs) are bundled in manifests/:\n");
+            for (SessionProvenance s : rep.sessions()) {
+                if (s != null && s.manifestFileName() != null && !s.manifestFileName().isBlank()
+                        && s.manifestCsv() != null && !s.manifestCsv().isBlank()) {
+                    out.append("  - manifests/").append(s.manifestFileName());
+                    if (s.frameCount() > 0) out.append(" (").append(s.frameCount()).append(" frames)");
+                    out.append('\n');
+                }
+            }
+        }
+        out.append('\n');
+
+        // 2. 16-bit conversion, alignment and session preparation
+        out.append("2. 16-BIT CONVERSION, ALIGNMENT AND SESSION PREPARATION\n");
+        out.append("-------------------------------------------------------\n");
+        out.append("SpacePixels detection operates on unsigned 16-bit monochrome FITS sequences (BITPIX=16,\n");
+        out.append("BZERO=32768). During 'prepare', floating-point, compressed (.fits.fz) or multi-channel FITS\n");
+        out.append("inputs are converted to 16-bit unsigned monochrome using a single sequence-wide linear\n");
+        out.append("transform (no non-linear stretch; exact linear scale recorded in FITS headers SPPSCALE and\n");
+        out.append("SPPOFF; zero registration fill preserved; DATE-OBS, EXPTIME, FILTER, DETPOS and observing-site\n");
+        out.append("cards preserved). Unaligned sessions are star-registered (Siril or SpacePixels' own aligner)\n");
+        out.append("into prepared_<timestamp>/, and any data-quality masks placed in <session>/dq_masks/ are\n");
+        out.append("converted into derived excluded areas (excluded_areas.json).\n");
+        if (!rep.sessions().isEmpty()) {
+            out.append("\nRecorded per-session preparation in this pack:\n");
+            for (SessionProvenance s : rep.sessions()) {
+                if (s == null) continue;
+                out.append("\n  ").append(s.session());
+                List<String> tags = new ArrayList<>();
+                if (s.role() != null && !s.role().isBlank()) tags.add(s.role());
+                if (s.frameCount() > 0) tags.add(s.frameCount() + (s.frameCount() == 1 ? " frame" : " frames"));
+                if (!tags.isEmpty()) out.append(" (").append(String.join(", ", tags)).append(')');
+                out.append('\n');
+                if (s.preparation() != null && !s.preparation().isBlank()) {
+                    out.append("    Alignment / prep: ").append(s.preparation()).append('\n');
+                }
+                if (s.conversion() != null && !s.conversion().isBlank()) {
+                    out.append("    16-bit scaling:   ").append(s.conversion()).append('\n');
+                }
+                if (s.astrometry() != null && !s.astrometry().isBlank()) {
+                    out.append("    Astrometry:       ").append(s.astrometry()).append('\n');
+                }
+                if (s.masks() != null && !s.masks().isBlank()) {
+                    out.append("    Masks / regions:  ").append(s.masks()).append('\n');
+                }
+                if (s.configFile() != null && !s.configFile().isBlank()) {
+                    out.append("    Detection config: settings/").append(s.configFile()).append('\n');
+                }
+                if (s.manifestFileName() != null && !s.manifestFileName().isBlank()
+                        && s.manifestCsv() != null && !s.manifestCsv().isBlank()) {
+                    out.append("    Frame manifest:   manifests/").append(s.manifestFileName()).append('\n');
+                }
+            }
+        }
+        out.append('\n');
+
+        // 3. Reproducing with spacepixels-cli
+        out.append("3. REPRODUCING WITH spacepixels-cli\n");
+        out.append("-----------------------------------\n");
+        out.append("Build or install ").append(pack.software()).append(", place each session's original frames\n");
+        out.append("in <workspace>/<session>/ (with any data-quality masks in <workspace>/<session>/dq_masks/\n");
+        out.append("and optional observer/program metadata in <workspace>/mpc_context.json), then run:\n\n");
+
+        // 3a. init
+        out.append("  # 3.1 Initialise the workspace\n");
+        out.append("  spacepixels-cli init <workspace>");
+        if (rep.observatoryCode() != null && !rep.observatoryCode().isBlank()) {
+            out.append(" --site ").append(rep.observatoryCode());
+        } else {
+            out.append(" --site <IAU_CODE>");
+        }
+        out.append("\n\n");
+
+        // 3b. prepare
+        List<SessionProvenance> sessions = rep.sessions();
+        out.append("  # 3.2 Convert to 16-bit unsigned monochrome FITS and align where needed\n");
+        if (sessions.isEmpty()) {
+            out.append("  spacepixels-cli prepare --workspace <workspace>\n");
+        } else {
+            Map<String, List<String>> prepareGroups = new LinkedHashMap<>();
+            for (SessionProvenance s : sessions) {
+                if (s == null) continue;
+                StringBuilder opts = new StringBuilder();
+                if ("SIRIL".equalsIgnoreCase(s.alignmentEngine())) opts.append(" --siril <siril-cli>");
+                else if ("SPACEPIXELS".equalsIgnoreCase(s.alignmentEngine())) opts.append(" --align spacepixels");
+                if (s.negativeValuesOption() != null && !s.negativeValuesOption().isBlank()
+                        && !"offset".equalsIgnoreCase(s.negativeValuesOption())) {
+                    opts.append(" --negative-values ").append(s.negativeValuesOption());
+                }
+                if (s.outliersOption() != null && !s.outliersOption().isBlank()
+                        && !"stop".equalsIgnoreCase(s.outliersOption())) {
+                    opts.append(" --outliers ").append(s.outliersOption());
+                }
+                prepareGroups.computeIfAbsent(opts.toString(), unused -> new ArrayList<>()).add(s.session());
+            }
+            prepareGroups.forEach((opts, names) -> out.append("  spacepixels-cli prepare ")
+                    .append(String.join(" ", names)).append(opts).append(" --workspace <workspace>\n"));
+        }
+        out.append('\n');
+
+        // 3c. solve
+        out.append("  # 3.3 Plate-solve, fetch Gaia catalogue, fit plate correction and known-object predictions\n");
+        if (sessions.isEmpty()) {
+            out.append("  spacepixels-cli solve --gaia dr3 --workspace <workspace>\n");
+        } else {
+            Map<String, List<String>> solveGroups = new LinkedHashMap<>();
+            for (SessionProvenance s : sessions) {
+                if (s == null) continue;
+                String gaia = s.gaiaReleaseOption() == null || s.gaiaReleaseOption().isBlank()
+                        ? "dr3" : s.gaiaReleaseOption().toLowerCase(Locale.ROOT);
+                solveGroups.computeIfAbsent(gaia, unused -> new ArrayList<>()).add(s.session());
+            }
+            solveGroups.forEach((gaia, names) -> out.append("  spacepixels-cli solve ")
+                    .append(String.join(" ", names)).append(" --gaia ").append(gaia).append(" --workspace <workspace>\n"));
+        }
+        out.append('\n');
+
+        // 3d. detect
+        List<String> detectedSessions = new ArrayList<>();
+        out.append("  # 3.4 Run detection with each session's saved configuration (--auto-tune off reproduces exact parameters)\n");
+        if (!pack.detectionSettings().isEmpty()) {
+            for (DetectionSettings ds : pack.detectionSettings()) {
+                if (ds == null || ds.session() == null || ds.fileName() == null) continue;
+                detectedSessions.add(ds.session());
+                out.append("  spacepixels-cli detect ").append(ds.session())
+                        .append(" --profile settings/").append(ds.fileName())
+                        .append(" --auto-tune off --workspace <workspace>\n");
+            }
+        } else {
+            for (SessionProvenance s : sessions) {
+                if (s != null && "detected".equalsIgnoreCase(s.role())) detectedSessions.add(s.session());
+            }
+            if (detectedSessions.isEmpty()) {
+                out.append("  spacepixels-cli detect --workspace <workspace>\n");
+            } else {
+                out.append("  spacepixels-cli detect ").append(String.join(" ", detectedSessions))
+                        .append(" --workspace <workspace>\n");
+            }
+        }
+        out.append('\n');
+
+        // 3e. identify and itf
+        String detArg = detectedSessions.isEmpty() ? "" : " " + String.join(" ", detectedSessions);
+        out.append("  # 3.5 Run deep known-object (JPL + SkyBoT, no magnitude limit) and MPC ITF checks\n");
+        out.append("  spacepixels-cli identify").append(detArg).append(" --workspace <workspace>\n");
+        out.append("  spacepixels-cli itf").append(detArg).append(" --workspace <workspace>\n\n");
+
+        // 3f. link, object, recover
+        out.append("  # 3.6 Link detections across nights, save linked object files and recover non-detected nights\n");
+        if (detectedSessions.size() != 1) {
+            out.append("  spacepixels-cli link").append(detArg).append(" --workspace <workspace>\n");
+        }
+        out.append("  # For each multi-night object, save its linked detection keys (from 'link' output):\n");
+        for (ObjectEvidence o : pack.objects()) {
+            out.append("  spacepixels-cli object ").append(o.name())
+                    .append(" <session/detections_...#id ...> --workspace <workspace>\n");
+            if (!o.found().isEmpty()) {
+                for (FoundNight f : o.found()) {
+                    out.append("  spacepixels-cli recover --object ").append(o.name())
+                            .append(" --session ").append(f.session()).append(" --workspace <workspace>\n");
+                }
+                out.append("  spacepixels-cli identify --object ").append(o.name()).append(" --workspace <workspace>\n");
+            }
+        }
+        out.append('\n');
+
+        // 3g. offsets (when present)
+        if (!pack.offsets().isEmpty()) {
+            out.append("  # 3.7 Measure known-asteroid O - C against JPL Horizons (single frames and sub-stacks)\n");
+            for (DatasetOffsets d : pack.offsets()) {
+                String slug = d.dataset().replaceAll("[^A-Za-z0-9._-]+", "_").toLowerCase(Locale.ROOT);
+                String targetSessions = pack.offsets().size() == 1 && !detectedSessions.isEmpty()
+                        ? String.join(" ", detectedSessions)
+                        : "<sessions for " + d.dataset() + ">";
+                out.append("  spacepixels-cli offsets ").append(targetSessions)
+                        .append(" --sub-stacks --workspace <workspace> > offsets_").append(slug).append(".json\n");
+            }
+            out.append('\n');
+        }
+
+        // 3h. evidence
+        out.append("  # 3.8 Build this evidence pack (add --test-mpc <your-email> to also check with the MPC test service)\n");
+        List<String> objNames = pack.objects().stream().map(ObjectEvidence::name).toList();
+        out.append("  spacepixels-cli evidence --workspace <workspace> --object ")
+                .append(String.join(",", objNames)).append(" --out <pack_out>");
+        if (pack.title() != null && !pack.title().isBlank()) out.append(" --title ").append(cliQuote(pack.title()));
+        if (pack.subtitle() != null && !pack.subtitle().isBlank()) out.append(" --subtitle ").append(cliQuote(pack.subtitle()));
+        if (pack.about() != null && !pack.about().isEmpty()) out.append(" --about <about.txt>");
+        if (rep.dataSourceNotes() != null && !rep.dataSourceNotes().isBlank()) out.append(" --reproduce <reproduce_notes.txt>");
+        for (DatasetOffsets d : pack.offsets()) {
+            String slug = d.dataset().replaceAll("[^A-Za-z0-9._-]+", "_").toLowerCase(Locale.ROOT);
+            out.append(" --offsets ").append(cliQuote(d.dataset() + "=offsets_" + slug + ".json"));
+        }
+        out.append(" --check-schema\n\n");
+
+        // 4. External tools, live services and checksum verification
+        out.append("4. EXTERNAL TOOLS, LIVE SERVICES AND VERIFICATION\n");
+        out.append("-------------------------------------------------\n");
+        Set<String> toolsUsed = new LinkedHashSet<>();
+        for (SessionProvenance s : sessions) {
+            if (s != null && s.alignmentTool() != null && !s.alignmentTool().isBlank()) toolsUsed.add(s.alignmentTool());
+        }
+        if (!toolsUsed.isEmpty()) {
+            out.append("- Alignment tool recorded in preparation.json: ").append(String.join(", ", toolsUsed)).append(".\n");
+        }
+        out.append("- Optional media tools for 'evidence': ffmpeg (for video/<object>.mp4) and Edge or Chrome\n");
+        out.append("  (for ").append(k).append("_summary.pdf); omit with --no-video / --no-pdf.\n");
+        out.append("- Live external services queried during solve/identify/itf/offsets: Gaia archive, JPL SB-Ident,\n");
+        out.append("  JPL Horizons, IMCCE SkyBoT, MPC Isolated Tracklet File (itf.txt.gz) and IAU ADES schema.\n");
+        out.append("  Re-running at a later date reflects updated orbits, newly designated objects and catalogue\n");
+        out.append("  snapshots available at that time.\n");
+        out.append("- Verify the integrity of this pack's exported files with:\n");
+        out.append("    sha256sum -c ").append(k).append("_checksums.sha256\n");
+        return out.toString();
+    }
+
+    private static String cliQuote(String value) {
+        return "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
     }
 }

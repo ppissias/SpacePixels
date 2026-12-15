@@ -1222,10 +1222,12 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                 }
                 List<EvidencePack.DatasetOffsets> offsets = EvidenceAssembly.offsetsFromReports(reportFolders, latitude, longitude, altitude);
                 List<EvidencePack.DetectionSettings> detectionSettings = EvidenceAssembly.detectionSettingsFromReports(reportFolders);
+                List<EvidencePack.SessionProvenance> sessionProvenance = EvidenceAssembly.sessionProvenanceFromReports(reportFolders, detectionSettings);
+                var reproduction = new EvidencePack.Reproduction(EvidenceAssembly.observatoryCode(ades), null, sessionProvenance);
                 List<String> notes = EvidenceAssembly.packNotes(evidence, weakSubStacks, colourLeftOut);
                 var pack = new EvidencePack.Pack(folder.getName(), packTitle, packSubtitle, preparedBy,
                         eu.startales.spacepixels.util.BuildInfo.softwareLabel(), List.of(), evidence, ades, checks, notes,
-                        offsets, detectionSettings);
+                        offsets, detectionSettings, reproduction);
                 return EvidencePack.write(pack, folder, new EvidencePack.Tools(EvidencePack.findFfmpeg(null),
                         EvidencePack.findBrowser(null)));
             }
