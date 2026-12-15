@@ -147,4 +147,103 @@ public class ReportEvidenceTest {
         assertEquals("P1", input.observers().get("2022-08-24_field").program());
         assertNull(input.observers().get("2022-08-27_field"));
     }
+
+    @Test
+    public void packSelectionIncludesAllLinkedNightsForKnownAndDesignatedObjects() throws Exception {
+        var site = new eu.startales.spacepixels.fits.ObservingSite(37.86, 23.76, 50, "FITS header");
+        long night1 = START;
+        long night2 = START + 3 * 86_400_000L;
+        MpcObservation a1 = obs(1, night1, 337.70, -20.64);
+        MpcObservation a2 = obs(2, night1 + 3_600_000L, 337.69, -20.65);
+        MpcObservation b1 = obs(1, night2, 337.10, -20.90);
+        MpcObservation b2 = obs(2, night2 + 3_600_000L, 337.09, -20.91);
+
+        var known1 = linkedNight("night1", night1, "T1", ReportedObjects.KNOWN, List.of("2320"), List.of(a1, a2), site, null);
+        var known2 = linkedNight("night2", night2, "T1", ReportedObjects.KNOWN, List.of("2320"), List.of(b1, b2), site, null);
+
+        var both = ReportEvidence.packSelection("T1", known1, List.of(known2), site, false);
+        assertEquals(2, both.tracklets().size());
+        assertEquals("2320", both.tracklets().get(0).permID());
+        assertEquals("2320", both.tracklets().get(1).permID());
+        assertEquals(List.of(a1, a2), both.tracklets().get(0).observations());
+        assertEquals(List.of(b1, b2), both.tracklets().get(1).observations());
+        assertEquals(2, both.nights().size());
+        assertTrue(both.problems().isEmpty());
+
+        var single = ReportEvidence.packSelection("T1", known1, List.of(known2), site, true);
+        assertEquals(1, single.tracklets().size());
+        assertEquals(List.of(a1, a2), single.tracklets().getFirst().observations());
+        assertEquals(1, single.nights().size());
+
+        // MPC-designated object also includes every linked night in its own tracklet.
+        var rec = new MpcRecords.Entry();
+        rec.designation = "2024 AB1";
+        var des1 = linkedNight("des1", night1, "T1", ReportedObjects.NO_KNOWN_MATCH, List.of(), List.of(a1, a2), site, rec);
+        var des2 = linkedNight("des2", night2, "T1", ReportedObjects.NO_KNOWN_MATCH, List.of(), List.of(b1, b2), site, null);
+        var desBoth = ReportEvidence.packSelection("T1", des1, List.of(des2), site, false);
+        assertEquals(2, desBoth.tracklets().size());
+        assertEquals("2024 AB1", desBoth.tracklets().get(0).provID());
+        assertEquals("2024 AB1", desBoth.tracklets().get(1).provID());
+        assertEquals(2, desBoth.nights().size());
+    }
+
+    @Test
+    public void packSelectionCombinesUnidentifiedLinkedNightsAndDropsBlockedOrIncompatibleOnes() throws Exception {
+        var site = new eu.startales.spacepixels.fits.ObservingSite(-30.17, -70.81, 2200, "Configuration panel");
+        var otherSite = new eu.startales.spacepixels.fits.ObservingSite(37.86, 23.76, 50, "FITS header");
+        long night1 = START;
+        long night2 = START + 2 * 86_400_000L;
+        long night3 = START + 4 * 86_400_000L;
+        MpcObservation a1 = obs(1, night1, 10.0, 0.0);
+        MpcObservation a2 = obs(2, night1 + 3_600_000L, 10.01, 0.0);
+        MpcObservation b1 = obs(1, night2, 10.2, 0.1);
+        MpcObservation b2 = obs(2, night2 + 3_600_000L, 10.21, 0.1);
+        MpcObservation c1 = obs(1, night3, 10.4, 0.2);
+        MpcObservation c2 = obs(2, night3 + 3_600_000L, 10.41, 0.2);
+
+        // Exportable recovery linked to an unidentified detection is combined into one tracklet and both nights kept.
+        var det = linkedNight("det1", night1, "T1", ReportedObjects.NO_KNOWN_MATCH, List.of(), List.of(a1, a2), site, null);
+        var goodRec = linkedNight("rec_ok", night2, "R1", ReportedObjects.NO_KNOWN_MATCH, List.of(), List.of(b1, b2), site, null);
+        java.nio.file.Files.writeString(new File(goodRec.night().report().folder(), "report-data.json").toPath(),
+                "{ \"recovery\": { \"verdict\": \"found\", \"clearSubStacks\": 2, \"knownObjectsChecked\": true } }");
+
+        var combined = ReportEvidence.packSelection("T1", det, List.of(goodRec), site, false);
+        assertEquals(1, combined.tracklets().size());
+        assertEquals(4, combined.tracklets().getFirst().observations().size());
+        assertEquals(2, combined.nights().size());
+
+        // Blocked recovery (knownObjectsChecked=false) and another-site night are excluded from both tracklets and nights.
+        var blockedRec = linkedNight("rec_blocked", night3, "R1", ReportedObjects.NO_KNOWN_MATCH, List.of(), List.of(c1, c2), site, null);
+        java.nio.file.Files.writeString(new File(blockedRec.night().report().folder(), "report-data.json").toPath(),
+                "{ \"recovery\": { \"verdict\": \"found\", \"clearSubStacks\": 2, \"knownObjectsChecked\": false } }");
+        var farNight = linkedNight("far", night2, "T1", ReportedObjects.KNOWN, List.of("2320"), List.of(b1, b2), otherSite, null);
+
+        var filtered = ReportEvidence.packSelection("T1", det, List.of(blockedRec, farNight), site, false);
+        assertEquals(1, filtered.tracklets().size());
+        assertEquals(2, filtered.tracklets().getFirst().observations().size());
+        assertEquals(1, filtered.nights().size());
+        assertEquals(det.night().report().folder(), filtered.nights().getFirst().report());
+        assertTrue(filtered.notes().stream().anyMatch(n -> n.contains("another site")));
+        assertTrue(filtered.notes().stream().anyMatch(n -> n.contains("left out")));
+    }
+
+    private static MpcObservation obs(int frame, long millis, double ra, double dec) {
+        return new MpcObservation(frame, millis, 180_000L, 100, 100, ra, dec, 0.2, 0.2, AstrometricReduction.GAIA_DR3, "");
+    }
+
+    private LinkedExport.Night linkedNight(String folderName, long startMillis, String objectId, String status,
+                                           List<String> names, List<MpcObservation> observations,
+                                           eu.startales.spacepixels.fits.ObservingSite site, MpcRecords.Entry record) throws Exception {
+        File folder = temporary.newFolder(folderName);
+        List<ReportedObjects.Position> positions = new ArrayList<>();
+        for (int i = 0; i < observations.size(); i++) {
+            MpcObservation o = observations.get(i);
+            positions.add(new ReportedObjects.Position(o.frameNumber(), 100 + i * 5, 100 + i * 2, 3.0, 20.0, null, o.midpointMillis(), 180_000L));
+        }
+        var obj = new ReportedObjects.ReportedObject(objectId, ReportedObjects.TRACK, status, names, null, positions, null, null, null);
+        var frames = List.of(new ReportedObjects.Frame("f1.fit", 100, 100, startMillis, 180_000L));
+        var report = new ReportedObjects.Report(folder, frames, List.of(obj), 3.0);
+        var night = new NightLinks.Night(report, null, site);
+        return new LinkedExport.Night(night, obj, observations, observations, record);
+    }
 }

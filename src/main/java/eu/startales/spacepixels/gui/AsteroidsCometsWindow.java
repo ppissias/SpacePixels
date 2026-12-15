@@ -391,6 +391,14 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
     private final JComboBox<String> evidenceNightChoice = new JComboBox<>();
     private final JSlider evidenceStepSlider = new JSlider(0, 0, 0);
     private final JButton evidencePackButton = new JButton("Export evidence pack…");
+    /** Moves while an evidence pack is being assembled and written. */
+    private final JProgressBar evidencePackProgressBar = new JProgressBar();
+    /** Live stage label shown beside the progress bar while exporting an evidence pack. */
+    private final JLabel evidencePackProgressLabel = new JLabel();
+    /** Root panel of the Evidence tab, for busy-cursor feedback during pack export. */
+    private JPanel evidenceRootPanel;
+    /** Running evidence-pack export worker; null when idle. EDT only. */
+    private SwingWorker<EvidencePack.Written, String> evidencePackWorker;
     /** Each object's nights with their pictures, as last read, by {@link #evidenceKey}. */
     private final Map<String, List<EvidencePack.NightEvidence>> evidenceNights = new HashMap<>();
     /** Each object's notes about nights without pictures. */
@@ -954,15 +962,23 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         evidenceStepSlider.addChangeListener(e -> updateEvidenceView());
         evidencePackButton.setToolTipText(EVIDENCE_PACK_TIP);
         evidencePackButton.addActionListener(e -> exportEvidencePack());
+        evidencePackProgressBar.setIndeterminate(true);
+        evidencePackProgressBar.setVisible(false);
+        evidencePackProgressBar.setPreferredSize(new Dimension(UiStyle.space(90), evidencePackProgressBar.getPreferredSize().height));
+        evidencePackProgressLabel.setForeground(UiStyle.helpColor());
+        evidencePackProgressLabel.setVisible(false);
         controls.add(evidenceStepsButton);
         controls.add(evidenceNightChoice);
         controls.add(evidenceStepSlider);
         controls.add(evidencePackButton);
+        controls.add(evidencePackProgressBar);
+        controls.add(evidencePackProgressLabel);
         evidenceStatus.setBorder(BorderFactory.createEmptyBorder(UiStyle.space(2), UiStyle.space(6), UiStyle.space(2), UiStyle.space(6)));
         JPanel panel = new JPanel(new BorderLayout());
         panel.add(controls, BorderLayout.NORTH);
         panel.add(evidenceImage, BorderLayout.CENTER);
         panel.add(evidenceStatus, BorderLayout.SOUTH);
+        evidenceRootPanel = panel;
         return panel;
     }
 
@@ -1138,10 +1154,25 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
 
     /** Enables Export evidence pack… when a pack can be written, and otherwise says why in its tooltip. */
     private void updatePackButton() {
+        boolean exporting = evidencePackWorker != null;
         String blocker = packBlocker();
-        evidencePackButton.setEnabled(blocker == null);
-        evidencePackButton.setToolTipText(blocker == null ? EVIDENCE_PACK_TIP : lacksExportObjects() ? blocker
+        evidencePackButton.setText(exporting ? "Exporting…" : "Export evidence pack…");
+        evidencePackButton.setEnabled(!exporting && blocker == null);
+        evidencePackButton.setToolTipText(exporting ? "Writing the evidence pack…"
+                : blocker == null ? EVIDENCE_PACK_TIP : lacksExportObjects() ? blocker
                 : "The MPC file is not ready yet: see what is missing under Export · ADES PSV on the right.");
+    }
+
+    /** Shows or hides the indeterminate progress bar, stage label and busy cursor during evidence-pack export. */
+    private void setEvidencePackBusy(boolean busy, String stage) {
+        evidencePackProgressBar.setIndeterminate(busy);
+        evidencePackProgressBar.setVisible(busy);
+        evidencePackProgressLabel.setText(busy && stage != null ? stage : "");
+        evidencePackProgressLabel.setVisible(busy);
+        if (evidenceRootPanel != null) {
+            evidenceRootPanel.setCursor(busy ? Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR) : null);
+        }
+        updatePackButton();
     }
 
     /**
@@ -1149,6 +1180,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
      * reads each object's nights again with their animations.
      */
     private void exportEvidencePack() {
+        if (evidencePackWorker != null) return;
         if (packBlocker() == null && !magnitudesSettled("Export evidence pack")) return;
         String ades = psvArea.getText();
         List<ReportedObjects.ReportedObject> objects = report.objects().stream()
@@ -1192,36 +1224,81 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         File folder = chooser.getSelectedFile();
         List<PackObject> packObjects = new ArrayList<>();
         for (var o : objects) packObjects.add(packObject(o));
-        AppConfig config = settings.getConfig();
+        AppConfig config = settings.getConfig().copy();
         String latitude = config.siteLat, longitude = config.siteLong, altitude = config.siteAltitude;
         double cloudLimit = cloudSpread.getAsDouble();
-        Map<MpcObservation, AdesPsv.Photometry> packMagnitudes = magnitudes == null ? Map.of() : magnitudes.photometry();
-        List<Map<String, Object>> colourLeftOut = magnitudes == null ? List.of() : magnitudes.leftOut();
+        AdesPsv.Context packContext = shownContext;
+        List<AdesPsv.Tracklet> allPackTracklets = new ArrayList<>();
+        Map<MpcObservation, String> packSessionOf = new HashMap<>();
+        Map<MpcObservation, List<MpcObservation>> packMeasuredWith = new HashMap<>();
+        Map<String, File> packPreparedOf = new HashMap<>();
+        for (PackObject p : packObjects) {
+            allPackTracklets.addAll(p.tracklets());
+            packMeasuredWith.putAll(p.measuredWith());
+            p.reportOf().forEach((obs, repFolder) -> {
+                String session = EvidenceAssembly.session(repFolder);
+                packSessionOf.put(obs, session);
+                packPreparedOf.putIfAbsent(session, repFolder.getAbsoluteFile().getParentFile());
+            });
+        }
+        boolean rebuildAdes = packContext != null && !allPackTracklets.isEmpty() && !allPackTracklets.equals(shownTracklets);
+        boolean measureAdditionalMagnitudes = magnitudeWorker == null;
+        Map<MpcObservation, AdesPsv.Photometry> initialMagnitudes = magnitudes == null ? Map.of() : magnitudes.photometry();
+        List<Map<String, Object>> initialColourLeftOut = magnitudes == null ? List.of() : magnitudes.leftOut();
         Map<String, List<Map<String, Object>>> weakSubStacks = new LinkedHashMap<>();
         for (var o : objects) weakSubStacks.put(packName(o), shownWeakSubStacks.getOrDefault(o.id(), List.of()));
         String packTitle = title.getText().isBlank() ? "Evidence for " + String.join(", ", names) : title.getText().strip();
         String packSubtitle = subtitle.getText().isBlank() ? null : subtitle.getText().strip();
         String preparedBy = by.getText().isBlank() ? null : by.getText().strip();
-        evidencePackButton.setEnabled(false);
-        evidenceStatus.setText("Writing the evidence pack…");
-        new SwingWorker<EvidencePack.Written, Void>() {
+        evidencePackWorker = new SwingWorker<EvidencePack.Written, String>() {
             @Override
             protected EvidencePack.Written doInBackground() throws Exception {
+                PrintStream quiet = new PrintStream(java.io.OutputStream.nullOutputStream(), true, java.nio.charset.StandardCharsets.UTF_8);
+                Map<MpcObservation, AdesPsv.Photometry> effectiveMagnitudes = initialMagnitudes;
+                List<Map<String, Object>> effectiveColourLeftOut = initialColourLeftOut;
+                String packAdes = ades;
+                if (rebuildAdes) {
+                    if (measureAdditionalMagnitudes) {
+                        publish("Measuring Gaia magnitudes for linked nights…");
+                        java.util.function.BooleanSupplier stop = () -> closed || isCancelled();
+                        ExportMagnitudes.Result measured = ExportMagnitudes.measure(allPackTracklets, packSessionOf, packMeasuredWith, session -> {
+                            File prepared = packPreparedOf.get(session);
+                            if (prepared == null) return ExportMagnitudes.Frames.none("The session's frames were not found.");
+                            var frames = magnitudeFrames.get(prepared);
+                            if (frames == null) {
+                                frames = ExportMagnitudes.frames(prepared, config);
+                                if (!stop.getAsBoolean()) magnitudeFrames.put(prepared, frames);
+                            }
+                            return frames;
+                        }, magnitudeCache, quiet, stop);
+                        effectiveMagnitudes = measured.photometry();
+                        effectiveColourLeftOut = measured.leftOut();
+                    }
+                    packAdes = AdesPsv.write(List.of(new AdesPsv.Block(packContext, allPackTracklets)), effectiveMagnitudes);
+                }
                 List<EvidencePack.ObjectEvidence> evidence = new ArrayList<>();
                 List<String> checks = new ArrayList<>();
-                PrintStream quiet = new PrintStream(java.io.OutputStream.nullOutputStream(), true, java.nio.charset.StandardCharsets.UTF_8);
                 List<File> reportFolders = new ArrayList<>();
-                File findOrbExe = EvidencePack.findFindOrb(null, settings.getConfig().findOrbExecutable);
-                for (PackObject p : packObjects) {
-                    var input = ReportEvidence.input(p.name(), p.tracklets(), p.nights(), p.ownNights(), p.orbit(), packMagnitudes,
+                File findOrbExe = EvidencePack.findFindOrb(null, config.findOrbExecutable);
+                int total = packObjects.size();
+                for (int i = 0; i < total; i++) {
+                    if (isCancelled()) return null;
+                    PackObject p = packObjects.get(i);
+                    publish("Building evidence for " + p.name() + (total > 1 ? " (" + (i + 1) + "/" + total + ")" : "") + "…");
+                    var input = ReportEvidence.input(p.name(), p.tracklets(), p.nights(), p.ownNights(), p.orbit(), effectiveMagnitudes,
                             latitude, longitude, altitude, cloudLimit);
                     var o = EvidenceAssembly.object(input, quiet);
-                    if (findOrbExe != null) o = EvidenceAssembly.withFindOrb(findOrbExe, ades, o, quiet);
+                    if (findOrbExe != null) {
+                        publish("Running Find_Orb cross-check for " + p.name() + "…");
+                        o = EvidenceAssembly.withFindOrb(findOrbExe, packAdes, o, quiet);
+                    }
                     if (o.orbit() == null) o = withNotes(o, p.ownNotes());
                     evidence.add(o);
                     checks.addAll(ReportEvidence.knownObjectChecks(p.name(), o, p.nights()));
                     for (var n : p.nights()) reportFolders.add(n.report());
                 }
+                if (isCancelled()) return null;
+                publish("Measuring known-asteroid O − C offsets…");
                 List<EvidencePack.DatasetOffsets> offsets = EvidenceAssembly.offsetsFromReports(reportFolders, latitude, longitude, altitude);
                 List<EvidencePack.DetectionSettings> detectionSettings = EvidenceAssembly.detectionSettingsFromReports(reportFolders);
                 List<EvidencePack.SessionProvenance> sessionProvenance = EvidenceAssembly.sessionProvenanceFromReports(reportFolders, detectionSettings);
@@ -1229,21 +1306,34 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                         : eu.startales.spacepixels.mpc.MpcContextFile.find(reportFolders.iterator().next());
                 String mpcContextJson = mpcContext == null ? null
                         : mpcContext.filteredJson(sessionProvenance.stream().map(EvidencePack.SessionProvenance::session).toList());
-                var reproduction = new EvidencePack.Reproduction(EvidenceAssembly.observatoryCode(ades), null, sessionProvenance, mpcContextJson);
-                List<String> notes = EvidenceAssembly.packNotes(evidence, weakSubStacks, colourLeftOut);
+                var reproduction = new EvidencePack.Reproduction(EvidenceAssembly.observatoryCode(packAdes), null, sessionProvenance, mpcContextJson);
+                List<String> notes = EvidenceAssembly.packNotes(evidence, weakSubStacks, effectiveColourLeftOut);
                 var pack = new EvidencePack.Pack(folder.getName(), packTitle, packSubtitle, preparedBy,
-                        eu.startales.spacepixels.util.BuildInfo.softwareLabel(), List.of(), evidence, ades, checks, notes,
+                        eu.startales.spacepixels.util.BuildInfo.softwareLabel(), List.of(), evidence, packAdes, checks, notes,
                         offsets, detectionSettings, reproduction);
+                if (isCancelled()) return null;
+                publish("Writing HTML, PDF, animations and zip archives…");
                 return EvidencePack.write(pack, folder, new EvidencePack.Tools(EvidencePack.findFfmpeg(null),
                         EvidencePack.findBrowser(null)));
             }
 
             @Override
+            protected void process(List<String> chunks) {
+                if (closed || evidencePackWorker != this || chunks.isEmpty()) return;
+                String stage = chunks.getLast();
+                evidencePackProgressLabel.setText(stage);
+                evidenceStatus.setText(stage);
+            }
+
+            @Override
             protected void done() {
+                if (evidencePackWorker == this) evidencePackWorker = null;
                 if (closed) return;
-                updatePackButton();
+                setEvidencePackBusy(false, null);
+                if (isCancelled()) return;
                 try {
                     EvidencePack.Written written = get();
+                    if (written == null) return;
                     StringBuilder text = new StringBuilder("The evidence pack is in " + written.folder().getPath() + ".\n\n"
                             + "To share: " + written.full().getName() + " (everything) or " + written.small().getName()
                             + " (summary and positions).");
@@ -1257,36 +1347,48 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                             "Export evidence pack", JOptionPane.ERROR_MESSAGE);
                 }
             }
-        }.execute();
+        };
+        setEvidencePackBusy(true, "Preparing evidence pack…");
+        evidenceStatus.setText("Writing the evidence pack…");
+        evidencePackWorker.execute();
     }
 
     /**
-     * What the evidence pack of one object is built from, as the window holds it: its name in the pack, its tracklets in
-     * the MPC file, its nights (this night first), its nights' frames with its own positions and the notes on those
-     * without pictures (for a pack without an orbit), and its orbit as fitted here (null: none).
+     * What the evidence pack of one object is built from, as the window holds it: its name in the pack, its tracklets,
+     * its included nights (this night first), its nights' frames with its own positions and the notes on those without
+     * pictures (for a pack without an orbit), its orbit as fitted here (null: refitted to the included nights), and its
+     * magnitude-grouping and report-folder maps.
      */
     private record PackObject(String name, List<AdesPsv.Tracklet> tracklets, List<ReportEvidence.ReportNight> nights,
-                              List<ReportEvidence.NightInput> ownNights, List<String> ownNotes, TargetedSearch.Fitted orbit) { }
+                              List<ReportEvidence.NightInput> ownNights, List<String> ownNotes, TargetedSearch.Fitted orbit,
+                              Map<MpcObservation, List<MpcObservation>> measuredWith,
+                              Map<MpcObservation, File> reportOf) { }
 
-    /** Gathers an object's pack input on the EDT, from the MPC file's rules, its linked nights and its orbit. */
+    /** Gathers an object's pack input on the EDT, including all exportable linked nights unless This night only is ticked. */
     private PackObject packObject(ReportedObjects.ReportedObject object) {
         ExportNights file = exportNights(object);
-        var chosen = file.own().chosen();
-        var others = file.others();
-        var inFile = LinkedExport.tracklet(object.id(), file.own(), chosen, others, thisNightOnly.contains(object.id()));
         ObservingSite thisSite = resolvedSite();
-        List<ReportEvidence.ReportNight> nights = new ArrayList<>();
-        nights.add(new ReportEvidence.ReportNight(report.folder(), object.id(), List.copyOf(chosen), thisSite));
-        for (LinkedExport.Night n : others) {
-            nights.add(new ReportEvidence.ReportNight(n.night().report().folder(), n.object().id(), List.copyOf(n.chosen()),
-                    n.night().site() != null ? n.night().site() : thisSite));
+        boolean singleNight = thisNightOnly.contains(object.id());
+        ReportEvidence.PackSelection selection = ReportEvidence.packSelection(
+                object.id(), file.own(), file.others(), thisSite, singleNight);
+        Set<String> includedSessions = new java.util.HashSet<>();
+        for (ReportEvidence.ReportNight n : selection.nights()) {
+            includedSessions.add(EvidenceAssembly.session(n.report()));
         }
-        List<ReportEvidence.NightInput> own = new ArrayList<>();
+        List<ReportEvidence.NightInput> allOwn = new ArrayList<>();
         List<String> ownNotes = new ArrayList<>();
-        evidenceInputs(object, own, ownNotes);
-        FindOrb.Orbit orbit = orbits.get(object.id());
-        return new PackObject(packName(object), inFile.tracklet() == null ? List.of() : List.of(inFile.tracklet()), nights, own,
-                ownNotes, orbit == null ? null : new TargetedSearch.Fitted(orbit, orbitRecoverySamples.get(object.id())));
+        evidenceInputs(object, allOwn, ownNotes);
+        List<ReportEvidence.NightInput> own = allOwn.stream()
+                .filter(n -> includedSessions.contains(n.session())).toList();
+        int includedCount = selection.nights().size();
+        int fittedCount = orbitNights.getOrDefault(object.id(), 1);
+        FindOrb.Orbit cachedOrbit = includedCount == fittedCount ? orbits.get(object.id())
+                : (includedCount == 1 ? singleNightOrbits.get(object.id()) : null);
+        List<FindOrb.Orbit> cachedSamples = cachedOrbit != null && cachedOrbit == orbits.get(object.id())
+                ? orbitRecoverySamples.get(object.id()) : null;
+        return new PackObject(packName(object), selection.tracklets(), selection.nights(), own, ownNotes,
+                cachedOrbit == null ? null : new TargetedSearch.Fitted(cachedOrbit, cachedSamples),
+                file.measuredWith(), file.reportOf());
     }
 
     /** The evidence with further notes after its own. */
@@ -5623,10 +5725,12 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
             }
             if (worker != null) worker.cancel(true);
             worker = null;
-            for (var running : new SwingWorker<?, ?>[]{identifyWorker, itfWorker, curveWorker, subStackWorker, nightsWorker, findOrbWorker, itfTrialWorker, stationWorker}) {
+            for (var running : new SwingWorker<?, ?>[]{identifyWorker, itfWorker, curveWorker, subStackWorker, nightsWorker, findOrbWorker, itfTrialWorker, stationWorker, evidenceWorker, evidencePackWorker}) {
                 if (running != null) running.cancel(true);
             }
             identifyWorker = itfWorker = curveWorker = subStackWorker = nightsWorker = findOrbWorker = itfTrialWorker = stationWorker = null;
+            evidenceWorker = null;
+            evidencePackWorker = null;
             pictures = List.of();
             evenedPictures = null;
             shownReviewAssets = null;

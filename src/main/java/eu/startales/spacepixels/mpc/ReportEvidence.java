@@ -96,6 +96,76 @@ public final class ReportEvidence {
     public record ReportNight(File report, String objectId, List<MpcObservation> chosen, ObservingSite site) { }
 
     /**
+     * One object's tracklets and matching nights for an evidence pack, together with notes about any linked nights
+     * omitted (such as a blocked recovery or another observing site) and any export problems.
+     */
+    public record PackSelection(List<AdesPsv.Tracklet> tracklets, List<ReportNight> nights,
+                                List<String> notes, List<String> problems) { }
+
+    /**
+     * Selects the tracklets and matching nights of one object for an evidence pack using the shared {@link LinkedExport}
+     * rules: when {@code thisNightOnly} is true (or there are no linked nights), only {@code own} is included;
+     * otherwise every exportable linked night — whether the object is known, MPC-designated or unidentified, and
+     * whether detected or recovered — is included via {@link LinkedExport#object(List, List)}, so pictures, positions,
+     * ADES and orbits all cover the exact same nights.
+     */
+    public static PackSelection packSelection(String label, LinkedExport.Night own, List<LinkedExport.Night> others,
+                                              ObservingSite fallbackSite, boolean thisNightOnly) {
+        ObservingSite ownSite = own.night().site() != null ? own.night().site() : fallbackSite;
+        if (thisNightOnly || others == null || others.isEmpty()) {
+            var inFile = LinkedExport.tracklet(label, own, own.chosen(), List.of(), true);
+            List<AdesPsv.Tracklet> tracklets = inFile.tracklet() == null ? List.of() : List.of(inFile.tracklet());
+            List<ReportNight> included = tracklets.isEmpty() ? List.of()
+                    : List.of(new ReportNight(own.night().report().folder(), own.object().id(), List.copyOf(own.chosen()), ownSite));
+            return new PackSelection(tracklets, included, List.copyOf(inFile.notes()), List.copyOf(inFile.problems()));
+        }
+        List<LinkedExport.Night> allNights = new ArrayList<>();
+        List<String> labels = new ArrayList<>();
+        List<String> notes = new ArrayList<>();
+        List<String> problems = new ArrayList<>();
+        allNights.add(own);
+        labels.add(label);
+        for (LinkedExport.Night other : others) {
+            if (other == null || other.chosen() == null || other.chosen().isEmpty()) {
+                if (other != null) notes.add(label + ": " + other.name() + " is left out of the evidence pack (no exportable positions).");
+                continue;
+            }
+            if (!NightLinks.sameSite(ownSite, other.night().site())) {
+                notes.add(label + ": " + other.name() + " is left out of the evidence pack (observed from another site).");
+                continue;
+            }
+            if (other.night().lacksMeasurements(other.object())) {
+                notes.add(label + ": " + other.name() + " is left out of the evidence pack (report has no detection sizes and signal-to-noise).");
+                continue;
+            }
+            boolean allDr3 = other.chosen().stream()
+                    .allMatch(o -> AstrometricReduction.GAIA_DR3.equals(o.astCat() == null ? "" : o.astCat().trim()));
+            if (!allDr3) {
+                notes.add(label + ": " + other.name() + " is left out of the evidence pack (not reduced against Gaia DR3).");
+                continue;
+            }
+            allNights.add(other);
+            labels.add(label + " (" + other.name() + ")");
+        }
+        List<AdesPsv.Tracklet> tracklets = new ArrayList<>();
+        for (LinkedExport.Tracklet t : LinkedExport.object(labels, allNights)) {
+            notes.addAll(t.notes());
+            problems.addAll(t.problems());
+            if (t.tracklet() != null) tracklets.add(t.tracklet());
+        }
+        Set<MpcObservation> includedObs = new java.util.HashSet<>();
+        for (AdesPsv.Tracklet t : tracklets) includedObs.addAll(t.observations());
+        List<ReportNight> includedNights = new ArrayList<>();
+        for (LinkedExport.Night n : allNights) {
+            List<MpcObservation> kept = n.chosen().stream().filter(includedObs::contains).toList();
+            if (kept.isEmpty()) continue;
+            ObservingSite s = n.night().site() != null ? n.night().site() : fallbackSite;
+            includedNights.add(new ReportNight(n.night().report().folder(), n.object().id(), List.copyOf(kept), s));
+        }
+        return new PackSelection(List.copyOf(tracklets), List.copyOf(includedNights), List.copyOf(notes), List.copyOf(problems));
+    }
+
+    /**
      * What the evidence of an object is built from ({@link EvidenceAssembly#object}), from its nights' reports: each
      * report's session ({@link EvidenceAssembly#session}) and prepared frames (the folder that holds the report), a
      * recovery report's observations as places found along the orbit and the others' as detections, and the programs
