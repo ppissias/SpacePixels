@@ -310,13 +310,13 @@ public class EvidencePackTest {
         var base = pack();
         var cfg = new EvidencePack.DetectionSettings("2022-08-24_S29", "2022-08-24_S29_detection_config.json",
                 "{\"detectionSigmaMultiplier\": 2.75}\n", "frame 2.75σ");
-        var sDetected = new EvidencePack.SessionProvenance("2022-08-24_S29", 115,
+        var sDetected = new EvidencePack.SessionProvenance("2022-08-24_S29", 115, 115,
                 "Frames aligned: every frame within 1.0 px", "unsigned 16-bit monochrome (linear), scale 65535",
                 "Gaia DR3, fitted 2026-12-14, order-2 polynomial (applied), p90 0.25 px",
                 "115 data-quality masks in dq_masks/; 8 derived excluded areas", "detected",
                 "2022-08-24_S29_detection_config.json", "NONE", null, "offset", null, "dr3",
-                "2022-08-24_S29_manifest.csv", "file,source_url\nc4d_1.fits,https://example.org/1\n");
-        var sRecovered = new EvidencePack.SessionProvenance("2022-08-22_S30", 3,
+                "2022-08-24_S29_manifest.csv", "file,source_url,dq_mask_file,dq_mask_url\nc4d_1.fits,https://example.org/1,c4d_1_ood.fits,https://example.org/m1\n");
+        var sRecovered = new EvidencePack.SessionProvenance("2022-08-22_S30", 3, 3,
                 "Aligned with siril 1.4.4 into prepared 16-bit sequence", "unsigned 16-bit monochrome (linear), scale 65535",
                 "Gaia DR3, fitted 2026-12-14, header WCS kept, p90 0.22 px",
                 "3 data-quality masks in dq_masks/", "found along the orbit", null,
@@ -329,9 +329,9 @@ public class EvidencePackTest {
         var objWithFound = new EvidencePack.ObjectEvidence(o0.name(), o0.trkSub(), o0.orbit(), o0.nights(), o0.positions(),
                 o0.notes(), List.of(found));
         var offsets = List.of(new EvidencePack.DatasetOffsets("2022 VR",
-                new EvidencePack.OffsetStats(100, 5, 0.01, -0.02, 0.08, 0.07, 0.08, 0), null));
+                new EvidencePack.OffsetStats(100, 5, 0.01, -0.02, 0.08, 0.07, 0.08, 0), null, List.of("2022-08-24_S29")));
         var repro = new EvidencePack.Reproduction("W84", "Download InstCal ooi and ood files from NOIRLab Astro Data Archive.",
-                List.of(sDetected, sRecovered));
+                List.of(sDetected, sRecovered), "{\n  \"telescope\": { \"design\": \"Reflector\", \"aperture\": 4.0 }\n}\n");
         var pack = new EvidencePack.Pack(base.key(), base.title(), base.subtitle(), base.preparedBy(), base.software(),
                 base.about(), List.of(objWithFound), base.ades(), base.checks(), base.notes(), offsets, List.of(cfg), repro);
 
@@ -341,32 +341,47 @@ public class EvidencePackTest {
         File reproFile = new File(folder, "REPRODUCE.txt");
         File m1 = new File(folder, "manifests/2022-08-24_S29_manifest.csv");
         File m2 = new File(folder, "manifests/2022-08-22_S30_manifest.csv");
+        File mpcCtx = new File(folder, "settings/mpc_context.json");
+        File aboutFile = new File(folder, "settings/about.txt");
+        File reproNotesFile = new File(folder, "settings/reproduce_notes.txt");
         assertTrue(reproFile.isFile() && m1.isFile() && m2.isFile());
+        assertTrue(mpcCtx.isFile() && aboutFile.isFile() && reproNotesFile.isFile());
 
         String text = Files.readString(reproFile.toPath(), StandardCharsets.UTF_8);
+        assertTrue(text, text.contains("<workspace>/"));
+        assertTrue(text, text.contains("mpc_context.json"));
+        assertTrue(text, text.contains("dq_masks/"));
+        assertTrue(text, text.contains("dq_mask_url in manifests/2022-08-24_S29_manifest.csv"));
         assertTrue(text, text.contains("Download InstCal ooi and ood files from NOIRLab Astro Data Archive."));
-        assertTrue(text, text.contains("manifests/2022-08-24_S29_manifest.csv (115 frames)"));
+        assertTrue(text, text.contains("manifests/2022-08-24_S29_manifest.csv (115 frames + 115 DQ masks)"));
         assertTrue(text, text.contains("spacepixels-cli init <workspace> --site W84"));
+        assertTrue(text, text.contains("cp settings/mpc_context.json <workspace>/mpc_context.json"));
         assertTrue(text, text.contains("spacepixels-cli prepare 2022-08-24_S29 --workspace <workspace>"));
         assertTrue(text, text.contains("spacepixels-cli prepare 2022-08-22_S30 --siril <siril-cli> --workspace <workspace>"));
         assertTrue(text, text.contains("spacepixels-cli solve 2022-08-24_S29 2022-08-22_S30 --gaia dr3 --workspace <workspace>"));
         assertTrue(text, text.contains("spacepixels-cli detect 2022-08-24_S29 --profile settings/2022-08-24_S29_detection_config.json --auto-tune off --workspace <workspace>"));
-        assertTrue(text, text.contains("spacepixels-cli recover --object A03 --session 2022-08-22_S30 --workspace <workspace>"));
+        assertTrue(text, text.contains("spacepixels-cli board recovery --object A03 --panel A03 --sessions 2022-08-22_S30 --workspace <workspace>"));
+        assertTrue(text, text.contains("spacepixels-cli object A03 --board recovery --panel A03 --workspace <workspace>"));
         assertTrue(text, text.contains("spacepixels-cli offsets 2022-08-24_S29 --sub-stacks --workspace <workspace> > offsets_2022_vr.json"));
-        assertTrue(text, text.contains("--reproduce <reproduce_notes.txt>"));
+        assertTrue(text, text.contains("--about settings/about.txt"));
+        assertTrue(text, text.contains("--reproduce settings/reproduce_notes.txt"));
         assertTrue(text, text.contains("Alignment tool recorded in preparation.json: siril 1.4.4."));
         assertTrue(text, text.contains("sha256sum -c TEST_checksums.sha256"));
 
         String html = Files.readString(new File(folder, "TEST_summary.html").toPath(), StandardCharsets.UTF_8);
-        assertTrue(html.contains("REPRODUCE.txt") && html.contains("manifests/"));
+        assertTrue(html.contains("REPRODUCE.txt") && html.contains("manifests/") && html.contains("mpc_context.json"));
         String readme = Files.readString(new File(folder, "README.txt").toPath(), StandardCharsets.UTF_8);
-        assertTrue(readme.contains("REPRODUCE.txt") && readme.contains("manifests/"));
+        assertTrue(readme.contains("REPRODUCE.txt") && readme.contains("manifests/") && readme.contains("mpc_context.json"));
         String sums = Files.readString(new File(folder, "TEST_checksums.sha256").toPath(), StandardCharsets.UTF_8);
         assertTrue(sums.contains(EvidencePack.sha256(reproFile) + "  REPRODUCE.txt"));
         assertTrue(sums.contains(EvidencePack.sha256(m1) + "  manifests/2022-08-24_S29_manifest.csv"));
+        assertTrue(sums.contains(EvidencePack.sha256(mpcCtx) + "  settings/mpc_context.json"));
         try (ZipFile full = new ZipFile(written.full()); ZipFile small = new ZipFile(written.small())) {
             assertTrue(full.getEntry("TEST/REPRODUCE.txt") != null);
             assertTrue(full.getEntry("TEST/manifests/2022-08-24_S29_manifest.csv") != null);
+            assertTrue(full.getEntry("TEST/settings/mpc_context.json") != null);
+            assertTrue(full.getEntry("TEST/settings/about.txt") != null);
+            assertTrue(full.getEntry("TEST/settings/reproduce_notes.txt") != null);
             assertTrue(small.getEntry("TEST/REPRODUCE.txt") != null);
             assertNull("manifests go only in the full datapack zip", small.getEntry("TEST/manifests/2022-08-24_S29_manifest.csv"));
         }
@@ -433,7 +448,7 @@ public class EvidencePackTest {
         String text = EvidencePack.reproduce(p, true);
         assertTrue(text, text.contains("manifests/2022-10-02_DESIRT_g_N10_manifest.csv (1 frame)"));
         assertFalse(text, text.contains("(1 frames)"));
-        assertTrue(text, text.contains("Single-/two-frame archival recovery for A03 in 2022-10-02_DESIRT_g_N10"));
-        assertFalse(text, text.contains("spacepixels-cli recover --object A03 --session 2022-10-02_DESIRT_g_N10"));
+        assertTrue(text, text.contains("Single-/two-frame archival recovery (2022-10-02_DESIRT_g_N10)"));
+        assertTrue(text, text.contains("--no-search --workspace <workspace>"));
     }
 }

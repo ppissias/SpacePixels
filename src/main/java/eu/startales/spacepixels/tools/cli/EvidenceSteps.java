@@ -182,7 +182,9 @@ final class EvidenceSteps {
         if (observatoryCode == null && workspace.settings().observatoryCode != null && !workspace.settings().observatoryCode.isBlank()) {
             observatoryCode = workspace.settings().observatoryCode.strip();
         }
-        var reproduction = new EvidencePack.Reproduction(observatoryCode, reproduceNotes, sessionProvenance);
+        List<String> packSessions = sessionProvenance.stream().map(EvidencePack.SessionProvenance::session).toList();
+        String mpcContextJson = context == null ? null : context.filteredJson(packSessions);
+        var reproduction = new EvidencePack.Reproduction(observatoryCode, reproduceNotes, sessionProvenance, mpcContextJson);
         List<String> notes = EvidenceAssembly.packNotes(objects, weak, magnitudesLeftOut);
         List<String> about = request.about() == null ? List.of() : paragraphs(Files.readString(request.about().toPath(), StandardCharsets.UTF_8));
         String by = request.by() != null ? request.by() : MpcExport.context(workspace.config()).submitter();

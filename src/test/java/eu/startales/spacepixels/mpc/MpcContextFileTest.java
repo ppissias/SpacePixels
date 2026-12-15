@@ -39,4 +39,18 @@ public class MpcContextFileTest {
                 StandardCharsets.UTF_8);
         assertEquals("P1", MpcContextFile.find(report).group("2022-08-23_field").program);
     }
+
+    @Test
+    public void filteredJsonKeepsOnlyMatchingObserverGroupsAndTelescopeMetadata() {
+        MpcContextFile file = new Gson().fromJson("""
+                { "telescope": { "design": "Reflector", "aperture": 4.0, "detector": "CCD" },
+                  "comment": "Archival data",
+                  "observers": [
+                    { "sessions": ["2022-08-*"], "names": ["A. Observer"], "program": "2019A-0337" },
+                    { "sessions": ["2024-11-*"], "names": ["B. Observer"], "program": "2024B-416996" }
+                  ] }""", MpcContextFile.class);
+        String json = file.filteredJson(List.of("2022-08-24_B1m_VR_S29"));
+        assertEquals(true, json != null && json.contains("2019A-0337") && json.contains("Reflector"));
+        assertEquals(false, json.contains("2024B-416996"));
+    }
 }

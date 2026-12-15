@@ -950,7 +950,19 @@ public final class EvidenceAssembly {
         String dataset = label == null || label.isBlank() ? inferOffsetsLabel(root, jsonFile) : label.strip();
         EvidencePack.OffsetStats single = parseOffsetStats(summary.get("singleFrames"));
         EvidencePack.OffsetStats stacks = parseOffsetStats(summary.get("subStacks"));
-        return new EvidencePack.DatasetOffsets(dataset, single, stacks);
+        List<String> sessions = parseOffsetSessions(root);
+        return new EvidencePack.DatasetOffsets(dataset, single, stacks, sessions);
+    }
+
+    private static List<String> parseOffsetSessions(JsonObject root) {
+        if (root == null || !root.has("sessions") || !root.get("sessions").isJsonArray()) return List.of();
+        List<String> names = new ArrayList<>();
+        for (JsonElement el : root.getAsJsonArray("sessions")) {
+            if (!el.isJsonObject()) continue;
+            String name = jsonString(el.getAsJsonObject(), "name");
+            if (name != null && !names.contains(name)) names.add(name);
+        }
+        return names;
     }
 
     private static String inferOffsetsLabel(JsonObject root, File jsonFile) {
@@ -1026,7 +1038,7 @@ public final class EvidenceAssembly {
             EvidencePack.OffsetStats single = toOffsetStats(offsets.stream().filter(o -> !o.subStack()).toList());
             EvidencePack.OffsetStats stacks = toOffsetStats(offsets.stream().filter(KnownOffsets.Offset::subStack).toList());
             if (single != null || stacks != null) {
-                out.add(new EvidencePack.DatasetOffsets(entry.getKey(), single, stacks));
+                out.add(new EvidencePack.DatasetOffsets(entry.getKey(), single, stacks, List.of(entry.getKey())));
             }
         }
         return out;
@@ -1206,7 +1218,8 @@ public final class EvidenceAssembly {
         }
 
         // Data-quality masks & excluded areas
-        String masks = summarizeMasks(prepared, source);
+        int dqCount = countDqMasks(source);
+        String masks = summarizeMasks(prepared, dqCount);
 
         // Optional clean archive manifest (skip if absent, oversized, or containing local filesystem paths)
         String manifestFileName = null, manifestCsv = null;
@@ -1221,7 +1234,7 @@ public final class EvidenceAssembly {
             } catch (IOException ignored) { /* manifest optional */ }
         }
 
-        return new EvidencePack.SessionProvenance(sess, frameCount, prepSummary, convSummary, astrometry, masks, role,
+        return new EvidencePack.SessionProvenance(sess, frameCount, dqCount, prepSummary, convSummary, astrometry, masks, role,
                 configFile, engine, tool, negOpt, outOpt, gaiaOpt, manifestFileName, manifestCsv);
     }
 
@@ -1282,15 +1295,15 @@ public final class EvidenceAssembly {
         return String.join(", ", parts);
     }
 
-    private static String summarizeMasks(File prepared, File source) {
-        int dqCount = 0;
-        if (source != null) {
-            File dqDir = new File(source, "dq_masks");
-            if (dqDir.isDirectory()) {
-                File[] files = dqDir.listFiles(File::isFile);
-                if (files != null) dqCount = files.length;
-            }
-        }
+    private static int countDqMasks(File source) {
+        if (source == null) return 0;
+        File dqDir = new File(source, "dq_masks");
+        if (!dqDir.isDirectory()) return 0;
+        File[] files = dqDir.listFiles(File::isFile);
+        return files == null ? 0 : files.length;
+    }
+
+    private static String summarizeMasks(File prepared, int dqCount) {
         int derivedAreas = 0, manualAreas = 0;
         File excluded = new File(prepared, "excluded_areas.json");
         if (excluded.isFile()) {

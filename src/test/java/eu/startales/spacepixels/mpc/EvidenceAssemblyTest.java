@@ -306,6 +306,7 @@ public class EvidenceAssemblyTest {
 
         var s1 = list.get(0);
         assertEquals(45, s1.frameCount());
+        assertEquals(1, s1.dqMaskCount());
         assertEquals("detected", s1.role());
         assertEquals("SIRIL", s1.alignmentEngine());
         assertEquals("siril 1.4.4", s1.alignmentTool());

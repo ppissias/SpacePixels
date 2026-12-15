@@ -8,6 +8,7 @@
 package eu.startales.spacepixels.mpc;
 
 import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
 import com.google.gson.JsonParseException;
 
 import java.io.File;
@@ -15,9 +16,12 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 
@@ -114,6 +118,28 @@ public final class MpcContextFile {
             if (group.sessions.stream().anyMatch(pattern -> matches(pattern, session))) return group;
         }
         return null;
+    }
+
+    /**
+     * Pretty-printed JSON of this context file filtered to {@code sessions}: keeps telescope, mode, comment, and
+     * only the observer groups that match at least one session in {@code sessions}. Returns null when nothing remains.
+     */
+    public String filteredJson(Collection<String> sessions) {
+        Set<Observers> matched = new LinkedHashSet<>();
+        if (sessions != null) {
+            for (String session : sessions) {
+                if (session == null || session.isBlank()) continue;
+                Observers g = group(session);
+                if (g != null) matched.add(g);
+            }
+        }
+        if (telescope == null && mode == null && comment == null && matched.isEmpty()) return null;
+        MpcContextFile copy = new MpcContextFile();
+        copy.telescope = telescope;
+        copy.mode = mode;
+        copy.comment = comment;
+        copy.observers = matched.isEmpty() ? null : new ArrayList<>(matched);
+        return new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(copy) + "\n";
     }
 
     /** Whether a session name matches a pattern in which {@code *} stands for any text. */
