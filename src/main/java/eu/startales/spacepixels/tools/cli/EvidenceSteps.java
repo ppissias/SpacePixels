@@ -51,19 +51,26 @@ final class EvidenceSteps {
 
     /** What the command was asked for. */
     record Request(List<String> names, File out, String title, String subtitle, String by, File about, File reproduce,
-                   int frames, File ffmpeg, File browser, boolean video, boolean pdf, boolean checkSchema,
-                   String testEmail, List<String> offsetSpecs) {
+                   int frames, File ffmpeg, File browser, File findOrb, boolean video, boolean pdf, boolean useFindOrb,
+                   boolean checkSchema, String testEmail, List<String> offsetSpecs) {
+        Request(List<String> names, File out, String title, String subtitle, String by, File about, File reproduce,
+                int frames, File ffmpeg, File browser, boolean video, boolean pdf, boolean checkSchema,
+                String testEmail, List<String> offsetSpecs) {
+            this(names, out, title, subtitle, by, about, reproduce, frames, ffmpeg, browser, null, video, pdf, true,
+                    checkSchema, testEmail, offsetSpecs);
+        }
+
         Request(List<String> names, File out, String title, String subtitle, String by, File about, int frames,
                 File ffmpeg, File browser, boolean video, boolean pdf, boolean checkSchema, String testEmail,
                 List<String> offsetSpecs) {
-            this(names, out, title, subtitle, by, about, null, frames, ffmpeg, browser, video, pdf, checkSchema,
-                    testEmail, offsetSpecs);
+            this(names, out, title, subtitle, by, about, null, frames, ffmpeg, browser, null, video, pdf, true,
+                    checkSchema, testEmail, offsetSpecs);
         }
 
         Request(List<String> names, File out, String title, String subtitle, String by, File about, int frames,
                 File ffmpeg, File browser, boolean video, boolean pdf, boolean checkSchema, String testEmail) {
-            this(names, out, title, subtitle, by, about, null, frames, ffmpeg, browser, video, pdf, checkSchema,
-                    testEmail, List.of());
+            this(names, out, title, subtitle, by, about, null, frames, ffmpeg, browser, null, video, pdf, true,
+                    checkSchema, testEmail, List.of());
         }
     }
 
@@ -124,18 +131,34 @@ final class EvidenceSteps {
         checks.addAll(mpcTests(workspace, request.names()));
 
         MpcContextFile context = StampSteps.contextFile(workspace);
+        File findOrbExe = request.useFindOrb()
+                ? EvidencePack.findFindOrb(request.findOrb(), workspace.config().findOrbExecutable)
+                : null;
         List<EvidencePack.ObjectEvidence> objects = new ArrayList<>();
         List<Map<String, Object>> listed = new ArrayList<>();
         for (int i = 0; i < request.names().size(); i++) {
             String name = request.names().get(i);
             log.println("evidence: " + name);
             EvidencePack.ObjectEvidence o = object(workspace, name, parts.get(i), context, request.frames(), magnitudes, log);
+            if (findOrbExe != null) {
+                o = EvidenceAssembly.withFindOrb(findOrbExe, ades, o, log);
+            }
             objects.add(o);
             checks.addAll(knownObjectChecks(workspace, name, o));
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("object", name);
             m.put("nights", EvidencePack.observingNights(o));
             m.put("positions", o.positions().size());
+            if (o.orbitSolutions() != null && o.orbitSolutions().findOrb() != null) {
+                var fo = o.orbitSolutions().findOrb();
+                Map<String, Object> foMap = new LinkedHashMap<>();
+                foMap.put("aAu", WorkspaceSession.round(fo.a()));
+                foMap.put("e", WorkspaceSession.round(fo.e()));
+                foMap.put("iDegrees", WorkspaceSession.round(fo.i()));
+                if (fo.uncertainty() != null) foMap.put("uncertainty", WorkspaceSession.round(fo.uncertainty()));
+                if (fo.rmsArcsec() != null) foMap.put("rmsArcsec", WorkspaceSession.round(fo.rmsArcsec()));
+                m.put("findOrb", foMap);
+            }
             var colours = EvidencePack.colours(o);
             if (!o.found().isEmpty()) m.put("foundAlongOrbit", o.found().stream().map(EvidenceSteps::describe).toList());
             if (!colours.isEmpty()) m.put("colours", colours.stream().map(eu.startales.spacepixels.mpc.MagnitudeColours.Colour::text).toList());

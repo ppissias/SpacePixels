@@ -288,7 +288,9 @@ public class FitsServiceTest {
         File prepared = prepare(input, new Interaction());
         assertTrue(prepared.getName().startsWith("prepared_"));
         try (Fits converted = new Fits(new File(prepared, "frame_000001.fit"))) {
-            assertRows(pixels, (short[][]) FitsInput.getImageHDU(converted).getKernel());
+            BasicHDU<?> hdu = FitsInput.getImageHDU(converted);
+            assertRows(pixels, (short[][]) hdu.getKernel());
+            assertEquals("sample.fit.fz", hdu.getHeader().getStringValue("SPORIGIN"));
         }
         try (FitsImportService importer = new FitsImportService(prepared, null)) {
             assertEquals(1, importer.readFiles().length);

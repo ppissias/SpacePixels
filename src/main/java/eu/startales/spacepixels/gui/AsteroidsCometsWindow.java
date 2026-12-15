@@ -1211,10 +1211,12 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                 List<String> checks = new ArrayList<>();
                 PrintStream quiet = new PrintStream(java.io.OutputStream.nullOutputStream(), true, java.nio.charset.StandardCharsets.UTF_8);
                 List<File> reportFolders = new ArrayList<>();
+                File findOrbExe = EvidencePack.findFindOrb(null, settings.getConfig().findOrbExecutable);
                 for (PackObject p : packObjects) {
                     var input = ReportEvidence.input(p.name(), p.tracklets(), p.nights(), p.ownNights(), p.orbit(), packMagnitudes,
                             latitude, longitude, altitude, cloudLimit);
                     var o = EvidenceAssembly.object(input, quiet);
+                    if (findOrbExe != null) o = EvidenceAssembly.withFindOrb(findOrbExe, ades, o, quiet);
                     if (o.orbit() == null) o = withNotes(o, p.ownNotes());
                     evidence.add(o);
                     checks.addAll(ReportEvidence.knownObjectChecks(p.name(), o, p.nights()));
@@ -1288,7 +1290,8 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         if (notes.isEmpty()) return o;
         List<String> all = new ArrayList<>(o.notes());
         all.addAll(notes);
-        return new EvidencePack.ObjectEvidence(o.name(), o.trkSub(), o.orbit(), o.nights(), o.positions(), all, o.found(), o.subStacks());
+        return new EvidencePack.ObjectEvidence(o.name(), o.trkSub(), o.orbit(), o.nights(), o.positions(), all,
+                o.found(), o.subStacks(), o.orbitSolutions());
     }
 
     /** An object's name in an evidence pack: its MPC designation, else its tracklet ID, else its finding ID. */

@@ -323,4 +323,37 @@ public class EvidenceAssemblyTest {
         assertNull("manifest containing local machine paths must be skipped", s2.manifestFileName());
         assertNull(s2.manifestCsv());
     }
+
+    /** Multi-object, multi-block ADES PSV filtering keeps only blocks containing the requested designation and exact obsTime list. */
+    @Test
+    public void filtersMultiBlockAdesForOneObject() {
+        String ades = """
+                # version=2022
+                # observatory
+                ! mpcCode W84
+                # observers
+                ! name R. Strauss
+                permID |provID |trkSub  |mode|stn |obsTime                |ra        |dec
+                       |       |S082408 |CCD |W84 |2022-08-22T04:53:07.857Z|357.353218|-1.744642
+                       |       |S082409 |CCD |W84 |2022-08-24T05:52:58.469Z|357.132710|-1.788212
+                # observatory
+                ! mpcCode W84
+                # observers
+                ! name Only Other
+                permID |provID |trkSub  |mode|stn |obsTime                |ra        |dec
+                       |       |S082409 |CCD |W84 |2022-08-28T07:18:08.762Z|356.362322|-1.758568
+                # observatory
+                ! mpcCode W84
+                # observers
+                ! name Graham
+                permID |provID |trkSub  |mode|stn |obsTime                |ra        |dec
+                       |       |S082408 |CCD |W84 |2022-10-02T03:09:46.408Z|349.545935|-3.164112
+                """;
+        var filtered = EvidenceAssembly.filterAdesForObject(ades, "S082408");
+        assertEquals(List.of("2022-08-22T04:53:07.857Z", "2022-10-02T03:09:46.408Z"), filtered.timesIso());
+        assertTrue(filtered.psv().startsWith("# version=2022"));
+        assertTrue(filtered.psv().contains("R. Strauss") && filtered.psv().contains("Graham"));
+        assertTrue("unrelated observatory block must be dropped", !filtered.psv().contains("Only Other"));
+        assertTrue("other object rows must be dropped", !filtered.psv().contains("S082409"));
+    }
 }

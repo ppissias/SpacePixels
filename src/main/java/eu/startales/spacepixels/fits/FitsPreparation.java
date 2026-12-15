@@ -21,6 +21,9 @@ public final class FitsPreparation {
             var pixels = FitsPixelConverter.pixels(hdu.getKernel(), hdu.getHeader());
             Header header = hdu.getHeader();
             plan.record(header, pixels.floatingPoint());
+            if (!header.containsKey("SPORIGIN")) {
+                header.addValue("SPORIGIN", inputFile.getName(), "Original exposure filename");
+            }
             short[][] mono = FitsPixelConverter.to16BitMonochrome(pixels, plan, () -> false);
             if (colorOutput != null) write(colorOutput, FitsPixelConverter.to16BitColor(pixels, plan, () -> false), header, 0);
             write(monoOutput, mono, header, 0);

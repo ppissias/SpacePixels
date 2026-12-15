@@ -38,8 +38,11 @@ public final class NightFacts {
                                             WcsCoordinateTransformer wcs, List<MotionStacks.Point> points, MotionStacks.Trio trio) {
         String date = DAY.format(first);
         if (!date.equals(DAY.format(last))) date += "/" + MONTH_DAY.format(last);
-        String times = TIME.format(first) + "–" + TIME.format(last) + " UTC";
-        String frames = used == total ? total + " frames" : used + " of " + total + " frames";
+        String startTime = TIME.format(first), endTime = TIME.format(last);
+        String times = startTime.equals(endTime) ? startTime + " UTC" : startTime + "–" + endTime + " UTC";
+        String frames = used == total
+                ? total + (total == 1 ? " frame" : " frames")
+                : used + " of " + total + " frames";
         String band = filter(header);
         String detector = header == null ? null : header.get("DETPOS") != null ? clean(header.get("DETPOS")) : clean(header.get("CCDNAME"));
         double scale = Double.NaN;

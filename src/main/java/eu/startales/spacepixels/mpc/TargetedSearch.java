@@ -261,7 +261,8 @@ public final class TargetedSearch {
         List<PathFrame> frames = onPath.frames();
         double uncertainty = uncertaintyArcsec(onPath);
         if (frames.size() < 3) {
-            return new Plan("not searched: the path lies in " + frames.size() + " frames, three are needed", frames.size(),
+            return new Plan("not searched: the path lies in " + frames.size()
+                    + (frames.size() == 1 ? " frame" : " frames") + ", three are needed", frames.size(),
                     frames.isEmpty() ? null : frames.get(frames.size() / 2), uncertainty, null, 0, 0, 0, List.of(), List.of(), null, 0, false);
         }
         int mid = frames.size() / 2;

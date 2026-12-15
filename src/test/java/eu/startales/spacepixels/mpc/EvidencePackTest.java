@@ -371,4 +371,69 @@ public class EvidencePackTest {
             assertNull("manifests go only in the full datapack zip", small.getEntry("TEST/manifests/2022-08-24_S29_manifest.csv"));
         }
     }
+
+    /** When orbital solutions are supplied, the pack renders 3D, top-down and edge-on PNGs and compares SpacePixels vs Find_Orb. */
+    @Test
+    public void rendersThreeOrbitViewsAndSolverComparisonInHtmlAndZip() throws Exception {
+        EvidencePack.Pack base = pack();
+        var o0 = base.objects().getFirst();
+        var sp = new FindOrb.Orbit("2022-09-11T16:00:00Z", 2459834.167, 3.0906, null, 0.0489, null,
+                8.43, null, 185.2, null, 210.4, null, 315.8, null, 2.9395, null,
+                null, 0.06, 22, null, null, null, List.of(), null, 2460100.0);
+        var fo = new FindOrb.Orbit("2022-09-11T16:00:00Z", 2459834.167, 3.0911, 0.0021, 0.0484, 0.0032,
+                8.44, 0.05, 185.3, 0.2, 210.1, 0.8, 316.0, 0.9, 2.9415, 0.0040,
+                18.55, 0.05, 22, 0.0, 1.942, 4.86, List.of(), "2025-11-17", 2460100.0);
+        var solutions = new EvidencePack.OrbitSolutions(sp, List.of(sp), fo);
+        var objWithOrbit = new EvidencePack.ObjectEvidence(o0.name(), o0.trkSub(), o0.orbit(), o0.nights(), o0.positions(),
+                o0.notes(), o0.found(), o0.subStacks(), solutions);
+        var p = new EvidencePack.Pack(base.key(), base.title(), base.subtitle(), base.preparedBy(), base.software(),
+                base.about(), List.of(objWithOrbit), base.ades(), base.checks(), base.notes());
+
+        File folder = temporary.newFolder("ORBIT3D");
+        EvidencePack.Written written = EvidencePack.write(p, folder, new EvidencePack.Tools(null, null));
+
+        for (OrbitScene3D.ViewPreset preset : OrbitScene3D.ViewPreset.values()) {
+            File png = EvidencePack.orbitPicture(folder, objWithOrbit, preset);
+            assertTrue("expected 3D orbit image " + png.getName(), png.isFile() && png.length() > 1000);
+        }
+        String html = Files.readString(new File(folder, "TEST_summary.html").toPath(), StandardCharsets.UTF_8);
+        assertTrue(html.contains("3D orbit (SpacePixels &amp; Find_Orb)"));
+        assertTrue(html.contains("class=\"orbit-table\""));
+        assertTrue(html.contains("<td>SpacePixels</td>"));
+        assertTrue(html.contains("Find_Orb"));
+        assertTrue(html.contains("3.0911\u2009±\u20090.0021"));
+        assertTrue(html.contains("18.55") && html.contains("4.9") && html.contains("1.942"));
+        assertTrue(html.contains("orbit-hero") && html.contains("orbit-pair"));
+        assertTrue(html.contains("evidence-page"));
+
+        try (ZipFile full = new ZipFile(written.full())) {
+            assertTrue(full.getEntry("TEST/images/A03/A03_orbit_3d.png") != null);
+            assertTrue(full.getEntry("TEST/images/A03/A03_orbit_top.png") != null);
+            assertTrue(full.getEntry("TEST/images/A03/A03_orbit_edge.png") != null);
+        }
+    }
+
+    /** Single-frame sessions use singular wording in REPRODUCE.txt and explain why 'recover' is not invoked for them. */
+    @Test
+    public void reproduceUsesSingularFrameWordAndNotesSingleFrameRecovery() throws Exception {
+        EvidencePack.Pack base = pack();
+        var o0 = base.objects().getFirst();
+        var foundOneFrame = new EvidencePack.FoundNight("2022-10-02_DESIRT_g_N10", "2022-10-02", "the detected nights",
+                "not searched: 1 frame", 1, 0, 0, Double.NaN, null, Double.NaN, List.of(), "none", List.of(),
+                null, List.of(), "not searched");
+        var obj = new EvidencePack.ObjectEvidence(o0.name(), o0.trkSub(), o0.orbit(), o0.nights(), o0.positions(),
+                o0.notes(), List.of(foundOneFrame), o0.subStacks(), null);
+        var sp = new EvidencePack.SessionProvenance("2022-10-02_DESIRT_g_N10", 1,
+                "Already aligned (used in place)", null, null, null, "found along the orbit", null,
+                "NONE", null, null, null, "DR3",
+                "2022-10-02_DESIRT_g_N10_manifest.csv", "filename,url\nc4d_test.fits.fz,https://example.invalid/1\n");
+        var p = new EvidencePack.Pack(base.key(), base.title(), base.subtitle(), base.preparedBy(), base.software(),
+                base.about(), List.of(obj), base.ades(), base.checks(), base.notes(),
+                List.of(), List.of(), new EvidencePack.Reproduction("W84", "Notes.", List.of(sp)));
+        String text = EvidencePack.reproduce(p, true);
+        assertTrue(text, text.contains("manifests/2022-10-02_DESIRT_g_N10_manifest.csv (1 frame)"));
+        assertFalse(text, text.contains("(1 frames)"));
+        assertTrue(text, text.contains("Single-/two-frame archival recovery for A03 in 2022-10-02_DESIRT_g_N10"));
+        assertFalse(text, text.contains("spacepixels-cli recover --object A03 --session 2022-10-02_DESIRT_g_N10"));
+    }
 }

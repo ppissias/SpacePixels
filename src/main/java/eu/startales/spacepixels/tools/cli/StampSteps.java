@@ -236,6 +236,8 @@ final class StampSteps {
                 eligibleClearPerVisit.merge(LinkedObjects.visitKey(p.session, p.from), 1, Integer::sum);
             }
         }
+        Map<LinkedObjects.Place, Integer> eligibleClearPerNight = sameNightClearCounts(
+                places, visitByKey, visitBySession, nights.getFirst().night().site());
         List<MpcObservation> extra = new ArrayList<>();
         List<Map<String, Object>> leftOut = new ArrayList<>();
         // Why each place stays out of the file (null: it goes in), by the export rules.
@@ -254,7 +256,8 @@ final class StampSteps {
             } else if (visit == null) {
                 why = "no recorded recovery evidence (re-import from the board and run 'identify --object' before exporting)";
             } else {
-                why = visit.exportBlock(eligibleClearPerVisit.getOrDefault(key, 0));
+                why = visit.exportBlock(eligibleClearPerVisit.getOrDefault(key, 0),
+                        eligibleClearPerNight.getOrDefault(p, 0));
             }
             reasons.put(p, why);
         }
@@ -344,6 +347,45 @@ final class StampSteps {
                             + "session to refit its plate correction before exporting for the MPC.");
         }
         return new Part(tracklets, sessionOf, objects, notes, problems, leftOut, !places.isEmpty(), subStacksLeftOut, measuredWith, sources);
+    }
+
+    /**
+     * Counts distinct-time clear centroids per observing night (within {@link eu.startales.spacepixels.mpc.EvidencePack#NIGHT_GAP_MILLIS})
+     * across confirmed, known-object-checked visits from the same observing site, so split-filter same-night archival
+     * visits (for example a single g frame and a single r frame minutes apart) can together meet the two-position rule.
+     */
+    static Map<LinkedObjects.Place, Integer> sameNightClearCounts(
+            List<LinkedObjects.Place> places, Map<String, LinkedObjects.Visit> visitByKey,
+            Map<String, LinkedObjects.Visit> visitBySession, eu.startales.spacepixels.fits.ObservingSite referenceSite) {
+        List<LinkedObjects.Place> eligible = new ArrayList<>();
+        for (LinkedObjects.Place p : places) {
+            if (!p.centroid || p.snr == null || p.snr < RecoveryReport.EXPORT_SNR) continue;
+            if (!NightLinks.sameSite(referenceSite, p.site())) continue;
+            String key = LinkedObjects.visitKey(p.session, p.from);
+            LinkedObjects.Visit visit = visitByKey.get(key);
+            if (visit == null && p.from == null && p.session != null) visit = visitBySession.get(p.session);
+            if (visit == null || !visit.confirmedAndClean() || visit.clearSubStacks < 1) continue;
+            eligible.add(p);
+        }
+        eligible.sort(java.util.Comparator.comparingLong(p -> p.observation().midpointMillis()));
+        Map<LinkedObjects.Place, Integer> counts = new java.util.IdentityHashMap<>();
+        int start = 0;
+        while (start < eligible.size()) {
+            int end = start + 1;
+            long prev = eligible.get(start).observation().midpointMillis();
+            while (end < eligible.size()) {
+                long t = eligible.get(end).observation().midpointMillis();
+                if (t - prev > eu.startales.spacepixels.mpc.EvidencePack.NIGHT_GAP_MILLIS) break;
+                prev = t;
+                end++;
+            }
+            Set<Long> distinctSeconds = new HashSet<>();
+            for (int i = start; i < end; i++) distinctSeconds.add(eligible.get(i).observation().midpointMillis() / 1000);
+            int n = distinctSeconds.size();
+            for (int i = start; i < end; i++) counts.put(eligible.get(i), n);
+            start = end;
+        }
+        return counts;
     }
 
     /**

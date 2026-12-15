@@ -146,8 +146,30 @@ final class LinkedObjects {
 
         /** Why this visit cannot be exported when {@code eligibleClearPlaces} clear sub-stacks are available. */
         String exportBlock(int eligibleClearPlaces) {
+            return exportBlock(eligibleClearPlaces, 0);
+        }
+
+        /**
+         * Why this visit cannot be exported when {@code eligibleClearPlaces} clear sub-stacks are available in this
+         * visit and {@code nightClearPlaces} distinct-time clear positions are available across confirmed,
+         * known-object-checked visits of the same observing night (e.g. two single-frame exposures in different
+         * filters taken minutes apart).
+         */
+        String exportBlock(int eligibleClearPlaces, int nightClearPlaces) {
             boolean checked = knownObjectsChecked && (knownProblems == null || knownProblems.isEmpty());
-            return RecoveryReport.exportBlock(verdict, Math.min(clearSubStacks, eligibleClearPlaces), checked, agreeingKnown, knownProblems);
+            int own = Math.min(clearSubStacks, eligibleClearPlaces);
+            int effective = own >= 1 && checked && (agreeingKnown == null || agreeingKnown.isEmpty())
+                    && eu.startales.spacepixels.mpc.TargetedSearch.FOUND.equals(verdict)
+                    ? Math.max(own, nightClearPlaces) : own;
+            return RecoveryReport.exportBlock(verdict, effective, checked, agreeingKnown, knownProblems);
+        }
+
+        /** Whether this visit itself is confirmed and has passed its known-object check with no agreeing unrelated object. */
+        boolean confirmedAndClean() {
+            return eu.startales.spacepixels.mpc.TargetedSearch.FOUND.equals(verdict)
+                    && knownObjectsChecked
+                    && (knownProblems == null || knownProblems.isEmpty())
+                    && (agreeingKnown == null || agreeingKnown.isEmpty());
         }
     }
 

@@ -1,4 +1,4 @@
-package eu.startales.spacepixels.gui;
+package eu.startales.spacepixels.mpc;
 
 import org.junit.Test;
 
@@ -100,5 +100,40 @@ public class OrbitCamera3DTest {
         assertEquals(400.0, front[0], 1e-6);
         assertEquals(300.0, front[1], 1e-6);
         assertNull(back);
+    }
+
+    /** Headless OrbitScene3D renders distinct 3D, top-down and edge-on views with optional Find_Orb overlay and uncertainty cloud. */
+    @Test
+    public void headlessOrbitSceneRendersAllThreeEvidenceViews() {
+        var sp = new FindOrb.Orbit("2022-09-11T16:00:00Z", 2459834.167, 3.0906, null, 0.0489, null,
+                8.43, null, 185.2, null, 210.4, null, 315.8, null, 2.9395, null,
+                null, 0.06, 22, null, null, null,
+                java.util.List.of(new FindOrb.Residual("2022-08-24T05:13:22Z", 0.01, -0.02, true),
+                        new FindOrb.Residual("2022-10-02T03:09:46Z", 0.03, -0.04, true)),
+                null, 2460100.0);
+        var fo = new FindOrb.Orbit("2022-09-11T16:00:00Z", 2459834.167, 3.0911, 0.002, 0.0484, 0.003,
+                8.44, 0.05, 185.3, 0.2, 210.1, 0.8, 316.0, 0.9, 2.9415, 0.004,
+                18.55, 0.05, 22, 0.0, 1.94, 4.86, java.util.List.of(), "2025-11-17", 2460100.0);
+        var sample = new FindOrb.Orbit("2022-09-11T16:00:00Z", 2459834.167, 3.12, null, 0.06, null,
+                8.6, null, 185.5, null, 209.0, null, 317.0, null, 2.93, null,
+                null, 0.08, 22, null, null, null, java.util.List.of(), null, 2460100.0);
+
+        var img3d = OrbitScene3D.renderEvidenceView("A01", sp, fo, java.util.List.of(sample), 6,
+                OrbitScene3D.ViewPreset.PERSPECTIVE_3D, 600, 360, 1.0);
+        var imgTop = OrbitScene3D.renderEvidenceView("A01", sp, fo, java.util.List.of(sample), 6,
+                OrbitScene3D.ViewPreset.TOP_DOWN, 480, 360, 1.0);
+        var imgEdge = OrbitScene3D.renderEvidenceView("A01", sp, fo, java.util.List.of(sample), 6,
+                OrbitScene3D.ViewPreset.EDGE_ON, 480, 360, 1.0);
+        assertEquals(600, img3d.getWidth());
+        assertEquals(360, img3d.getHeight());
+        assertEquals(480, imgTop.getWidth());
+        assertEquals(480, imgEdge.getWidth());
+        int diff = 0;
+        for (int y = 0; y < 360; y += 3) {
+            for (int x = 0; x < 480; x += 3) {
+                if (imgTop.getRGB(x, y) != imgEdge.getRGB(x, y)) diff++;
+            }
+        }
+        assertTrue("Top-down and edge-on views must differ substantially", diff > 500);
     }
 }

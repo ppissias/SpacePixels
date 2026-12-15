@@ -1,15 +1,16 @@
-package eu.startales.spacepixels.gui;
+package eu.startales.spacepixels.mpc;
 
 /**
- * Perspective 3D orbit camera for {@link OrbitCanvas3D}. Uses a gimbal-lock-free spherical basis around an arbitrary
- * target point in J2000 ecliptic AU, supports logarithmic zoom (from close NEO Earth encounters to outer Solar System
- * scales), screen-space panning, near-plane segment clipping, and smooth eased transitions between view presets.
+ * Perspective 3D orbit camera shared by {@link OrbitScene3D} (headless evidence packs and the interactive 3D viewer).
+ * Uses a gimbal-lock-free spherical basis around an arbitrary target point in J2000 ecliptic AU, supports logarithmic
+ * zoom (from close NEO Earth encounters to outer Solar System scales), screen-space panning, near-plane segment
+ * clipping, and smooth eased transitions between view presets.
  */
-final class OrbitCamera3D {
+public final class OrbitCamera3D {
     /** Minimum visible half-height in AU (~1.5 Lunar Distances for close NEO flybys). */
-    static final double MIN_VIEW_RADIUS_AU = 0.004;
+    public static final double MIN_VIEW_RADIUS_AU = 0.004;
     /** Maximum visible half-height in AU (outer Solar System / long-period comets). */
-    static final double MAX_VIEW_RADIUS_AU = 120.0;
+    public static final double MAX_VIEW_RADIUS_AU = 120.0;
     /** Vertical field of view in degrees: moderate perspective without wide-angle distortion. */
     private static final double FOV_DEGREES = 34.0;
     private static final double TAN_HALF_FOV = Math.tan(Math.toRadians(FOV_DEGREES * 0.5));
@@ -17,14 +18,14 @@ final class OrbitCamera3D {
     private static final double NEAR_CLIP_FRACTION = 0.06;
 
     /** Default 3D camera orientation: looking down at the ecliptic from 32 degrees north. */
-    static final double DEFAULT_AZIMUTH = Math.toRadians(-62.0);
-    static final double DEFAULT_ELEVATION = Math.toRadians(32.0);
+    public static final double DEFAULT_AZIMUTH = Math.toRadians(-62.0);
+    public static final double DEFAULT_ELEVATION = Math.toRadians(32.0);
 
     /** A projected 2D screen point with camera depth (distance from eye, AU) and perspective scale factor. */
-    record Projected(double sx, double sy, double eyeDepth, double perspectiveScale) { }
+    public record Projected(double sx, double sy, double eyeDepth, double perspectiveScale) { }
 
     /** A near-plane-clipped 2D screen segment with midpoint camera depth for painter's sorting. */
-    record ProjectedSegment(double x1, double y1, double x2, double y2, double midEyeDepth, double midScale) { }
+    public record ProjectedSegment(double x1, double y1, double x2, double y2, double midEyeDepth, double midScale) { }
 
     private double azimuth = DEFAULT_AZIMUTH;
     private double elevation = DEFAULT_ELEVATION;
@@ -44,34 +45,35 @@ final class OrbitCamera3D {
     private double ux, uy, uz;
     private double ex, ey, ez;
 
-    OrbitCamera3D() {
+    /** Creates a camera at the default 3D perspective orientation. */
+    public OrbitCamera3D() {
         updateBasis();
     }
 
     /** Current camera azimuth in radians. */
-    double azimuth() { return azimuth; }
+    public double azimuth() { return azimuth; }
 
     /** Current camera elevation in radians (in [-pi/2, +pi/2]). */
-    double elevation() { return elevation; }
+    public double elevation() { return elevation; }
 
     /** Current visible half-height in AU at the camera target plane. */
-    double viewRadiusAu() { return viewRadiusAu; }
+    public double viewRadiusAu() { return viewRadiusAu; }
 
     /** Distance from target to camera eye along the view axis, in AU. */
-    double eyeDistanceAu() { return viewRadiusAu / TAN_HALF_FOV; }
+    public double eyeDistanceAu() { return viewRadiusAu / TAN_HALF_FOV; }
 
     /** Whether a smooth view-preset transition is currently in progress. */
-    boolean isTransitioning() { return transitioning; }
+    public boolean isTransitioning() { return transitioning; }
 
     /** Sets the base 3D focus point (e.g., Sun, Object, or Earth) in AU without disturbing the user's pan offset. */
-    void setFocus(double x, double y, double z) {
+    public void setFocus(double x, double y, double z) {
         this.focusX = x;
         this.focusY = y;
         this.focusZ = z;
     }
 
     /** Sets camera orientation, zoom and pan immediately, cancelling any active transition. */
-    void setImmediate(double azimuthRad, double elevationRad, double viewRadiusAu) {
+    public void setImmediate(double azimuthRad, double elevationRad, double viewRadiusAu) {
         this.transitioning = false;
         this.azimuth = wrapAngle(azimuthRad);
         this.elevation = clampElevation(elevationRad);
@@ -83,7 +85,7 @@ final class OrbitCamera3D {
     }
 
     /** Starts a smooth eased transition to the given orientation, zoom and zeroed pan offset. */
-    void animateTo(double targetAzimuthRad, double targetElevationRad, double targetViewRadiusAu, long nowNanos) {
+    public void animateTo(double targetAzimuthRad, double targetElevationRad, double targetViewRadiusAu, long nowNanos) {
         this.startAzimuth = this.azimuth;
         this.startElevation = this.elevation;
         this.startLogRadius = Math.log(this.viewRadiusAu);
@@ -103,7 +105,7 @@ final class OrbitCamera3D {
     }
 
     /** Advances any active preset transition; returns true if the camera moved. */
-    boolean stepTransition(long nowNanos) {
+    public boolean stepTransition(long nowNanos) {
         if (!transitioning) return false;
         double raw = Math.min(1.0, Math.max(0.0, (nowNanos - transitionStartNanos) / (double) transitionDurationNanos));
         // Ease-out cubic for crisp, responsive feel.
@@ -121,7 +123,7 @@ final class OrbitCamera3D {
     }
 
     /** Rotates the camera by screen-drag increments (radians). Cancels any active preset transition. */
-    void orbitBy(double deltaAzimuthRad, double deltaElevationRad) {
+    public void orbitBy(double deltaAzimuthRad, double deltaElevationRad) {
         this.transitioning = false;
         this.azimuth = wrapAngle(this.azimuth + deltaAzimuthRad);
         this.elevation = clampElevation(this.elevation + deltaElevationRad);
@@ -129,14 +131,14 @@ final class OrbitCamera3D {
     }
 
     /** Scales the visible radius multiplicatively ({@code factor < 1} zooms in, {@code factor > 1} zooms out). */
-    void zoomBy(double factor) {
+    public void zoomBy(double factor) {
         if (!Double.isFinite(factor) || factor <= 0) return;
         this.transitioning = false;
         this.viewRadiusAu = clampRadius(this.viewRadiusAu * factor);
     }
 
     /** Pans the camera target in the current screen plane by {@code dxPixels, dyPixels}. */
-    void panByPixels(double dxPixels, double dyPixels, int width, int height) {
+    public void panByPixels(double dxPixels, double dyPixels, int width, int height) {
         int halfMin = Math.max(1, Math.min(width, height) / 2);
         double auPerPixel = viewRadiusAu / halfMin;
         double shiftRight = -dxPixels * auPerPixel;
@@ -148,7 +150,7 @@ final class OrbitCamera3D {
     }
 
     /** Clears any manual pan offset while keeping focus, orientation and zoom. */
-    void clearPan() {
+    public void clearPan() {
         this.panX = 0;
         this.panY = 0;
         this.panZ = 0;
@@ -158,7 +160,7 @@ final class OrbitCamera3D {
      * Projects a 3D world point (J2000 ecliptic AU) into screen coordinates for a viewport of {@code width x height}.
      * Returns null if the point lies behind the near clipping plane.
      */
-    Projected project(double x, double y, double z, int width, int height) {
+    public Projected project(double x, double y, double z, int width, int height) {
         double vx = x - (focusX + panX);
         double vy = y - (focusY + panY);
         double vz = z - (focusZ + panZ);
@@ -178,7 +180,7 @@ final class OrbitCamera3D {
      * Projects a 3D world line segment with exact near-plane clipping so lines never invert or explode when zoomed
      * inside an orbit. Returns null if the entire segment is behind the near plane.
      */
-    ProjectedSegment projectSegment(double[] a, double[] b, int width, int height) {
+    public ProjectedSegment projectSegment(double[] a, double[] b, int width, int height) {
         double tx = focusX + panX, ty = focusY + panY, tz = focusZ + panZ;
         double vax = a[0] - tx, vay = a[1] - ty, vaz = a[2] - tz;
         double vbx = b[0] - tx, vby = b[1] - ty, vbz = b[2] - tz;
@@ -219,7 +221,7 @@ final class OrbitCamera3D {
      * Projects a unit direction vector on the celestial sphere (at infinity, zero parallax) onto the viewport, for
      * rendering a rotating deep-space starfield background. Returns null if the star is behind the camera.
      */
-    double[] projectSkyDirection(double dx, double dy, double dz, int width, int height) {
+    public double[] projectSkyDirection(double dx, double dy, double dz, int width, int height) {
         // Camera looks in direction (-ex, -ey, -ez).
         double forward = -(dx * ex + dy * ey + dz * ez);
         if (forward <= 0.12) return null;
@@ -237,7 +239,7 @@ final class OrbitCamera3D {
      * Computes the direction from the origin (Sun) toward a body in camera screen space (unit 2D vector), used to
      * orient sunlit shading on planet spheres.
      */
-    double[] sunDirectionOnScreen(double bodyX, double bodyY, double bodyZ) {
+    public double[] sunDirectionOnScreen(double bodyX, double bodyY, double bodyZ) {
         // Vector from body toward Sun is (-bodyX, -bodyY, -bodyZ).
         double sx = -bodyX * rx - bodyY * ry - bodyZ * rz;
         double sy = bodyX * ux + bodyY * uy + bodyZ * uz; // inverted Y for screen coordinates

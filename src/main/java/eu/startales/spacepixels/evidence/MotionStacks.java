@@ -150,6 +150,7 @@ public final class MotionStacks {
     public static Steps steps(FrameSource source, List<Point> path, double starWidth) throws Exception {
         int n = path.size();
         if (n == 0) return Steps.none("no frames on the path");
+        if (n == 1) return Steps.none("only one frame");
         String omitted = cleanOmitted(path, starWidth);
         double minX = Double.MAX_VALUE, maxX = -Double.MAX_VALUE, minY = Double.MAX_VALUE, maxY = -Double.MAX_VALUE;
         for (Point p : path) {

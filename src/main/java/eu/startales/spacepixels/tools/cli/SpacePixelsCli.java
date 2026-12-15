@@ -31,7 +31,7 @@ public final class SpacePixelsCli {
     /** Version of the JSON output's layout. */
     static final int SCHEMA_VERSION = 1;
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().serializeNulls().create();
-    private static final Set<String> FLAGS = Set.of("html", "data-only", "again", "help", "keep-intermediates", "measure-faint-movers", "refresh", "all-pairs", "all-observations", "one-object", "check-schema", "no-magnitudes", "no-video", "no-pdf", "no-stack", "no-search", "include", "clear", "whole-ellipse", "link-reports", "all", "stack", "sub-stacks");
+    private static final Set<String> FLAGS = Set.of("html", "data-only", "again", "help", "keep-intermediates", "measure-faint-movers", "refresh", "all-pairs", "all-observations", "one-object", "check-schema", "no-magnitudes", "no-video", "no-pdf", "no-find-orb", "no-stack", "no-search", "include", "clear", "whole-ellipse", "link-reports", "all", "stack", "sub-stacks");
 
     /** Not instantiated. */
     private SpacePixelsCli() { }
@@ -235,7 +235,7 @@ public final class SpacePixelsCli {
                     }
                     document.put("workspace", workspace.root().getPath());
                     document.put("site", workspace.siteLabel());
-                    var result = ObjectSteps.identifyObject(workspace, objectName, log);
+                    var result = ObjectSteps.identifyObject(workspace, objectName, a.flag("again"), log);
                     document.putAll(result.document());
                     return result.exitCode();
                 }
@@ -318,7 +318,9 @@ public final class SpacePixelsCli {
                         a.option("subtitle"), a.option("by"), a.option("about") == null ? null : new File(a.option("about")),
                         a.option("reproduce") == null ? null : new File(a.option("reproduce")), frames,
                         a.option("ffmpeg") == null ? null : new File(a.option("ffmpeg")),
-                        a.option("browser") == null ? null : new File(a.option("browser")), !a.flag("no-video"), !a.flag("no-pdf"),
+                        a.option("browser") == null ? null : new File(a.option("browser")),
+                        a.option("find-orb") == null ? null : new File(a.option("find-orb")),
+                        !a.flag("no-video"), !a.flag("no-pdf"), !a.flag("no-find-orb"),
                         a.flag("check-schema"), a.option("test-mpc"), a.values("offsets"));
                 document.putAll(EvidenceSteps.evidence(workspace, request, log));
                 return CliException.OK;

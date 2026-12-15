@@ -252,14 +252,29 @@ final class ObjectSteps {
      * {@link RecoveryReport#checkKnown}, and saves the results back to the object file.
      */
     static ObjectIdentifyResult identifyObject(Workspace workspace, String name, PrintStream log) throws Exception {
-        return identifyObject(workspace, name,
-                (query, around, radius, progress) -> new SolarSystemClient().fetchNear(query, around, radius, progress),
-                Instant.now(), log);
+        return identifyObject(workspace, name, false, log);
     }
 
-    /** Package-private overload with injectable fetcher and timestamp for deterministic tests. */
+    /**
+     * Checks known asteroids and comets within {@value NearbyKnown#RADIUS_ARCSEC}″ (no magnitude limit) for every
+     * confirmed recovered visit recorded in {@code objects/<name>.object.json}, skipping visits that already have a
+     * completed, problem-free check unless {@code again} is true.
+     */
+    static ObjectIdentifyResult identifyObject(Workspace workspace, String name, boolean again, PrintStream log) throws Exception {
+        return identifyObject(workspace, name,
+                (query, around, radius, progress) -> new SolarSystemClient().fetchNear(query, around, radius, progress),
+                Instant.now(), again, log);
+    }
+
+    /** Package-private overload with injectable fetcher and timestamp for deterministic tests (always checks). */
     static ObjectIdentifyResult identifyObject(Workspace workspace, String name, KnownVisitFetcher fetcher,
                                                Instant now, PrintStream log) throws Exception {
+        return identifyObject(workspace, name, fetcher, now, true, log);
+    }
+
+    /** Package-private overload with injectable fetcher, timestamp and {@code again} flag. */
+    static ObjectIdentifyResult identifyObject(Workspace workspace, String name, KnownVisitFetcher fetcher,
+                                               Instant now, boolean again, PrintStream log) throws Exception {
         File objectFile = LinkedObjects.file(workspace, name);
         if (!objectFile.isFile()) {
             throw new CliException(CliException.INVALID_INPUT, "No object " + name + " (" + objectFile + "): make it with 'object'.");
@@ -281,6 +296,13 @@ final class ObjectSteps {
                 String block = v.exportBlock();
                 row.put("exportable", block == null);
                 if (block != null) row.put("notExportedBecause", block);
+                visitOut.add(row);
+                continue;
+            }
+            if (!again && v.knownObjectsChecked && (v.knownProblems == null || v.knownProblems.isEmpty())) {
+                row.put("status", "existing");
+                row.put("knownObjectsChecked", true);
+                row.put("known", RecoveryReport.knownWords(true, v.agreeingKnown, v.itself, v.knownProblems));
                 visitOut.add(row);
                 continue;
             }
@@ -324,9 +346,6 @@ final class ObjectSteps {
                 row.put("knownObjectsChecked", eval.complete());
                 if (!eval.knownProblems().isEmpty()) row.put("knownProblems", eval.knownProblems());
                 row.put("known", RecoveryReport.knownWords(eval.complete(), eval.agreeingKnown(), eval.itself(), eval.knownProblems()));
-                String block = v.exportBlock();
-                row.put("exportable", block == null);
-                if (block != null) row.put("notExportedBecause", block);
             } catch (InterruptedException stopped) {
                 Thread.currentThread().interrupt();
                 failed++;
@@ -336,6 +355,17 @@ final class ObjectSteps {
                 SessionSteps.fail(row, CliException.EXTERNAL, failure.getMessage());
             }
             visitOut.add(row);
+        }
+        // Evaluate exportability after all visits of the object have updated known-object status, accounting for
+        // confirmed same-night split-filter visits (e.g. a single g frame and a single r frame on the same night).
+        for (int i = 0; i < object.visits.size(); i++) {
+            LinkedObjects.Visit v = object.visits.get(i);
+            Map<String, Object> row = visitOut.get(i);
+            if (!"checked".equals(row.get("status")) && !"existing".equals(row.get("status"))) continue;
+            int nightClear = sameNightClearSubStacks(v, object.visits);
+            String block = v.exportBlock(v.clearSubStacks, nightClear);
+            row.put("exportable", block == null);
+            if (block != null) row.put("notExportedBecause", block);
         }
         if (changed) LinkedObjects.write(workspace, object);
         Map<String, Object> result = new LinkedHashMap<>();
@@ -347,6 +377,19 @@ final class ObjectSteps {
         }
         int code = failed == 0 ? CliException.OK : failed == attempted ? CliException.EXTERNAL : CliException.PARTIAL;
         return new ObjectIdentifyResult(result, code);
+    }
+
+    /** Total clear sub-stacks across confirmed, clean visits on the same observing night as {@code target}. */
+    private static int sameNightClearSubStacks(LinkedObjects.Visit target, List<LinkedObjects.Visit> visits) {
+        if (!target.confirmedAndClean() || target.timeMillis == null || target.clearSubStacks < 1) return 0;
+        int sum = 0;
+        for (LinkedObjects.Visit other : visits) {
+            if (other == null || !other.confirmedAndClean() || other.timeMillis == null || other.clearSubStacks < 1) continue;
+            if (Math.abs(other.timeMillis - target.timeMillis) > eu.startales.spacepixels.mpc.EvidencePack.NIGHT_GAP_MILLIS) continue;
+            if (!eu.startales.spacepixels.mpc.NightLinks.sameSite(target.savedSite(), other.savedSite())) continue;
+            sum += other.clearSubStacks;
+        }
+        return sum;
     }
 
     /** Collects known names and manual MPC designations across a linked object's detections. */

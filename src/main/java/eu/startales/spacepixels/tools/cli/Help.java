@@ -78,7 +78,7 @@ final class Help {
                       (this reads the frames, so name the ones you need with --ids) and the measurement is saved
                       beside the report, as the Asteroids & Comets window saves it, unless sub-stacks are saved.""";
             case "identify": return """
-                    identify [<session>...] [--report <detections or recovery folder>] [--object <name>] [--workspace <folder>]
+                    identify [<session>...] [--report <detections or recovery folder>] [--object <name>] [--again] [--workspace <folder>]
                       Identify all, as in the Asteroids & Comets window: asks JPL and SkyBoT, without a magnitude limit,
                       for every known object near the objects that are not Known, compares every object with the
                       predictions with those added, and marks Possible an object with a known one within 1' whose motion
@@ -89,7 +89,8 @@ final class Help {
                       within 1' of the find instead, as its Search a session tab does, for the export.
                       With --object <name> (a linked object in objects/<name>.object.json), checks the known objects
                       within 1' (no magnitude limit) of each confirmed recovered visit and records the results in the
-                      object file for export.""";
+                      object file for export, skipping visits that already have a completed clean check unless --again
+                      is given.""";
             case "offsets": return """
                     offsets [<session>...] [--report <detections folder>] [--sub-stacks] [--workspace <folder>]
                       How far the positions SpacePixels measures for known asteroids lie from JPL Horizons (O - C): for
@@ -185,15 +186,18 @@ final class Help {
             case "evidence": return """
                     evidence --object <name,...> --out <folder> [--title <text>] [--subtitle <text>] [--by <text>]
                              [--about <file.txt>] [--reproduce <file.txt>] [--offsets <[label=]file.json>]...
-                             [--frames <n>] [--ffmpeg <program>] [--browser <program>] [--no-video] [--no-pdf]
-                             [--check-schema] [--test-mpc <e-mail>] [--workspace <folder>]
+                             [--frames <n>] [--ffmpeg <program>] [--browser <program>] [--find-orb <program>]
+                             [--no-video] [--no-pdf] [--no-find-orb] [--check-schema] [--test-mpc <e-mail>]
+                             [--workspace <folder>]
                       Writes an evidence pack of linked objects into the folder, for the people whose data they are in
                       or for a report: a summary (HTML, and PDF printed by Edge or Chrome when found), the ADES file
                       'export --object' would write, the positions with their offsets from the orbit (CSV), REPRODUCE.txt
                       (original frames, per-session 16-bit preparation and spacepixels-cli commands, with any per-session
                       manifest.csv files copied under manifests/), saved detection_config.json files under settings/,
                       SHA-256 checksums, and per object the three-way pictures of every night (stacked on the stars,
-                      along the motion, and with the static sky subtracted), the object on each night, one labelled
+                      along the motion, and with the static sky subtracted), the object on each night, 3D orbit views
+                      (perspective, top-down ecliptic and edge-on inclination, with an optional Find_Orb cross-check
+                      overlay when Find_Orb is configured, on PATH or named with --find-orb), one labelled
                       picture per reported sub-stack, an animated GIF per night and, with ffmpeg, an MP4; then a README
                       and two zips, everything and the summary with the astrometry. Files are named after the folder.
                       --frames: frames per night for the pictures (default 40, spread evenly). --about: paragraphs about

@@ -278,7 +278,125 @@ public final class EvidenceAssembly {
                         fallback, log));
             }
         }
-        return new EvidencePack.ObjectEvidence(in.name(), trkSub, fitted, nights, positions, notes, found, subStacks);
+        var orbitSolutions = new EvidencePack.OrbitSolutions(orbit, spread(solution.recoverySamples(), 36), null);
+        return new EvidencePack.ObjectEvidence(in.name(), trkSub, fitted, nights, positions, notes, found, subStacks, orbitSolutions);
+    }
+
+    /**
+     * Enriches an object's evidence with an optional {@link FindOrb} cross-check fit from the pack's ADES PSV text.
+     * Returns {@code object} unchanged when {@code findOrbExecutable} is null, the object has fewer than two ADES
+     * observations, or Find_Orb fails to converge (logging the reason to {@code log}).
+     */
+    public static EvidencePack.ObjectEvidence withFindOrb(File findOrbExecutable, String fullAdes,
+                                                          EvidencePack.ObjectEvidence object, PrintStream log) {
+        if (findOrbExecutable == null || fullAdes == null || fullAdes.isBlank() || object == null
+                || object.trkSub() == null || object.trkSub().isBlank()) {
+            return object;
+        }
+        FilteredAdes filtered = filterAdesForObject(fullAdes, object.trkSub());
+        if (filtered.timesIso().size() < 2) return object;
+        try {
+            if (log != null) log.println("evidence: " + object.name() + " (Find_Orb)");
+            FindOrb.Orbit fo = FindOrb.fit(findOrbExecutable, filtered.psv(), filtered.timesIso());
+            var prev = object.orbitSolutions();
+            var solutions = new EvidencePack.OrbitSolutions(
+                    prev == null ? null : prev.internal(),
+                    prev == null ? List.of() : prev.samples(),
+                    fo);
+            return new EvidencePack.ObjectEvidence(object.name(), object.trkSub(), object.orbit(), object.nights(),
+                    object.positions(), object.notes(), object.found(), object.subStacks(), solutions);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            if (log != null) log.println("evidence: " + object.name() + " Find_Orb interrupted");
+            return object;
+        } catch (Exception failure) {
+            if (log != null) log.println("evidence: " + object.name() + " Find_Orb skipped: " + failure.getMessage());
+            return object;
+        }
+    }
+
+    /** Filtered single-object ADES PSV text and its observation UTC timestamps (ISO 8601). */
+    record FilteredAdes(String psv, List<String> timesIso) { }
+
+    /**
+     * Extracts one object's observations (matching {@code permID}, {@code provID} or {@code trkSub}) from a
+     * multi-object, multi-observatory-block ADES PSV file, keeping only header blocks that contribute at least one row.
+     */
+    static FilteredAdes filterAdesForObject(String fullAdes, String designation) {
+        String target = designation == null ? "" : designation.trim();
+        if (fullAdes == null || target.isEmpty()) return new FilteredAdes("", List.of());
+        String[] lines = fullAdes.split("\\r?\\n");
+        List<String> preamble = new ArrayList<>();
+        List<String> blockHeader = new ArrayList<>();
+        List<String> blockRows = new ArrayList<>();
+        List<String> out = new ArrayList<>();
+        List<String> times = new ArrayList<>();
+        int permIdx = 0, provIdx = 1, trkIdx = 2, timeIdx = 5;
+        boolean inBlock = false;
+        boolean sawColHeader = false;
+        for (String line : lines) {
+            String trimmed = line.trim();
+            if (trimmed.isEmpty()) continue;
+            if (!inBlock && trimmed.startsWith("# version")) {
+                preamble.add(line);
+                continue;
+            }
+            if (trimmed.startsWith("# observatory")) {
+                if (!blockRows.isEmpty()) {
+                    if (out.isEmpty()) out.addAll(preamble);
+                    out.addAll(blockHeader);
+                    out.addAll(blockRows);
+                }
+                blockHeader.clear();
+                blockRows.clear();
+                blockHeader.add(line);
+                inBlock = true;
+                sawColHeader = false;
+                continue;
+            }
+            if (!inBlock) {
+                blockHeader.add(line);
+                inBlock = true;
+                continue;
+            }
+            if (trimmed.startsWith("#") || trimmed.startsWith("!")) {
+                if (!sawColHeader) blockHeader.add(line);
+                continue;
+            }
+            if (!sawColHeader && line.contains("|") && line.contains("obsTime")) {
+                blockHeader.add(line);
+                String[] cols = line.split("\\|", -1);
+                permIdx = provIdx = trkIdx = timeIdx = -1;
+                for (int i = 0; i < cols.length; i++) {
+                    String c = cols[i].trim();
+                    if ("permID".equals(c)) permIdx = i;
+                    else if ("provID".equals(c)) provIdx = i;
+                    else if ("trkSub".equals(c)) trkIdx = i;
+                    else if ("obsTime".equals(c)) timeIdx = i;
+                }
+                sawColHeader = true;
+                continue;
+            }
+            if (sawColHeader && line.contains("|")) {
+                String[] parts = line.split("\\|", -1);
+                String perm = permIdx >= 0 && permIdx < parts.length ? parts[permIdx].trim() : "";
+                String prov = provIdx >= 0 && provIdx < parts.length ? parts[provIdx].trim() : "";
+                String trk = trkIdx >= 0 && trkIdx < parts.length ? parts[trkIdx].trim() : "";
+                if (target.equals(perm) || target.equals(prov) || target.equals(trk)) {
+                    blockRows.add(line);
+                    if (timeIdx >= 0 && timeIdx < parts.length) {
+                        String t = parts[timeIdx].trim();
+                        if (!t.isEmpty()) times.add(t);
+                    }
+                }
+            }
+        }
+        if (!blockRows.isEmpty()) {
+            if (out.isEmpty()) out.addAll(preamble);
+            out.addAll(blockHeader);
+            out.addAll(blockRows);
+        }
+        return new FilteredAdes(out.isEmpty() ? "" : String.join("\n", out) + "\n", List.copyOf(times));
     }
 
     /** Where an orbit falls in a session's prepared frames ({@link TargetedSearch#path}); null without prepared frames. */
@@ -329,7 +447,20 @@ public final class EvidenceAssembly {
         List<EvidencePack.LeftOut> positions = new ArrayList<>();
         try {
             List<OrbitDetermination.SitedObservation> joint = new ArrayList<>(in.detections());
-            for (Place p : in.places()) if (!session.equals(p.session())) joint.add(p.observation());
+            long mineMin = Long.MAX_VALUE, mineMax = Long.MIN_VALUE;
+            for (MpcObservation m : mine) {
+                mineMin = Math.min(mineMin, m.midpointMillis());
+                mineMax = Math.max(mineMax, m.midpointMillis());
+            }
+            for (Place p : in.places()) {
+                if (session.equals(p.session())) continue;
+                long pt = p.observation().observation().midpointMillis();
+                if (!mine.isEmpty() && pt >= mineMin - EvidencePack.NIGHT_GAP_MILLIS
+                        && pt <= mineMax + EvidencePack.NIGHT_GAP_MILLIS) {
+                    continue;
+                }
+                joint.add(p.observation());
+            }
             joint.sort(Comparator.comparingLong(o -> o.observation().midpointMillis()));
             OrbitDetermination.Solution solution = OrbitDetermination.fitSited(joint);
             var o = solution.orbit();

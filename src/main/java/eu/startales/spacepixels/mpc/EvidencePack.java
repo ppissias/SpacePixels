@@ -160,6 +160,26 @@ public final class EvidencePack {
     public record Orbit(double aAu, double e, double iDegrees, String epoch, double rmsArcsec) { }
 
     /**
+     * Full orbital solutions for 3D visualisation and optional solver cross-check: SpacePixels' built-in fit
+     * ({@code internal}), its sampled uncertainty orbits ({@code samples}, for the 3D uncertainty cloud), and an
+     * optional Find_Orb cross-check fit ({@code findOrb}, null when Find_Orb is not installed or could not fit).
+     */
+    public record OrbitSolutions(FindOrb.Orbit internal, List<FindOrb.Orbit> samples, FindOrb.Orbit findOrb) {
+        public OrbitSolutions {
+            samples = samples == null ? List.of() : List.copyOf(samples);
+        }
+
+        /** Whether at least one full orbital solution is available for 3D rendering. */
+        public boolean available() { return internal != null || findOrb != null; }
+
+        /** Primary orbit for 3D framing: SpacePixels' built-in fit, falling back to Find_Orb. */
+        public FindOrb.Orbit primary() { return internal != null ? internal : findOrb; }
+
+        /** Secondary comparison overlay when both solvers produced an orbit, else null. */
+        public FindOrb.Orbit comparison() { return internal != null && findOrb != null ? findOrb : null; }
+    }
+
+    /**
      * One reported sub-stack's picture: its mid-exposure time, filter (null when unknown), centroid signal-to-noise
      * (null when unknown), number of frames stacked, whether the static sky was subtracted, the stack along the motion
      * (clean when subtracted, else motion), and the night's scale/orientation ({@link EvidencePictures.Night}, may be null).
@@ -169,24 +189,32 @@ public final class EvidencePack {
 
     /**
      * One object: its name, its tracklet ID, its orbit, its nights, its reported positions, notes about it, how each
-     * night it was not detected on was found along the orbit, and one picture per reported sub-stack.
+     * night it was not detected on was found along the orbit, one picture per reported sub-stack, and optional full
+     * orbital solutions for 3D orbit views and solver comparison.
      */
     public record ObjectEvidence(String name, String trkSub, Orbit orbit, List<NightEvidence> nights, List<Position> positions,
-                                 List<String> notes, List<FoundNight> found, List<SubStackPicture> subStacks) {
+                                 List<String> notes, List<FoundNight> found, List<SubStackPicture> subStacks,
+                                 OrbitSolutions orbitSolutions) {
         public ObjectEvidence {
             subStacks = subStacks == null ? List.of() : List.copyOf(subStacks);
         }
 
-        /** An object without per-sub-stack pictures. */
+        /** An object without full 3D orbit solutions. */
         public ObjectEvidence(String name, String trkSub, Orbit orbit, List<NightEvidence> nights, List<Position> positions,
-                              List<String> notes, List<FoundNight> found) {
-            this(name, trkSub, orbit, nights, positions, notes, found, List.of());
+                              List<String> notes, List<FoundNight> found, List<SubStackPicture> subStacks) {
+            this(name, trkSub, orbit, nights, positions, notes, found, subStacks, null);
         }
 
-        /** An object without nights found along the orbit or per-sub-stack pictures. */
+        /** An object without per-sub-stack pictures or 3D orbit solutions. */
+        public ObjectEvidence(String name, String trkSub, Orbit orbit, List<NightEvidence> nights, List<Position> positions,
+                              List<String> notes, List<FoundNight> found) {
+            this(name, trkSub, orbit, nights, positions, notes, found, List.of(), null);
+        }
+
+        /** An object without nights found along the orbit, per-sub-stack pictures or 3D orbit solutions. */
         public ObjectEvidence(String name, String trkSub, Orbit orbit, List<NightEvidence> nights, List<Position> positions,
                               List<String> notes) {
-            this(name, trkSub, orbit, nights, positions, notes, List.of(), List.of());
+            this(name, trkSub, orbit, nights, positions, notes, List.of(), List.of(), null);
         }
     }
 
@@ -335,6 +363,20 @@ public final class EvidencePack {
     }
 
     /**
+     * The Find_Orb command-line executable: {@code given} when it is a file, else {@code configured} (from application
+     * settings) when non-blank and a file, else the first {@code fo64.exe}, {@code fo.exe} or {@code fo} on the PATH,
+     * else null.
+     */
+    public static File findFindOrb(File given, String configured) {
+        if (given != null) return given.isFile() ? given : null;
+        if (configured != null && !configured.isBlank()) {
+            File f = new File(configured.strip());
+            if (f.isFile()) return f;
+        }
+        return onPath(List.of("fo64.exe", "fo.exe", "fo"));
+    }
+
+    /**
      * A browser that prints pages to PDF without a window (Edge or Chrome, or Chromium): {@code given} when it is a
      * file, else one installed in the usual places or on the PATH, else null.
      */
@@ -436,7 +478,20 @@ public final class EvidencePack {
                 ImageIO.write(renderSubStack(s), "png", png);
                 pictures.add(png);
             }
+            if (o.orbitSolutions() != null && o.orbitSolutions().available()) {
+                int nightCount = Math.max(1, observingNights(o).size());
+                var sol = o.orbitSolutions();
+                for (OrbitScene3D.ViewPreset preset : OrbitScene3D.ViewPreset.values()) {
+                    int lw = preset == OrbitScene3D.ViewPreset.PERSPECTIVE_3D ? 760 : 540;
+                    int lh = preset == OrbitScene3D.ViewPreset.PERSPECTIVE_3D ? 440 : 420;
+                    File orbitPng = orbitPicture(folder, o, preset);
+                    ImageIO.write(OrbitScene3D.renderEvidenceView(o.name(), sol.primary(), sol.comparison(),
+                            sol.samples(), nightCount, preset, lw, lh, 1.5), "png", orbitPng);
+                    pictures.add(orbitPng);
+                }
+            }
             List<List<BufferedImage>> animations = new ArrayList<>();
+            Set<String> usedGifNames = new LinkedHashSet<>();
             for (NightEvidence n : o.nights()) {
                 if (n.steps() != null && !n.steps().steps().isEmpty() && !n.steps().starsRemoved()) {
                     leftOut.add(o.name() + ", " + n.night().date() + ": the animation keeps the stars, " + n.steps().omitted());
@@ -447,7 +502,20 @@ public final class EvidencePack {
                 }
                 List<BufferedImage> frames = steps(o.name(), n);
                 animations.add(frames);
-                File gif = new File(images, o.name() + "_" + fileDate(n.night().date()) + ".gif");
+                String baseName = o.name() + "_" + fileDate(n.night().date());
+                String gifName = baseName + ".gif";
+                if (!usedGifNames.add(gifName)) {
+                    String band = n.night().band() == null ? "" : n.night().band().replaceAll("[^A-Za-z0-9._-]+", "");
+                    int suffix = 2;
+                    gifName = !band.isEmpty() && usedGifNames.add(baseName + "_" + band + ".gif")
+                            ? baseName + "_" + band + ".gif"
+                            : baseName + "_" + suffix + ".gif";
+                    while (!usedGifNames.contains(gifName)) {
+                        gifName = baseName + "_" + (++suffix) + ".gif";
+                        if (usedGifNames.add(gifName)) break;
+                    }
+                }
+                File gif = new File(images, gifName);
                 gif(frames, gif);
                 pictures.add(gif);
             }
@@ -551,7 +619,7 @@ public final class EvidencePack {
     }
 
     /** Reported positions more than this far apart in time belong to different nights. */
-    static final long NIGHT_GAP_MILLIS = 8 * 3_600_000L;
+    public static final long NIGHT_GAP_MILLIS = 8 * 3_600_000L;
 
     /**
      * The nights of an object's reported positions, as UTC dates: positions more than eight hours apart start a new
@@ -843,6 +911,14 @@ public final class EvidencePack {
             .files { font-family: Consolas, "Cascadia Mono", monospace; font-size: 7.2pt; line-height: 1.3; overflow-wrap: anywhere; }
             .substacks { display: flex; flex-wrap: wrap; gap: 3mm; margin: 2mm 0 3mm; }
             .substacks img { width: 31%; min-width: 48mm; margin: 0; break-inside: avoid; }
+            .orbit-section { break-inside: avoid; margin-top: 3mm; }
+            .orbit-table { font-size: 7.4pt; }
+            .orbit-table th, .orbit-table td { padding: 0.9mm 1.0mm; }
+            .orbit-hero { width: 100%; border-radius: 3px; margin: 2mm 0 2.5mm; }
+            .orbit-pair { display: flex; gap: 2.5mm; margin: 0 0 2.5mm; break-inside: avoid; }
+            .orbit-pair img { width: calc(50% - 1.25mm); border-radius: 3px; margin: 0; }
+            .evidence-page { break-before: page; break-inside: avoid; }
+            .evidence-img { width: auto; max-width: 100%; max-height: 235mm; }
             ul { margin: 1mm 0 2mm 5mm; padding-left: 4mm; } li { margin: 0.6mm 0; }
             """;
 
@@ -924,7 +1000,7 @@ public final class EvidencePack {
                         ? "<li><b>settings/</b>: each detected session's saved <code>detection_config.json</code>.</li>" : "")
                 + (hasManifests
                         ? "<li><b>manifests/</b>: per-session archive frame manifests (original file names and retrieve URLs).</li>" : "")
-                + "<li><b>images/&lt;object&gt;/</b>: the evidence, nights and per-sub-stack pictures shown here, and an animated GIF per "
+                + "<li><b>images/&lt;object&gt;/</b>: the evidence, nights, 3D orbit views and per-sub-stack pictures shown here, and an animated GIF per "
                 + "night.</li><li><b>video/</b>: where made, an MP4 per object with every night's animation in turn.</li></ul>\n");
         h.append("""
                 <h3>How to read the pictures</h3><p>Each <b>evidence</b> picture shows the same frames three ways, centred
@@ -1028,7 +1104,16 @@ public final class EvidencePack {
 
     /** The picture of a found night's search: the place found beside the control places. */
     static File searchPicture(File folder, ObjectEvidence o, FoundNight f) {
-        return new File(folder, "images/" + o.name() + "/" + o.name() + "_" + fileDate(f.date()) + "_search.png");
+        long sameDate = o.found().stream().filter(x -> f.date().equals(x.date())).count();
+        String suffix = sameDate > 1 && f.session() != null && !f.session().isBlank()
+                ? "_" + f.session().replaceAll("[^A-Za-z0-9._-]+", "_")
+                : "";
+        return new File(folder, "images/" + o.name() + "/" + o.name() + "_" + fileDate(f.date()) + suffix + "_search.png");
+    }
+
+    /** The static 3D orbit view PNG for an object and view preset ({@code 3d}, {@code top} or {@code edge}). */
+    public static File orbitPicture(File folder, ObjectEvidence o, OrbitScene3D.ViewPreset preset) {
+        return new File(folder, "images/" + o.name() + "/" + o.name() + "_orbit_" + preset.fileTag() + ".png");
     }
 
     /** The standalone PNG file of one reported sub-stack (1-based index + UTC time for uniqueness across filters). */
@@ -1065,7 +1150,10 @@ public final class EvidencePack {
 
     /** A found night's search and its fit without the night, for the object's section. */
     private static void appendFound(StringBuilder h, ObjectEvidence o, FoundNight f, File folder) throws IOException {
-        h.append("<h3>").append(esc(f.date())).append(": found along the orbit</h3><p>");
+        long sameDate = o.found().stream().filter(x -> f.date().equals(x.date())).count();
+        String title = sameDate > 1 && f.session() != null && !f.session().isBlank()
+                ? f.date() + " (" + f.session() + ")" : f.date();
+        h.append("<h3>").append(esc(title)).append(": found along the orbit</h3><p>");
         if (f.snr() == null) {
             h.append("The path predicted from ").append(esc(f.predictedFrom())).append(" could not be searched again: ")
                     .append(esc(f.problem() != null ? f.problem() : f.verdict())).append(".</p>\n");
@@ -1182,12 +1270,86 @@ public final class EvidencePack {
         appendSubStacks(h, o, folder);
         for (String note : o.notes()) h.append("<div class=\"note\">").append(esc(note)).append("</div>\n");
         for (FoundNight f : o.found()) appendFound(h, o, f, folder);
+        appendOrbitViews(h, o, folder);
         File evidence = new File(folder, "images/" + o.name() + "/" + o.name() + "_evidence.png");
-        h.append("<div class=\"page\"></div><h3>").append(esc(o.name())).append(": the evidence on each night</h3>");
-        h.append("<img src=\"").append(dataUri(evidence)).append("\" style=\"width:").append(o.nights().size() <= 3 ? 100 : 86)
-                .append("%\" alt=\"").append(esc(o.name())).append(" evidence\">");
+        h.append("<div class=\"evidence-page\"><h3>").append(esc(o.name())).append(": the evidence on each night</h3>");
+        if (o.nights().size() <= 3) {
+            h.append("<img src=\"").append(dataUri(evidence)).append("\" style=\"width:100%\" alt=\"")
+                    .append(esc(o.name())).append(" evidence\">");
+        } else {
+            h.append("<img class=\"evidence-img\" src=\"").append(dataUri(evidence)).append("\" alt=\"")
+                    .append(esc(o.name())).append(" evidence\">");
+        }
         h.append("<div class=\"cap\">The same frames stacked on the stars, along the motion, and along the motion with the "
-                + "static sky subtracted.</div>\n");
+                + "static sky subtracted.</div></div>\n");
+    }
+
+    /** Orbital elements comparison (SpacePixels built-in and optional Find_Orb) plus 3D perspective, top-down and edge-on orbit views. */
+    private static void appendOrbitViews(StringBuilder h, ObjectEvidence o, File folder) throws IOException {
+        OrbitSolutions sol = o.orbitSolutions();
+        if (sol == null || !sol.available()) return;
+        File hero = orbitPicture(folder, o, OrbitScene3D.ViewPreset.PERSPECTIVE_3D);
+        File top = orbitPicture(folder, o, OrbitScene3D.ViewPreset.TOP_DOWN);
+        File edge = orbitPicture(folder, o, OrbitScene3D.ViewPreset.EDGE_ON);
+        if (!hero.isFile()) return;
+        boolean hasFindOrb = sol.findOrb() != null;
+        boolean showExtra = (sol.internal() != null && (sol.internal().absoluteMagnitude() != null || sol.internal().uncertainty() != null || sol.internal().earthMoid() != null))
+                || (hasFindOrb && (sol.findOrb().absoluteMagnitude() != null || sol.findOrb().uncertainty() != null || sol.findOrb().earthMoid() != null));
+        h.append("<div class=\"orbit-section\"><h3>3D orbit");
+        if (hasFindOrb) h.append(" (SpacePixels &amp; Find_Orb)");
+        h.append("</h3>\n");
+        h.append("<table class=\"orbit-table\"><tr><th>Solver</th><th class=\"n\">a (AU)</th><th class=\"n\">e</th><th class=\"n\">i (°)</th>"
+                + "<th class=\"n\">q (AU)</th><th class=\"n\">Ω (°)</th><th class=\"n\">ω (°)</th><th class=\"n\">M (°)</th>");
+        if (showExtra) h.append("<th class=\"n\">H</th><th class=\"n\">U</th><th class=\"n\">MOID (AU)</th>");
+        h.append("<th class=\"n\">RMS</th></tr>\n");
+        if (sol.internal() != null) appendOrbitRow(h, "SpacePixels", sol.internal(), showExtra);
+        if (hasFindOrb) appendOrbitRow(h, "Find_Orb", sol.findOrb(), showExtra);
+        h.append("</table>\n");
+        h.append("<img class=\"orbit-hero\" src=\"").append(dataUri(hero)).append("\" alt=\"")
+                .append(esc(o.name())).append(" 3D perspective orbit\">\n");
+        if (top.isFile() && edge.isFile()) {
+            h.append("<div class=\"orbit-pair\"><img src=\"").append(dataUri(top)).append("\" alt=\"")
+                    .append(esc(o.name())).append(" top-down ecliptic orbit\"><img src=\"").append(dataUri(edge))
+                    .append("\" alt=\"").append(esc(o.name())).append(" edge-on inclination orbit\"></div>\n");
+        }
+        h.append("<div class=\"cap\">Three views of the fitted J2000 ecliptic orbit at epoch ")
+                .append(esc(sol.primary().epochIso() == null ? "" : sol.primary().epochIso().substring(0, Math.min(10, sol.primary().epochIso().length()))))
+                .append(": 3D perspective (top), north ecliptic pole top-down (bottom left), and edge-on along the line of nodes (bottom right). ")
+                .append(sol.internal() != null ? "Cyan: SpacePixels built-in fit" : "Cyan: Find_Orb fit");
+        if (!sol.samples().isEmpty()) h.append(" with ").append(sol.samples().size()).append("-orbit uncertainty cloud");
+        if (sol.comparison() != null) h.append("; dashed violet: Find_Orb cross-check");
+        h.append(". Solid segments lie north of the ecliptic, dashed south; yellow crosses mark observed nights and the dashed blue line shows the Earth–object sightline.</div></div>\n");
+    }
+
+    private static void appendOrbitRow(StringBuilder h, String label, FindOrb.Orbit orb, boolean showExtra) {
+        h.append("<tr><td>").append(esc(label)).append("</td>")
+                .append(num(fmtValSig(orb.a(), orb.aSigma(), 4)))
+                .append(num(fmtValSig(orb.e(), orb.eSigma(), 4)))
+                .append(num(fmtValSig(orb.i(), orb.iSigma(), 2)))
+                .append(num(fmtValSig(orb.q(), orb.qSigma(), 4)))
+                .append(num(Double.isFinite(orb.ascendingNode()) ? String.format(Locale.ROOT, "%.2f", orb.ascendingNode()) : "–"))
+                .append(num(Double.isFinite(orb.argumentOfPerihelion()) ? String.format(Locale.ROOT, "%.2f", orb.argumentOfPerihelion()) : "–"))
+                .append(num(Double.isFinite(orb.meanAnomaly()) ? String.format(Locale.ROOT, "%.2f", orb.meanAnomaly()) : "–"));
+        if (showExtra) {
+            h.append(num(orb.absoluteMagnitude() != null && Double.isFinite(orb.absoluteMagnitude())
+                    ? String.format(Locale.ROOT, "%.2f", orb.absoluteMagnitude()) : "–"));
+            h.append(num(orb.uncertainty() != null && Double.isFinite(orb.uncertainty())
+                    ? String.format(Locale.ROOT, "%.1f", orb.uncertainty()) : "–"));
+            h.append(num(orb.earthMoid() != null && Double.isFinite(orb.earthMoid())
+                    ? String.format(Locale.ROOT, "%.3f", orb.earthMoid()) : "–"));
+        }
+        h.append(num(orb.rmsArcsec() != null && Double.isFinite(orb.rmsArcsec())
+                ? String.format(Locale.ROOT, "%.2f″", orb.rmsArcsec()) : "–")).append("</tr>\n");
+    }
+
+    private static String fmtValSig(double val, Double sig, int decimals) {
+        if (!Double.isFinite(val)) return "–";
+        String fmt = "%." + decimals + "f";
+        String base = String.format(Locale.ROOT, fmt, val);
+        if (sig != null && Double.isFinite(sig) && sig > 0) {
+            return base + "\u2009±\u2009" + String.format(Locale.ROOT, fmt, sig);
+        }
+        return base;
     }
 
     /** Per-position provenance table: filter, that position's own S/N, single frame or sub-stack, and source FITS files with DATE-OBS. */
@@ -1251,7 +1413,7 @@ public final class EvidencePack {
         r.append(k).append("_checksums.sha256    SHA-256 checksums of the exported files.\n");
         if (hasSettings) r.append("settings/    Each detected session's saved detection_config.json.\n");
         if (hasManifests) r.append("manifests/    Per-session archive frame manifests (original file names and retrieve URLs).\n");
-        r.append("images/<object>/    Evidence, nights and per-sub-stack pictures (PNG), and an animated GIF per night.\n");
+        r.append("images/<object>/    Evidence, nights, 3D orbit views and per-sub-stack pictures (PNG), and an animated GIF per night.\n");
         r.append("video/    Where made: an MP4 per object (").append(VIDEO_WIDTH).append('x').append(VIDEO_HEIGHT)
                 .append("), every night's animation in turn.\n");
         return r.toString();
@@ -1287,7 +1449,7 @@ public final class EvidencePack {
                 if (s != null && s.manifestFileName() != null && !s.manifestFileName().isBlank()
                         && s.manifestCsv() != null && !s.manifestCsv().isBlank()) {
                     out.append("  - manifests/").append(s.manifestFileName());
-                    if (s.frameCount() > 0) out.append(" (").append(s.frameCount()).append(" frames)");
+                    if (s.frameCount() > 0) out.append(" (").append(s.frameCount()).append(s.frameCount() == 1 ? " frame)" : " frames)");
                     out.append('\n');
                 }
             }
@@ -1434,14 +1596,27 @@ public final class EvidencePack {
         if (detectedSessions.size() != 1) {
             out.append("  spacepixels-cli link").append(detArg).append(" --workspace <workspace>\n");
         }
+        Map<String, Integer> sessionFrameCounts = new LinkedHashMap<>();
+        for (SessionProvenance s : sessions) {
+            if (s != null && s.session() != null && s.frameCount() > 0) {
+                sessionFrameCounts.put(s.session(), s.frameCount());
+            }
+        }
         out.append("  # For each multi-night object, save its linked detection keys (from 'link' output):\n");
         for (ObjectEvidence o : pack.objects()) {
             out.append("  spacepixels-cli object ").append(o.name())
                     .append(" <session/detections_...#id ...> --workspace <workspace>\n");
             if (!o.found().isEmpty()) {
                 for (FoundNight f : o.found()) {
-                    out.append("  spacepixels-cli recover --object ").append(o.name())
-                            .append(" --session ").append(f.session()).append(" --workspace <workspace>\n");
+                    int fc = f.frames() > 0 ? f.frames() : sessionFrameCounts.getOrDefault(f.session(), 0);
+                    if (fc > 0 && fc < 3) {
+                        out.append("  # Single-/two-frame archival recovery for ").append(o.name())
+                                .append(" in ").append(f.session())
+                                .append(" (inspect with 'board' / 'sources' along the predicted orbit; 'recover' needs >= 3 frames)\n");
+                    } else {
+                        out.append("  spacepixels-cli recover --object ").append(o.name())
+                                .append(" --session ").append(f.session()).append(" --workspace <workspace>\n");
+                    }
                 }
                 out.append("  spacepixels-cli identify --object ").append(o.name()).append(" --workspace <workspace>\n");
             }
@@ -1487,8 +1662,9 @@ public final class EvidencePack {
         if (!toolsUsed.isEmpty()) {
             out.append("- Alignment tool recorded in preparation.json: ").append(String.join(", ", toolsUsed)).append(".\n");
         }
-        out.append("- Optional media tools for 'evidence': ffmpeg (for video/<object>.mp4) and Edge or Chrome\n");
-        out.append("  (for ").append(k).append("_summary.pdf); omit with --no-video / --no-pdf.\n");
+        out.append("- Optional tools for 'evidence': ffmpeg (for video/<object>.mp4), Edge or Chrome\n");
+        out.append("  (for ").append(k).append("_summary.pdf), and Find_Orb (for cross-check orbital elements and 3D orbit overlay);\n");
+        out.append("  omit with --no-video / --no-pdf / --no-find-orb.\n");
         out.append("- Live external services queried during solve/identify/itf/offsets: Gaia archive, JPL SB-Ident,\n");
         out.append("  JPL Horizons, IMCCE SkyBoT, MPC Isolated Tracklet File (itf.txt.gz) and IAU ADES schema.\n");
         out.append("  Re-running at a later date reflects updated orbits, newly designated objects and catalogue\n");
