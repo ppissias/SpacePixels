@@ -69,7 +69,7 @@ public class F54FollowUpConsistencyTest {
         ByteArrayOutputStream err = new ByteArrayOutputStream();
         int code = SpacePixelsCli.execute(args,
                 new PrintStream(out, true, StandardCharsets.UTF_8),
-                new PrintStream(err, true, StandardCharsets.UTF_8));
+                new PrintStream(err, true, StandardCharsets.UTF_8), unused -> null);
         String stdout = out.toString(StandardCharsets.UTF_8);
         return new CliRun(code, JsonParser.parseString(stdout).getAsJsonObject(), err.toString(StandardCharsets.UTF_8));
     }

@@ -220,6 +220,35 @@ public final class BoardFrames {
         return out;
     }
 
+    /**
+     * Measures the source at a place in a prepared frame: JTransient's windowed centroid
+     * ({@link SubStackAstrometry#centroid}) started at the frame pixel ({@code x}, {@code y}), with the frame's star
+     * width and the local sky in a ring out to {@value #MEASURE_RADIUS_FWHM} FWHM (at least 10 px). The centroid is
+     * kept when its signal-to-noise is at least {@code minimumSnr} and it settles within {@value #MEASURE_REACH_FWHM}
+     * FWHM of the given place; otherwise the given place itself is returned with {@code centroid} false and what the
+     * centroid found.
+     */
+    public static Measured measureAt(File folder, String frame, double x, double y, double minimumSnr) throws Exception {
+        File reference = frame(folder, frame);
+        double width = starWidth(reference);
+        double radius = Math.max(10, MEASURE_RADIUS_FWHM * width);
+        int size = 2 * (int) Math.ceil(radius) + 16, half = size / 2;
+        int cx = (int) Math.round(x), cy = (int) Math.round(y);
+        float[][] tile = Cutouts.cut(reference, cx, cy, size);
+        double[][] pixels = new double[size][];
+        for (int row = 0; row < size; row++) {
+            pixels[row] = new double[size];
+            for (int col = 0; col < size; col++) pixels[row][col] = tile[row][col];
+        }
+        int originX = cx - half, originY = cy - half;
+        double tx = x - originX, ty = y - originY;
+        var c = SubStackAstrometry.centroid(pixels, tx, ty, width, radius);
+        boolean found = c != null && c.snr() >= minimumSnr && Math.hypot(c.x() - tx, c.y() - ty) <= MEASURE_REACH_FWHM * width;
+        double snr = c == null ? Double.NaN : c.snr();
+        return found ? new Measured(originX + c.x(), originY + c.y(), true, snr)
+                : new Measured(x, y, false, snr);
+    }
+
     /** The centroid's sky ring reaches this many FWHM from the click. */
     static final double MEASURE_RADIUS_FWHM = 5;
     /** The signal-to-noise a clicked source needs for its centroid to be kept. */

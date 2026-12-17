@@ -360,8 +360,8 @@ public class EvidencePackTest {
         assertTrue(text, text.contains("spacepixels-cli prepare 2022-08-22_S30 --siril <siril-cli> --workspace <workspace>"));
         assertTrue(text, text.contains("spacepixels-cli solve 2022-08-24_S29 2022-08-22_S30 --gaia dr3 --workspace <workspace>"));
         assertTrue(text, text.contains("spacepixels-cli detect 2022-08-24_S29 --profile settings/2022-08-24_S29_detection_config.json --auto-tune off --workspace <workspace>"));
-        assertTrue(text, text.contains("spacepixels-cli board recovery --object A03 --panel A03 --sessions 2022-08-22_S30 --workspace <workspace>"));
-        assertTrue(text, text.contains("spacepixels-cli object A03 --board recovery --panel A03 --workspace <workspace>"));
+        assertTrue(text, text.contains("spacepixels-cli recover --object A03 --session 2022-08-22_S30 --save --workspace <workspace>"));
+        assertFalse("REPRODUCE.txt keeps no board commands for recovery", text.contains("board recovery"));
         assertTrue(text, text.contains("spacepixels-cli offsets 2022-08-24_S29 --sub-stacks --workspace <workspace> > offsets_2022_vr.json"));
         assertTrue(text, text.contains("--about settings/about.txt"));
         assertTrue(text, text.contains("--reproduce settings/reproduce_notes.txt"));
@@ -428,15 +428,19 @@ public class EvidencePackTest {
         }
     }
 
-    /** Single-frame sessions use singular wording in REPRODUCE.txt and explain why 'recover' is not invoked for them. */
+    /** Single-frame sessions use singular wording in REPRODUCE.txt and measure the recorded position directly. */
     @Test
     public void reproduceUsesSingularFrameWordAndNotesSingleFrameRecovery() throws Exception {
         EvidencePack.Pack base = pack();
         var o0 = base.objects().getFirst();
+        Instant oneFrameTime = Instant.parse("2022-10-02T03:07:52.000Z");
+        List<EvidencePack.Position> positions = new ArrayList<>(o0.positions());
+        positions.add(new EvidencePack.Position(oneFrameTime, 349.54611, -3.16405, 0.12, 50,
+                false, Double.NaN, Double.NaN, "2022B-297190", "A. Observer", Double.NaN, Double.NaN, "g", 5.5, List.of()));
         var foundOneFrame = new EvidencePack.FoundNight("2022-10-02_DESIRT_g_N10", "2022-10-02", "the detected nights",
                 "not searched: 1 frame", 1, 0, 0, Double.NaN, null, Double.NaN, List.of(), "none", List.of(),
-                null, List.of(), "not searched");
-        var obj = new EvidencePack.ObjectEvidence(o0.name(), o0.trkSub(), o0.orbit(), o0.nights(), o0.positions(),
+                null, List.of(new EvidencePack.LeftOut(oneFrameTime, 0.20, -0.15, 437.0)), "not searched");
+        var obj = new EvidencePack.ObjectEvidence(o0.name(), o0.trkSub(), o0.orbit(), o0.nights(), positions,
                 o0.notes(), List.of(foundOneFrame), o0.subStacks(), null);
         var sp = new EvidencePack.SessionProvenance("2022-10-02_DESIRT_g_N10", 1,
                 "Already aligned (used in place)", null, null, null, "found along the orbit", null,
@@ -449,6 +453,8 @@ public class EvidencePackTest {
         assertTrue(text, text.contains("manifests/2022-10-02_DESIRT_g_N10_manifest.csv (1 frame)"));
         assertFalse(text, text.contains("(1 frames)"));
         assertTrue(text, text.contains("Single-/two-frame archival recovery (2022-10-02_DESIRT_g_N10)"));
-        assertTrue(text, text.contains("--no-search --workspace <workspace>"));
+        assertTrue(text, text.contains("spacepixels-cli object A03 --measure 2022-10-02_DESIRT_g_N10@349.546110,-3.164050 --workspace <workspace>"));
+        assertFalse(text, text.contains("--no-search --workspace <workspace>"));
+        assertFalse(text, text.contains("board recovery"));
     }
 }

@@ -1707,32 +1707,37 @@ public final class EvidencePack {
             out.append("  spacepixels-cli object ").append(o.name())
                     .append(" <session/detections_...#id ...> --workspace <workspace>\n");
             if (!o.found().isEmpty()) {
-                List<String> searchable = new ArrayList<>();
-                List<String> fewFrame = new ArrayList<>();
+                List<FoundNight> searchable = new ArrayList<>();
+                List<FoundNight> fewFrame = new ArrayList<>();
                 for (FoundNight f : o.found()) {
                     int fc = f.frames() > 0 ? f.frames() : sessionFrameCounts.getOrDefault(f.session(), 0);
-                    if (fc > 0 && fc < 3) fewFrame.add(f.session());
-                    else searchable.add(f.session());
+                    if (fc > 0 && fc < 3) fewFrame.add(f);
+                    else searchable.add(f);
                 }
                 if (!searchable.isEmpty()) {
-                    out.append("  # Search and record recovered nights (>= 3 frames) via a recovery board panel:\n");
-                    out.append("  spacepixels-cli board recovery --object ").append(o.name())
-                            .append(" --panel ").append(o.name())
-                            .append(" --sessions ").append(String.join(",", searchable))
-                            .append(" --workspace <workspace>\n");
-                    out.append("  spacepixels-cli object ").append(o.name())
-                            .append(" --board recovery --panel ").append(o.name())
-                            .append(" --workspace <workspace>\n");
+                    out.append("  # Search and record recovered nights (>= 3 frames along the predicted path):\n");
+                    for (FoundNight f : searchable) {
+                        out.append("  spacepixels-cli recover --object ").append(o.name())
+                                .append(" --session ").append(f.session())
+                                .append(" --save --workspace <workspace>\n");
+                    }
                 }
                 if (!fewFrame.isEmpty()) {
-                    out.append("  # Single-/two-frame archival recovery (").append(String.join(", ", fewFrame))
-                            .append("): automated path search requires >= 3 frames.\n");
-                    out.append("  # Build cut-outs along the predicted orbit, click confirmed positions in SpacePixels (Agent > Open board), then import:\n");
-                    out.append("  #   spacepixels-cli board recovery --object ").append(o.name())
-                            .append(" --panel ").append(o.name()).append("_single --sessions ")
-                            .append(String.join(",", fewFrame)).append(" --no-search --workspace <workspace>\n");
-                    out.append("  #   spacepixels-cli object ").append(o.name())
-                            .append(" --board recovery --panel ").append(o.name()).append("_single --workspace <workspace>\n");
+                    out.append("  # Single-/two-frame archival recovery (")
+                            .append(String.join(", ", fewFrame.stream().map(FoundNight::session).toList()))
+                            .append("): the automated path search requires >= 3 frames.\n");
+                    out.append("  # Measure the recorded position directly (clear centroid, S/N >= 5; no path search or board):\n");
+                    for (FoundNight f : fewFrame) {
+                        List<String> measures = measureSpecs(o, f);
+                        if (measures.isEmpty()) {
+                            out.append("  #   no recorded position for ").append(f.session())
+                                    .append(" in this pack; add --measure <session>@<ra>,<dec> if the object is known there\n");
+                        } else {
+                            out.append("  spacepixels-cli object ").append(o.name());
+                            for (String measure : measures) out.append(" --measure ").append(measure);
+                            out.append(" --workspace <workspace>\n");
+                        }
+                    }
                 }
                 out.append("  spacepixels-cli identify --object ").append(o.name()).append(" --workspace <workspace>\n");
             }
@@ -1790,6 +1795,22 @@ public final class EvidencePack {
         out.append("- Verify the integrity of this pack's exported files with:\n");
         out.append("    sha256sum -c ").append(k).append("_checksums.sha256\n");
         return out.toString();
+    }
+
+    /**
+     * The {@code <session>@<ra>,<dec>} positions reported for a night found along the orbit, for
+     * {@code spacepixels-cli object <name> --measure ...}: the object's reported positions at the times recorded
+     * against that night (see {@link FoundNight#positions()}).
+     */
+    private static List<String> measureSpecs(ObjectEvidence o, FoundNight f) {
+        Set<Instant> times = new LinkedHashSet<>();
+        if (f.positions() != null) for (LeftOut p : f.positions()) if (p != null && p.time() != null) times.add(p.time());
+        Set<String> specs = new LinkedHashSet<>();
+        for (Position p : o.positions()) {
+            if (p == null || p.time() == null || !times.contains(p.time())) continue;
+            specs.add(String.format(Locale.ROOT, "%s@%.6f,%.6f", f.session(), p.raDegrees(), p.decDegrees()));
+        }
+        return new ArrayList<>(specs);
     }
 
     private static boolean hasMpcContext(Pack pack) {

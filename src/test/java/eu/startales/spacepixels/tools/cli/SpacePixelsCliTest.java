@@ -38,7 +38,7 @@ public class SpacePixelsCliTest {
     private Run run(String... args) {
         ByteArrayOutputStream out = new ByteArrayOutputStream(), err = new ByteArrayOutputStream();
         int code = SpacePixelsCli.execute(args, new PrintStream(out, true, StandardCharsets.UTF_8),
-                new PrintStream(err, true, StandardCharsets.UTF_8));
+                new PrintStream(err, true, StandardCharsets.UTF_8), unused -> null);
         String text = out.toString(StandardCharsets.UTF_8).trim();
         JsonObject json = text.startsWith("{") ? JsonParser.parseString(text).getAsJsonObject() : null;
         return new Run(code, json, err.toString(StandardCharsets.UTF_8));

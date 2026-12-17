@@ -47,8 +47,10 @@ import java.util.regex.Pattern;
  */
 final class LinkedObjects {
     static final String FOLDER = "objects", SUFFIX = ".object.json";
-    /** Where a place comes from: a board's path search, or the user's click. */
-    static final String RECOVERED = "recovered", CLICKED = "clicked";
+    /** Where a place comes from: a board's path search or a search saved by recover, the user's click, or a measurement at a given sky position. */
+    static final String RECOVERED = "recovered", CLICKED = "clicked", MEASURED = "measured";
+    /** The provenance ({@code from}) of places saved by {@code recover --save} and by {@code object --measure}. */
+    static final String RECOVER_FROM = "recover", MEASURE_FROM = "measure";
     /**
      * A search's place is a whole-pixel offset of the predicted path; when its centroid cannot be measured, the
      * offset's rounding (a uniform ±0.5 px, σ 0.29 px) is added to its uncertainty.
@@ -284,8 +286,18 @@ final class LinkedObjects {
      */
     static Map<String, Object> object(Workspace workspace, String name, List<String> keys, File boardFile, String panelId,
                                       boolean clear, boolean linkReports, PrintStream log) throws Exception {
+        return object(workspace, name, keys, boardFile, panelId, List.of(), clear, linkReports, log);
+    }
+
+    /**
+     * As {@link #object(Workspace, String, List, File, String, boolean, boolean, PrintStream)}, also measuring the
+     * places named by {@code --measure <session>@<ra>,<dec>} (see {@link #fromMeasure}).
+     */
+    static Map<String, Object> object(Workspace workspace, String name, List<String> keys, File boardFile, String panelId,
+                                      List<String> measureSpecs, boolean clear, boolean linkReports, PrintStream log) throws Exception {
         ObjectFile object = read(workspace, name);
-        boolean change = clear || !keys.isEmpty() || boardFile != null;
+        boolean hasMeasures = measureSpecs != null && !measureSpecs.isEmpty();
+        boolean change = clear || !keys.isEmpty() || boardFile != null || hasMeasures;
         List<String> skipped = new ArrayList<>();
         if (clear) {
             object.detections.clear();
@@ -301,6 +313,7 @@ final class LinkedObjects {
             if (panelId == null || panelId.isBlank()) throw new CliException(CliException.INVALID_INPUT, "Name the board's panel with --panel <id>.");
             fromBoard(workspace, object, boardFile, panelId, skipped, log);
         }
+        if (hasMeasures) fromMeasure(workspace, object, measureSpecs, skipped, log);
         if (change) {
             if (object.detections.isEmpty()) throw new CliException(CliException.INVALID_INPUT, "An object needs at least one detection (session/report#id).");
             requireDistinctReports(object.detections);
@@ -491,10 +504,19 @@ final class LinkedObjects {
             clickedSessions.add(clicked.session);
             clickedBySession.computeIfAbsent(clicked.session, s -> new ArrayList<>()).add(p);
         }
+        BoardReview.Mark mark = review.marks.get(panel.id);
+        boolean confirmedPanel = mark != null && BoardReview.REAL.equals(mark.mark);
         for (var entry : clickedBySession.entrySet()) {
             String session = entry.getKey();
             List<Place> sessionPlaces = entry.getValue();
-            Visit visit = buildVisit(session, CLICKED, from, panelVerdict(panel, session, CLICKED), sessionPlaces, null, base);
+            String verdict = panelVerdict(panel, session, CLICKED);
+            // A place clicked on a panel the path search did not search, whose cleared centroid reaches the export
+            // signal-to-noise, is a user-confirmed find when the user marked the panel Real.
+            if (confirmedPanel && (Board.NOT_SEARCHED.equals(verdict) || CLICKED.equals(verdict))
+                    && sessionPlaces.stream().anyMatch(p -> p.centroid && p.snr != null && p.snr >= RecoveryReport.EXPORT_SNR)) {
+                verdict = TargetedSearch.FOUND;
+            }
+            Visit visit = buildVisit(session, CLICKED, from, verdict, sessionPlaces, null, base);
             object.visits.add(visit);
         }
 
@@ -539,6 +561,143 @@ final class LinkedObjects {
         }
     }
 
+    /** One {@code --measure} specification: a session and the sky position to measure at, in degrees. */
+    record MeasureSpec(String session, double raDegrees, double decDegrees) {
+        @Override public String toString() {
+            return String.format(java.util.Locale.ROOT, "%s@%.6f,%.6f", session, raDegrees, decDegrees);
+        }
+    }
+
+    /** Parses {@code <session>@<ra>,<dec>} with coordinates in degrees. */
+    static MeasureSpec parseMeasure(String spec) {
+        String text = spec == null ? "" : spec.trim();
+        int at = text.indexOf('@');
+        String[] parts = at > 0 ? text.substring(at + 1).split(",") : new String[0];
+        if (at <= 0 || text.substring(0, at).isBlank() || parts.length != 2) {
+            throw new CliException(CliException.INVALID_INPUT, "--measure is <session>@<ra>,<dec> in degrees, not " + spec);
+        }
+        try {
+            double ra = Double.parseDouble(parts[0].trim()), dec = Double.parseDouble(parts[1].trim());
+            if (!Double.isFinite(ra) || !Double.isFinite(dec) || dec < -90 || dec > 90) throw new NumberFormatException();
+            return new MeasureSpec(text.substring(0, at).trim(), ((ra % 360) + 360) % 360, dec);
+        } catch (NumberFormatException bad) {
+            throw new CliException(CliException.INVALID_INPUT, "--measure is <session>@<ra>,<dec> in degrees, not " + spec);
+        }
+    }
+
+    /**
+     * Takes places measured at given sky positions ({@code <session>@<ra>,<dec>}, repeatable) into the object, for
+     * single- or two-frame recoveries where the object's place is known: the session's plate solution and Gaia plate
+     * correction map the sky position to a pixel of the session's middle frame, and the source there is measured with
+     * the windowed centroid of a board click ({@link BoardFrames#measureAt}), requiring a clear centroid at
+     * signal-to-noise {@value RecoveryReport#EXPORT_SNR} or more within two star widths. Each becomes a place and a
+     * confirmed ({@value TargetedSearch#FOUND}) recovery visit, replacing places and visits measured at a coordinate
+     * in that session; {@code identify --object} then checks the known objects. No board or orbit prediction is used.
+     */
+    private static void fromMeasure(Workspace workspace, ObjectFile object, List<String> specs, List<String> skipped,
+                                    PrintStream log) throws Exception {
+        record Pending(MeasureSpec spec, Place place) { }
+        List<Pending> pending = new ArrayList<>();
+        File base = workspace.root();
+        for (String raw : specs) {
+            MeasureSpec spec = parseMeasure(raw);
+            WorkspaceSession session = workspace.sessions(List.of(spec.session())).getFirst();
+            if (session.prepared() == null) throw new CliException(CliException.NEEDS_OPTION, spec.session() + " is not prepared.");
+            if (object.detections.stream().anyMatch(k -> k.startsWith(spec.session() + "/"))) {
+                skipped.add(spec.session() + ": the object was detected there; its detection is used.");
+                continue;
+            }
+            File folder = BoardFrames.framesFolder(base, spec.session());
+            FitsFileInformation[] files;
+            try (FitsImportService importer = new FitsImportService(folder, null)) { files = importer.readHeaders(); }
+            if (files.length == 0) throw new CliException(CliException.NEEDS_OPTION, spec.session() + " has no prepared frames.");
+            var resolved = WcsSolutionResolver.resolveUncorrected(null, files);
+            var correction = PlateSolutionCorrection.load(folder);
+            var reduction = AstrometricReduction.create(resolved == null ? null : resolved.getTransformer(), correction, files);
+            if (reduction.reduction() == null) throw new CliException(CliException.NEEDS_OPTION, spec.session() + ": " + reduction.problem());
+            FitsFileInformation file = files[files.length / 2];
+            var frameWcs = correction.apply(resolved.getTransformer(), file.getFileName(), file.getSizeWidth(), file.getSizeHeight());
+            double[] pixel = frameWcs.skyToPixel(spec.raDegrees(), spec.decDegrees());
+            if (pixel == null || !Double.isFinite(pixel[0]) || !Double.isFinite(pixel[1])
+                    || pixel[0] < 0 || pixel[1] < 0 || pixel[0] > file.getSizeWidth() - 1 || pixel[1] > file.getSizeHeight() - 1) {
+                throw new CliException(CliException.INVALID_INPUT, "--measure " + spec + " does not lie on " + file.getFileName()
+                        + " of " + spec.session() + ".");
+            }
+            BoardFrames.Measured measured = BoardFrames.measureAt(folder, file.getFileName(), pixel[0], pixel[1],
+                    RecoveryReport.EXPORT_SNR);
+            if (!measured.centroid()) {
+                throw new CliException(CliException.INVALID_INPUT, String.format(java.util.Locale.ROOT,
+                        "--measure %s: no clear centroid in frame %s (signal-to-noise %s, %.0f needed within two star widths).",
+                        spec, file.getFileName(), Double.isNaN(measured.snr()) ? "unmeasurable"
+                                : String.format(java.util.Locale.ROOT, "%.1f", measured.snr()), RecoveryReport.EXPORT_SNR));
+            }
+            double starWidth = BoardFrames.starWidth(BoardFrames.frame(folder, file.getFileName()));
+            List<String> why = new ArrayList<>();
+            Place p = place(workspace, base, spec.session(), file.getFileName(), false, measured.x(), measured.y(), true,
+                    measured.snr(), starWidth, measured.snr(), 0, why);
+            if (p == null) throw new CliException(CliException.NEEDS_OPTION, spec.session() + ": " + String.join("; ", why));
+            p.source = MEASURED;
+            p.from = MEASURE_FROM;
+            pending.add(new Pending(spec, p));
+        }
+        for (Pending item : pending) {
+            String session = item.spec().session();
+            object.places.removeIf(p -> MEASURE_FROM.equals(p.from) && session.equals(p.session));
+            object.visits.removeIf(v -> MEASURE_FROM.equals(v.from) && session.equals(v.session));
+            object.places.add(item.place());
+            object.visits.add(buildVisit(session, MEASURED, MEASURE_FROM, TargetedSearch.FOUND, List.of(item.place()), null, base));
+            log.println(object.name + ": " + session + " measured at " + item.spec() + " (S/N "
+                    + String.format(java.util.Locale.ROOT, "%.1f", item.place().snr) + ", " + item.place().frame + ")");
+        }
+    }
+
+    /**
+     * Saves a clearly found targeted search ({@code recover --save}) as a recovery of the named object: its measured
+     * places along the path as {@value #RECOVERED} places and a confirmed ({@value TargetedSearch#FOUND}) visit with
+     * the sky position and motion of the path for {@code identify --object}. When no sub-stack shows the object
+     * clearly, the search's whole-pixel place is saved (for orbit refinement; it is not exported). Places and visits
+     * saved by {@code recover} for this session before are replaced.
+     *
+     * @return the number of places saved
+     */
+    static int saveRecovery(Workspace workspace, String name, String session, List<Place> measured,
+                            List<Board.StackFrame> path, PrintStream log) throws Exception {
+        ObjectFile object = read(workspace, name);
+        File base = workspace.root();
+        List<Place> saved = new ArrayList<>();
+        if (!measured.isEmpty()) {
+            for (Place p : measured) {
+                p.source = RECOVERED;
+                p.from = RECOVER_FROM;
+                saved.add(p);
+            }
+        } else {
+            if (path == null || path.isEmpty()) {
+                throw new CliException(CliException.INVALID_INPUT, "recover --save: " + session + " has no path to take a place from.");
+            }
+            Board.StackFrame chosen = path.get(path.size() / 2);
+            File folder = BoardFrames.framesFolder(base, session);
+            double starWidth = BoardFrames.starWidth(BoardFrames.frame(folder, chosen.frame));
+            List<String> why = new ArrayList<>();
+            Place p = place(workspace, base, session, chosen.frame, path.size() > 1, chosen.x, chosen.y, false, null,
+                    starWidth, 1, WHOLE_PIXEL_SIGMA, path.stream().map(f -> f.frame).toList(), why);
+            if (p == null) throw new CliException(CliException.INVALID_INPUT, "recover --save: " + session + ": " + String.join("; ", why));
+            p.source = RECOVERED;
+            p.from = RECOVER_FROM;
+            saved.add(p);
+        }
+        object.places.removeIf(p -> RECOVER_FROM.equals(p.from) && session.equals(p.session));
+        object.visits.removeIf(v -> RECOVER_FROM.equals(v.from) && session.equals(v.session));
+        object.places.addAll(saved);
+        object.visits.add(buildVisit(session, RECOVERED, RECOVER_FROM, TargetedSearch.FOUND, saved, path, base));
+        object.places.sort(Comparator.comparing((Place p) -> p.time));
+        object.visits.sort(Comparator.comparing((Visit v) -> v.timeMillis == null ? Long.MAX_VALUE : v.timeMillis)
+                .thenComparing(v -> v.session == null ? "" : v.session));
+        write(workspace, object);
+        log.println(name + ": saved " + saved.size() + " recovered place" + (saved.size() == 1 ? "" : "s") + " in " + session);
+        return saved.size();
+    }
+
     /** Verdict recorded on the board panel for {@code session}, or {@code fallback} when absent. */
     private static String panelVerdict(Board.Panel panel, String session, String fallback) {
         if (panel.sessions != null) {
@@ -552,7 +711,7 @@ final class LinkedObjects {
     }
 
     /** Builds session-level recovery evidence for a board visit from its places and optional path along the frames. */
-    private static Visit buildVisit(String session, String source, String from, String verdict,
+    static Visit buildVisit(String session, String source, String from, String verdict,
                                     List<Place> places, List<Board.StackFrame> path, File base) {
         Visit v = new Visit();
         v.session = session;
@@ -672,13 +831,13 @@ final class LinkedObjects {
      * mid-exposure time and sky position, and an uncertainty from the star width and the signal-to-noise used, with
      * {@code extraPixels} added in quadrature. Null (with the reason in {@code skipped}) when it cannot be reduced.
      */
-    private static Place place(Workspace workspace, File base, String session, String frame, boolean stack, double x, double y, boolean centroid,
+    static Place place(Workspace workspace, File base, String session, String frame, boolean stack, double x, double y, boolean centroid,
                                Double measuredSnr, double starWidth, double snr, double extraPixels, List<String> skipped) throws Exception {
         return place(workspace, base, session, frame, stack, x, y, centroid, measuredSnr, starWidth, snr, extraPixels, List.of(), skipped);
     }
 
     /** Overload preserving constituent sub-stack frame names so stacked midpoint and total exposure are reduced via {@code observeStack}. */
-    private static Place place(Workspace workspace, File base, String session, String frame, boolean stack, double x, double y, boolean centroid,
+    static Place place(Workspace workspace, File base, String session, String frame, boolean stack, double x, double y, boolean centroid,
                                Double measuredSnr, double starWidth, double snr, double extraPixels, List<String> stackFrames,
                                List<String> skipped) throws Exception {
         File folder = BoardFrames.framesFolder(base, session);

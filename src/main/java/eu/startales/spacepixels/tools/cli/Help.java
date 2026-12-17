@@ -16,7 +16,10 @@ final class Help {
                       data-quality masks, if any, in a dq_masks folder inside it. Saves spacepixels_workspace.json
                       there with the site (from your SpacePixels settings unless given), the profile (your saved
                       profile unless given) and the smallest session to detect on (6 frames unless given), then lists
-                      the sessions as 'inventory' does. Running it again changes only the settings given.""";
+                      the sessions as 'inventory' does. Running it again changes only the settings given. When an IAU
+                      code is given without coordinates, the code's own place is looked up from JPL Horizons (or a
+                      saved site with that code when offline); your own site's coordinates are never copied to
+                      another code, and your SpacePixels settings are not changed.""";
             case "inventory": return """
                     inventory [--workspace <folder>]
                       Lists every session: its frames (time span, exposure, filter, detector, field centre), masks,
@@ -127,17 +130,23 @@ final class Help {
                       adds a linked object's detections and its measured places on other nights (see 'object'), each
                       weighted by its uncertainty, and lists how far each place lies from the orbit.""";
             case "object": return """
-                    object <name> [<session/report#id>...] [--board <name> --panel <id>] [--link-reports] [--clear]
-                           [--workspace <folder>]
+                    object <name> [<session/report#id>...] [--board <name> --panel <id>] [--measure <session>@<ra>,<dec>]...
+                           [--link-reports] [--clear] [--workspace <folder>]
                       A linked object kept as objects/<name>.object.json in the workspace: the detections that make it
                       (at most one detection per report) and its measured places on nights without a detection, which
                       orbit, coverage, recover and board take with --object. Adds the detections named; with a board panel,
                       the panel's objects, the places the user clicked in its cut-outs and, in the other sessions where
                       the path search found the object, the place found, measured with the centroid a click uses (on the
-                      stack along the orbit when there is one), recording visit-level recovery evidence. Places and visits
-                      taken from that panel before are replaced; a possible find is taken only when clicked. --link-reports
-                      writes symmetric multi-night links (linked_nights.json) beside each detection report so the Asteroids
-                      & Comets window shows the same links. --clear empties the object first. Lists the object.""";
+                      stack along the orbit when there is one), recording visit-level recovery evidence. A place clicked
+                      on a panel marked Real for a session the search did not search, with a clear centroid at
+                      signal-to-noise 5 or more, counts as found. Places and visits taken from that panel before are
+                      replaced; a possible find is taken only when clicked. With --measure (repeatable), measures the
+                      source at the given ICRS position (degrees) in the session's middle frame with the same windowed
+                      centroid, requiring a clear centroid at signal-to-noise 5 or more within two star widths, and
+                      records it as a found recovery visit (no board or orbit prediction is used), replacing places and
+                      visits measured at a coordinate in that session. --link-reports writes symmetric multi-night links
+                      (linked_nights.json) beside each detection report so the Asteroids & Comets window shows the same
+                      links. --clear empties the object first. Lists the object.""";
             case "coverage": return """
                     coverage [<session/report#id>...] [--object <name>] [--sessions <name,name,...>] [--workspace <folder>]
                       Fits one orbit to the named objects and says which frames of the sessions (all unless named)
@@ -147,7 +156,7 @@ final class Help {
                       frames, unavailable uncertainty ensemble, or too many motions), with the planner's refusal.""";
             case "recover": return """
                     recover [<session/report#id>...] [--object <name>] --session <name> [--radius <arcsec> | --whole-ellipse]
-                            [--workspace <folder>]
+                            [--save] [--workspace <folder>]
                       Looks for the named objects along their joint orbit in a session where they were not detected:
                       the frames' star-free residuals are added along the predicted path at every offset within the
                       prediction's 3σ uncertainty ellipse + 3" (up to 3′; beyond, it is not searched), following
@@ -156,7 +165,10 @@ final class Help {
                       where it lies on the frames (less sensitive: more places tried). The same search runs at up to four control places
                       beside the searched region. Gives the signal-to-noise, the controls', the offset and the position
                       found; found at 5 or more and 2 above every control, possible at 4 and 1 above (when no control
-                      fits beside the region, the best other peak in it stands in; at most possible without either). Where found, measures it in up to 3 sub-stacks along the motion followed.""";
+                      fits beside the region, the best other peak in it stands in; at most possible without either). Where found, measures it in up to 3 sub-stacks along the motion followed. With --save (needs --object),
+                      a clearly found recovery is saved into objects/<name>.object.json as a found recovery visit and its
+                      measured places, replacing places and visits saved by recover for that session before; anything
+                      less than found fails without saving.""";
             case "stamps": return """
                     stamps [<session>...] --ids <id,id,...> [--report <detections folder>] [--size <pixels>]
                            [--workspace <folder>]

@@ -71,7 +71,7 @@ public class F55CliIdentificationEvidenceTest {
             PlateSolutionCorrection corr = writeCorrection(sessionDir.toFile(), header);
             File reportFolder = writeReport(sessionDir.toFile(), files);
 
-            Workspace workspace = Workspace.create(root, "W84", "", "", "", null, 3);
+            Workspace workspace = Workspace.create(root, "W84", "-30.17", "-70.81", "2207", null, 3);
             WorkspaceSession session = workspace.sessions(List.of("2026-04-08_field")).getFirst();
             PrintStream quiet = new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8);
 

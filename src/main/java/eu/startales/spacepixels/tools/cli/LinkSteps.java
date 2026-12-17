@@ -383,6 +383,19 @@ final class LinkSteps {
      */
     static Map<String, Object> recover(Workspace workspace, Target target, WorkspaceSession session, Double radiusArcsec,
                                        boolean wholeEllipse, PrintStream log) throws Exception {
+        return recover(workspace, target, session, radiusArcsec, wholeEllipse, false, log);
+    }
+
+    /**
+     * As {@link #recover(Workspace, Target, WorkspaceSession, Double, boolean, PrintStream)}; with {@code save}, a
+     * clearly found result is saved into the {@code --object} object file as a recovered visit and its measured places
+     * ({@link LinkedObjects#saveRecovery}), so no board is needed to keep it. Anything else is refused.
+     */
+    static Map<String, Object> recover(Workspace workspace, Target target, WorkspaceSession session, Double radiusArcsec,
+                                       boolean wholeEllipse, boolean save, PrintStream log) throws Exception {
+        if (save && (target.object() == null || target.object().isBlank())) {
+            throw new CliException(CliException.NEEDS_OPTION, "recover --save needs --object <name> so the recovered places are saved in that object's file.");
+        }
         if (session.prepared() == null) throw new CliException(CliException.NEEDS_OPTION, session.name() + " is not prepared.");
         var joint = observations(workspace, target, log);
         OrbitDetermination.Solution solution = OrbitDetermination.fitSited(joint);
@@ -398,7 +411,7 @@ final class LinkSteps {
         if (onPath.excluded() > 0) out.put("framesExcluded", onPath.excluded());
         if (r.area() == null) {
             out.put("verdict", r.verdict());
-            return out;
+            return savedOnly(out, save, session, r.verdict());
         }
         Map<String, Object> area = new LinkedHashMap<>();
         area.put("semiMajorArcsec", WorkspaceSession.round(r.area().semiMajorArcsec()));
@@ -410,7 +423,7 @@ final class LinkSteps {
         if (r.beyondLimit()) out.put("beyondSearchLimit", true);
         out.put("uncertaintySemiMajorArcsec", WorkspaceSession.round(r.uncertaintyArcsec()));
         out.put("starWidthPixels", WorkspaceSession.round(r.starWidthPixels()));
-        if (r.snr() == null) { out.put("verdict", r.verdict()); return out; }
+        if (r.snr() == null) { out.put("verdict", r.verdict()); return savedOnly(out, save, session, r.verdict()); }
         out.put("snr", WorkspaceSession.round(r.snr()));
         out.put("offsetArcsec", WorkspaceSession.round(r.offsetArcsec()));
         out.put("controlSnr", r.controlSnr().stream().map(WorkspaceSession::round).toList());
@@ -442,6 +455,22 @@ final class LinkSteps {
             var measured = LinkedObjects.measure(workspace, workspace.root(), session.name(), path, skipped);
             out.put("measurements", measured.stream().map(LinkedObjects::describe).toList());
             if (!skipped.isEmpty()) out.put("skipped", skipped);
+            if (save) {
+                savedOnly(out, true, session, r.verdict());
+                out.put("saved", true);
+                out.put("savedPlaces", LinkedObjects.saveRecovery(workspace, target.object(), session.name(), measured, path, log));
+            }
+        }
+        return out;
+    }
+
+    /** With {@code save}, only a clearly found recovery may be saved; anything else is refused. */
+    private static Map<String, Object> savedOnly(Map<String, Object> out, boolean save, WorkspaceSession session, String verdict) {
+        if (!save) return out;
+        out.put("saved", false);
+        if (!TargetedSearch.FOUND.equals(verdict)) {
+            throw new CliException(CliException.INVALID_INPUT, "recover --save: " + session.name() + ": " + verdict
+                    + "; only a clearly found recovery is saved.");
         }
         return out;
     }

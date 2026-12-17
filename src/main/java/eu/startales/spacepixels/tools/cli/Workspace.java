@@ -5,8 +5,10 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonParseException;
 import eu.startales.spacepixels.config.AppConfig;
 import eu.startales.spacepixels.config.ApplicationSettings;
+import eu.startales.spacepixels.config.ObservingSites;
 import eu.startales.spacepixels.config.SpacePixelsDetectionProfile;
 import eu.startales.spacepixels.config.SpacePixelsDetectionProfileIO;
+import eu.startales.spacepixels.solarsystem.SolarSystemClient;
 import eu.startales.spacepixels.util.StagedFile;
 
 import java.io.File;
@@ -59,23 +61,75 @@ public final class Workspace {
     /** The saved settings (read-only use outside this package). */
     Settings settings() { return settings; }
 
+    /** Resolves an observatory code's coordinates to a station with a place on the sky, or null when unavailable. */
+    @FunctionalInterface
+    interface StationLookup {
+        /** The station for an IAU code, or null when the code is unknown or cannot be resolved now. */
+        SolarSystemClient.Station lookup(String code);
+    }
+
+    /** JPL Horizons station lookup; an unknown or unreachable code resolves to null. */
+    static SolarSystemClient.Station lookUpStation(String code) {
+        try {
+            return new SolarSystemClient().station(code);
+        } catch (IOException | InterruptedException unavailable) {
+            if (unavailable instanceof InterruptedException) Thread.currentThread().interrupt();
+            return null;
+        }
+    }
+
     /**
      * Creates the workspace file in {@code root}, with the site of the application settings unless given, and
-     * returns it; an existing workspace keeps the settings not given.
+     * returns it; an existing workspace keeps the settings not given. When an observatory code is given without
+     * coordinates of its own (a new workspace for another observatory, or a changed code), the code's place is looked
+     * up from JPL Horizons, or from a saved site with that same code when offline; another site's coordinates are
+     * never copied and the user's application settings are never changed.
      */
     static Workspace create(File root, String code, String latitude, String longitude, String altitude, String profile,
                             Integer minimumFrames) throws IOException {
+        return create(root, code, latitude, longitude, altitude, profile, minimumFrames, Workspace::lookUpStation);
+    }
+
+    /** As {@link #create(File, String, String, String, String, String, Integer)}, with {@code stationLookup} for the code's place. */
+    static Workspace create(File root, String code, String latitude, String longitude, String altitude, String profile,
+                            Integer minimumFrames, StationLookup stationLookup) throws IOException {
         if (!root.isDirectory()) throw new CliException(CliException.INVALID_INPUT, "Not a folder: " + root);
         File file = new File(root, FILE_NAME);
-        Settings s = file.isFile() ? read(file) : new Settings();
-        if (!file.isFile()) {
-            AppConfig app = ApplicationSettings.loadDefault().getConfig();
+        boolean fresh = !file.isFile();
+        Settings s = fresh ? new Settings() : read(file);
+        AppConfig app = ApplicationSettings.loadDefault().getConfig();
+        String ownCode = app.observatoryCode == null ? "" : app.observatoryCode.trim();
+        String previousCode = fresh || s.observatoryCode == null ? "" : s.observatoryCode.trim();
+        if (fresh) {
             s.observatoryCode = app.observatoryCode;
             s.latitude = app.siteLat;
             s.longitude = app.siteLong;
             s.altitude = app.siteAltitude;
         }
         if (code != null) s.observatoryCode = code;
+        boolean codeGiven = code != null && !code.trim().isEmpty();
+        if (codeGiven && !code.trim().equalsIgnoreCase(fresh ? ownCode : previousCode)) {
+            // The user's own site coordinates belong to the user's own code only: start without them and resolve
+            // the given code's own place, unless coordinates were given explicitly.
+            s.latitude = "";
+            s.longitude = "";
+            s.altitude = "";
+            if (blank(latitude) || blank(longitude)) {
+                SolarSystemClient.Station station = stationLookup == null ? null : stationLookup.lookup(code.trim());
+                if (station != null) {
+                    if (blank(latitude)) s.latitude = number(station.latitudeDeg());
+                    if (blank(longitude)) s.longitude = number(station.longitudeDeg());
+                    if (blank(altitude)) s.altitude = number(station.altitudeMeters());
+                } else {
+                    ObservingSites.Site saved = savedSite(app, code.trim());
+                    if (saved != null) {
+                        if (blank(latitude)) s.latitude = saved.siteLat == null ? "" : saved.siteLat.trim();
+                        if (blank(longitude)) s.longitude = saved.siteLong == null ? "" : saved.siteLong.trim();
+                        if (blank(altitude)) s.altitude = saved.siteAltitude == null ? "" : saved.siteAltitude.trim();
+                    }
+                }
+            }
+        }
         if (latitude != null) s.latitude = latitude;
         if (longitude != null) s.longitude = longitude;
         if (altitude != null) s.altitude = altitude;
@@ -84,6 +138,24 @@ public final class Workspace {
         Workspace workspace = new Workspace(root.getAbsoluteFile(), s);
         workspace.save();
         return workspace;
+    }
+
+    private static boolean blank(String value) {
+        return value == null || value.isBlank();
+    }
+
+    /** A decimal coordinate as stored in the workspace file, without exponent notation. */
+    private static String number(double value) {
+        return Double.isFinite(value) ? java.math.BigDecimal.valueOf(value).stripTrailingZeros().toPlainString() : "";
+    }
+
+    /** A saved observing site of the application settings with the given observatory code, or null. */
+    private static ObservingSites.Site savedSite(AppConfig app, String code) {
+        if (app.observingSites == null) return null;
+        for (ObservingSites.Site site : app.observingSites) {
+            if (site != null && site.observatoryCode != null && code.equalsIgnoreCase(site.observatoryCode.trim())) return site;
+        }
+        return null;
     }
 
     /** The workspace whose file is in {@code start} or one of its parents. */

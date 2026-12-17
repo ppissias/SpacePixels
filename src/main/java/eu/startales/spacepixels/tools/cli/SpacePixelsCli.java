@@ -31,7 +31,7 @@ public final class SpacePixelsCli {
     /** Version of the JSON output's layout. */
     static final int SCHEMA_VERSION = 1;
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().serializeNulls().create();
-    private static final Set<String> FLAGS = Set.of("html", "data-only", "again", "help", "keep-intermediates", "measure-faint-movers", "refresh", "all-pairs", "all-observations", "one-object", "check-schema", "no-magnitudes", "no-video", "no-pdf", "no-find-orb", "no-stack", "no-search", "include", "clear", "whole-ellipse", "link-reports", "all", "stack", "sub-stacks");
+    private static final Set<String> FLAGS = Set.of("html", "data-only", "again", "help", "keep-intermediates", "measure-faint-movers", "refresh", "all-pairs", "all-observations", "one-object", "check-schema", "no-magnitudes", "no-video", "no-pdf", "no-find-orb", "no-stack", "no-search", "include", "clear", "whole-ellipse", "link-reports", "all", "stack", "sub-stacks", "save");
 
     /** Not instantiated. */
     private SpacePixelsCli() { }
@@ -48,6 +48,11 @@ public final class SpacePixelsCli {
 
     /** Runs one command, writing its JSON to {@code out} and progress to {@code log}; returns the exit code. */
     static int execute(String[] args, PrintStream out, PrintStream log) {
+        return execute(args, out, log, Workspace::lookUpStation);
+    }
+
+    /** As {@link #execute(String[], PrintStream, PrintStream)}, with the observatory-code lookup {@code init} uses. */
+    static int execute(String[] args, PrintStream out, PrintStream log, Workspace.StationLookup stationLookup) {
         Arguments a;
         try {
             args = withArgumentFiles(args);
@@ -70,7 +75,7 @@ public final class SpacePixelsCli {
         Map<String, Object> document = start(a.command);
         int code;
         try {
-            code = run(a, document, log);
+            code = run(a, document, log, stationLookup);
         } catch (CliException failure) {
             document.put("problem", failure.getMessage());
             code = failure.exitCode();
@@ -159,12 +164,12 @@ public final class SpacePixelsCli {
         return wrong.exitCode();
     }
 
-    private static int run(Arguments a, Map<String, Object> document, PrintStream log) throws Exception {
+    private static int run(Arguments a, Map<String, Object> document, PrintStream log, Workspace.StationLookup stationLookup) throws Exception {
         if (a.command.equals("init")) {
             if (a.positional.size() != 1) throw new CliException(CliException.INVALID_INPUT, "init needs the workspace's root folder.");
             Integer minimum = a.integer("min-frames", null);
             Workspace workspace = Workspace.create(new File(a.positional.get(0)), a.option("site"), a.option("latitude"),
-                    a.option("longitude"), a.option("altitude"), a.option("profile"), minimum);
+                    a.option("longitude"), a.option("altitude"), a.option("profile"), minimum, stationLookup);
             return inventory(workspace, document);
         }
         Workspace workspace = isDirectCommand(a) ? null : Workspace.find(new File(a.option("workspace") == null ? "." : a.option("workspace")));
@@ -284,7 +289,7 @@ public final class SpacePixelsCli {
                 Double radius = a.number("radius", null);
                 if (radius != null && a.flag("whole-ellipse")) throw new CliException(CliException.INVALID_INPUT, "Give --radius or --whole-ellipse, not both.");
                 document.putAll(LinkSteps.recover(workspace, LinkedObjects.target(workspace, a.positional, a.option("object")), target, radius,
-                        a.flag("whole-ellipse"), log));
+                        a.flag("whole-ellipse"), a.flag("save"), log));
                 return CliException.OK;
             }
             case "stamps": {
@@ -300,7 +305,7 @@ public final class SpacePixelsCli {
                 if (a.positional.isEmpty()) throw new CliException(CliException.INVALID_INPUT, "object needs the object's name.");
                 File board = a.option("board") == null ? null : BoardSteps.file(workspace, a.option("board"));
                 document.putAll(LinkedObjects.object(workspace, a.positional.getFirst(), a.positional.subList(1, a.positional.size()),
-                        board, a.option("panel"), a.flag("clear"), a.flag("link-reports"), log));
+                        board, a.option("panel"), a.values("measure"), a.flag("clear"), a.flag("link-reports"), log));
                 return CliException.OK;
             }
             case "evidence": {
