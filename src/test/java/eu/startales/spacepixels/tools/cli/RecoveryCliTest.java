@@ -150,7 +150,7 @@ public class RecoveryCliTest {
             assertTrue(appFile.isFile());
             byte[] appBefore = Files.readAllBytes(appFile.toPath());
 
-            var station = new SolarSystemClient.Station("W84", "Cerro Tololo-DECam", -70.8064, -30.1695802, 2211.12);
+            var station = new SolarSystemClient.Station("W84", "Cerro Tololo-DECam", -70.8064, -30.1695802, 1000 * 2.21112);
             int[] lookups = {0};
             Workspace.StationLookup online = code -> { lookups[0]++; return "W84".equals(code) ? station : null; };
             File fresh = temporary.newFolder("ws_online");

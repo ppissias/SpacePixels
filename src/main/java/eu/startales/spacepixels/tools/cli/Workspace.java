@@ -144,9 +144,10 @@ public final class Workspace {
         return value == null || value.isBlank();
     }
 
-    /** A decimal coordinate as stored in the workspace file, without exponent notation. */
+    /** A decimal coordinate as stored in the workspace file, rounded to 8 decimals and without exponent notation. */
     private static String number(double value) {
-        return Double.isFinite(value) ? java.math.BigDecimal.valueOf(value).stripTrailingZeros().toPlainString() : "";
+        return Double.isFinite(value) ? java.math.BigDecimal.valueOf(value)
+                .setScale(8, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString() : "";
     }
 
     /** A saved observing site of the application settings with the given observatory code, or null. */
