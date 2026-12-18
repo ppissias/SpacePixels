@@ -552,7 +552,7 @@ tasks.register('verifyApplicationDistribution') {
     }
 }
 
-// The isolated API consumer build runs when the Central bundle is prepared (bundleCentralPortal), not on every check.
+// The isolated API consumer build (apiConsumerTest) runs in releaseCheck (gradle/release-check.gradle), not on every check.
 tasks.named('check') {
     dependsOn tasks.named('verifyApiPublication'), tasks.named('verifyDesktopArchive'),
             tasks.named('verifyApplicationDistribution')

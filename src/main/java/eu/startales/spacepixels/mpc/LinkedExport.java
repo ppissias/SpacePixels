@@ -19,7 +19,7 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * How the nights of one object go into an MPC file: the one rule the Asteroids & Comets window and the command line's
+ * How the nights of one object go into an MPC file: the one rule the Asteroids &amp; Comets window and the command line's
  * {@code export} share. A designation from the MPC names the object on every night, and each night is then sent on its
  * own; an object identified on one of its nights is reported by that identification; an unidentified object's nights
  * that were not marked submitted go into one tracklet under the earliest night's tracklet ID, because the MPC gives
