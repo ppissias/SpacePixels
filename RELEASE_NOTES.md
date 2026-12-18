@@ -3,6 +3,13 @@
 <!-- root-toc:start -->
 ## Contents
 
+- [2026.12-02](#202612-02)
+  - [Evidence packs](#evidence-packs)
+  - [Reporting to the MPC](#reporting-to-the-mpc)
+  - [Command line](#command-line)
+  - [Fixes](#fixes)
+  - [Libraries](#libraries)
+  - [Upgrading to 2026.12-02](#upgrading-to-202612-02)
 - [2026.12-01](#202612-01)
   - [Identify all and the asteroid filter](#identify-all-and-the-asteroid-filter)
   - [Reporting to the MPC, follow-up and recovery](#reporting-to-the-mpc-follow-up-and-recovery)
@@ -16,8 +23,8 @@
   - [One detection run for the window, the API and the command line](#one-detection-run-for-the-window-the-api-and-the-command-line)
   - [Faint movers and trailed faint movers](#faint-movers-and-trailed-faint-movers)
   - [Animations and live progress](#animations-and-live-progress)
-  - [Fixes](#fixes)
-  - [Libraries](#libraries)
+  - [Fixes](#fixes-1)
+  - [Libraries](#libraries-1)
   - [Upgrading to 2026.12-01](#upgrading-to-202612-01)
 - [2026.11-05](#202611-05)
   - [Built-in orbit solver and 3D orbit viewer](#built-in-orbit-solver-and-3d-orbit-viewer)
@@ -38,7 +45,7 @@
   - [Detection and the faint-mover search](#detection-and-the-faint-mover-search)
   - [Import, plate solving and preparation](#import-plate-solving-and-preparation)
   - [Astrometry settings and the main window](#astrometry-settings-and-the-main-window)
-  - [Fixes](#fixes-1)
+  - [Fixes](#fixes-2)
   - [Acknowledgements](#acknowledgements)
   - [Upgrading and API changes](#upgrading-and-api-changes)
 - [2026.11-01](#202611-01)
@@ -54,24 +61,102 @@
   - [Detection changes](#detection-changes)
   - [Import](#import)
   - [The settings tab and the application](#the-settings-tab-and-the-application)
-  - [Fixes](#fixes-2)
+  - [Fixes](#fixes-3)
   - [Upgrading and API changes](#upgrading-and-api-changes-2)
 - [2026.10-02](#202610-02)
   - [Highlights](#highlights-2)
   - [Detection changes](#detection-changes-1)
   - [Variable-star photometry](#variable-star-photometry)
   - [The report and application](#the-report-and-application)
-  - [Fixes](#fixes-3)
+  - [Fixes](#fixes-4)
   - [Upgrading and API changes](#upgrading-and-api-changes-3)
 - [2026.10-01](#202610-01)
   - [Highlights](#highlights-3)
   - [The report](#the-report)
   - [The application](#the-application)
   - [Detection changes](#detection-changes-2)
-  - [Fixes](#fixes-4)
+  - [Fixes](#fixes-5)
   - [Upgrading](#upgrading)
   - [Under the hood](#under-the-hood)
 <!-- root-toc:end -->
+
+## 2026.12-02
+
+This release gets an object's case ready to send: to the people whose frames it comes from, and to the MPC. The **Asteroids & Comets** window and `spacepixels-cli evidence` now build the same evidence pack. A pack shows how every night holds up, where every position comes from and how accurate the astrometry is on known asteroids, and anyone can reproduce it from the archive frames. MPC files carry magnitudes measured per filter and leave weak sub-stacks out. Detection engine: **JTransient 1.1.5**. Plate solving: **JPlateSolve 1.0.4**.
+
+### Evidence packs
+
+- **One pack from the window and the command line.** **Export evidence pack…** in **Asteroids & Comets** and `spacepixels-cli evidence` now build an object's evidence in one shared place. The window's pack gains what only the command line's had:
+  - pictures along the orbit;
+  - each night's program and observers;
+  - the known-object and ITF checks;
+  - filters and magnitudes.
+
+  The pack covers every exportable linked night of each ticked object, unless **This night only** is ticked, and the window shows its progress while the pack is built. [Asteroids & Comets](MANUAL.md#asteroids--comets) · [evidence](CLI.md#evidence)
+- **How each night found along the orbit holds up.** A night where the object was not detected, but found by searching the path predicted from the other nights, gets its own part of the pack:
+  - the search again, from the detected nights alone, with the signal-to-noise of the place found and of every control place;
+  - a picture of the frames stacked along the motion at the place found, beside each control place;
+  - the night's positions against an orbit fitted without that night.
+- **One labelled picture per reported sub-stack.** Each position measured on a sub-stack has its own picture, made from that sub-stack's frames stacked along the motion and labelled with its time, signal-to-noise, frame count and filter.
+- **Where every position comes from.** A **Position provenance** table, with the same columns added to the positions CSV, gives each reported position:
+  - its filter;
+  - its own centroid signal-to-noise;
+  - whether it is a single frame or a sub-stack of how many frames;
+  - the original FITS files with their `DATE-OBS`.
+
+  Preparation keeps the original file name (`SPORIGIN`) so the names survive conversion.
+- **Absolute astrometry on known asteroids.** Under **Checks**, a table per dataset compares the positions of known asteroids, measured the same way, with JPL Horizons: mean and RMS, single frames and sub-stacks apart. `evidence --offsets` takes the results of the new `offsets` command. Without it, as in the window, the table comes from the session's saved predictions.
+- **The checks say what was checked.** The known-object and ITF lines name:
+  - the services asked;
+  - the search radius and magnitude limit;
+  - the dates of the checks and the ITF snapshot;
+  - any service that did not answer.
+- **Reproducible packs.** Each pack names the SpacePixels version and git commit, carries each session's detection settings and the workspace's `mpc_context.json` under `settings/`, and lists SHA-256 checksums of its files. A `REPRODUCE.txt` gives, step by step:
+  - the workspace layout;
+  - the archive frames to download, with per-session manifests under `manifests/`;
+  - the 16-bit preparation;
+  - every `spacepixels-cli` command that leads back to the same pack.
+
+  `evidence --reproduce <file>` adds dataset-specific notes. [evidence](CLI.md#evidence)
+- **3D orbit views.** Packs show the orbit in perspective, from above the ecliptic and edge-on, with the cloud of possible orbits. When Find_Orb is installed, they also show its orbit and elements (`--find-orb`, `--no-find-orb`).
+
+### Reporting to the MPC
+
+- **Weak sub-stacks stay out of MPC files.** A faint mover's saved sub-stack below signal-to-noise 5, or with no detection, no longer reaches the ADES file from `spacepixels-cli export`, and no longer blocks the window's file. It is left out, ticked or not, with a note naming it, on this night and every linked night. [Reporting to the MPC](MANUAL.md#reporting-to-the-minor-planet-center)
+- **Magnitudes in the window's MPC file.** **Asteroids & Comets** now adds the same Gaia G magnitudes as `spacepixels-cli export`. The file is shown at once, and the magnitudes are measured in the background ("Measuring magnitudes…"). **Copy**, **Save**, **Test with the MPC** and **Export evidence pack** ask whether to wait for them. A line under the file says how many positions have a magnitude.
+- **Magnitudes measured with the whole night.** An object's magnitudes on a night are measured together with all its reportable positions of that night, so leaving a position out no longer changes the others (by up to 0.4 mag before). Each magnitude names the filter it was measured through. Medians are given per filter, and an object's colour (such as r − i) comes from two filters at most 20 minutes apart.
+- **No magnitudes for a colour no asteroid has.** When an object's r − i lies more than three of its uncertainties outside the colours of asteroids (+0.10 to +0.25), its magnitudes stay out of the ADES file, with the reason in the notes and the evidence pack.
+- **Same-night visits in several filters or sessions.** Archival recoveries split over several sessions of one night, including single-frame sessions in different filters, are exported, checked and shown as one night.
+
+### Command line
+
+- **`offsets`** compares the positions of every known asteroid that has a JPL Horizons orbit with Horizons, for the sessions named: offsets, mean and RMS, single frames and, with `--sub-stacks`, sub-stacks. It writes nothing. [offsets](CLI.md#offsets)
+- **Recovering a night without a board.**
+  - `recover --save` saves a clearly found search into the object file as a found visit.
+  - `object --measure <session>@<ra>,<dec>` measures the object at a known sky position on a one- or two-frame visit. It needs a clear centroid at signal-to-noise 5 or more.
+  - `object --board` counts a clear click on a panel marked Real as found.
+
+  [recover](CLI.md#recover) · [object](CLI.md#object)
+- **`identify --object <name> --again`** checks visits again that already have a clean known-object check.
+- **`init --site <code>`** looks up the observatory code's own place from JPL Horizons (or a saved site with that code when offline), instead of copying your site's coordinates. [init](CLI.md#init)
+
+### Fixes
+
+- **Plate corrections no longer overfit sparse fields.** On aligned sessions with few stars, the plate correction counted the same star once per frame when choosing the polynomial's order. A cubic fit could then follow saturated or blended stars and bend into star-poor corners (+0.30″ on one survey CCD). The order is now chosen by cross-validation over distinct stars, with at least three stars per coefficient. Saturated and extended sources are left out, sparse fields fetch Gaia stars to G 20, and header solutions better than 0.5 pixel are still corrected when they are worse than 0.25 pixel. On 16 sessions of a large survey camera, the known-asteroid RMS on the worst CCD fell from 0.22″ to 0.10″.
+- **No observation from a zero signal-to-noise.** A sub-stack measured with signal-to-noise zero or less is no detection and no longer gives a position.
+- **Looked-up site coordinates** are written without floating-point noise (`2211.12`, not `2211.1200000000003`).
+
+### Libraries
+
+- **Libraries.** This release uses **JTransient 1.1.5**, which measures a sub-stack's signal-to-noise in a tighter aperture, so more faint sub-stacks reach 5 and can be reported. It also uses **JPlateSolve 1.0.4**, where ASTAP retries with fixed downsampling when automatic downsampling finds no solution on a large frame.
+
+### Upgrading to 2026.12-02
+
+- **Exported files can differ.** Re-exporting an object can give different MPC files than 2026.12-01:
+  - weak sub-stacks are now left out;
+  - magnitudes come from the whole night;
+  - more faint sub-stacks count as clear with JTransient 1.1.5.
+- **Plate corrections.** A plate correction saved by an earlier version stays in use. **Fetch Sky Catalogue** fits it again with the new rules.
 
 ## 2026.12-01
 
