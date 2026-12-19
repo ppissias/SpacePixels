@@ -8,7 +8,7 @@ A request is a proposal until the maintainer decides on it. A settled choice is 
 |---|---|---|
 | [F04](#f04-command-line-for-asteroid-searches-by-ai-agents) | Command line for asteroid searches by AI agents | Stages 1–3 (22 commands, incl. `object --link-reports`, `quality`, `tune`, `profile`, `sky`, `sources`) implemented (2026-12-09); `picture`, `masks`, lock file, extra `objects` flags and `--progress json` deferred until needed |
 | [F09](#f09-consolidated-super-report-for-iterative-runs) | Consolidated "super report" for iterative runs | Retained for future work; matching and evidence-selection policy to be proposed |
-| [F23](#f23-fixed-camera-and-all-sky-sequence-analysis) | Fixed-camera and all-sky sequence analysis | Decided 2026-12-19: generic camera, all standard formats including camera raw, camera pixels, a separate mode; all Java (own raw readers proposed); sample nights found; first raw formats and first-version surface to decide |
+| [F23](#f23-fixed-camera-and-all-sky-sequence-analysis) | Fixed-camera and all-sky sequence analysis | Decided 2026-12-19: generic camera, camera pixels, a separate mode, no camera raw (FITS, XISF and TIFF), star motion and star shape learned from the frames; sample nights found; JPEG and first-version surface to decide |
 | [F24](#f24-calibrated-magnitudes-for-variable-stars) | Calibrated magnitudes for variable stars | Reviewed 2026-11-03; estimated-G scope proposed, implementation deferred |
 | [F34](#f34-moving-object-light-curves-and-rotation-periods) | Moving-object light curves and rotation periods | Light curves shipped (F33 stage 5 + JTransient MP-1); rotation-period search remains open (F33 retired) |
 | [F35](#f35-raw-colour-frames-in-the-viewers) | Raw colour frames in the viewers | Left for later (2026-11-24); the rest of the Bayer-metadata request is implemented |
@@ -100,7 +100,7 @@ Basic iterative detection is implemented: independent runs over growing subsets 
 
 **Decision (made, 2026-12-19):** the maintainer's answers to the open questions:
 - Camera: "I would not like to have a specific camera or lens in mind it should be generic."
-- Formats: "I'm terms of format, I would like to have all standard formats including Nikon and canon raw files."
+- Formats: "I'm terms of format, I would like to have all standard formats including Nikon and canon raw files." (Raw files were dropped later the same day; see below.)
 - Timestamps: "I do not know the answer. We can assume something when this information is missing."
 - Coordinates: "Yes camera pixels are more than enough!"
 - Purpose: "The main purpose of the feature is to identify streaks , meteors and anything transients."
@@ -108,31 +108,35 @@ Basic iterative detection is implemented: independent runs over growing subsets 
 
 **Decision (made, 2026-12-19):** on reading raw files: "We exclude native libraries, so it should be all Java. It should be all Java libraries, and I'm not sure if there are any Java libraries available for reading Canon and Nikon RAW files."
 
-**What these decisions resolve.**
-- **Generic camera.** Nothing is entered per camera or lens. The scale, the star motion, the cadence, the noise, the foreground and the hot pixels are measured from the frames. A fisheye is handled by the measured star-motion field, not by a lens model. No plate solution is needed.
-- **Camera pixels.** Each result is a frame number, the time as recorded, and positions in camera pixels. Sky coordinates, SatChecker identification and meteor-shower association move to the second version.
-- **A separate mode.** It has its own entry (a window and a CLI command), its own output folder and its own night report. Frames never go through import, preparation, alignment, quality control, Auto-Tune or the session report, and the aligned pipeline is unchanged. Shared code is called, not copied: JTransient's source extraction, streak shape classification and streak linking; SpacePixels' frame readers, report styling and viewers. JPlateSolve is not needed in the first version; a solved frame could later give the pixel scale and the pole, which would help the star-motion model.
-- **Purpose.** Streaks in one frame, streaks that continue across frames, dotted trails and point-like transients, flashes included. No isolated bright event is assumed to be astronomical.
+**Decision (made, 2026-12-19):** "we actually skip supporting RAW formats for Canon, Nikon and other cameras. So we can record that decision because there is no reliable way to do it in Java. So it would need to read one of the standard formats like the ones we support or TIFF".
 
-**Application and engine ownership.** SpacePixels owns the chronological file inventory, reading and decoding, batching, progress, cancel and resume, and the night report; JTransient owns detection and the science. The two meet through an explicit streaming contract (below).
+**Decision (made, 2026-12-19):** on telling stars from transients: "It needs to not to make assumptions that everything will move in a straight line, but the broader assumption should be that it moves the way it actually should move if you have a white field [wide field] which appears to be also circular or as part of an ellipse." "We try to understand the motion of the stars, and that somehow is learned a bit in the background, and we flag things that are going differently." "the average elongation of the stars should be kind of understood, and it should filter out like typical elongations in that area with the same direction, so that's almost certainly a star."
+
+**What these decisions resolve.**
+- **Generic camera.** Nothing is entered per camera or lens. The scale, the star motion, the star shape, the cadence, the noise, the foreground and the hot pixels are measured from the frames. No plate solution is needed.
+- **Formats.** The formats SpacePixels reads now (FITS, tile-compressed FITS, XISF) and TIFF. Camera raw files are not read: no maintained raw decoder is written in Java. [jrawio](https://github.com/tidalwave-it/jrawio-src) (Apache-2.0) is dormant, targets Java 1.5, has only pre-release versions and predates Canon CR3; [java-raw](https://github.com/qrux/java-raw) has no licence and its author calls it "very broken"; LibRaw and its Java bindings are native code. Users convert raw files to TIFF or FITS with their own software first, as the 2016 sample night was converted to calibrated TIFF by a stacking program.
+- **Camera pixels.** Each result is a frame number, the time as recorded, and positions in camera pixels. Sky coordinates, SatChecker identification and meteor-shower association move to the second version.
+- **A separate mode.** It has its own entry (a window and a CLI command), its own output folder and its own night report. Frames never go through import, preparation, alignment, quality control, Auto-Tune or the session report, and the aligned pipeline is unchanged. Shared code is called, not copied: JTransient's source extraction, streak shape classification and streak linking; SpacePixels' frame readers, report styling and viewers. JPlateSolve is not needed in the first version; a solved frame could later give the pixel scale and the pole.
+- **Purpose.** Streaks in one frame, streaks that continue across frames, dotted trails and point-like transients, flashes included. No isolated bright event is assumed to be astronomical.
+- **Stars and transients.** The motion of the stars and their usual shape in each part of the frame are learned from the frames while the run goes on; whatever moves or looks differently is flagged. Star paths are not assumed to be straight. See [learned star motion and shape](#learned-star-motion-and-star-shape).
+
+**Application and engine ownership.** SpacePixels owns the chronological file inventory, reading, batching, progress, cancel and resume, and the night report; JTransient owns detection and the science. The two meet through an explicit streaming contract (below).
 
 **Questions to investigate.** Compare fixed batches of 50 or 100 frames with time-based windows and adaptive segmentation driven by sky brightness, clouds and stellar motion. Assess overlaps and state needed to avoid losing or double-counting events at boundaries. Explore robust temporal backgrounds in camera coordinates, moving-star suppression, sensor defects, lens distortion and horizon masks, intermittent clouds, per-window tuning and cross-window event association. Distinguish single-frame meteor evidence, multi-frame satellite evidence and point-like flashes.
 
 ### F23 sample data (2026-12-19)
 
-The `00_features` folder of the test data has no fixed-camera sequence: its unaligned sets are tracked Seestar sessions (the pointing stays the same from the first frame to the last). The maintainer's tripod meteor sessions from 2012 to 2017 are on the development machine; `LOCAL-ENVIRONMENT.txt` gives their location. They are untracked DSLR and phone sequences with an 18 mm (or 4.4 mm) lens, read only, never modified:
+The `00_features` folder of the test data has no fixed-camera sequence: its unaligned sets are tracked Seestar sessions (the pointing stays the same from the first frame to the last). The maintainer's tripod meteor sessions from 2012 to 2017 are on the development machine; `LOCAL-ENVIRONMENT.txt` gives their location. They are untracked DSLR and phone sequences, read only, never modified:
 
-| Session | Camera and lens | Frames | Files | Exposure | What it adds |
+| Session | Camera and lens | Frames | Files SpacePixels can read | Exposure | What it adds |
 |---|---|---|---|---|---|
-| Perseids 2017 | Canon EOS 100D, 18 mm f/3.5 | 1,458 | JPEG, 1920 × 1280, from the camera | 15 s, ISO 1600 | The maintainer kept 27 frames with events, alone or in runs of up to five consecutive frames. Two of them show dotted aircraft trails and short straight streaks. A roof and lit trees fill the edges. |
-| Perseids 2016, 15–16 Aug | Canon EOS 100D, 18 mm | 515 | CR2 raw, 5184 × 3456 | 1 s at ISO 1600 and 20 s at ISO 800 in the same folder | Settings that change during the night |
-| Perseids 2016, 13 Aug | Canon EOS 100D, 18 mm | 100 | CR2 raw | 20 s, ISO 800 | A short raw sequence |
-| Perseids 2012 | Canon EOS 20D, 18 mm f/3.5 | 121 | CR2 raw, 3504 × 2336 | 20 s, ISO 400 | The file names start with a noise value, so name order is not time order |
+| Perseids 2017 | Canon EOS 100D, 18 mm f/3.5 | 1,458, every 17.0 s, no gap | JPEG, 1920 × 1280, from the camera | 15 s, ISO 1600 | The maintainer kept 27 frames with events, alone or in runs of up to five consecutive frames. Two of them show dotted aircraft trails and short straight streaks. A roof and lit trees fill the edges. |
+| Perseids 2016, 15–16 Aug | Canon EOS 100D, 18 mm | 475 of 515 | Calibrated TIFF, 16-bit RGB, 2604 × 1738, made by DeepSkyStacker from the CR2 files; no time inside, only in the file names | 20 s, ISO 800, every 28 s | Times from file names only |
+| Perseids 2016, 13 Aug | Canon EOS 100D, 18 mm | 100 | CR2 only (the TIFFs there are brightened or resized copies) | 20 s, ISO 800 | Needs converting first |
+| Perseids 2012 | Canon EOS 20D, 18 mm f/3.5 | 121 | CR2 only | 20 s, ISO 400 | Needs converting first; the file names start with a noise value, so name order is not time order |
 | Perseids 2015 | Phone, 4.4 mm f/1.8 | 70 | JPEG, 5312 × 2988 | 4–15 s, ISO 200–800 | A phone camera with changing settings |
 
-The raw sessions show why times cannot be trusted as given. The capture program wrote a time into each file name, and it is 53 minutes to 2 h 15 min later than the camera's recorded time: a steady 54 minutes in 2012, 55–59 minutes on 13 August 2016, and from 53 to 135 minutes, changing during the night, on 15–16 August 2016. Neither time says which zone it uses. By the camera's times, the 20 s frames follow each other every 28–29 s.
-
-No sample is a Nikon file. A few Nikon NEF frames, and a CR3 from a newer Canon, should be added before raw reading is called done.
+The sessions show why times cannot be trusted as given. The capture program wrote a time into each raw file's name, and it is 53 minutes to 2 h 15 min later than the camera's recorded time: a steady 54 minutes in 2012, 55–59 minutes on 13 August 2016, and from 53 to 135 minutes, changing during the night, on 15–16 August 2016. Neither time says which zone it uses.
 
 ### F23 analysis (2026-11-02, sample setup added 2026-12-19)
 
@@ -142,86 +146,88 @@ No sample is a Nikon file. A few Nikon NEF frames, and a CR3 from a newer Canon,
 |---|---|---|---|---|
 | All-sky fisheye, 1.55 mm lens, 2.4 µm pixels | 319″/px | 42 s | 0.5 px | 24 px |
 | 14 mm lens, 5.9 µm pixels | 87″/px | 12 s | 1.7 px | 87 px |
-| 18 mm lens, 4.3 µm pixels (the 2016–2017 sample DSLR) | 49″/px | 7 s | 3.0 px | 152 px |
+| 18 mm lens, 4.3 µm pixels (the sample DSLR at full resolution) | 49″/px | 7 s | 3.0 px | 152 px |
 | 50 mm lens, 4.3 µm pixels | 18″/px | 3 s | 8.5 px | 424 px |
 
-A median of a batch keeps the stars only while they move less than about half a FWHM: about two 10 s frames for the all-sky camera. Otherwise the stars drop out of the median, escape the star mask and become sidereal-rate "tracks". Warping the frames onto a common sky frame would allow batches, but then the horizon, trees and hot pixels move instead and must be masked in camera coordinates first. Fisheye distortion would also have to be modelled to about 0.1–0.2 px over tens to hundreds of pixels. In the 20 s sample raws the stars are already trails of about 6 px at the celestial equator.
+A median of a batch keeps the stars only while they move less than about half a FWHM: about two 10 s frames for the all-sky camera. Otherwise the stars drop out of the median, escape the star mask and become sidereal-rate "tracks". Warping the frames onto a common sky frame would allow batches, but then the horizon, trees and hot pixels move instead and must be masked in camera coordinates first. Fisheye distortion would also have to be modelled to about 0.1–0.2 px over tens to hundreds of pixels.
+
+In the samples, at the celestial equator, a star moves about 1.7 px during one exposure and 1.9 px between frames in the 2017 JPEG night (133″/px), and 3.0 px during one exposure and 4.3 px between frames in the 2016 TIFF night (98″/px). The 18 mm lens sees about 63° × 45° on this camera, so the motion changes in size and direction across the frame: one shift for the whole frame, as SeleneWatch uses at video rates, does not fit.
 
 ### F23 proposed design (revised 2026-12-19)
 
 **Input.** The user picks a folder. Frames are read where they are, one at a time, and are never copied or converted on disk.
-- FITS, tile-compressed FITS and XISF use the existing readers.
-- JPEG, PNG and TIFF (8 and 16 bit) use Java's own image reading, with no new library.
-- Camera raw files are read by SpacePixels' own Java readers; see [reading camera raw files in Java](#f23-reading-camera-raw-files-in-java-2026-12-19).
-- Time, exposure, ISO, camera and lens come from EXIF through one metadata library for JPEG, TIFF and raw files (proposed: metadata-extractor, Apache-2.0), and from FITS cards as now.
-- **Colour to monochrome.** A raw frame becomes one value per 2 × 2 Bayer cell (the sum of its four pixels): no colour interpolation, no white balance, half the resolution, and the full signal. A colour JPEG, PNG or TIFF becomes its luminance.
-- **8-bit stretched files** (JPEG and most phone and all-sky output) are less sensitive and their noise is not linear. Thresholds come from the measured noise of the differences, so they still hold, and the report says that the input was 8-bit and stretched.
+- FITS, tile-compressed FITS and XISF use the existing readers; TIFF (8 and 16 bit, monochrome or RGB) uses Java's own image reading, with no new library.
+- A colour frame becomes its luminance.
+- **8-bit stretched files** (most phone and all-sky output) are less sensitive and their noise is not linear. Thresholds come from the measured noise, so they still hold, and the report says that the input was 8-bit and stretched.
 - **Mixed folders are accepted.** A change of exposure, ISO or gain, or of frame size, starts a new segment instead of being refused as import refuses it.
 
 **Times.** When information is missing, SpacePixels assumes it and says so:
-1. Source: the FITS `DATE-OBS`, else the EXIF original time (with its sub-seconds and offset when present), else a date and time in the file name, else the file's modification time. The report names the source of every frame's time.
+1. Source: the FITS `DATE-OBS`, else the EXIF original time in a TIFF (with its sub-seconds and offset when present), else a date and time in the file name, else the file's modification time. The report names the source of every frame's time.
 2. A time marks the start of the exposure unless the file says otherwise. Without a recorded offset, it is the camera's local time in an unknown zone: it is shown as recorded and never labelled UTC.
 3. Frames are ordered by time. Without times, frames are ordered by name, with numbers compared as numbers.
 4. Detection uses only the order and the intervals between frames. A gap longer than 1.5 times the usual interval ends a streak's continuation. Absolute times only label the results.
 5. When two sources disagree, as in the samples, the image's own metadata is used and the difference is reported.
+6. The stars are a clock: the sky turns 15.04″ per second, so the measured rotation between two frames gives the time between them. A recorded interval that disagrees with it is reported, and the measured one is used.
 
-**Rolling reference.** Each frame's reference comes from its neighbours within a time window (about ±2–5 minutes, not a frame count). The sky part is motion-compensated; the static foreground uses a plain temporal median.
+<a id="learned-star-motion-and-star-shape"></a>
 
-**Star-motion model from the data.** Bright stars tracked over 1–2 minutes give the motion field: a rotation about the image of the celestial pole for a rectilinear lens, a smooth field for a fisheye. The model also predicts each pixel's star-trail direction and length, which rejects star residuals and trailed stars. Geostationary satellites stay fixed in camera coordinates, like hot pixels, and need their own rule if they are wanted.
+**Learned star motion.** The sky turns as one rigid body about the celestial pole at a known rate. For a lens without distortion this has two consequences, whatever the pointing and the focal length:
+- each star moves along a conic in the image: a circle when the camera points at the pole, otherwise an arc of an ellipse, a parabola or a hyperbola, and a straight line only for stars on the celestial equator;
+- the motion between any two frames is one projective transformation (a homography), fixed by about five numbers (the focal length in pixels, the image centre and the direction of the pole) and the time between the frames.
 
-**Telling transients from the background.** Each frame holds three kinds of light: light fixed to the camera (foreground, hot pixels, light pollution, vignetting), light fixed to the sky (stars, the Milky Way), which moves with the measured star motion, and everything else, which is what the mode looks for. In the samples the stars move about 1.9 px between frames in the 2017 JPEG night (133″/px, a frame every 17.0 s) and about 8.5 px in the 2016 raw night (49″/px, a frame every 28 s; about 4.3 px in 2 × 2 cells), at the celestial equator. An 18 mm lens on this camera sees about 63° × 45°, so the motion changes in size and direction across the frame, as a rotation about the celestial pole: one shift for the whole frame, as SeleneWatch uses at video rates, does not fit. The first test compares two methods:
-- **(A) Moving reference.** The neighbouring frames are shifted onto the frame along the measured star motion, and their median is the sky's reference; the median of the unshifted neighbours is the camera's reference; the foreground mask says which applies where. What remains in the difference is a candidate.
-- **(B) Matching sources.** Sources are extracted in every frame. A star has a counterpart at its predicted position in the neighbouring frames and the trail shape predicted for that place and exposure. A source with no counterpart, or with a shape the star trail cannot have there (longer, or in another direction), is a candidate.
+So the motion of every star in the whole night follows from a few numbers learned from the stars themselves, plus a smooth correction for lens distortion (wide-angle and fisheye lenses) and for refraction near the horizon, learned the same way. Bright stars are matched between consecutive frames (they move only a few pixels), the model is fitted, and it is refined continuously as the night goes on. Where it predicts the stars badly, the residuals say so; when the stars stop agreeing with it (a bumped tripod), a new segment starts.
 
-(B) is cheaper and does not depend on shifting images exactly; (A) should find fainter streaks, including where a streak crosses a star. The test measures both on the kept events and injected ones.
+**Learned star shape.** During an exposure every star moves along a short piece of its path, so each star is a short trail whose length and direction depend on where it is in the frame; the optics add their own shape, especially in the corners, and bright stars are larger. SpacePixels learns the usual star shape in each region of the frame (length, width and direction, by brightness) from the stars themselves, and keeps it up to date (focus and dew change during the night). The motion model predicts the trail; the learned shape says what the stars really look like there.
 
-**Segments by conditions.** A cheap first pass records each frame's sky level, noise, star count (a drop means cloud), star width and any change of exposure, ISO, gain or size. It splits the night at twilight, clouds, moonrise and setting changes, and builds the hot-pixel map and the foreground mask (roofs, trees, horizon). A reference never spans a segment boundary.
+**What counts as a star.** A source is a star when both hold:
+1. its shape matches the usual star shape in that region, and
+2. there is light at its predicted positions in the neighbouring frames.
 
-**Boundaries.** A rolling window has no internal boundaries. At segment edges and on resume, open streak chains are carried over and the window's frames are read again.
+Shape alone is not enough: a short meteor or a slow satellite can move in the stars' direction with a star-like length. Presence alone is not enough either: a faint star can drop below the detection threshold in one frame. So the neighbouring frames are measured at the predicted position with a lower threshold than the one that finds candidates, and a star whose predicted position is behind the foreground or outside the frame is not expected there.
 
-**Detection.** On each difference image (the frame minus its reference), reuse JTransient's source extraction, streak classification and streak linking, in camera coordinates and only between neighbouring frames, because long paths curve.
+**What is flagged.** Everything that fails the star test, described by how it differs:
+- longer than the local star trail, or in another direction: a streak (S); continuing in the next frames at a steady rate: a streak track (ST); made of evenly spaced dots: a dotted trail;
+- star-shaped but missing at its predicted positions in the neighbouring frames: a point transient (A). Sharper than a star means a cosmic ray or hot pixel;
+- moving from frame to frame at another rate or in another direction than the sky: a moving object;
+- fixed in camera coordinates while the sky moves: hot pixels, foreground lights, and geostationary satellites.
 
-**What is reported.** Each event says what was measured: its frames, length, direction, rate, brightness along the streak and in the frames before and after. It is not presented as an identification. The kinds, with the report's existing letters where they fit:
+**Camera-fixed background.** The median of the frames over a few minutes in camera coordinates holds only what does not move with the sky: sky glow, light pollution, the foreground and hot pixels, because the stars have moved on. Near the pole, where the stars hardly move, they stay in it, which does no harm. It is subtracted before sources are extracted, and it gives the hot-pixel map and the foreground mask (roofs, trees, horizon).
+
+**Pixel-level check (to measure).** A streak too faint to be extracted as a source can still show in a difference image: the neighbouring frames moved onto the frame by the learned motion, and their median subtracted. The first test measures whether this finds anything the source test misses, before it is built.
+
+**Segments by conditions.** A cheap first pass records each frame's sky level, noise, star count (a drop means cloud), star width and any change of exposure, ISO, gain or size. It splits the night at twilight, clouds, moonrise, setting changes and a bumped tripod. A segment starts with its own learning.
+
+**Boundaries.** At segment edges and on resume, open streak chains are carried over and the frames needed for the star test are read again.
+
+**Detection.** On each frame minus its camera-fixed background, reuse JTransient's source extraction, streak classification and streak linking, in camera coordinates. Streaks are linked only between neighbouring frames, because long paths curve.
+
+**What is reported.** Each event says what was measured: its frames, length, direction, rate, brightness along the streak and in the frames before and after, and how it failed the star test. It is not presented as an identification. The kinds, with the report's existing letters where they fit:
 - **S, single-frame streak:** a streak that does not continue in the neighbouring frames. Meteors look like this, and so does a satellite that flares within one frame.
 - **ST, streak track:** a streak that continues end to end across consecutive frames at a steady rate. Satellites look like this.
 - **Dotted trail:** a streak made of evenly spaced dots, as from an aircraft's blinking lights.
-- **A, point transient:** point-like light in one frame. Its sharpness is compared with the frame's star width, because a cosmic ray or hot pixel is sharper than a star, and it is checked against the hot-pixel map, the star positions and any streak path.
+- **A, point transient:** point-like light in one frame. Its sharpness is compared with the local star shape, because a cosmic ray or hot pixel is sharper than a star, and it is checked against the hot-pixel map and any streak path.
 
-**Thresholds.** Set from the noise of the difference images, with false alarms per hour measured on negated difference images (the null test used for the faint-streak gate). The calibrated Auto-Tune works on aligned stacks and does not carry over.
+**Thresholds.** Set from the measured noise, with false alarms per hour measured on negated frames minus their background (the null test used for the faint-streak gate). The calibrated Auto-Tune works on aligned stacks and does not carry over.
 
-**Contract.** JTransient gets a new entry point that accepts monochrome frames one at a time in time order, says when each frame can be released, and returns events, a conditions timeline and timings. Its results must not depend on how the application reads the frames. SpacePixels does the inventory (formats, times, gaps, segments), decoding and read-ahead, progress, cancel and resume (results saved per segment), and the night report: a conditions timeline, the events with cut-outs from the frames before, during and after, and a map of all events on one frame.
+**Contract.** JTransient gets a new entry point that accepts monochrome frames one at a time in time order, says when each frame can be released, and returns events, the learned motion and star shape, a conditions timeline and timings. Its results must not depend on how the application reads the frames. SpacePixels does the inventory (formats, times, gaps, segments), read-ahead, progress, cancel and resume (results saved per segment), and the night report: a conditions timeline, the learned motion (the pole and the star paths drawn on a frame), the events with cut-outs from the frames before, during and after, and a map of all events on one frame.
 
-**Cost estimate, to be confirmed by a prototype.** Extraction took 1.36 s per 61-megapixel frame on a wide-field test session, so about 0.15 s for a 6.4-megapixel frame. The time to decode an 18-megapixel raw file in Java is to be measured. The rolling reference costs 0.2–1.5 s per frame depending on the method and is the main unknown, so 3,000 frames take about 15–90 minutes. A 16-bit 6.4-megapixel frame is about 13 MB. Memory stays bounded whatever the length of the night: about 0.3 GB for 21 frames of 6.4 megapixels, about 1 GB at 24 megapixels, plus working buffers.
+**Cost estimate, to be confirmed by a prototype.** Extraction took 1.36 s per 61-megapixel frame on a wide-field test session, so about 0.15 s for a 6.4-megapixel frame. Matching the stars and the star test cost little next to that; the camera-fixed background (a running median) and the optional pixel-level check are the unknowns. A 16-bit 6.4-megapixel frame is about 13 MB. Memory stays bounded whatever the length of the night: about 0.3 GB for 21 frames of 6.4 megapixels, about 1 GB at 24 megapixels, plus working buffers.
 
-**Validation.** Start with the samples: the 2017 JPEG night (the 27 kept frames, labelled by what each shows, are the first known events), then the 2016 raw night with its change of settings, and the 2012 night for ordering by time. Add nights that are clear, partly cloudy and moonlit, with twilight edges and with heavy air traffic. Inject synthetic streaks and flashes into real frames to measure recovery by brightness, length and rate. Use negated differences and a cloudy night as negative controls. Measure false alarms per clear hour, events across segment edges and resumes, throughput and peak memory.
-
-### F23 reading camera raw files in Java (2026-12-19)
-
-**What exists.** No maintained raw decoder is written in Java.
-- [jrawio](https://github.com/tidalwave-it/jrawio-src) is an Image I/O plugin in Java, Apache-2.0, for NEF, CRW, CR2, PEF, SRF, MRW and DNG. It is dormant: its build targets Java 1.5, its last version is a pre-release (1.7-ALPHA), it depends on the old JAI Image I/O, it predates CR3 (2018), and one user reported minutes per file.
-- [java-raw](https://github.com/qrux/java-raw), a partial Java port of dcraw, has no licence; its author calls it "very broken", and tested only Canon CRW and CR2.
-- Everything else, LibRaw and its Java bindings included, is native code.
-
-**Proposal: SpacePixels' own readers of the sensor values.** Detection needs much less than a raw developer: the sensor values, the black and white levels, the colour-filter pattern and the times, and no colour interpolation, white balance or colour profile. Most raw formats are TIFF containers whose sensor data is uncompressed or compressed with a few known methods, so a TIFF reader, a lossless-JPEG decoder (ITU-T T.81) and one small reader per format cover the common cameras. They are written from published descriptions (TIFF 6.0, ITU-T T.81, Adobe's DNG specification, Laurent Clévy's descriptions of [CR2](https://github.com/lclevy/libcraw2) and [CR3](https://github.com/lclevy/canon_cr3)), not ported from LibRaw or dcraw, so they stay BSD-2-Clause. The sample Canon 100D files show the layout: the sensor data is lossless JPEG in two vertical slices of 2640 px, the sensor is 5280 × 3528 with 84 px masked on the left and 64 px on top, the black level of the four channels is 2045–2051 and the white level is 14,580.
-- **First stage:** DNG, Canon CR2 and Nikon NEF (uncompressed and lossless compressed).
-- **Later:** Canon CR3 (an ISO media container with Canon's own wavelet codec, documented only by reverse engineering, and much more work), and Sony ARW, Pentax PEF, Olympus ORF, Panasonic RW2 and Fujifilm RAF as they are needed.
-- **Not planned:** Nikon's High Efficiency raw (HE, HE*) from recent Z cameras uses a patented codec (intoPIX TicoRAW) with no public description.
-- **For any other camera,** Adobe's free DNG Converter turns raw files into DNG outside SpacePixels, which reads DNG.
-- **Checks:** each reader is compared with an independent decoder on real files from several cameras, in a scratch check outside the product; sample files for each supported camera family are added to the test data.
+**Validation.** Start with the samples: the 2017 JPEG night (if JPEG is accepted; the 27 kept frames, labelled by what each shows, are the first known events), then the 2016 TIFF night with its times from file names. Add nights that are clear, partly cloudy and moonlit, with twilight edges and with heavy air traffic. Inject synthetic streaks and flashes into real frames, including streaks along the stars' direction with a star-like length, to measure recovery by brightness, length and rate. Use negated frames and a cloudy night as negative controls. Measure how well the learned motion predicts the stars across the frame, false alarms per clear hour, events across segment edges and resumes, throughput and peak memory.
 
 ### F23 decision points
 
-1. **Raw formats in the first stage.** Proposed: DNG, CR2 and NEF (uncompressed and lossless), with CR3 next.
-2. **Metadata library.** metadata-extractor (Apache-2.0, pure Java) for EXIF times and settings in JPEG, TIFF and raw files. Proposed: yes.
+1. **JPEG and PNG as well.** Java reads them without a new library, and the 2017 night, the one with the kept events, is JPEG. Proposed: yes, with the 8-bit note in the report.
+2. **Times and settings from EXIF.** Java's own TIFF reading gives the TIFF and EXIF tags; JPEG EXIF needs a small reader or metadata-extractor (Apache-2.0, pure Java). Proposed: Java's own reading first, metadata-extractor only if it falls short.
 3. **First version's surface.** Proposed: one service with a CLI command and the night report first, then the window, both calling the same service.
-4. **The kinds above** (S, ST, dotted trail, A), described by measurements, with an identification only in the second version.
+4. **The kinds above** (S, ST, dotted trail, A, moving object), described by measurements, with an identification only in the second version.
 
 ### F23 next steps
 
-1. A scratch spike on the 2017 JPEG night, then the 2016 raw night: measure star motion and conditions, compare the moving reference with matching sources, and measure recovery of the kept events and injected ones, false alarms per hour, throughput and memory.
+1. A scratch spike on the 2017 JPEG night, then the 2016 TIFF night: learn the star motion and the local star shape, measure how well they predict the stars across the frame, then measure the star test on the kept events and injected ones, whether the pixel-level check adds anything, false alarms per hour, throughput and memory.
 2. Write the input and output contract here and in JTransient, for agreement.
-3. First version: detection in camera coordinates in JTransient; inventory, decoding, streaming reads, cancel and resume, and the night report in SpacePixels.
-4. Second version: an alt/az calibration per camera, which gives every frame a sky solution from its time; sky coordinates and SatChecker identification; meteor shower association; several cameras.
+3. First version: the learned motion and shape and the detection in camera coordinates in JTransient; inventory, streaming reads, cancel and resume, and the night report in SpacePixels.
+4. Second version: sky coordinates for every frame from the learned pole and an alt/az calibration; SatChecker identification; meteor shower association; several cameras.
 
 ## F24. Calibrated magnitudes for variable stars
 
