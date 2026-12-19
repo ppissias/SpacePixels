@@ -212,11 +212,28 @@ public final class TransientsService {
                 if (removedFrames.length() > 0) removedFrames.append(',');
                 removedFrames.append(mid);
             }
-            screeningResult = TransientConditions.withNullFlags(screeningResult, inventory.frames, filteredNull);
+            int[] places = TransientConditions.nullPlaceCounts(inventory.frames, filteredNull);
+            screeningResult = TransientConditions.withNullFlags(screeningResult, inventory.frames, filteredNull, places);
             capped.addAll(detector.tooManyEventsFrames());
             progress(progress, "Null-condition check took " + seconds(nullNanos[0] / 1_000_000L)
                     + " s (" + filteredNull.size() + " null events; " + removedCount
                     + " alongside real events removed at middle frames [" + removedFrames + "])");
+            StringBuilder flagRanges = new StringBuilder();
+            int rStart = -1, rMax = 0, rMaxFrame = -1;
+            for (int i = 0; i <= inventory.frames.size(); i++) {
+                boolean flagged = i < inventory.frames.size() && screeningResult.hasCondition(i,
+                        io.github.ppissias.jtransient.fixedcamera.ConditionFlag.NULL_RATE_HIGH);
+                if (flagged) {
+                    if (rStart < 0) { rStart = i; rMax = 0; rMaxFrame = -1; }
+                    if (places[i] > rMax) { rMax = places[i]; rMaxFrame = i; }
+                } else if (rStart >= 0) {
+                    if (flagRanges.length() > 0) flagRanges.append("; ");
+                    flagRanges.append(rStart).append("-").append(i - 1).append(" max places ").append(rMax)
+                            .append(" at f").append(rMaxFrame);
+                    rStart = -1;
+                }
+            }
+            progress(progress, "NULL_RATE_HIGH ranges: " + flagRanges);
             if (autoTuneAfterDetection) {
                 checkCancelled();
                 progress(progress, "Auto-Tune (" + request.autoTuneLevel.displayName() + ") from clean night null events");
