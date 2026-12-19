@@ -487,11 +487,18 @@ public final class SpacePixelsCli {
                 AutoTuneProfile autoTuneLevel = transientsAutoTune(a.option("auto-tune"));
                 Double autoTunePointTarget = TransientSteps.nonNegative("--auto-tune-point-target",
                         a.option("auto-tune-point-target"));
+                String sirilPath = a.option("siril");
+                if (sirilPath == null) {
+                    try {
+                        sirilPath = eu.startales.spacepixels.config.ApplicationSettings.loadDefault()
+                                .getConfig().sirilExecutablePath;
+                    } catch (RuntimeException ignored) { sirilPath = null; }
+                }
                 return TransientSteps.run(folder, output, exclude, a.flag("screen-only"), clockOffset,
                         a.flag("again"), settings, autoTuneLevel, autoTunePointTarget,
                         a.option("streak-sigma") != null, a.option("streak-track-sigma") != null,
                         a.option("dotted-trail-sigma") != null, a.option("point-flash-sigma") != null,
-                        document, log);
+                        sirilPath, document, log);
             }
             default:
                 throw new CliException(CliException.INVALID_INPUT, "Unknown command '" + a.command + "'. 'help' lists the commands.");

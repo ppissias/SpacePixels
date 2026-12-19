@@ -47,6 +47,7 @@ final class TransientSteps {
      * @param overrideStreakTrackSigma true when the streak-track sigma option was given
      * @param overrideDottedTrailSigma true when the dotted-trail sigma option was given
      * @param overridePointFlashSigma true when the point-flash sigma option was given
+     * @param sirilExecutablePath Siril CLI for camera RAW files or null
      * @param document command result document to fill
      * @param log progress stream
      * @return exit code
@@ -56,12 +57,13 @@ final class TransientSteps {
                    boolean again, CameraSettings settings, AutoTuneProfile autoTuneLevel,
                    Double autoTunePointTarget, boolean overrideStreakSigma, boolean overrideStreakTrackSigma,
                    boolean overrideDottedTrailSigma, boolean overridePointFlashSigma,
-                   Map<String, Object> document, PrintStream log) throws Exception {
+                   String sirilExecutablePath, Map<String, Object> document, PrintStream log) throws Exception {
         TransientRunResult result;
         try {
             TransientRequest request = new TransientRequest(folder, output, exclude, screenOnly, clockOffsetSeconds,
                     again, settings, autoTuneLevel, autoTunePointTarget, overrideStreakSigma,
-                    overrideStreakTrackSigma, overrideDottedTrailSigma, overridePointFlashSigma);
+                    overrideStreakTrackSigma, overrideDottedTrailSigma, overridePointFlashSigma,
+                    sirilExecutablePath);
             result = TransientsService.run(request, log::println);
         } catch (IllegalArgumentException invalid) {
             throw new CliException(CliException.INVALID_INPUT, invalid.getMessage());

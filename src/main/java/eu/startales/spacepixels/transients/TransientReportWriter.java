@@ -100,7 +100,7 @@ final class TransientReportWriter {
             int refIndex = result.inventory.frames.size() / 2;
             TransientFrameInfo refInfo = result.inventory.frames.get(refIndex);
             try {
-                short[][] refGray = TransientImageReader.readGray(refInfo.file);
+                short[][] refGray = TransientImageReader.readGray(refInfo.pixelFile != null ? refInfo.pixelFile : refInfo.file);
                 double[] levels = TransientImageRenderer.stretchLevels(refGray);
                 SegmentModel refSeg = result.screening.segmentFor(refIndex);
                 if (refSeg != null) {
@@ -275,7 +275,7 @@ final class TransientReportWriter {
             throws IOException {
         short[][] g = cache.get(index);
         if (g == null) {
-            g = TransientImageReader.readGray(infos.get(index).file);
+            g = TransientImageReader.readGray(infos.get(index).pixelFile != null ? infos.get(index).pixelFile : infos.get(index).file);
             cache.put(index, g);
         }
         return g;
@@ -301,7 +301,7 @@ final class TransientReportWriter {
         for (int fi : frames) {
             if (fi < 0 || fi >= infos.size()) continue;
             TransientFrameInfo info = infos.get(fi);
-            short[][] gray = TransientImageReader.readGray(info.file);
+            short[][] gray = TransientImageReader.readGray(info.pixelFile != null ? info.pixelFile : info.file);
             double[] levels = TransientImageRenderer.stretchLevels(gray);
             BufferedImage full = TransientImageRenderer.renderWithEvents(gray, levels[0], levels[1],
                     byFrame.get(fi), labelsByFrame.get(fi), true, poorByFrame.get(fi));
@@ -372,6 +372,7 @@ final class TransientReportWriter {
             frames.put("height", inv.frames.get(0).height);
         }
         frames.put("formats", inv.formats);
+        if (inv.rawDecoder != null) frames.put("rawDecoder", inv.rawDecoder);
         frames.put("skippedFiles", inv.skippedFiles);
         Map<String, Object> span = new LinkedHashMap<>();
         if (!inv.frames.isEmpty()) {
@@ -786,6 +787,7 @@ final class TransientReportWriter {
                     + String.format(Locale.ROOT, " (%.1f min)", inv.spanSeconds / 60.0));
         }
         row(h, "Where times came from", esc(inv.timeSourceCounts.toString()));
+        if (inv.rawDecoder != null) row(h, "Camera RAW decoder", esc(inv.rawDecoder));
         if (r.clockOffsetSeconds != null) {
             row(h, "Clock offset", String.format(Locale.ROOT,
                     "%+.0f s east of UTC (times shown in UTC where from the camera clock)", r.clockOffsetSeconds));

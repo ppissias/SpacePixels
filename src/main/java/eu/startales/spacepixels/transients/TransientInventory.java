@@ -52,13 +52,16 @@ public final class TransientInventory {
     public final double exposedFraction;
     /** Count of frames per time source. */
     public final Map<String, Integer> timeSourceCounts;
+    /** Camera RAW decoder description, or null when no RAW decoder was used. */
+    public final String rawDecoder;
 
     private TransientInventory(File folder, List<TransientFrameInfo> frames, List<String> skipped,
-                               List<String> formats) {
+                               List<String> formats, String rawDecoder) {
         this.folder = folder;
         this.frames = Collections.unmodifiableList(frames);
         this.skippedFiles = Collections.unmodifiableList(skipped);
         this.formats = Collections.unmodifiableList(formats);
+        this.rawDecoder = rawDecoder;
         List<Double> intervals = new ArrayList<>();
         for (int i = 1; i < frames.size(); i++) {
             intervals.add((frames.get(i).timestampMillis - frames.get(i - 1).timestampMillis) / 1000.0);
@@ -109,6 +112,12 @@ public final class TransientInventory {
      * @throws IllegalArgumentException when the folder is missing, not a directory or has no readable frames
      */
     public static TransientInventory scan(File folder) throws IOException {
+        return scan(folder, null, null);
+    }
+
+    /** Scans a folder, optionally decoding camera RAW through Siril; RAW is skipped when no decoder is given. */
+    static TransientInventory scan(File folder, TransientRawSupport.Decoder rawDecoder, String rawDecoderText)
+            throws IOException {
         if (folder == null || !folder.isDirectory()) {
             throw new IllegalArgumentException("Fixed-camera folder not found: " + folder);
         }
@@ -118,7 +127,7 @@ public final class TransientInventory {
         for (File f : files) {
             if (!f.isFile()) continue;
             String ext = extension(f);
-            if (IMAGE_EXTENSIONS.contains(ext)) candidates.add(f);
+            if (IMAGE_EXTENSIONS.contains(ext) || TransientRawSupport.isRaw(ext)) candidates.add(f);
         }
         candidates.sort(Comparator.comparing(File::getName));
         List<TransientFrameInfo> raw = new ArrayList<>();
@@ -126,23 +135,30 @@ public final class TransientInventory {
         Set<String> formats = new TreeSet<>();
         for (File file : candidates) {
             String ext = extension(file);
-            int[] size = imageSize(file);
-            if (size == null) {
-                skipped.add(file.getName() + " (unreadable image)");
+            boolean isRaw = TransientRawSupport.isRaw(ext);
+            if (isRaw && rawDecoder == null) {
+                skipped.add(file.getName() + " (camera raw: configure Siril to decode RAW files)");
                 continue;
             }
-            int width = size[0], height = size[1];
+            int width, height;
             long timestamp;
             boolean fromCamera = false;
             String timeSource;
             long exposure = -1;
             String exposureSource = null;
-            if (ext.equals("jpg") || ext.equals("jpeg")) {
-                ExifReader.Metadata exif = ExifReader.read(file);
+            if (isRaw) {
+                ExifReader.Metadata exif = ExifReader.readRaw(file);
+                if (exif.width <= 0 || exif.height <= 0) {
+                    skipped.add(file.getName() + " (camera raw: image dimensions not found in EXIF)");
+                    continue;
+                }
+                width = exif.width / 2;
+                height = exif.height / 2;
                 if (exif.timestampMillis != null) {
                     timestamp = exif.timestampMillis;
                     fromCamera = true;
-                    timeSource = exif.timeSource;
+                    timeSource = exif.exposureSource != null ? "EXIF (RAW)" : "EXIF DateTimeOriginal (RAW)";
+                    timeSource = exif.timeSource != null ? exif.timeSource + " (RAW)" : "EXIF (RAW)";
                 } else {
                     timestamp = file.lastModified();
                     timeSource = "file modification time";
@@ -152,8 +168,31 @@ public final class TransientInventory {
                     exposureSource = exif.exposureSource;
                 }
             } else {
-                timestamp = file.lastModified();
-                timeSource = "file modification time";
+                int[] size = imageSize(file);
+                if (size == null) {
+                    skipped.add(file.getName() + " (unreadable image)");
+                    continue;
+                }
+                width = size[0];
+                height = size[1];
+                if (ext.equals("jpg") || ext.equals("jpeg")) {
+                    ExifReader.Metadata exif = ExifReader.read(file);
+                    if (exif.timestampMillis != null) {
+                        timestamp = exif.timestampMillis;
+                        fromCamera = true;
+                        timeSource = exif.timeSource;
+                    } else {
+                        timestamp = file.lastModified();
+                        timeSource = "file modification time";
+                    }
+                    if (exif.exposureMillis != null) {
+                        exposure = exif.exposureMillis;
+                        exposureSource = exif.exposureSource;
+                    }
+                } else {
+                    timestamp = file.lastModified();
+                    timeSource = "file modification time";
+                }
             }
             formats.add(ext.toUpperCase(Locale.ROOT));
             raw.add(new TransientFrameInfo(0, file, ext.toUpperCase(Locale.ROOT), width, height, timestamp,
@@ -174,7 +213,7 @@ public final class TransientInventory {
                     f.fromCameraClock, f.timeSource, f.exposureMillis, f.exposureSource));
         }
         List<String> formatList = new ArrayList<>(formats);
-        return new TransientInventory(folder, frames, skipped, formatList);
+        return new TransientInventory(folder, frames, skipped, formatList, rawDecoderText);
     }
 
     /** Returns the lower-case extension of a file, or an empty string. */

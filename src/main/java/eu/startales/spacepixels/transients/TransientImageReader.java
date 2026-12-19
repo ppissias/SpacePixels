@@ -61,6 +61,7 @@ final class TransientImageReader {
      * @throws IOException when the file cannot be decoded
      */
     static short[][] readGray(File file) throws IOException {
+        if (file.getName().endsWith(".mono16")) return TransientRawSupport.readMonoCache(file);
         BufferedImage image = readColor(file);
         int w = image.getWidth(), h = image.getHeight();
         short[][] out = new short[h][w];

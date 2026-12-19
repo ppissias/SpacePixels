@@ -26,9 +26,9 @@ public final class TransientFrameInfo {
     /** Upper-case format name from the file extension. */
     public final String format;
     /** Frame width in pixels. */
-    public final int width;
+    public int width;
     /** Frame height in pixels. */
-    public final int height;
+    public int height;
     /** Effective timestamp in milliseconds; recorded wall time as UTC when from EXIF, else file time. */
     public final long timestampMillis;
     /** True when the timestamp came from camera EXIF or another recorded camera time. */
@@ -39,6 +39,8 @@ public final class TransientFrameInfo {
     public final long exposureMillis;
     /** Human-readable exposure source, or null when unknown. */
     public final String exposureSource;
+    /** File to decode for analysis pixels: the original image or its half-size RAW mono cache. */
+    public File pixelFile;
 
     /**
      * Creates a frame record.
@@ -67,6 +69,7 @@ public final class TransientFrameInfo {
         this.timeSource = timeSource;
         this.exposureMillis = exposureMillis;
         this.exposureSource = exposureSource;
+        this.pixelFile = file;
     }
 
     /**

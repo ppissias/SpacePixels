@@ -281,20 +281,9 @@ final class FixedCameraAutoTune {
                     }
                     continue;
                 }
-                double pick = GRID[GRID.length - 1];
-                double pickRate = 0.0;
-                for (double threshold : GRID) {
-                    int count = 0;
-                    for (CameraEvent e : broadAll) {
-                        if (kindName(e.kind).equals(kind) && e.peakSnr >= threshold) count++;
-                    }
-                    double rate = sampledHours > 0 ? count / sampledHours : 0.0;
-                    if (rate <= target) { pick = threshold; pickRate = rate; break; }
-                    pick = threshold;
-                    pickRate = rate;
-                }
-                sig.put(kind, pick);
-                rates.put(kind, pickRate);
+                double[] picked = chooseThreshold(kind, broadAll, sampledHours, target, profile.name(), notes, "sampled");
+                sig.put(kind, picked[0]);
+                rates.put(kind, picked[1]);
             }
             profileSigmas.put(profile.name(), sig);
             profileNullRates.put(profile.name(), rates);
@@ -457,7 +446,7 @@ final class FixedCameraAutoTune {
         for (int k = 0; k < n; k++) {
             checkCancelled();
             TransientFrameInfo info = inventory.frames.get(start + k);
-            short[][] px = TransientImageReader.readGray(info.file);
+            short[][] px = TransientImageReader.readGray(info.pixelFile != null ? info.pixelFile : info.file);
             pixels.add(px);
             FrameCondition c = screening.conditionFor(start + k);
             sky[k] = c != null ? c.skyMedian : medianSky(px);
@@ -617,7 +606,7 @@ final class FixedCameraAutoTune {
             List<short[][]> copies = new ArrayList<>(n);
             for (int k = 0; k < n; k++) {
                 checkCancelled();
-                short[][] px = TransientImageReader.readGray(inventory.frames.get(start + k).file);
+                short[][] px = TransientImageReader.readGray(inventory.frames.get(start + k).pixelFile != null ? inventory.frames.get(start + k).pixelFile : inventory.frames.get(start + k).file);
                 original.add(px);
                 copies.add(null);
             }
@@ -1037,6 +1026,16 @@ final class FixedCameraAutoTune {
         List<String> notes = new ArrayList<>();
         List<CameraEvent> nullClean = new ArrayList<>();
         for (CameraEvent e : broadNull) if (eventClean(e, clean)) nullClean.add(e);
+        Map<SegmentModel, double[][]> maskDists = new LinkedHashMap<>();
+        for (CameraEvent e : nullClean) {
+            if (e.kind != CameraEventKind.STREAK) continue;
+            int mid = e.frameIndices[e.frameIndices.length / 2];
+            double frac = maskFractionWithin10(e, screening, maskDists);
+            notes.add("Clean null STREAK at 6 sigma: frame " + mid + " peak "
+                    + String.format(Locale.ROOT, "%.1f", e.peakSnr) + " sigma at place ("
+                    + String.format(Locale.ROOT, "%.0f", e.x) + ", " + String.format(Locale.ROOT, "%.0f", e.y)
+                    + "); foreground-mask within 10 px: " + String.format(Locale.ROOT, "%.0f %%", frac * 100.0) + ".");
+        }
         Map<String, Map<String, Double>> profileSigmas = new LinkedHashMap<>();
         Map<String, Map<String, Double>> profileNullRates = new LinkedHashMap<>();
         Map<String, Map<String, Double>> profileTargets = new LinkedHashMap<>();
@@ -1069,18 +1068,9 @@ final class FixedCameraAutoTune {
                     }
                     continue;
                 }
-                double pick = GRID[GRID.length - 1];
-                double pickRate = 0.0;
-                for (double threshold : GRID) {
-                    int count = 0;
-                    for (CameraEvent e : nullClean) if (kindName(e.kind).equals(kind) && e.peakSnr >= threshold) count++;
-                    double rate = cleanHours > 0 ? count / cleanHours : 0.0;
-                    pick = threshold;
-                    pickRate = rate;
-                    if (rate <= target) break;
-                }
-                sig.put(kind, pick);
-                rates.put(kind, pickRate);
+                double[] picked = chooseThreshold(kind, nullClean, cleanHours, target, profile.name(), notes, "clean");
+                sig.put(kind, picked[0]);
+                rates.put(kind, picked[1]);
             }
             profileSigmas.put(profile.name(), sig);
             profileNullRates.put(profile.name(), rates);
@@ -1155,7 +1145,7 @@ final class FixedCameraAutoTune {
                 int start = block.block.startFrame, end = block.block.endFrame;
                 List<short[][]> realPixels = new ArrayList<>();
                 for (int i = start; i <= end; i++) {
-                    realPixels.add(TransientImageReader.readGray(inventory.frames.get(i).file));
+                    realPixels.add(TransientImageReader.readGray(inventory.frames.get(i).pixelFile != null ? inventory.frames.get(i).pixelFile : inventory.frames.get(i).file));
                 }
                 CameraDetector det = new CameraDetector(screening, eff);
                 List<CameraEvent> actual = new ArrayList<>();
@@ -1215,6 +1205,104 @@ final class FixedCameraAutoTune {
         }
         if (start >= 0) runs.add(new int[]{start, inventory.frames.size() - 1});
         return runs;
+    }
+
+    /** Poisson upper tail P(N >= k | lambda). */
+    private static double poissonTail(int k, double lambda) {
+        if (k <= 0) return 1.0;
+        if (!(lambda > 0)) return 0.0;
+        double term = Math.exp(-lambda), cdf = term;
+        for (int i = 1; i < k; i++) { term *= lambda / i; cdf += term; }
+        return Math.max(0.0, Math.min(1.0, 1.0 - cdf));
+    }
+
+    /**
+     * Picks the threshold by Poisson evidence: at each grid threshold with k null events in T
+     * hours, move up only when P(N >= k | target * T) < 0.05; otherwise keep that threshold.
+     */
+    private static double[] chooseThreshold(String kind, List<CameraEvent> events, double hours, double target,
+                                            String profile, List<String> notes, String hoursLabel) {
+        double expected = target * hours;
+        StringBuilder moved = new StringBuilder();
+        double pick = GRID[GRID.length - 1], pickRate = 0.0;
+        for (double threshold : GRID) {
+            int count = 0;
+            for (CameraEvent e : events) if (kindName(e.kind).equals(kind) && e.peakSnr >= threshold) count++;
+            double rate = hours > 0 ? count / hours : 0.0;
+            double p = poissonTail(count, expected);
+            boolean moveUp = p < 0.05;
+            if (!moveUp || threshold == GRID[GRID.length - 1]) {
+                pick = threshold;
+                pickRate = rate;
+                notes.add("Threshold " + profile + " " + kind + ": " + hoursLabel + " T="
+                        + String.format(Locale.ROOT, "%.2f", hours) + " h, target "
+                        + String.format(Locale.ROOT, "%.2f", target) + "/h, expected "
+                        + String.format(Locale.ROOT, "%.2f", expected) + "; " + (moved.length() > 0 ? moved + " " : "")
+                        + "at " + String.format(Locale.ROOT, "%.0f", threshold) + " sigma k=" + count
+                        + ", P(N>=k)=" + String.format(Locale.ROOT, "%.3f", p) + " -> "
+                        + (moveUp ? "highest grid kept " : "keep ") + String.format(Locale.ROOT, "%.0f", threshold)
+                        + " sigma.");
+                break;
+            }
+            if (moved.length() > 0) moved.append("; ");
+            moved.append(String.format(Locale.ROOT, "%.0f sigma k=%d P=%.3f moved up", threshold, count, p));
+            pick = threshold;
+            pickRate = rate;
+        }
+        return new double[]{pick, pickRate};
+    }
+
+    /** Distance-to-foreground-map in pixels (chamfer); cached per segment. */
+    private static double[][] foregroundDistance(SegmentModel seg, Map<SegmentModel, double[][]> cache) {
+        double[][] cached = cache.get(seg);
+        if (cached != null) return cached;
+        int h = seg.height, w = seg.width;
+        double[][] d = new double[h][w];
+        double inf = 1e12;
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) d[y][x] = seg.foregroundMask[y][x] ? 0.0 : inf;
+        double diag = Math.sqrt(2.0);
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+            double v = d[y][x];
+            if (x > 0) v = Math.min(v, d[y][x - 1] + 1.0);
+            if (y > 0) {
+                v = Math.min(v, d[y - 1][x] + 1.0);
+                if (x > 0) v = Math.min(v, d[y - 1][x - 1] + diag);
+                if (x + 1 < w) v = Math.min(v, d[y - 1][x + 1] + diag);
+            }
+            d[y][x] = v;
+        }
+        for (int y = h - 1; y >= 0; y--) for (int x = w - 1; x >= 0; x--) {
+            double v = d[y][x];
+            if (x + 1 < w) v = Math.min(v, d[y][x + 1] + 1.0);
+            if (y + 1 < h) {
+                v = Math.min(v, d[y + 1][x] + 1.0);
+                if (x + 1 < w) v = Math.min(v, d[y + 1][x + 1] + diag);
+                if (x > 0) v = Math.min(v, d[y + 1][x - 1] + diag);
+            }
+            d[y][x] = v;
+        }
+        cache.put(seg, d);
+        return d;
+    }
+
+    /** Fraction of an event line sampled at 1 px within 10 px of the foreground mask. */
+    private static double maskFractionWithin10(CameraEvent e, CameraScreeningResult screening,
+                                               Map<SegmentModel, double[][]> cache) {
+        int mid = e.frameIndices[e.frameIndices.length / 2];
+        SegmentModel seg = screening.segmentFor(mid);
+        if (seg == null) return 0.0;
+        double[][] d = foregroundDistance(seg, cache);
+        double len = Math.hypot(e.x2 - e.x1, e.y2 - e.y1);
+        int n = Math.max(2, (int) Math.ceil(len) + 1);
+        int within = 0;
+        for (int i = 0; i < n; i++) {
+            double t = i / (double) (n - 1);
+            int x = (int) Math.round(e.x1 + (e.x2 - e.x1) * t);
+            int y = (int) Math.round(e.y1 + (e.y2 - e.y1) * t);
+            if (x < 0 || y < 0 || x >= seg.width || y >= seg.height) continue;
+            if (d[y][x] <= 10.0) within++;
+        }
+        return within / (double) n;
     }
 
     private static void checkCancelled() {

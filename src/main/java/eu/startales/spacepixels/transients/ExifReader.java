@@ -41,6 +41,10 @@ final class ExifReader {
         String timeSource;
         /** Human-readable source of the exposure, or null. */
         String exposureSource;
+        /** Image width from EXIF PixelXDimension when present, else 0. */
+        int width;
+        /** Image height from EXIF PixelYDimension when present, else 0. */
+        int height;
     }
 
     private ExifReader() {
@@ -91,6 +95,32 @@ final class ExifReader {
         return out;
     }
 
+    /** Reads EXIF time, exposure and dimensions from a camera RAW file without decoding pixels. */
+    static Metadata readRaw(File file) {
+        Metadata out = new Metadata();
+        try (InputStream raw = new BufferedInputStream(new FileInputStream(file))) {
+            long length = Math.max(0, file.length());
+            byte[] data = raw.readNBytes((int) Math.min(length, 8L * 1024 * 1024));
+            if (data.length >= 8 && ((data[0] == 'I' && data[1] == 'I') || (data[0] == 'M' && data[1] == 'M'))) {
+                parseTiff(data, 0, out);
+                return out;
+            }
+            for (String box : new String[]{"CMT1", "CMT2"}) {
+                for (int i = 4; i + 4 <= data.length - 8; i++) {
+                    if (data[i] != box.charAt(0) || data[i + 1] != box.charAt(1)
+                            || data[i + 2] != box.charAt(2) || data[i + 3] != box.charAt(3)) continue;
+                    int size = ((data[i - 4] & 0xFF) << 24) | ((data[i - 3] & 0xFF) << 16)
+                            | ((data[i - 2] & 0xFF) << 8) | (data[i - 1] & 0xFF);
+                    if (size < 16 || i + 4 + (size - 8) > data.length) continue;
+                    parseTiff(data, i + 4, out);
+                    if (out.timestampMillis != null || out.exposureMillis != null || out.width > 0) return out;
+                }
+            }
+        } catch (IOException | RuntimeException ignored) {
+        }
+        return out;
+    }
+
     /** Parses a TIFF structure starting at offset inside the APP1 payload. */
     private static void parseTiff(byte[] data, int tiffStart, Metadata out) {
         if (tiffStart + 8 > data.length) return;
@@ -99,7 +129,7 @@ final class ExifReader {
         else if (data[tiffStart] == 'M' && data[tiffStart + 1] == 'M') little = false;
         else return;
         int magic = readU16(data, tiffStart + 2, little);
-        if (magic != 42) return;
+        if (magic != 42 && magic != 0x4F52 && magic != 0x5352) return;
         long ifd0 = readU32(data, tiffStart + 4, little);
         if (ifd0 < 8 || tiffStart + ifd0 + 2 > data.length) return;
         int base = tiffStart;
@@ -132,6 +162,9 @@ final class ExifReader {
                     digitized = readAscii(data, base, epos, n, little);
                 } else if (tag == TAG_SUBSEC_ORIGINAL && type == 2) {
                     subSec = readAscii(data, base, epos, n, little);
+                } else if ((tag == 0xA002 || tag == 0xA003) && (type == 4 || type == 3) && n >= 1) {
+                    int v = type == 4 ? (int) readU32(data, epos + 8, little) : readU16(data, epos + 8, little);
+                    if (tag == 0xA002) out.width = v; else out.height = v;
                 } else if (tag == TAG_EXPOSURE_TIME && type == 5 && n >= 1) {
                     long offset = readU32(data, epos + 8, little);
                     long at = base + offset;

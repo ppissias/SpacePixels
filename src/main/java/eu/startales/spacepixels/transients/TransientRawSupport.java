@@ -1,0 +1,230 @@
+/*
+ * SpacePixels
+ *
+ * Copyright (c)2020-2026, Petros Pissias.
+ * See the LICENSE file included in this distribution.
+ *
+ */
+package eu.startales.spacepixels.transients;
+
+import eu.startales.spacepixels.fits.BayerMosaic;
+import eu.startales.spacepixels.fits.FitsInput;
+import eu.startales.spacepixels.fits.FitsPixelConverter;
+import eu.startales.spacepixels.preparation.PreparationProcess;
+import eu.startales.spacepixels.preparation.SirilInstallation;
+import eu.startales.spacepixels.preparation.SirilPreparationRecipe;
+import io.github.ppissias.jtransient.fixedcamera.CameraSettings;
+import nom.tam.fits.BasicHDU;
+import nom.tam.fits.Fits;
+
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Consumer;
+
+/**
+ * Optional camera RAW decoding through an external Siril CLI installation. SpacePixels keeps
+ * only Java code; Siril receives private copies in batches of about 25 under the output folder,
+ * writes 16-bit raw colour mosaic FITS, and Java reduces each mosaic to a half-size monochrome
+ * frame by the exact 2x2 super-pixel mean ({@link #superPixelMean}) for the screening and
+ * detection passes.
+ */
+final class TransientRawSupport {
+    static final Set<String> RAW_EXTENSIONS = Set.of("cr2", "cr3", "nef", "nrw", "arw", "dng", "orf", "rw2",
+            "pef", "raf", "srw");
+    static final int BATCH_SIZE = 25;
+
+    private TransientRawSupport() {
+    }
+
+    static boolean isRaw(String extension) {
+        return RAW_EXTENSIONS.contains(extension == null ? "" : extension.toLowerCase(Locale.ROOT));
+    }
+
+    /** Resolved Siril executable and version; null when no RAW decoding is configured. */
+    static final class Decoder {
+        final Path executable;
+        final String version;
+        Decoder(Path executable, String version) { this.executable = executable; this.version = version; }
+    }
+
+    /** Resolves and probes the configured Siril executable. Returns null when the path is blank. */
+    static Decoder decoder(String configuredPath) throws IOException {
+        if (configuredPath == null || configuredPath.isBlank()) return null;
+        Path exe = SirilInstallation.resolve(Path.of(configuredPath.trim()));
+        Path temp = Files.createTempDirectory("spacepixels-raw-probe-");
+        try {
+            List<String> cmd = SirilInstallation.probe(exe, temp);
+            PreparationProcess.Result result = PreparationProcess.run(cmd, temp, Map.of(),
+                    temp.resolve("probe.log"), Duration.ofSeconds(60), () -> false);
+            if (result.exitCode() != 0) throw new IOException("Siril probe failed: " + result.output().trim());
+            String version = SirilInstallation.describeProbe(result.output());
+            return new Decoder(exe, version);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Siril probe interrupted.", interrupted);
+        } finally {
+            deleteTree(temp);
+        }
+    }
+
+    /** Exact 2x2 super-pixel mean after row order is normalised to top-down; Bayer pattern must be ordinary. */
+    static short[][] superPixelMean(double[][] mosaic, BayerMosaic bayer, int width, int height) throws IOException {
+        if (bayer == null || !bayer.ordinary()) {
+            throw new IOException("Camera RAW mosaic is not an ordinary 2x2 Bayer pattern"
+                    + (bayer == null ? "" : " (" + bayer.pattern() + ")") + "; X-Trans and other layouts are not supported.");
+        }
+        if (width % 2 != 0 || height % 2 != 0) throw new IOException("RAW mosaic dimensions are not even.");
+        boolean flip = "BOTTOM-UP".equals(bayer.rowOrder());
+        int h2 = height / 2, w2 = width / 2;
+        short[][] out = new short[h2][w2];
+        for (int y2 = 0; y2 < h2; y2++) {
+            int yTop = 2 * y2;
+            int y0 = flip ? height - 1 - yTop : yTop;
+            int y1 = flip ? height - 2 - yTop : yTop + 1;
+            for (int x2 = 0; x2 < w2; x2++) {
+                int x0 = 2 * x2, x1 = x0 + 1;
+                double mean = 0.25 * (mosaic[y0][x0] + mosaic[y0][x1] + mosaic[y1][x0] + mosaic[y1][x1]);
+                long v = Math.round(mean);
+                out[y2][x2] = (short) Math.max(Short.MIN_VALUE, Math.min(Short.MAX_VALUE, v));
+            }
+        }
+        return out;
+    }
+
+    /** Converts all RAW frames of the inventory into half-size mono caches under the output folder. */
+    static void convertAll(TransientInventory inventory, File outputDir, Decoder decoder, Consumer<String> progress)
+            throws IOException {
+        List<TransientFrameInfo> raws = new ArrayList<>();
+        for (TransientFrameInfo f : inventory.frames) {
+            if (isRaw(TransientInventory.extension(f.file))) raws.add(f);
+        }
+        if (raws.isEmpty()) return;
+        if (decoder == null) throw new IOException("RAW decoding needs a configured Siril installation.");
+        File cacheDir = new File(outputDir, "raw_cache");
+        Files.createDirectories(cacheDir.toPath());
+        File workRoot = new File(outputDir, "raw_work");
+        Files.createDirectories(workRoot.toPath());
+        long t0 = System.currentTimeMillis();
+        for (int base = 0; base < raws.size(); base += BATCH_SIZE) {
+            int end = Math.min(raws.size(), base + BATCH_SIZE);
+            Path work = workRoot.toPath().resolve(String.format(Locale.ROOT, "batch_%04d", base));
+            deleteTree(work);
+            Files.createDirectories(work);
+            try {
+                StringBuilder script = new StringBuilder("requires " + SirilInstallation.MINIMUM_VERSION
+                        + "\nsetcpu " + Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors())) + "\n");
+                List<String> names = new ArrayList<>();
+                for (int i = base; i < end; i++) {
+                    TransientFrameInfo info = raws.get(i);
+                    String ext = TransientInventory.extension(info.file);
+                    String name = String.format(Locale.ROOT, "in_%04d.%s", i - base, ext);
+                    Files.copy(info.file.toPath(), work.resolve(name), StandardCopyOption.REPLACE_EXISTING);
+                    names.add(name);
+                    script.append("load \"").append(name).append("\"\n")
+                            .append("save \"out_").append(String.format(Locale.ROOT, "%04d", i - base)).append("\"\n");
+                }
+                Files.writeString(work.resolve("siril.cfg"), SirilPreparationRecipe.configuration(), StandardCharsets.UTF_8);
+                Files.writeString(work.resolve("convert.ssf"), script.toString(), StandardCharsets.UTF_8);
+                PreparationProcess.Result result;
+                try {
+                    result = PreparationProcess.run(List.of(decoder.executable.toString(), "-i",
+                                    work.resolve("siril.cfg").toString(), "-d", work.toString(), "-s",
+                                    work.resolve("convert.ssf").toString()),
+                            work, Map.of(), work.resolve("convert.log").toFile().toPath(), Duration.ofHours(4),
+                            () -> Thread.currentThread().isInterrupted());
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException("RAW conversion interrupted.", interrupted);
+                }
+                if (result.exitCode() != 0 || !result.output().contains("Script execution finished successfully")) {
+                    throw new IOException("Siril RAW conversion failed for batch " + base + ": " + result.output());
+                }
+                for (int i = base; i < end; i++) {
+                    TransientFrameInfo info = raws.get(i);
+                    Path fit = work.resolve(String.format(Locale.ROOT, "out_%04d.fit", i - base));
+                    if (!Files.isRegularFile(fit)) {
+                        fit = work.resolve(String.format(Locale.ROOT, "out_%04d.fits", i - base));
+                    }
+                    short[][] mono = readMonoFits(fit.toFile());
+                    File cache = new File(cacheDir, String.format(Locale.ROOT, "frame_%05d.mono16", info.index));
+                    writeMonoCache(cache, mono);
+                    info.pixelFile = cache;
+                    info.width = mono[0].length;
+                    info.height = mono.length;
+                }
+                if (progress != null) {
+                    progress.accept(String.format(Locale.ROOT, "RAW decoded %d/%d with Siril %s (%.1f s)",
+                            end, raws.size(), decoder.version, (System.currentTimeMillis() - t0) / 1000.0));
+                }
+            } finally {
+                deleteTree(work);
+            }
+        }
+        deleteTree(workRoot.toPath());
+    }
+
+    /** Reads a Siril raw colour mosaic FITS and returns its half-size mono super-pixel mean. */
+    static short[][] readMonoFits(File file) throws IOException {
+        try (Fits fits = new Fits(file)) {
+            BasicHDU<?> hdu = FitsInput.getImageHDU(fits);
+            if (hdu == null) throw new IOException("Missing FITS image in " + file.getName());
+            BayerMosaic bayer = BayerMosaic.of(hdu.getHeader(), null);
+            FitsPixelConverter.Pixels pixels = FitsPixelConverter.pixels(hdu.getKernel(), hdu.getHeader());
+            if (pixels.channels() != 1) throw new IOException("Siril output is not a single-plane colour mosaic.");
+            int w = pixels.width(), h = pixels.height();
+            double[][] mosaic = new double[h][w];
+            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) mosaic[y][x] = pixels.physicalValue(0, y, x);
+            return superPixelMean(mosaic, bayer, w, h);
+        } catch (RuntimeException failure) {
+            throw new IOException("Cannot read Siril FITS output: " + failure.getMessage(), failure);
+        }
+    }
+
+    private static void writeMonoCache(File file, short[][] mono) throws IOException {
+        try (DataOutputStream out = new DataOutputStream(new BufferedOutputStream(new FileOutputStream(file)))) {
+            out.writeBytes("SPMONO16");
+            out.writeInt(mono[0].length);
+            out.writeInt(mono.length);
+            for (short[] row : mono) for (short v : row) out.writeShort(v);
+        }
+    }
+
+    /** Reads a cached half-size mono frame. */
+    static short[][] readMonoCache(File file) throws IOException {
+        try (DataInputStream in = new DataInputStream(new BufferedInputStream(new FileInputStream(file)))) {
+            byte[] magic = in.readNBytes(8);
+            if (magic.length != 8 || !"SPMONO16".equals(new String(magic, StandardCharsets.US_ASCII))) {
+                throw new IOException("Not a SpacePixels mono cache: " + file.getName());
+            }
+            int w = in.readInt(), h = in.readInt();
+            short[][] out = new short[h][w];
+            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) out[y][x] = in.readShort();
+            return out;
+        }
+    }
+
+    static void deleteTree(Path root) {
+        if (root == null || !Files.exists(root)) return;
+        try (var walk = Files.walk(root)) {
+            walk.sorted(Comparator.reverseOrder()).forEach(p -> { try { Files.deleteIfExists(p); } catch (IOException ignored) { } });
+        } catch (IOException ignored) { }
+    }
+}

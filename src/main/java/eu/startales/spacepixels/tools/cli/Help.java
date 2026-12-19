@@ -249,7 +249,7 @@ final class Help {
                       artefact, unsure), comments and what cannot be shown; --remove and --title change the board.""";
             case "transients": return """
                     transients <folder> [--output <dir>] [--exclude <excluded_areas.json>] [--screen-only]
-                               [--clock-offset <+HH:MM|-HH:MM>] [--again]
+                               [--clock-offset <+HH:MM|-HH:MM>] [--again] [--siril <siril-cli>]
                                [--auto-tune off|low|medium|high|maximum]
                                [--auto-tune-point-target <events/hour>]
                                [--streaks on|off] [--streak-sigma <sigma>]
