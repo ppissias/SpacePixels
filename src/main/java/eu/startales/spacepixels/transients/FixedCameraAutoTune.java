@@ -679,8 +679,27 @@ final class FixedCameraAutoTune {
             }
             events.addAll(detector.finish());
         }
+        Map<String, Integer> failureAbsorbed = new LinkedHashMap<>();
+        Map<String, Integer> failureNoEvent = new LinkedHashMap<>();
         for (Injection inj : placedAll) {
-            if (matched(inj, events)) recovered.get(inj.type).merge(inj.amplitudeKey, 1, Integer::sum);
+            if (matched(inj, events)) {
+                recovered.get(inj.type).merge(inj.amplitudeKey, 1, Integer::sum);
+            } else if (inj.amplitudeSigma >= 16.0) {
+                boolean otherNear = false;
+                double cx = inj.type.equals("point_flash") ? inj.x : inj.x + inj.ux * inj.length / 2.0;
+                double cy = inj.type.equals("point_flash") ? inj.y : inj.y + inj.uy * inj.length / 2.0;
+                for (CameraEvent e : events) {
+                    boolean active = false;
+                    for (int f : e.frameIndices) if (f == inj.firstFrame || (inj.secondFrame >= 0 && f == inj.secondFrame)) active = true;
+                    if (active && Math.hypot(e.x - cx, e.y - cy) <= 120.0) { otherNear = true; break; }
+                }
+                if (otherNear) failureAbsorbed.merge(inj.type, 1, Integer::sum);
+                else failureNoEvent.merge(inj.type, 1, Integer::sum);
+            }
+        }
+        if (!failureAbsorbed.isEmpty() || !failureNoEvent.isEmpty()) {
+            notes.add("Bright injection failures (>=16 sigma): inside mask/border/excluded 0 (sites placed only in detectable clean area), poor-condition frame 0, near star 0 by placement rejection, absorbed or wrong kind near site "
+                    + failureAbsorbed + ", no event near site (star test, shape or threshold) " + failureNoEvent + ".");
         }
         int totalInjected = placedAll.size();
         int totalExpected = cases.size();
@@ -945,6 +964,252 @@ final class FixedCameraAutoTune {
             double v = amp * Math.exp(-perp * perp / (2 * sig * sig)) * along;
             px[y][x] = (short) Math.max(Short.MIN_VALUE, Math.min(Short.MAX_VALUE, px[y][x] + v));
         }
+    }
+
+    /** Returns whether an event touches only clean (non-poor) frames. */
+    private static boolean eventClean(CameraEvent e, boolean[] clean) {
+        for (int f : e.frameIndices) if (f < 0 || f >= clean.length || !clean[f]) return false;
+        return true;
+    }
+
+    /** Broad-threshold settings used for whole-night Auto-Tune detection. */
+    static CameraSettings broadSettings(CameraSettings base) {
+        CameraSettings s = base.copy();
+        s.streaksEnabled = true;
+        s.streakTracksEnabled = true;
+        s.dottedTrailsEnabled = true;
+        s.pointFlashesEnabled = true;
+        s.streakSigma = 6.0;
+        s.streakTrackSigma = 6.0;
+        s.dottedTrailSigma = 6.0;
+        s.pointFlashSigma = 6.0;
+        s.maxEventsPerFrame = Math.max(s.maxEventsPerFrame, 1000);
+        return s;
+    }
+
+    /** Filters broad real events by the effective chosen thresholds, enabled kinds and minimum length. */
+    static List<CameraEvent> filterEvents(List<CameraEvent> broad, Map<String, Double> chosen, CameraSettings requested) {
+        List<CameraEvent> out = new ArrayList<>();
+        for (CameraEvent e : broad) if (filterEvent(e, chosen, requested)) out.add(e);
+        return out;
+    }
+
+    /** Returns whether one broad event passes the effective threshold, kind switch and minimum length. */
+    static boolean filterEvent(CameraEvent e, Map<String, Double> chosen, CameraSettings requested) {
+        String kind = kindName(e.kind);
+        double sigma = chosen.get(kind);
+        boolean enabled = switch (e.kind) {
+            case STREAK -> requested.streaksEnabled;
+            case STREAK_TRACK -> requested.streakTracksEnabled;
+            case DOTTED_TRAIL -> requested.dottedTrailsEnabled;
+            case POINT_FLASH -> requested.pointFlashesEnabled;
+        };
+        if (!enabled || e.peakSnr < sigma) return false;
+        if ((e.kind == CameraEventKind.STREAK || e.kind == CameraEventKind.STREAK_TRACK)
+                && e.length < requested.minStreakLengthPx) return false;
+        return true;
+    }
+
+    /**
+     * Whole-night Auto-Tune after detection: broad real and null event lists are filtered to clean
+     * time for the null rates, thresholds are chosen for every profile that has enough clean
+     * exposure (3 / target hours), and the caller filters the real broad list by the result.
+     */
+    static TransientAutoTuneResult tuneFromNight(TransientInventory inventory, CameraScreeningResult screening,
+                                                 List<CameraEvent> broadReal, List<CameraEvent> broadNull,
+                                                 CameraSettings requested, TransientRequest request,
+                                                 Consumer<String> progress) throws IOException {
+        AutoTuneProfile level = request.autoTuneLevel;
+        double pointTarget = request.autoTunePointTarget != null ? request.autoTunePointTarget : levelTarget(level);
+        int total = inventory.frames.size();
+        boolean[] clean = new boolean[total];
+        int cleanCount = 0, poorCount = 0;
+        for (int i = 0; i < total; i++) {
+            boolean poor = TransientConditions.isPoor(screening, i);
+            if (poor) poorCount++;
+            else { clean[i] = true; cleanCount++; }
+        }
+        double cadence = inventory.medianCadenceSeconds > 0 ? inventory.medianCadenceSeconds : 1.0;
+        double cleanHours = cleanCount * cadence / 3600.0;
+        List<String> notes = new ArrayList<>();
+        List<CameraEvent> nullClean = new ArrayList<>();
+        for (CameraEvent e : broadNull) if (eventClean(e, clean)) nullClean.add(e);
+        Map<String, Map<String, Double>> profileSigmas = new LinkedHashMap<>();
+        Map<String, Map<String, Double>> profileNullRates = new LinkedHashMap<>();
+        Map<String, Map<String, Double>> profileTargets = new LinkedHashMap<>();
+        Map<String, Double> chosen = new LinkedHashMap<>();
+        Map<String, Double> estimated = new LinkedHashMap<>();
+        for (AutoTuneProfile profile : AutoTuneProfile.values()) {
+            Map<String, Double> sig = new LinkedHashMap<>();
+            Map<String, Double> rates = new LinkedHashMap<>();
+            Map<String, Double> targets = new LinkedHashMap<>();
+            for (String kind : TransientAutoTuneResult.KINDS) {
+                double target = kind.equals("POINT_FLASH") ? pointTarget : levelTarget(profile);
+                targets.put(kind, target);
+                double requiredHours = target > 1e-9 ? 3.0 / target : Double.POSITIVE_INFINITY;
+                if (cleanHours + 1e-9 < requiredHours) {
+                    double configured = currentSigma(requested, kind);
+                    sig.put(kind, configured);
+                    long at6 = 0;
+                    for (CameraEvent e : nullClean) if (kindName(e.kind).equals(kind) && e.peakSnr >= 6.0) at6++;
+                    double rate6 = cleanHours > 0 ? at6 / cleanHours : 0.0;
+                    rates.put(kind, rate6);
+                    if (profile == level) {
+                        notes.add("Not enough clean data to verify the " + level.displayName().toLowerCase(Locale.ROOT)
+                                + " target for " + kind + " (clean " + String.format(Locale.ROOT, "%.2f", cleanHours)
+                                + " h, need " + String.format(Locale.ROOT, "%.2f", requiredHours)
+                                + " h; clean exposure resolves only about " + String.format(Locale.ROOT, "%.2f",
+                                cleanHours > 0 ? 3.0 / cleanHours : 0.0)
+                                + "/h, rate at 6 sigma " + String.format(Locale.ROOT, "%.2f", rate6)
+                                + "/h); kept the configured threshold " + String.format(Locale.ROOT, "%.1f", configured)
+                                + " sigma.");
+                    }
+                    continue;
+                }
+                double pick = GRID[GRID.length - 1];
+                double pickRate = 0.0;
+                for (double threshold : GRID) {
+                    int count = 0;
+                    for (CameraEvent e : nullClean) if (kindName(e.kind).equals(kind) && e.peakSnr >= threshold) count++;
+                    double rate = cleanHours > 0 ? count / cleanHours : 0.0;
+                    pick = threshold;
+                    pickRate = rate;
+                    if (rate <= target) break;
+                }
+                sig.put(kind, pick);
+                rates.put(kind, pickRate);
+            }
+            profileSigmas.put(profile.name(), sig);
+            profileNullRates.put(profile.name(), rates);
+            profileTargets.put(profile.name(), targets);
+            if (profile == level) { chosen.putAll(sig); estimated.putAll(rates); }
+        }
+        for (String kind : TransientAutoTuneResult.KINDS) {
+            if (override(request, requested, kind)) {
+                chosen.put(kind, currentSigma(requested, kind));
+                notes.add("Explicit sigma for " + kind + " overrides Auto-Tune ("
+                        + String.format(Locale.ROOT, "%.1f", currentSigma(requested, kind)) + " sigma).");
+            }
+        }
+        // Detectable area share on clean frames.
+        Map<String, Integer> cleanPerSegment = new LinkedHashMap<>();
+        double totalPx = 0, freePx = 0;
+        for (int i = 0; i < total; i++) {
+            if (!clean[i]) continue;
+            SegmentModel seg = screening.segmentFor(i);
+            if (seg == null) continue;
+            String key = seg.firstFrameIndex + "-" + seg.lastFrameIndex;
+            cleanPerSegment.merge(key, 1, Integer::sum);
+        }
+        for (Map.Entry<String, Integer> en : cleanPerSegment.entrySet()) {
+            int fi = Integer.parseInt(en.getKey().split("-")[0]);
+            SegmentModel seg = screening.segmentFor(fi);
+            int w = seg.width, h = seg.height, free = 0;
+            for (int y = 25; y < h - 25; y++) for (int x = 25; x < w - 25; x++) {
+                if (seg.foregroundMask[y][x] || seg.hotPixelMask[y][x]) continue;
+                boolean ex = false;
+                for (int[] r : requested.excludedAreas == null ? new int[0][] : requested.excludedAreas) {
+                    if (r != null && r.length >= 4 && x >= r[0] && y >= r[1] && x < r[0] + r[2] && y < r[1] + r[3]) { ex = true; break; }
+                }
+                if (!ex) free++;
+            }
+            freePx += (double) free * en.getValue();
+            totalPx += (double) w * h * en.getValue();
+        }
+        double detectable = totalPx > 0 ? freePx / totalPx : 0.0;
+        notes.add("Clean frames: " + cleanCount + " (" + String.format(Locale.ROOT, "%.2f", cleanHours)
+                + " h); detectable area on clean frames (inside 25 px border, outside foreground, hot-pixel and excluded masks): "
+                + String.format(Locale.ROOT, "%.1f %%", detectable * 100.0) + " of the frame.");
+        // Sample blocks for sensitivity injection only.
+        List<int[]> runs = cleanRunsSimple(inventory, screening);
+        int blockFrames = blockFrameCount(inventory, requested, total);
+        List<Candidate> pool = candidateBlocks(runs, blockFrames);
+        List<AcceptedBlock> accepted = new ArrayList<>();
+        double[] quantiles = {1.0 / 6.0, 0.5, 5.0 / 6.0};
+        while (accepted.size() < 3 && !pool.isEmpty()) {
+            Candidate pickC = null; int pickI = -1; double bestD = Double.MAX_VALUE;
+            double targetFrame = quantiles[Math.min(accepted.size(), quantiles.length - 1)] * Math.max(0, total - 1);
+            for (int i = 0; i < pool.size(); i++) {
+                Candidate c = pool.get(i);
+                if (overlaps(c, accepted)) continue;
+                double d = Math.abs(0.5 * (c.start + c.end) - targetFrame);
+                if (d < bestD) { bestD = d; pickI = i; pickC = c; }
+            }
+            if (pickC == null) break;
+            pool.remove(pickI);
+            Block b = makeBlock(inventory, pickC.start, pickC.end);
+            accepted.add(new AcceptedBlock(b, Collections.emptyList(), Collections.emptyList()));
+        }
+        // Sample re-run at the chosen thresholds: filtered broad events are not strictly nested in the broad detection.
+        if (!accepted.isEmpty()) {
+            CameraSettings eff = requested.copy();
+            eff.streakSigma = chosen.get("STREAK");
+            eff.streakTrackSigma = chosen.get("STREAK_TRACK");
+            eff.dottedTrailSigma = chosen.get("DOTTED_TRAIL");
+            eff.pointFlashSigma = chosen.get("POINT_FLASH");
+            eff.maxEventsPerFrame = Integer.MAX_VALUE;
+            for (AcceptedBlock block : accepted) {
+                int start = block.block.startFrame, end = block.block.endFrame;
+                List<short[][]> realPixels = new ArrayList<>();
+                for (int i = start; i <= end; i++) {
+                    realPixels.add(TransientImageReader.readGray(inventory.frames.get(i).file));
+                }
+                CameraDetector det = new CameraDetector(screening, eff);
+                List<CameraEvent> actual = new ArrayList<>();
+                for (int i = 0; i < realPixels.size(); i++) {
+                    TransientFrameInfo info = inventory.frames.get(start + i);
+                    actual.addAll(det.accept(new CameraFrame(start + i, info.fileName, info.timestampMillis,
+                            info.exposureMillis, realPixels.get(i))));
+                }
+                actual.addAll(det.finish());
+                actual = filterEvents(actual, chosen, requested);
+                Map<String, Integer> actualCounts = new LinkedHashMap<>();
+                for (CameraEvent e : actual) actualCounts.merge(kindName(e.kind), 1, Integer::sum);
+                Map<String, Integer> filteredCounts = new LinkedHashMap<>();
+                for (CameraEvent e : broadReal) {
+                    boolean inside = true;
+                    for (int f : e.frameIndices) if (f < start || f > end) { inside = false; break; }
+                    if (!inside) continue;
+                    if (filterEvent(e, chosen, requested)) filteredCounts.merge(kindName(e.kind), 1, Integer::sum);
+                }
+                notes.add("Sample re-run frames " + start + "-" + end + " at chosen thresholds: real events "
+                        + actualCounts + " vs filtered broad " + filteredCounts + ".");
+            }
+        }
+        Map<String, Map<String, Integer>> injected = emptyInjectionMap();
+        Map<String, Map<String, Integer>> recovered = emptyInjectionMap();
+        if (!accepted.isEmpty()) {
+            measureInjection(inventory, screening, requested, chosen, request, accepted, injected, recovered, notes);
+        } else {
+            notes.add("No clean sample blocks for the injection sensitivity test.");
+        }
+        Map<String, Integer> nullCounts = new LinkedHashMap<>();
+        Map<String, Double> nullRates = new LinkedHashMap<>();
+        for (String kind : TransientAutoTuneResult.KINDS) {
+            int count = 0;
+            double sigma = chosen.get(kind);
+            for (CameraEvent e : nullClean) if (kindName(e.kind).equals(kind) && e.peakSnr >= sigma) count++;
+            nullCounts.put(kind, count);
+            nullRates.put(kind, cleanHours > 0 ? count / cleanHours : 0.0);
+        }
+        return new TransientAutoTuneResult(level, pointTarget, total, poorCount, cleanCount, cleanHours,
+                0, new ArrayList<>(), chosen, nullRates, nullCounts,
+                estimated, profileSigmas, profileNullRates, profileTargets, injected, recovered, notes);
+    }
+
+    private static List<int[]> cleanRunsSimple(TransientInventory inventory, CameraScreeningResult screening) {
+        List<int[]> runs = new ArrayList<>();
+        int start = -1; SegmentModel segment = null;
+        for (int i = 0; i < inventory.frames.size(); i++) {
+            FrameCondition c = screening.conditionFor(i);
+            SegmentModel s = screening.segmentFor(i);
+            boolean clean = c != null && s != null && !TransientConditions.isPoor(c);
+            if (clean && start >= 0 && i > start && s == segment) continue;
+            if (start >= 0) { runs.add(new int[]{start, i - 1}); start = -1; }
+            if (clean) { start = i; segment = s; }
+        }
+        if (start >= 0) runs.add(new int[]{start, inventory.frames.size() - 1});
+        return runs;
     }
 
     private static void checkCancelled() {

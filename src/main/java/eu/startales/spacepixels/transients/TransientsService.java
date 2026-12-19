@@ -113,7 +113,8 @@ public final class TransientsService {
         progress(progress, "Screening finished in " + seconds(screenMillis) + " s");
 
         TransientAutoTuneResult autoTune = null;
-        if (request.autoTuneLevel != null) {
+        boolean autoTuneAfterDetection = !request.screenOnly && request.autoTuneLevel != null;
+        if (request.screenOnly && request.autoTuneLevel != null) {
             checkCancelled();
             progress(progress, "Auto-Tune (" + request.autoTuneLevel.displayName() + ")");
             autoTune = FixedCameraAutoTune.tune(inventory, screeningResult, settings, request, progress);
@@ -131,9 +132,11 @@ public final class TransientsService {
         Set<Integer> capped = new HashSet<>();
         long tDetect = System.currentTimeMillis();
         if (!request.screenOnly) {
-            CameraDetector detector = new CameraDetector(screeningResult, settings);
+            CameraSettings detectSettings = autoTuneAfterDetection ? FixedCameraAutoTune.broadSettings(settings)
+                    : settings.copy();
+            CameraDetector detector = new CameraDetector(screeningResult, detectSettings);
             CameraDetector nullDetector = new CameraDetector(new CameraScreeningResult(
-                    java.util.Collections.emptyList(), screeningResult.segments(), 0), settings);
+                    java.util.Collections.emptyList(), screeningResult.segments(), 0), detectSettings);
             List<CameraEvent> nullEvents = new ArrayList<>();
             long[] nullNanos = {0L};
             detector.setResidualListener((frame, negated) -> {
@@ -157,6 +160,22 @@ public final class TransientsService {
             capped.addAll(detector.tooManyEventsFrames());
             progress(progress, "Null-condition check took " + seconds(nullNanos[0] / 1_000_000L)
                     + " s (" + nullEvents.size() + " null events)");
+            if (autoTuneAfterDetection) {
+                checkCancelled();
+                progress(progress, "Auto-Tune (" + request.autoTuneLevel.displayName() + ") from clean night null events");
+                List<CameraEvent> broadReal = new ArrayList<>(events);
+                autoTune = FixedCameraAutoTune.tuneFromNight(inventory, screeningResult, broadReal, nullEvents,
+                        settings, request, progress);
+                if (!request.overrideStreakSigma) settings.streakSigma = autoTune.chosenSigmas.get("STREAK");
+                if (!request.overrideStreakTrackSigma) settings.streakTrackSigma = autoTune.chosenSigmas.get("STREAK_TRACK");
+                if (!request.overrideDottedTrailSigma) settings.dottedTrailSigma = autoTune.chosenSigmas.get("DOTTED_TRAIL");
+                if (!request.overridePointFlashSigma) settings.pointFlashSigma = autoTune.chosenSigmas.get("POINT_FLASH");
+                progress(progress, "Auto-Tune thresholds: streaks " + fmt(autoTune.chosenSigmas.get("STREAK"))
+                        + ", tracks " + fmt(autoTune.chosenSigmas.get("STREAK_TRACK"))
+                        + ", dotted trails " + fmt(autoTune.chosenSigmas.get("DOTTED_TRAIL"))
+                        + ", point flashes " + fmt(autoTune.chosenSigmas.get("POINT_FLASH")) + " sigma");
+                events = new ArrayList<>(FixedCameraAutoTune.filterEvents(broadReal, autoTune.chosenSigmas, settings));
+            }
             events.sort(Comparator.comparingInt((CameraEvent e) -> e.firstFrameIndex)
                     .thenComparingInt(e -> e.kind.ordinal())
                     .thenComparingDouble(e -> e.x)

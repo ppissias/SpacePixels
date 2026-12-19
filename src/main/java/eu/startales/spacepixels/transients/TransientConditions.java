@@ -99,6 +99,7 @@ final class TransientConditions {
         int n = frames.size();
         int[] hits = new int[n];
         for (CameraEvent e : nullEvents == null ? java.util.List.<CameraEvent>of() : nullEvents) {
+            if (e.kind == io.github.ppissias.jtransient.fixedcamera.CameraEventKind.POINT_FLASH) continue;
             for (int fi : e.frameIndices) if (fi >= 0 && fi < n) hits[fi]++;
         }
         boolean[] flagged = new boolean[n];
