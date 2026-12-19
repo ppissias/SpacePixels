@@ -83,7 +83,8 @@ public final class TransientsService {
         } catch (IOException invalidSiril) {
             throw new IllegalArgumentException("Siril is not usable for camera RAW decoding: " + invalidSiril.getMessage());
         }
-        String rawLabel = rawDecoder == null ? null : "Siril " + rawDecoder.version + " camera raw";
+        String rawLabel = rawDecoder == null ? null : "Siril "
+                + rawDecoder.version.replaceFirst("(?i)^siril\\s*", "") + " camera raw";
         TransientInventory inventory = TransientInventory.scan(request.folder, rawDecoder, rawLabel);
         progress(progress, "Found " + inventory.frames.size() + " frames ("
                 + String.join(", ", inventory.formats) + ")"
