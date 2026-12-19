@@ -8,7 +8,7 @@ A request is a proposal until the maintainer decides on it. A settled choice is 
 |---|---|---|
 | [F04](#f04-command-line-for-asteroid-searches-by-ai-agents) | Command line for asteroid searches by AI agents | Stages 1–3 (22 commands, incl. `object --link-reports`, `quality`, `tune`, `profile`, `sky`, `sources`) implemented (2026-12-09); `picture`, `masks`, lock file, extra `objects` flags and `--progress json` deferred until needed |
 | [F09](#f09-consolidated-super-report-for-iterative-runs) | Consolidated "super report" for iterative runs | Retained for future work; matching and evidence-selection policy to be proposed |
-| [F23](#f23-fixed-camera-and-all-sky-sequence-analysis) | Fixed-camera and all-sky sequence analysis | Decided 2026-12-19: generic camera, all standard formats including camera raw, camera pixels, a separate mode; sample nights found; raw decoder and first-version surface to decide |
+| [F23](#f23-fixed-camera-and-all-sky-sequence-analysis) | Fixed-camera and all-sky sequence analysis | Decided 2026-12-19: generic camera, all standard formats including camera raw, camera pixels, a separate mode; all Java (own raw readers proposed); sample nights found; first raw formats and first-version surface to decide |
 | [F24](#f24-calibrated-magnitudes-for-variable-stars) | Calibrated magnitudes for variable stars | Reviewed 2026-11-03; estimated-G scope proposed, implementation deferred |
 | [F34](#f34-moving-object-light-curves-and-rotation-periods) | Moving-object light curves and rotation periods | Light curves shipped (F33 stage 5 + JTransient MP-1); rotation-period search remains open (F33 retired) |
 | [F35](#f35-raw-colour-frames-in-the-viewers) | Raw colour frames in the viewers | Left for later (2026-11-24); the rest of the Bayer-metadata request is implemented |
@@ -106,6 +106,8 @@ Basic iterative detection is implemented: independent runs over growing subsets 
 - Purpose: "The main purpose of the feature is to identify streaks , meteors and anything transients."
 - Mode: "It would be a special mode, separate from the current analysis and report path, a parallel processing / detection path. It can of course reuse JTransient and SpacePixels and JPlatesolve facilities to detect object."
 
+**Decision (made, 2026-12-19):** on reading raw files: "We exclude native libraries, so it should be all Java. It should be all Java libraries, and I'm not sure if there are any Java libraries available for reading Canon and Nikon RAW files."
+
 **What these decisions resolve.**
 - **Generic camera.** Nothing is entered per camera or lens. The scale, the star motion, the cadence, the noise, the foreground and the hot pixels are measured from the frames. A fisheye is handled by the measured star-motion field, not by a lens model. No plate solution is needed.
 - **Camera pixels.** Each result is a frame number, the time as recorded, and positions in camera pixels. Sky coordinates, SatChecker identification and meteor-shower association move to the second version.
@@ -150,7 +152,7 @@ A median of a batch keeps the stars only while they move less than about half a 
 **Input.** The user picks a folder. Frames are read where they are, one at a time, and are never copied or converted on disk.
 - FITS, tile-compressed FITS and XISF use the existing readers.
 - JPEG, PNG and TIFF (8 and 16 bit) use Java's own image reading, with no new library.
-- Camera raw files (Canon CR2 and CR3, Nikon NEF, Sony ARW, DNG, Fujifilm RAF, Olympus ORF, Panasonic RW2, Pentax PEF) need a raw decoder; see decision point 1.
+- Camera raw files are read by SpacePixels' own Java readers; see [reading camera raw files in Java](#f23-reading-camera-raw-files-in-java-2026-12-19).
 - Time, exposure, ISO, camera and lens come from EXIF through one metadata library for JPEG, TIFF and raw files (proposed: metadata-extractor, Apache-2.0), and from FITS cards as now.
 - **Colour to monochrome.** A raw frame becomes one value per 2 × 2 Bayer cell (the sum of its four pixels): no colour interpolation, no white balance, half the resolution, and the full signal. A colour JPEG, PNG or TIFF becomes its luminance.
 - **8-bit stretched files** (JPEG and most phone and all-sky output) are less sensitive and their noise is not linear. Thresholds come from the measured noise of the differences, so they still hold, and the report says that the input was 8-bit and stretched.
@@ -166,6 +168,12 @@ A median of a batch keeps the stars only while they move less than about half a 
 **Rolling reference.** Each frame's reference comes from its neighbours within a time window (about ±2–5 minutes, not a frame count). The sky part is motion-compensated; the static foreground uses a plain temporal median.
 
 **Star-motion model from the data.** Bright stars tracked over 1–2 minutes give the motion field: a rotation about the image of the celestial pole for a rectilinear lens, a smooth field for a fisheye. The model also predicts each pixel's star-trail direction and length, which rejects star residuals and trailed stars. Geostationary satellites stay fixed in camera coordinates, like hot pixels, and need their own rule if they are wanted.
+
+**Telling transients from the background.** Each frame holds three kinds of light: light fixed to the camera (foreground, hot pixels, light pollution, vignetting), light fixed to the sky (stars, the Milky Way), which moves with the measured star motion, and everything else, which is what the mode looks for. In the samples the stars move about 1.9 px between frames in the 2017 JPEG night (133″/px, a frame every 17.0 s) and about 8.5 px in the 2016 raw night (49″/px, a frame every 28 s; about 4.3 px in 2 × 2 cells), at the celestial equator. An 18 mm lens on this camera sees about 63° × 45°, so the motion changes in size and direction across the frame, as a rotation about the celestial pole: one shift for the whole frame, as SeleneWatch uses at video rates, does not fit. The first test compares two methods:
+- **(A) Moving reference.** The neighbouring frames are shifted onto the frame along the measured star motion, and their median is the sky's reference; the median of the unshifted neighbours is the camera's reference; the foreground mask says which applies where. What remains in the difference is a candidate.
+- **(B) Matching sources.** Sources are extracted in every frame. A star has a counterpart at its predicted position in the neighbouring frames and the trail shape predicted for that place and exposure. A source with no counterpart, or with a shape the star trail cannot have there (longer, or in another direction), is a candidate.
+
+(B) is cheaper and does not depend on shifting images exactly; (A) should find fainter streaks, including where a streak crosses a star. The test measures both on the kept events and injected ones.
 
 **Segments by conditions.** A cheap first pass records each frame's sky level, noise, star count (a drop means cloud), star width and any change of exposure, ISO, gain or size. It splits the night at twilight, clouds, moonrise and setting changes, and builds the hot-pixel map and the foreground mask (roofs, trees, horizon). A reference never spans a segment boundary.
 
@@ -183,24 +191,34 @@ A median of a batch keeps the stars only while they move less than about half a 
 
 **Contract.** JTransient gets a new entry point that accepts monochrome frames one at a time in time order, says when each frame can be released, and returns events, a conditions timeline and timings. Its results must not depend on how the application reads the frames. SpacePixels does the inventory (formats, times, gaps, segments), decoding and read-ahead, progress, cancel and resume (results saved per segment), and the night report: a conditions timeline, the events with cut-outs from the frames before, during and after, and a map of all events on one frame.
 
-**Cost estimate, to be confirmed by a prototype.** Extraction took 1.36 s per 61-megapixel frame on a wide-field test session, so about 0.15 s for a 6.4-megapixel frame. Decoding an 18-megapixel raw file adds about 0.3–1 s. The rolling reference costs 0.2–1.5 s per frame depending on the method and is the main unknown, so 3,000 frames take about 15–90 minutes. A 16-bit 6.4-megapixel frame is about 13 MB. Memory stays bounded whatever the length of the night: about 0.3 GB for 21 frames of 6.4 megapixels, about 1 GB at 24 megapixels, plus working buffers.
+**Cost estimate, to be confirmed by a prototype.** Extraction took 1.36 s per 61-megapixel frame on a wide-field test session, so about 0.15 s for a 6.4-megapixel frame. The time to decode an 18-megapixel raw file in Java is to be measured. The rolling reference costs 0.2–1.5 s per frame depending on the method and is the main unknown, so 3,000 frames take about 15–90 minutes. A 16-bit 6.4-megapixel frame is about 13 MB. Memory stays bounded whatever the length of the night: about 0.3 GB for 21 frames of 6.4 megapixels, about 1 GB at 24 megapixels, plus working buffers.
 
 **Validation.** Start with the samples: the 2017 JPEG night (the 27 kept frames, labelled by what each shows, are the first known events), then the 2016 raw night with its change of settings, and the 2012 night for ordering by time. Add nights that are clear, partly cloudy and moonlit, with twilight edges and with heavy air traffic. Inject synthetic streaks and flashes into real frames to measure recovery by brightness, length and rate. Use negated differences and a cloudy night as negative controls. Measure false alarms per clear hour, events across segment edges and resumes, throughput and peak memory.
 
+### F23 reading camera raw files in Java (2026-12-19)
+
+**What exists.** No maintained raw decoder is written in Java.
+- [jrawio](https://github.com/tidalwave-it/jrawio-src) is an Image I/O plugin in Java, Apache-2.0, for NEF, CRW, CR2, PEF, SRF, MRW and DNG. It is dormant: its build targets Java 1.5, its last version is a pre-release (1.7-ALPHA), it depends on the old JAI Image I/O, it predates CR3 (2018), and one user reported minutes per file.
+- [java-raw](https://github.com/qrux/java-raw), a partial Java port of dcraw, has no licence; its author calls it "very broken", and tested only Canon CRW and CR2.
+- Everything else, LibRaw and its Java bindings included, is native code.
+
+**Proposal: SpacePixels' own readers of the sensor values.** Detection needs much less than a raw developer: the sensor values, the black and white levels, the colour-filter pattern and the times, and no colour interpolation, white balance or colour profile. Most raw formats are TIFF containers whose sensor data is uncompressed or compressed with a few known methods, so a TIFF reader, a lossless-JPEG decoder (ITU-T T.81) and one small reader per format cover the common cameras. They are written from published descriptions (TIFF 6.0, ITU-T T.81, Adobe's DNG specification, Laurent Clévy's descriptions of [CR2](https://github.com/lclevy/libcraw2) and [CR3](https://github.com/lclevy/canon_cr3)), not ported from LibRaw or dcraw, so they stay BSD-2-Clause. The sample Canon 100D files show the layout: the sensor data is lossless JPEG in two vertical slices of 2640 px, the sensor is 5280 × 3528 with 84 px masked on the left and 64 px on top, the black level of the four channels is 2045–2051 and the white level is 14,580.
+- **First stage:** DNG, Canon CR2 and Nikon NEF (uncompressed and lossless compressed).
+- **Later:** Canon CR3 (an ISO media container with Canon's own wavelet codec, documented only by reverse engineering, and much more work), and Sony ARW, Pentax PEF, Olympus ORF, Panasonic RW2 and Fujifilm RAF as they are needed.
+- **Not planned:** Nikon's High Efficiency raw (HE, HE*) from recent Z cameras uses a patented codec (intoPIX TicoRAW) with no public description.
+- **For any other camera,** Adobe's free DNG Converter turns raw files into DNG outside SpacePixels, which reads DNG.
+- **Checks:** each reader is compared with an independent decoder on real files from several cameras, in a scratch check outside the product; sample files for each supported camera family are added to the test data.
+
 ### F23 decision points
 
-1. **Raw decoder.** There is no maintained raw decoder written in Java.
-   - (a) LibRaw (LGPL-2.1 or CDDL-1.0), the decoder used by Siril, darktable and RawTherapee, shipped beside SpacePixels as a separate program or dynamic library, for each operating system. It works without Siril. The licence notice goes in NOTICE.txt, and users must be able to replace the library.
-   - (b) Siril's conversion when Siril is configured. No new dependency, but raw files would only work for users with Siril. Siril converts whole sequences on disk: about 36 MB per frame for an 18-megapixel frame in 16-bit FITS.
-
-   Proposed: (a), with (b) acceptable as a first step.
+1. **Raw formats in the first stage.** Proposed: DNG, CR2 and NEF (uncompressed and lossless), with CR3 next.
 2. **Metadata library.** metadata-extractor (Apache-2.0, pure Java) for EXIF times and settings in JPEG, TIFF and raw files. Proposed: yes.
 3. **First version's surface.** Proposed: one service with a CLI command and the night report first, then the window, both calling the same service.
 4. **The kinds above** (S, ST, dotted trail, A), described by measurements, with an identification only in the second version.
 
 ### F23 next steps
 
-1. A scratch spike on the 2017 JPEG night, then the 2016 raw night: measure star motion and conditions, compare two or three reference methods, and measure recovery of the kept events and injected ones, false alarms per hour, throughput and memory.
+1. A scratch spike on the 2017 JPEG night, then the 2016 raw night: measure star motion and conditions, compare the moving reference with matching sources, and measure recovery of the kept events and injected ones, false alarms per hour, throughput and memory.
 2. Write the input and output contract here and in JTransient, for agreement.
 3. First version: detection in camera coordinates in JTransient; inventory, decoding, streaming reads, cancel and resume, and the night report in SpacePixels.
 4. Second version: an alt/az calibration per camera, which gives every frame a sky solution from its time; sky coordinates and SatChecker identification; meteor shower association; several cameras.
