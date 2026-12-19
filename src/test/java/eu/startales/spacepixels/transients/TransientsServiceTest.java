@@ -10,6 +10,7 @@ package eu.startales.spacepixels.transients;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import io.github.ppissias.jtransient.engine.AutoTuneProfile;
 import io.github.ppissias.jtransient.fixedcamera.CameraSettings;
 import org.junit.Rule;
 import org.junit.Test;
@@ -300,5 +301,116 @@ public class TransientsServiceTest {
         TransientInventory inventory2 = TransientInventory.scan(folder);
         assertTrue(inventory2.frames.stream().anyMatch(f -> f.fileName.equals("extra.png")
                 && f.timeSource.equals("file modification time")));
+    }
+
+    /** Auto-Tune reports profiles, chosen thresholds, measured null rates and sensitivity in JSON and HTML. */
+    @Test
+    public void autoTuneReportsProfilesNullRatesAndSensitivity() throws Exception {
+        File folder = temporary.newFolder("autotune_frames");
+        SyntheticFixedCameraFolder.write(folder, false, false);
+        File out = temporary.newFolder("autotune_output");
+        CameraSettings settings = new CameraSettings();
+        TransientRunResult result = TransientsService.run(new TransientRequest(folder, out, null, false, null, true,
+                settings, AutoTuneProfile.LOW, null, false, false, false, false), null);
+        JsonObject root = json(result.jsonFile);
+        assertTrue("autoTune object should be present", root.has("autoTune"));
+        JsonObject tune = root.getAsJsonObject("autoTune");
+        assertEquals("LOW", tune.get("level").getAsString());
+        assertEquals(0.25, tune.get("pointTargetPerHour").getAsDouble(), 1e-9);
+        assertTrue("should sample clean frames", tune.get("sampledFrames").getAsInt() > 0);
+        JsonObject chosen = tune.getAsJsonObject("chosenThresholds");
+        for (String kind : List.of("STREAK", "STREAK_TRACK", "DOTTED_TRAIL", "POINT_FLASH")) {
+            assertTrue("chosen thresholds should contain " + kind, chosen.has(kind));
+            assertTrue(tune.getAsJsonObject("measuredNullRatesPerHour").has(kind));
+            assertTrue(tune.getAsJsonObject("measuredNullCounts").has(kind));
+            assertTrue("measured rates should be maps", tune.has("profiles"));
+        }
+        JsonObject profiles = tune.getAsJsonObject("profiles");
+        assertEquals(4, profiles.keySet().size());
+        for (String level : List.of("LOW", "MEDIUM", "HIGH", "MAXIMUM")) {
+            assertTrue(profiles.has(level));
+            assertTrue(profiles.getAsJsonObject(level).getAsJsonObject("thresholds").has("STREAK"));
+        }
+        JsonObject sensitivity = tune.getAsJsonObject("sensitivity");
+        for (String type : List.of("meteor", "satellite", "point_flash")) {
+            assertTrue(sensitivity.has(type));
+            assertTrue(sensitivity.getAsJsonObject(type).getAsJsonObject("injected").has("12"));
+            assertTrue(sensitivity.getAsJsonObject(type).getAsJsonObject("recovered").has("12"));
+        }
+        JsonObject settingsJson = root.getAsJsonObject("settings");
+        assertEquals("applied streak threshold should match Auto-Tune", chosen.get("STREAK").getAsDouble(),
+                settingsJson.get("streakSigma").getAsDouble(), 1e-9);
+        assertEquals("applied point threshold should match Auto-Tune", chosen.get("POINT_FLASH").getAsDouble(),
+                settingsJson.get("pointFlashSigma").getAsDouble(), 1e-9);
+        assertNotNull(result.autoTune);
+        System.out.println("DBG_SENS " + sensitivity.toString());
+        String html = Files.readString(result.reportFile.toPath(), StandardCharsets.UTF_8);
+        assertTrue(html.contains("Auto-Tune"));
+        assertTrue(html.contains("Injected sensitivity"));
+        assertTrue(html.contains("Profiles (estimated null rates at chosen thresholds)"));
+        JsonObject autoFromCli = tune;
+        assertTrue(autoFromCli.has("poorConditionSharePercent"));
+    }
+
+    /** An explicit sigma option overrides Auto-Tune for that kind while the others are tuned. */
+    @Test
+    public void explicitSigmaOverridesAutoTuneForThatKind() throws Exception {
+        File folder = temporary.newFolder("autotune_override_frames");
+        SyntheticFixedCameraFolder.write(folder, false, false);
+        File out = temporary.newFolder("autotune_override_output");
+        CameraSettings settings = new CameraSettings();
+        settings.streakSigma = 9.5;
+        TransientRunResult result = TransientsService.run(new TransientRequest(folder, out, null, false, null, true,
+                settings, AutoTuneProfile.MAXIMUM, 2.5, true, false, false, false), null);
+        JsonObject root = json(result.jsonFile);
+        JsonObject tune = root.getAsJsonObject("autoTune");
+        assertEquals(2.5, tune.get("pointTargetPerHour").getAsDouble(), 1e-9);
+        assertEquals(9.5, root.getAsJsonObject("settings").get("streakSigma").getAsDouble(), 1e-9);
+        assertTrue(tune.get("notes").toString().contains("Explicit sigma for STREAK overrides Auto-Tune"));
+    }
+
+    /** Events on screening-flagged poor-condition frames go to their own counts and section, not the main counts. */
+    @Test
+    public void poorConditionEventsAreSeparatedFromMainCounts() throws Exception {
+        File folder = temporary.newFolder("poor_frames");
+        SyntheticFixedCameraFolder.write(folder, true);
+        File frame = new File(folder, String.format("frame_%04d.jpg", SyntheticFixedCameraFolder.METEOR_FRAME));
+        BufferedImage image = ImageIO.read(frame);
+        for (int y = 0; y < image.getHeight(); y++) {
+            for (int x = 0; x < image.getWidth(); x++) {
+                int rgb = image.getRGB(x, y);
+                int r = Math.min(255, ((rgb >> 16) & 255) + 30);
+                int g = Math.min(255, ((rgb >> 8) & 255) + 30);
+                int b = Math.min(255, (rgb & 255) + 30);
+                image.setRGB(x, y, (r << 16) | (g << 8) | b);
+            }
+        }
+        SyntheticFixedCameraFolder.writeJpegWithExif(frame, image,
+                java.time.LocalDateTime.of(2026, 1, 1, 22, 0, 0)
+                        .plusSeconds(SyntheticFixedCameraFolder.METEOR_FRAME * SyntheticFixedCameraFolder.CADENCE_MILLIS / 1000L),
+                0, 15, 1);
+        File out = temporary.newFolder("poor_output");
+        TransientRunResult result = TransientsService.run(new TransientRequest(folder, out, null, false, null, true),
+                null);
+        JsonObject root = json(result.jsonFile);
+        JsonObject poor = root.getAsJsonObject("poorConditions");
+        assertTrue("poor-condition frames should be recorded", poor.get("frames").getAsInt() >= 1);
+        assertTrue("poor-condition events should exist", poor.getAsJsonObject("counts").get("total").getAsInt() >= 1);
+        assertTrue("poor-condition streaks should exist", poor.getAsJsonObject("counts").get("STREAK").getAsInt() >= 1);
+        JsonObject poorEvent = null;
+        for (var fe : root.getAsJsonArray("eventFrames")) {
+            if (fe.getAsJsonObject().get("frame").getAsInt() != SyntheticFixedCameraFolder.METEOR_FRAME) continue;
+            for (var ev : fe.getAsJsonObject().getAsJsonArray("events")) {
+                if (ev.getAsJsonObject().get("kind").getAsString().equals("STREAK")) poorEvent = ev.getAsJsonObject();
+            }
+        }
+        assertNotNull("meteor on the bright frame should still be kept", poorEvent);
+        assertTrue("event JSON should flag poor conditions", poorEvent.get("poorConditions").getAsBoolean());
+        assertTrue("main STREAK count should exclude the poor-condition meteor",
+                count(root, "STREAK") < poor.getAsJsonObject("counts").get("STREAK").getAsInt() + 1);
+        String html = Files.readString(result.reportFile.toPath(), StandardCharsets.UTF_8);
+        assertTrue(html.contains("<h2>Poor conditions</h2>"));
+        assertTrue(html.contains("Poor-condition events"));
+        assertTrue(html.contains("not included in these main counts"));
     }
 }

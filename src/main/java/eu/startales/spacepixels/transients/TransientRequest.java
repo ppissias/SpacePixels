@@ -7,6 +7,7 @@
  */
 package eu.startales.spacepixels.transients;
 
+import io.github.ppissias.jtransient.engine.AutoTuneProfile;
 import io.github.ppissias.jtransient.fixedcamera.CameraSettings;
 
 import java.io.File;
@@ -30,6 +31,18 @@ public final class TransientRequest {
     public final boolean again;
     /** Camera screening and detection settings snapshot. */
     public final CameraSettings cameraSettings;
+    /** Auto-Tune sensitivity level, or null when Auto-Tune is off. */
+    public final AutoTuneProfile autoTuneLevel;
+    /** Point-flash null target in events per hour, or null to use the level target. */
+    public final Double autoTunePointTarget;
+    /** True when the caller set the streak threshold explicitly (it overrides Auto-Tune). */
+    public final boolean overrideStreakSigma;
+    /** True when the caller set the streak-track threshold explicitly. */
+    public final boolean overrideStreakTrackSigma;
+    /** True when the caller set the dotted-trail threshold explicitly. */
+    public final boolean overrideDottedTrailSigma;
+    /** True when the caller set the point-flash threshold explicitly. */
+    public final boolean overridePointFlashSigma;
 
     /**
      * Creates a request with default fixed-camera settings.
@@ -59,6 +72,32 @@ public final class TransientRequest {
      */
     public TransientRequest(File folder, File outputFolder, File excludeFile, boolean screenOnly,
                             Double clockOffsetSeconds, boolean again, CameraSettings cameraSettings) {
+        this(folder, outputFolder, excludeFile, screenOnly, clockOffsetSeconds, again, cameraSettings,
+                null, null, false, false, false, false);
+    }
+
+    /**
+     * Creates a request with Auto-Tune options and explicit threshold overrides.
+     *
+     * @param folder input folder
+     * @param outputFolder output folder or null
+     * @param excludeFile excluded areas file or null
+     * @param screenOnly true to stop after screening
+     * @param clockOffsetSeconds clock offset east of UTC in seconds, or null
+     * @param again true to ignore an already complete output folder
+     * @param cameraSettings settings to copy, or null for defaults
+     * @param autoTuneLevel Auto-Tune level, or null off
+     * @param autoTunePointTarget point-flash null target in events per hour, or null for level target
+     * @param overrideStreakSigma true when the streak sigma option was given explicitly
+     * @param overrideStreakTrackSigma true when the streak-track sigma option was given explicitly
+     * @param overrideDottedTrailSigma true when the dotted-trail sigma option was given explicitly
+     * @param overridePointFlashSigma true when the point-flash sigma option was given explicitly
+     */
+    public TransientRequest(File folder, File outputFolder, File excludeFile, boolean screenOnly,
+                            Double clockOffsetSeconds, boolean again, CameraSettings cameraSettings,
+                            AutoTuneProfile autoTuneLevel, Double autoTunePointTarget,
+                            boolean overrideStreakSigma, boolean overrideStreakTrackSigma,
+                            boolean overrideDottedTrailSigma, boolean overridePointFlashSigma) {
         this.folder = folder;
         this.outputFolder = outputFolder;
         this.excludeFile = excludeFile;
@@ -66,5 +105,11 @@ public final class TransientRequest {
         this.clockOffsetSeconds = clockOffsetSeconds;
         this.again = again;
         this.cameraSettings = cameraSettings == null ? new CameraSettings() : cameraSettings.copy();
+        this.autoTuneLevel = autoTuneLevel;
+        this.autoTunePointTarget = autoTunePointTarget;
+        this.overrideStreakSigma = overrideStreakSigma;
+        this.overrideStreakTrackSigma = overrideStreakTrackSigma;
+        this.overrideDottedTrailSigma = overrideDottedTrailSigma;
+        this.overridePointFlashSigma = overridePointFlashSigma;
     }
 }

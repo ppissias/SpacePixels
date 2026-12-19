@@ -110,6 +110,39 @@ public class TransientsCliTest {
         assertEquals(0, tooShort.json.getAsJsonObject("counts").get("STREAK").getAsInt());
     }
 
+    /** Auto-Tune options choose thresholds, report profiles and accept explicit threshold overrides. */
+    @Test public void transientsAutoTuneOptions() throws Exception {
+        File folder = temporary.newFolder("tune_frames");
+        SyntheticFixedCameraFolder.write(folder, true);
+        File out = temporary.newFolder("tune_out");
+        Run tuned = run("transients", folder.getPath(), "--output", out.getPath(), "--auto-tune", "medium",
+                "--auto-tune-point-target", "4.5");
+        assertEquals(tuned.log + tuned.json, 0, tuned.exitCode);
+        assertTrue(tuned.json.has("autoTune"));
+        JsonObject tune = tuned.json.getAsJsonObject("autoTune");
+        assertEquals("MEDIUM", tune.get("level").getAsString());
+        assertEquals(4.5, tune.get("pointTargetPerHour").getAsDouble(), 1e-9);
+        assertTrue(tune.getAsJsonObject("chosenThresholds").has("STREAK"));
+        assertTrue(tune.getAsJsonObject("measuredNullRates").has("POINT_FLASH"));
+        JsonObject saved = JsonParser.parseString(java.nio.file.Files.readString(
+                java.nio.file.Path.of(tuned.json.get("jsonFile").getAsString()),
+                StandardCharsets.UTF_8)).getAsJsonObject();
+        assertTrue(saved.has("autoTune"));
+        assertTrue(saved.has("poorConditions"));
+
+        Run override = run("transients", folder.getPath(), "--output", out.getPath(), "--again",
+                "--auto-tune", "maximum", "--streak-sigma", "7.25");
+        assertEquals(override.log + override.json, 0, override.exitCode);
+        JsonObject savedOverride = JsonParser.parseString(java.nio.file.Files.readString(
+                java.nio.file.Path.of(override.json.get("jsonFile").getAsString()),
+                StandardCharsets.UTF_8)).getAsJsonObject();
+        assertEquals(7.25, savedOverride.getAsJsonObject("settings").get("streakSigma").getAsDouble(), 1e-9);
+
+        Run off = run("transients", folder.getPath(), "--output", out.getPath(), "--again", "--auto-tune", "off");
+        assertEquals(off.log + off.json, 0, off.exitCode);
+        assertFalse(off.json.has("autoTune"));
+    }
+
     /** Screen-only and invalid input are reported with the CLI conventions. */
     @Test public void transientsScreenOnlyAndInvalidInput() throws Exception {
         File folder = temporary.newFolder("screen_only");
@@ -134,6 +167,8 @@ public class TransientsCliTest {
         assertEquals(CliException.INVALID_INPUT, run("transients", folder.getPath(), "--streaks", "maybe").exitCode);
         assertEquals(CliException.INVALID_INPUT, run("transients", folder.getPath(), "--streak-sigma", "0").exitCode);
         assertEquals(CliException.INVALID_INPUT, run("transients", folder.getPath(), "--min-streak-length", "-1").exitCode);
+        assertEquals(CliException.INVALID_INPUT, run("transients", folder.getPath(), "--auto-tune", "max").exitCode);
+        assertEquals(CliException.INVALID_INPUT, run("transients", folder.getPath(), "--auto-tune-point-target", "-1").exitCode);
     }
 
     /** Clock offsets parse as east-of-UTC seconds. */

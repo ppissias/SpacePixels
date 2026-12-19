@@ -250,6 +250,8 @@ final class Help {
             case "transients": return """
                     transients <folder> [--output <dir>] [--exclude <excluded_areas.json>] [--screen-only]
                                [--clock-offset <+HH:MM|-HH:MM>] [--again]
+                               [--auto-tune off|low|medium|high|maximum]
+                               [--auto-tune-point-target <events/hour>]
                                [--streaks on|off] [--streak-sigma <sigma>]
                                [--streak-tracks on|off] [--streak-track-sigma <sigma>]
                                [--dotted-trails on|off] [--dotted-trail-sigma <sigma>]
@@ -267,8 +269,14 @@ final class Help {
                       Detection options: --streaks, --streak-tracks and --dotted-trails are on at 6 sigma by default;
                       --point-flashes is off by default and uses 15 sigma when on; each kind has its own threshold
                       option; --min-streak-length defaults to 15 px for streaks and streak tracks.
-                      Supported inputs in this version are the Java image formats JPEG, PNG, BMP, GIF and TIFF;
-                      FITS and XISF are not yet read by this command.""";
+                      --auto-tune (off by default) samples up to three clean blocks, measures the negated-residual
+                      null rate, chooses per-kind thresholds for the level (low 0.25, medium 1.0, high 3.0,
+                      maximum 10.0 null events per hour; point flashes follow the level or
+                      --auto-tune-point-target), verifies them, injects meteors, satellite tracks and point flashes
+                      to measure sensitivity, and applies them unless that kind's sigma option was given.
+                      Events on screening-flagged poor-condition frames are reported separately from the main
+                      counts. Supported inputs in this version are the Java image formats JPEG, PNG, BMP, GIF and
+                      TIFF; FITS and XISF are not yet read by this command.""";
             case "quality": return """
                     quality [<session>...] [--folder <dir>] [--profile <file>] [--workspace <folder>]
                       Runs standalone per-frame quality control without detection: background median and noise, FWHM,

@@ -59,6 +59,7 @@ final class TransientReportWriter {
         String afterImage;
         String frameView;
         String frameThumb;
+        boolean poor;
     }
 
     private TransientReportWriter() {
@@ -116,12 +117,14 @@ final class TransientReportWriter {
                 if (!result.screenOnly && !views.isEmpty()) {
                     List<CameraEvent> allEvents = new ArrayList<>();
                     List<String> labels = new ArrayList<>();
+                    List<Boolean> poor = new ArrayList<>();
                     for (EventView v : views) {
                         allEvents.add(v.event);
-                        labels.add(v.id);
+                        labels.add(v.poor ? v.id + " poor" : v.id);
+                        poor.add(v.poor);
                     }
                     BufferedImage map = TransientImageRenderer.renderWithEvents(refGray, levels[0], levels[1],
-                            allEvents, labels, true);
+                            allEvents, labels, true, poor);
                     map = TransientImageRenderer.scaleToWidth(map, 1400);
                     TransientImageRenderer.writePng(new File(outDir, "events_map.png").toPath(), map);
                     mapImage = "events_map.png";
@@ -151,6 +154,7 @@ final class TransientReportWriter {
             v.number = n;
             v.id = String.format(Locale.ROOT, "E%d", n);
             v.event = e;
+            v.poor = result.isPoorConditionEvent(e);
             v.primaryFrame = e.firstFrameIndex;
             v.matches.addAll(matchesFor(e));
             views.add(v);
@@ -284,10 +288,12 @@ final class TransientReportWriter {
         List<TransientFrameInfo> infos = result.inventory.frames;
         Map<Integer, List<CameraEvent>> byFrame = new LinkedHashMap<>();
         Map<Integer, List<String>> labelsByFrame = new LinkedHashMap<>();
+        Map<Integer, List<Boolean>> poorByFrame = new LinkedHashMap<>();
         for (EventView v : views) {
             for (int fi : v.event.frameIndices) {
                 byFrame.computeIfAbsent(fi, k -> new ArrayList<>()).add(v.event);
-                labelsByFrame.computeIfAbsent(fi, k -> new ArrayList<>()).add(v.id);
+                labelsByFrame.computeIfAbsent(fi, k -> new ArrayList<>()).add(v.poor ? v.id + " poor" : v.id);
+                poorByFrame.computeIfAbsent(fi, k -> new ArrayList<>()).add(v.poor);
             }
         }
         List<Integer> frames = new ArrayList<>(byFrame.keySet());
@@ -298,7 +304,7 @@ final class TransientReportWriter {
             short[][] gray = TransientImageReader.readGray(info.file);
             double[] levels = TransientImageRenderer.stretchLevels(gray);
             BufferedImage full = TransientImageRenderer.renderWithEvents(gray, levels[0], levels[1],
-                    byFrame.get(fi), labelsByFrame.get(fi), true);
+                    byFrame.get(fi), labelsByFrame.get(fi), true, poorByFrame.get(fi));
             String viewName = String.format(Locale.ROOT, "frames/view_%05d.jpg", fi);
             TransientImageRenderer.writeJpeg(new File(result.outputFolder, viewName).toPath(), full, 0.9f);
             frameViews.put(fi, viewName);
@@ -405,6 +411,13 @@ final class TransientReportWriter {
         }
         root.put("excludedAreas", excluded);
         root.put("counts", new LinkedHashMap<>(r.countsSummary()));
+        Map<String, Object> poor = new LinkedHashMap<>();
+        poor.put("frames", countPoorFrames(r));
+        poor.put("sharePercent", round(r.screening == null || r.inventory == null || r.inventory.frames.isEmpty()
+                ? 0.0 : 100.0 * countPoorFrames(r) / r.inventory.frames.size()));
+        poor.put("counts", new LinkedHashMap<>(r.poorConditionCountsSummary()));
+        root.put("poorConditions", poor);
+        if (r.autoTune != null) root.put("autoTune", autoTuneJson(r.autoTune));
         Map<String, Object> images = new LinkedHashMap<>();
         images.put("starMotion", starMotionImage);
         images.put("masks", masksImage);
@@ -534,6 +547,7 @@ final class TransientReportWriter {
         m.put("id", v.id);
         m.put("kind", e.kind.name());
         m.put("category", categoryKey(e));
+        m.put("poorConditions", v.poor);
         m.put("frameCount", e.frameIndices.length);
         m.put("matches", v.matches);
         List<Integer> frameIndices = new ArrayList<>();
@@ -595,6 +609,130 @@ final class TransientReportWriter {
         return String.format(Locale.ROOT, "%s; threshold %.1f sigma", enabled ? "on" : "off", sigma);
     }
 
+    /** Counts frames carrying a screening poor-condition flag. */
+    private static int countPoorFrames(TransientRunResult r) {
+        if (r.inventory == null || r.screening == null) return 0;
+        int n = 0;
+        for (TransientFrameInfo f : r.inventory.frames) if (r.isPoorConditionFrame(f.index)) n++;
+        return n;
+    }
+
+    /** Builds the JSON object for an Auto-Tune result. */
+    private static Map<String, Object> autoTuneJson(TransientAutoTuneResult t) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("level", t.level.name());
+        out.put("pointTargetPerHour", round4(t.pointTargetPerHour));
+        out.put("totalFrames", t.totalFrames);
+        out.put("poorConditionFrames", t.poorConditionFrames);
+        out.put("poorConditionSharePercent", round(t.poorConditionShare * 100.0));
+        out.put("sampledFrames", t.sampledFrames);
+        out.put("sampledHours", round4(t.sampledHours));
+        out.put("rejectedDirtyBlocks", t.rejectedDirtyBlocks);
+        List<Map<String, Object>> blocks = new ArrayList<>();
+        for (TransientAutoTuneResult.Block b : t.blocks) {
+            Map<String, Object> bm = new LinkedHashMap<>();
+            bm.put("startFrame", b.startFrame);
+            bm.put("endFrame", b.endFrame);
+            bm.put("frameCount", b.frameCount);
+            bm.put("hours", round4(b.hours));
+            blocks.add(bm);
+        }
+        out.put("blocks", blocks);
+        out.put("chosenThresholds", new LinkedHashMap<>(t.chosenSigmas));
+        out.put("estimatedNullRatesPerHour", new LinkedHashMap<>(t.estimatedNullRates));
+        out.put("measuredNullRatesPerHour", new LinkedHashMap<>(t.measuredNullRates));
+        out.put("measuredNullCounts", new LinkedHashMap<>(t.measuredNullCounts));
+        Map<String, Object> profiles = new LinkedHashMap<>();
+        for (String level : t.profileSigmas.keySet()) {
+            Map<String, Object> pm = new LinkedHashMap<>();
+            pm.put("thresholds", new LinkedHashMap<>(t.profileSigmas.get(level)));
+            pm.put("estimatedNullRatesPerHour", new LinkedHashMap<>(t.profileNullRates.get(level)));
+            pm.put("targetsPerHour", new LinkedHashMap<>(t.profileTargets.get(level)));
+            profiles.put(level, pm);
+        }
+        out.put("profiles", profiles);
+        Map<String, Object> sensitivity = new LinkedHashMap<>();
+        for (String type : TransientAutoTuneResult.INJECTION_TYPES) {
+            Map<String, Object> sm = new LinkedHashMap<>();
+            sm.put("injected", new LinkedHashMap<>(t.injectionInjected.get(type)));
+            sm.put("recovered", new LinkedHashMap<>(t.injectionRecovered.get(type)));
+            sensitivity.put(type, sm);
+        }
+        out.put("sensitivity", sensitivity);
+        out.put("notes", new ArrayList<>(t.notes));
+        return out;
+    }
+
+    /** Appends the Auto-Tune section to the HTML report. */
+    private static void appendAutoTuneHtml(StringBuilder h, TransientRunResult r) {
+        TransientAutoTuneResult t = r.autoTune;
+        if (t == null) return;
+        h.append("<section class='panel'><h2>Auto-Tune</h2><p>")
+                .append(esc(t.level.displayName())).append(" profile; point-flash null target ")
+                .append(String.format(Locale.ROOT, "%.2f", t.pointTargetPerHour))
+                .append(" events/hour. Sampled ").append(t.sampledFrames).append(" clean frames (")
+                .append(String.format(Locale.ROOT, "%.2f h", t.sampledHours)).append(") in ")
+                .append(t.blocks.size()).append(" block(s); poor-condition frames in the night: ")
+                .append(t.poorConditionFrames).append(" of ").append(t.totalFrames).append(" (")
+                .append(String.format(Locale.ROOT, "%.1f %%", t.poorConditionShare * 100.0))
+                .append("). Rejected dirty sample blocks: ").append(t.rejectedDirtyBlocks).append(".</p>");
+        h.append("<h3>Chosen thresholds and verification null rates</h3>")
+                .append("<table><tr><th>Kind</th><th>Target (/h)</th><th>Chosen (sigma)</th><th>Estimated null (/h)</th><th>Measured null (/h)</th><th>Measured null events</th></tr>");
+        for (String kind : TransientAutoTuneResult.KINDS) {
+            h.append("<tr><td>").append(kind).append("</td><td>")
+                    .append(String.format(Locale.ROOT, "%.2f", t.profileTargets.get(t.level.name()).get(kind)))
+                    .append("</td><td>").append(String.format(Locale.ROOT, "%.1f", t.chosenSigmas.get(kind)))
+                    .append("</td><td>").append(String.format(Locale.ROOT, "%.2f", t.estimatedNullRates.get(kind)))
+                    .append("</td><td>").append(String.format(Locale.ROOT, "%.2f", t.measuredNullRates.get(kind)))
+                    .append("</td><td>").append(t.measuredNullCounts.get(kind)).append("</td></tr>");
+        }
+        h.append("</table>");
+        h.append("<h3>Profiles (estimated null rates at chosen thresholds)</h3><table><tr><th>Level</th>");
+        for (String kind : TransientAutoTuneResult.KINDS) h.append("<th>").append(kind).append("</th>");
+        h.append("</tr>");
+        for (String level : t.profileSigmas.keySet()) {
+            h.append("<tr><td>").append(level).append("</td>");
+            for (String kind : TransientAutoTuneResult.KINDS) {
+                h.append("<td>").append(String.format(Locale.ROOT, "%.1f sigma (%.2f/h)",
+                        t.profileSigmas.get(level).get(kind), t.profileNullRates.get(level).get(kind)))
+                        .append("</td>");
+            }
+            h.append("</tr>");
+        }
+        h.append("</table>");
+        h.append("<h3>Injected sensitivity (recovered / injected)</h3><table><tr><th>Type</th>");
+        for (double amp : TransientAutoTuneResult.AMPLITUDES) {
+            h.append("<th>").append(String.format(Locale.ROOT, "%.0f sigma", amp)).append("</th>");
+        }
+        h.append("</tr>");
+        for (String type : TransientAutoTuneResult.INJECTION_TYPES) {
+            h.append("<tr><td>").append(type).append("</td>");
+            for (double amp : TransientAutoTuneResult.AMPLITUDES) {
+                String key = String.format(Locale.ROOT, "%.0f", amp);
+                int inj = t.injectionInjected.get(type).getOrDefault(key, 0);
+                int rec = t.injectionRecovered.get(type).getOrDefault(key, 0);
+                h.append("<td>").append(rec).append(" / ").append(inj).append("</td>");
+            }
+            h.append("</tr>");
+        }
+        h.append("</table>");
+        if (!t.blocks.isEmpty()) {
+            h.append("<h3>Sampled clean blocks</h3><table><tr><th>Start frame</th><th>End frame</th><th>Frames</th><th>Hours</th></tr>");
+            for (TransientAutoTuneResult.Block b : t.blocks) {
+                h.append("<tr><td>").append(b.startFrame).append("</td><td>").append(b.endFrame)
+                        .append("</td><td>").append(b.frameCount).append("</td><td>")
+                        .append(String.format(Locale.ROOT, "%.3f", b.hours)).append("</td></tr>");
+            }
+            h.append("</table>");
+        }
+        if (!t.notes.isEmpty()) {
+            h.append("<ul>");
+            for (String note : t.notes) h.append("<li>").append(esc(note)).append("</li>");
+            h.append("</ul>");
+        }
+        h.append("</section>\n");
+    }
+
     /** Builds the HTML report. */
     private static String buildHtml(TransientRunResult r, List<EventView> views, Map<Integer, String> frameViews,
                                     String starMotionImage, String masksImage, String mapImage) {
@@ -605,11 +743,25 @@ final class TransientReportWriter {
                 .append("<link rel='stylesheet' href='transient_report.css'></head><body>\n");
         h.append("<h1>Fixed-camera transients</h1>\n");
         TransientInventory inv = r.inventory;
+        List<EventView> mainViews = new ArrayList<>();
+        List<EventView> poorViews = new ArrayList<>();
+        Map<Integer, Integer> poorEventsByFrame = new LinkedHashMap<>();
+        for (EventView v : views) {
+            if (v.poor) {
+                poorViews.add(v);
+                for (int fi : v.event.frameIndices) {
+                    if (r.isPoorConditionFrame(fi)) poorEventsByFrame.merge(fi, 1, Integer::sum);
+                }
+            } else {
+                mainViews.add(v);
+            }
+        }
         h.append("<div class='metrics'>");
         metric(h, String.valueOf(inv.frames.size()), "Frames");
         metric(h, String.format(Locale.ROOT, "%.1f min", inv.spanSeconds / 60.0), "Time span");
         metric(h, String.format(Locale.ROOT, "%.2f s", inv.medianCadenceSeconds), "Median cadence");
-        metric(h, String.valueOf(r.events.size()), "Events");
+        metric(h, String.valueOf(mainViews.size()), "Events");
+        if (!poorViews.isEmpty()) metric(h, String.valueOf(poorViews.size()), "Poor-condition events");
         metric(h, String.format(Locale.ROOT, "%.1f %%", inv.exposedFraction * 100.0), "Exposed");
         h.append("</div>\n");
 
@@ -642,6 +794,17 @@ final class TransientReportWriter {
         row(h, "Point flashes", kindSetting(r.settings.pointFlashesEnabled, r.settings.pointFlashSigma));
         row(h, "Minimum streak length", String.format(Locale.ROOT, "%.1f px (streaks and streak tracks)",
                 r.settings.minStreakLengthPx));
+        if (r.autoTune != null) {
+            row(h, "Auto-Tune", r.autoTune.level.displayName() + "; point target "
+                    + String.format(Locale.ROOT, "%.2f/h", r.autoTune.pointTargetPerHour) + "; sampled "
+                    + r.autoTune.sampledFrames + " clean frames ("
+                    + String.format(Locale.ROOT, "%.2f h", r.autoTune.sampledHours) + ")");
+        } else {
+            row(h, "Auto-Tune", "off");
+        }
+        row(h, "Poor conditions", String.format(Locale.ROOT, "%d of %d frames (%.1f %%) carry a screening flag",
+                countPoorFrames(r), inv.frames.size(), inv.frames.isEmpty() ? 0.0
+                        : 100.0 * countPoorFrames(r) / inv.frames.size()));
         row(h, "Frames changed", "never; the original files are only read");
         h.append("</table>");
         if (!inv.gaps.isEmpty()) {
@@ -698,7 +861,7 @@ final class TransientReportWriter {
         if (flagged.isEmpty()) {
             h.append("<p class='note'>No frame carried a condition flag.</p>");
         } else {
-            h.append("<table><tr><th>Frame</th><th>File</th><th>Time</th><th>Flags</th><th>Sky</th><th>Noise</th><th>Stars</th></tr>");
+            h.append("<table><tr><th>Frame</th><th>File</th><th>Time</th><th>Flags</th><th>Poor-condition events</th><th>Sky</th><th>Noise</th><th>Stars</th></tr>");
             for (FrameCondition c : flagged) {
                 List<String> flags = new ArrayList<>();
                 for (ConditionFlag f : c.flags) flags.add(f.name());
@@ -709,6 +872,7 @@ final class TransientReportWriter {
                         .append(info == null ? "" : esc(info.fileName)).append("</td><td>")
                         .append(info == null ? "" : esc(info.timeText(r.clockOffsetSeconds))).append("</td><td>")
                         .append(esc(String.join(", ", flags))).append("</td><td>")
+                        .append(poorEventsByFrame.getOrDefault(c.frameIndex, 0)).append("</td><td>")
                         .append(String.format(Locale.ROOT, "%.2f", c.skyMedian)).append("</td><td>")
                         .append(String.format(Locale.ROOT, "%.2f", c.skyNoise)).append("</td><td>")
                         .append(c.starCount).append("</td></tr>");
@@ -743,16 +907,52 @@ final class TransientReportWriter {
         countRow(h, "Aircraft trails (single-frame " + r.singleFrameDottedTrailCount() + ", multi-frame "
                 + r.multiFrameDottedTrailCount() + ")", CameraEventKind.DOTTED_TRAIL.name(), dotted);
         countRow(h, "Point flashes", CameraEventKind.POINT_FLASH.name(), r.countsByKind().get(CameraEventKind.POINT_FLASH));
-        h.append("<tr><td><b>Total</b></td><td></td><td><b>").append(r.events.size()).append("</b></td></tr>");
-        h.append("</table></section>\n");
+        h.append("<tr><td><b>Total</b></td><td></td><td><b>").append(mainViews.size()).append("</b></td></tr>");
+        h.append("</table>");
+        if (!poorViews.isEmpty()) {
+            h.append("<p class='note'>Poor-condition events are counted separately below and are not included in these main counts. In the event map and frame views they are drawn in amber dashes and labelled poor.</p>");
+        }
+        h.append("</section>\n");
+
+        long poorFramesCount = countPoorFrames(r);
+        h.append("<section class='panel'><h2>Poor conditions</h2><p>")
+                .append(poorFramesCount).append(" of ").append(inv.frames.size())
+                .append(" frames (").append(String.format(Locale.ROOT, "%.1f %%",
+                        inv.frames.isEmpty() ? 0.0 : 100.0 * poorFramesCount / inv.frames.size()))
+                .append(") carry a screening condition flag (high sky level, high noise or star-count drop). ")
+                .append("Events touching those frames are kept and listed here with their own counts.</p>");
+        Map<String, Integer> poorCounts = r.poorConditionCountsSummary();
+        h.append("<table><tr><th>Group</th><th>Kind</th><th>Count</th></tr>");
+        countRow(h, "Single-frame streaks (meteor candidates)", CameraEventKind.STREAK.name(),
+                poorCounts.get(CameraEventKind.STREAK.name()));
+        countRow(h, "Multi-frame tracks (satellites)", CameraEventKind.STREAK_TRACK.name(),
+                poorCounts.get(CameraEventKind.STREAK_TRACK.name()));
+        countRow(h, "Aircraft trails", CameraEventKind.DOTTED_TRAIL.name(),
+                poorCounts.get(CameraEventKind.DOTTED_TRAIL.name()));
+        countRow(h, "Point flashes", CameraEventKind.POINT_FLASH.name(),
+                poorCounts.get(CameraEventKind.POINT_FLASH.name()));
+        h.append("<tr><td><b>Total</b></td><td></td><td><b>").append(poorViews.size()).append("</b></td></tr>");
+        h.append("</table>");
+        if (poorViews.isEmpty()) {
+            h.append("<p class='note'>No event touches a flagged frame.</p>");
+        } else {
+            List<Integer> poorFrameList = new ArrayList<>(poorEventsByFrame.keySet());
+            Collections.sort(poorFrameList);
+            h.append("<p class='note'>Flagged frames with events: ").append(esc(poorFrameList.toString()))
+                    .append("</p>");
+        }
+        h.append("</section>\n");
+        appendAutoTuneHtml(h, r);
 
         if (r.screenOnly) {
             h.append("<section class='panel'><h2>Detections</h2><p>This was a screen-only run; detection was not run.</p></section>\n");
-        } else if (views.isEmpty()) {
-            h.append("<section class='panel'><h2>Detections</h2><p>No transient events were found in the analysed frames.</p></section>\n");
+        } else if (mainViews.isEmpty()) {
+            h.append("<section class='panel'><h2>Detections</h2><p>No transient events were found in the analysed frames")
+                    .append(poorViews.isEmpty() ? "." : " outside poor conditions; poor-condition events are listed in their own section below.")
+                    .append("</p></section>\n");
         } else {
             h.append("<section class='panel'><h2>Detections</h2><p>")
-                    .append(views.size()).append(" events: ").append(r.singleFrameStreakCount())
+                    .append(mainViews.size()).append(" events: ").append(r.singleFrameStreakCount())
                     .append(" single-frame streak(s) (meteor candidates), ").append(r.multiFrameTrackCount())
                     .append(" multi-frame track(s) (satellites), ")
                     .append(r.singleFrameDottedTrailCount() + r.multiFrameDottedTrailCount())
@@ -760,7 +960,9 @@ final class TransientReportWriter {
                     .append(r.countsByKind().get(CameraEventKind.POINT_FLASH)).append(" point flash(es). ")
                     .append("Each event lists the signs it matches, the measurements and where it lies in the frame.</p>");
             if (mapImage != null) {
-                h.append("<h3>Map of all events</h3><p class='note'>All events drawn on the middle frame for orientation; positions are in each event's own frame coordinates.</p>")
+                h.append("<h3>Map of all events</h3><p class='note'>All events drawn on the middle frame for orientation; positions are in each event's own frame coordinates.")
+                        .append(poorViews.isEmpty() ? "" : " Amber dashed outlines and 'poor' labels mark poor-condition events.")
+                        .append("</p>")
                         .append("<a href='").append(mapImage).append("' target='_blank'><img class='wide' src='")
                         .append(mapImage).append("' alt='Map of all events'></a>");
             }
@@ -769,11 +971,29 @@ final class TransientReportWriter {
                     CameraEventKind.DOTTED_TRAIL, CameraEventKind.POINT_FLASH};
             for (CameraEventKind kind : order) {
                 List<EventView> group = new ArrayList<>();
-                for (EventView v : views) if (v.event.kind == kind) group.add(v);
+                for (EventView v : mainViews) if (v.event.kind == kind) group.add(v);
                 if (group.isEmpty()) continue;
                 String heading = kind == CameraEventKind.STREAK ? "Single-frame streaks (meteor candidates)"
                         : kind == CameraEventKind.STREAK_TRACK ? "Multi-frame tracks (satellites)"
                         : kind == CameraEventKind.DOTTED_TRAIL ? "Aircraft trails" : "Point flashes";
+                h.append("<section class='panel'><h2>").append(heading).append(" (").append(group.size())
+                        .append(")</h2></section>\n");
+                for (EventView v : group) h.append(renderEventCard(v, r, inv));
+            }
+        }
+        if (!poorViews.isEmpty()) {
+            h.append("<section class='panel'><h2>Poor-condition events (").append(poorViews.size())
+                    .append(")</h2><p class='note'>These events touch a frame flagged in poor conditions. They are kept for review but excluded from the main counts.</p></section>\n");
+            CameraEventKind[] order = {CameraEventKind.STREAK, CameraEventKind.STREAK_TRACK,
+                    CameraEventKind.DOTTED_TRAIL, CameraEventKind.POINT_FLASH};
+            for (CameraEventKind kind : order) {
+                List<EventView> group = new ArrayList<>();
+                for (EventView v : poorViews) if (v.event.kind == kind) group.add(v);
+                if (group.isEmpty()) continue;
+                String heading = kind == CameraEventKind.STREAK ? "Poor conditions: single-frame streaks (meteor candidates)"
+                        : kind == CameraEventKind.STREAK_TRACK ? "Poor conditions: multi-frame tracks (satellites)"
+                        : kind == CameraEventKind.DOTTED_TRAIL ? "Poor conditions: aircraft trails"
+                        : "Poor conditions: point flashes";
                 h.append("<section class='panel'><h2>").append(heading).append(" (").append(group.size())
                         .append(")</h2></section>\n");
                 for (EventView v : group) h.append(renderEventCard(v, r, inv));

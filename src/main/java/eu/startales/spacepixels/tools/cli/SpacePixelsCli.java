@@ -484,8 +484,14 @@ public final class SpacePixelsCli {
                         settings.pointFlashSigma);
                 settings.minStreakLengthPx = TransientSteps.minLength("--min-streak-length",
                         a.option("min-streak-length"), settings.minStreakLengthPx);
+                AutoTuneProfile autoTuneLevel = transientsAutoTune(a.option("auto-tune"));
+                Double autoTunePointTarget = TransientSteps.nonNegative("--auto-tune-point-target",
+                        a.option("auto-tune-point-target"));
                 return TransientSteps.run(folder, output, exclude, a.flag("screen-only"), clockOffset,
-                        a.flag("again"), settings, document, log);
+                        a.flag("again"), settings, autoTuneLevel, autoTunePointTarget,
+                        a.option("streak-sigma") != null, a.option("streak-track-sigma") != null,
+                        a.option("dotted-trail-sigma") != null, a.option("point-flash-sigma") != null,
+                        document, log);
             }
             default:
                 throw new CliException(CliException.INVALID_INPUT, "Unknown command '" + a.command + "'. 'help' lists the commands.");
@@ -695,6 +701,17 @@ public final class SpacePixelsCli {
             return eu.startales.spacepixels.tools.ConversionArguments.outliers(value);
         } catch (IllegalArgumentException invalid) {
             throw new CliException(CliException.INVALID_INPUT, invalid.getMessage());
+        }
+    }
+
+    /** Parses the transients --auto-tune option: off (null) or one of the four levels. */
+    private static AutoTuneProfile transientsAutoTune(String value) {
+        if (value == null || value.trim().equalsIgnoreCase("off")) return null;
+        try {
+            return AutoTuneProfile.valueOf(value.trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException unknown) {
+            throw new CliException(CliException.INVALID_INPUT,
+                    "--auto-tune is off, low, medium, high or maximum, not " + value + ".");
         }
     }
 

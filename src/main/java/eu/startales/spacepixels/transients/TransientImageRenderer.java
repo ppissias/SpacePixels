@@ -134,9 +134,17 @@ final class TransientImageRenderer {
 
     /** Draws one event outline on a graphics context in image pixel coordinates. */
     static void drawEvent(Graphics2D g, CameraEvent event, double offsetX, double offsetY, String label) {
-        Color color = eventColor(event.kind);
+        drawEvent(g, event, offsetX, offsetY, label, false);
+    }
+
+    /** Draws one event outline; poor-condition events use an amber dashed style. */
+    static void drawEvent(Graphics2D g, CameraEvent event, double offsetX, double offsetY, String label,
+                          boolean poor) {
+        Color color = poor ? new Color(255, 140, 0) : eventColor(event.kind);
         g.setColor(color);
-        g.setStroke(new BasicStroke(2.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        if (poor) g.setStroke(new BasicStroke(2.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 1f,
+                new float[]{7f, 4f}, 0f));
+        else g.setStroke(new BasicStroke(2.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
         double x1 = event.x1 - offsetX, y1 = event.y1 - offsetY;
         double x2 = event.x2 - offsetX, y2 = event.y2 - offsetY;
         double cx = event.x - offsetX, cy = event.y - offsetY;
@@ -162,12 +170,21 @@ final class TransientImageRenderer {
     /** Renders a frame with all supplied events outlined. */
     static BufferedImage renderWithEvents(short[][] gray, double black, double white,
                                           List<CameraEvent> events, List<String> labels, boolean showLabels) {
+        return renderWithEvents(gray, black, white, events, labels, showLabels, null);
+    }
+
+    /** Renders a frame with all supplied events outlined; poor flags draw those events in amber dashes. */
+    static BufferedImage renderWithEvents(short[][] gray, double black, double white,
+                                          List<CameraEvent> events, List<String> labels, boolean showLabels,
+                                          List<Boolean> poor) {
         BufferedImage image = renderGray(gray, black, white);
         if (events == null || events.isEmpty()) return image;
         Graphics2D g = image.createGraphics();
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         for (int i = 0; i < events.size(); i++) {
-            drawEvent(g, events.get(i), 0, 0, showLabels && labels != null && i < labels.size() ? labels.get(i) : null);
+            boolean isPoor = poor != null && i < poor.size() && poor.get(i);
+            drawEvent(g, events.get(i), 0, 0,
+                    showLabels && labels != null && i < labels.size() ? labels.get(i) : null, isPoor);
         }
         g.dispose();
         return image;

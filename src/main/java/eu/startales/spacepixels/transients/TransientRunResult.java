@@ -48,8 +48,10 @@ public final class TransientRunResult {
     public final Double clockOffsetSeconds;
     /** Excluded rectangles used, or empty. */
     public final List<int[]> excludedAreas;
-    /** All events in chronological order; empty when screening only or reused. */
+    /** All events in chronological order, including poor-condition events; empty when screening only or reused. */
     public final List<CameraEvent> events;
+    /** Auto-Tune result, or null when Auto-Tune was off or an existing run was reused. */
+    public final TransientAutoTuneResult autoTune;
     /** Frames capped because too many events were grouped. */
     public final Set<Integer> cappedFrames;
     /** Screening wall time in milliseconds. */
@@ -84,6 +86,38 @@ public final class TransientRunResult {
                               CameraScreeningResult screening, CameraSettings settings, Double clockOffsetSeconds,
                               List<int[]> excludedAreas, List<CameraEvent> events, Set<Integer> cappedFrames,
                               long screeningMillis, long detectionMillis, long totalMillis) {
+        this(reused, screenOnly, folder, outputFolder, reportFile, jsonFile, inventory, screening, settings,
+                clockOffsetSeconds, excludedAreas, events, cappedFrames, screeningMillis, detectionMillis,
+                totalMillis, null);
+    }
+
+    /**
+     * Creates a run result with an Auto-Tune result.
+     *
+     * @param reused true when an existing complete run was reused
+     * @param screenOnly true when screening only was requested
+     * @param folder input folder
+     * @param outputFolder output folder
+     * @param reportFile report file
+     * @param jsonFile JSON file
+     * @param inventory frame inventory or null
+     * @param screening screening result or null
+     * @param settings settings used
+     * @param clockOffsetSeconds clock offset in seconds or null
+     * @param excludedAreas excluded rectangles
+     * @param events events in chronological order
+     * @param cappedFrames frames capped by the event cap
+     * @param screeningMillis screening time
+     * @param detectionMillis detection and output time
+     * @param totalMillis total time
+     * @param autoTune Auto-Tune result or null
+     */
+    public TransientRunResult(boolean reused, boolean screenOnly, File folder, File outputFolder,
+                              File reportFile, File jsonFile, TransientInventory inventory,
+                              CameraScreeningResult screening, CameraSettings settings, Double clockOffsetSeconds,
+                              List<int[]> excludedAreas, List<CameraEvent> events, Set<Integer> cappedFrames,
+                              long screeningMillis, long detectionMillis, long totalMillis,
+                              TransientAutoTuneResult autoTune) {
         this.reused = reused;
         this.screenOnly = screenOnly;
         this.folder = folder;
@@ -100,6 +134,31 @@ public final class TransientRunResult {
         this.screeningMillis = screeningMillis;
         this.detectionMillis = detectionMillis;
         this.totalMillis = totalMillis;
+        this.autoTune = autoTune;
+    }
+
+    /** Returns events not in poor conditions (the main counts). */
+    public List<CameraEvent> mainEvents() {
+        List<CameraEvent> out = new ArrayList<>();
+        for (CameraEvent e : events) if (!isPoorConditionEvent(e)) out.add(e);
+        return out;
+    }
+
+    /** Returns events touching a frame in poor conditions. */
+    public List<CameraEvent> poorConditionEvents() {
+        List<CameraEvent> out = new ArrayList<>();
+        for (CameraEvent e : events) if (isPoorConditionEvent(e)) out.add(e);
+        return out;
+    }
+
+    /** Returns whether an event touches a frame flagged in poor conditions by screening. */
+    public boolean isPoorConditionEvent(CameraEvent event) {
+        return TransientConditions.isPoorEvent(screening, event);
+    }
+
+    /** Returns whether a frame carries a screening poor-condition flag. */
+    public boolean isPoorConditionFrame(int frameIndex) {
+        return TransientConditions.isPoor(screening, frameIndex);
     }
 
     /**
@@ -110,7 +169,7 @@ public final class TransientRunResult {
     public Map<CameraEventKind, Integer> countsByKind() {
         Map<CameraEventKind, Integer> counts = new EnumMap<>(CameraEventKind.class);
         for (CameraEventKind kind : CameraEventKind.values()) counts.put(kind, 0);
-        for (CameraEvent event : events) counts.merge(event.kind, 1, Integer::sum);
+        for (CameraEvent event : mainEvents()) counts.merge(event.kind, 1, Integer::sum);
         return counts;
     }
 
@@ -127,7 +186,7 @@ public final class TransientRunResult {
     /** Returns the number of single-frame dotted-trail events. */
     public int singleFrameDottedTrailCount() {
         int n = 0;
-        for (CameraEvent e : events) {
+        for (CameraEvent e : mainEvents()) {
             if (e.kind == CameraEventKind.DOTTED_TRAIL && e.frameIndices.length <= 1) n++;
         }
         return n;
@@ -136,7 +195,7 @@ public final class TransientRunResult {
     /** Returns the number of multi-frame dotted-trail events. */
     public int multiFrameDottedTrailCount() {
         int n = 0;
-        for (CameraEvent e : events) {
+        for (CameraEvent e : mainEvents()) {
             if (e.kind == CameraEventKind.DOTTED_TRAIL && e.frameIndices.length > 1) n++;
         }
         return n;
@@ -145,7 +204,7 @@ public final class TransientRunResult {
     /** Counts events of one kind. */
     private int countKind(CameraEventKind kind) {
         int n = 0;
-        for (CameraEvent e : events) if (e.kind == kind) n++;
+        for (CameraEvent e : mainEvents()) if (e.kind == kind) n++;
         return n;
     }
 
@@ -165,7 +224,32 @@ public final class TransientRunResult {
         out.put("multiFrameTracks", multiFrameTrackCount());
         out.put("singleFrameDottedTrails", singleFrameDottedTrailCount());
         out.put("multiFrameDottedTrails", multiFrameDottedTrailCount());
-        out.put("total", events.size());
+        out.put("total", mainEvents().size());
+        return out;
+    }
+
+    /**
+     * Returns the count summary for poor-condition events, with the same keys as
+     * {@link #countsSummary()}.
+     *
+     * @return ordered count map for events touching poor-condition frames
+     */
+    public Map<String, Integer> poorConditionCountsSummary() {
+        List<CameraEvent> poor = poorConditionEvents();
+        Map<String, Integer> out = new LinkedHashMap<>();
+        for (CameraEventKind kind : CameraEventKind.values()) out.put(kind.name(), 0);
+        int sf = 0, mt = 0, sfd = 0, mfd = 0;
+        for (CameraEvent e : poor) {
+            out.merge(e.kind.name(), 1, Integer::sum);
+            if (e.kind == CameraEventKind.STREAK) sf++;
+            if (e.kind == CameraEventKind.STREAK_TRACK) mt++;
+            if (e.kind == CameraEventKind.DOTTED_TRAIL) { if (e.frameIndices.length > 1) mfd++; else sfd++; }
+        }
+        out.put("singleFrameStreaks", sf);
+        out.put("multiFrameTracks", mt);
+        out.put("singleFrameDottedTrails", sfd);
+        out.put("multiFrameDottedTrails", mfd);
+        out.put("total", poor.size());
         return out;
     }
 

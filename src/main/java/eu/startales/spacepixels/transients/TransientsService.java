@@ -112,6 +112,21 @@ public final class TransientsService {
         long screenMillis = System.currentTimeMillis() - tScreen;
         progress(progress, "Screening finished in " + seconds(screenMillis) + " s");
 
+        TransientAutoTuneResult autoTune = null;
+        if (request.autoTuneLevel != null) {
+            checkCancelled();
+            progress(progress, "Auto-Tune (" + request.autoTuneLevel.displayName() + ")");
+            autoTune = FixedCameraAutoTune.tune(inventory, screeningResult, settings, request, progress);
+            if (!request.overrideStreakSigma) settings.streakSigma = autoTune.chosenSigmas.get("STREAK");
+            if (!request.overrideStreakTrackSigma) settings.streakTrackSigma = autoTune.chosenSigmas.get("STREAK_TRACK");
+            if (!request.overrideDottedTrailSigma) settings.dottedTrailSigma = autoTune.chosenSigmas.get("DOTTED_TRAIL");
+            if (!request.overridePointFlashSigma) settings.pointFlashSigma = autoTune.chosenSigmas.get("POINT_FLASH");
+            progress(progress, "Auto-Tune thresholds: streaks " + fmt(autoTune.chosenSigmas.get("STREAK"))
+                    + ", tracks " + fmt(autoTune.chosenSigmas.get("STREAK_TRACK"))
+                    + ", dotted trails " + fmt(autoTune.chosenSigmas.get("DOTTED_TRAIL"))
+                    + ", point flashes " + fmt(autoTune.chosenSigmas.get("POINT_FLASH")) + " sigma");
+        }
+
         List<CameraEvent> events = new ArrayList<>();
         Set<Integer> capped = new HashSet<>();
         long tDetect = System.currentTimeMillis();
@@ -137,7 +152,7 @@ public final class TransientsService {
         TransientRunResult result = new TransientRunResult(false, request.screenOnly, request.folder, outputDir,
                 new File(outputDir, REPORT_FILE), new File(outputDir, JSON_FILE), inventory, screeningResult,
                 settings, request.clockOffsetSeconds, excludedList, events, capped, screenMillis,
-                System.currentTimeMillis() - tDetect, System.currentTimeMillis() - tAll);
+                System.currentTimeMillis() - tDetect, System.currentTimeMillis() - tAll, autoTune);
         checkCancelled();
         long tWrite = System.currentTimeMillis();
         TransientReportWriter.write(result, progress);
@@ -147,7 +162,7 @@ public final class TransientsService {
                 + " (" + events.size() + " events) in " + seconds(total) + " s");
         return new TransientRunResult(false, request.screenOnly, request.folder, outputDir, result.reportFile,
                 result.jsonFile, inventory, screeningResult, settings, request.clockOffsetSeconds, excludedList,
-                events, capped, screenMillis, result.detectionMillis + writeMillis, total);
+                events, capped, screenMillis, result.detectionMillis + writeMillis, total, autoTune);
     }
 
     /**
@@ -186,6 +201,11 @@ public final class TransientsService {
             return now;
         }
         return lastMillis;
+    }
+
+    /** Formats a threshold with one decimal. */
+    private static String fmt(double value) {
+        return String.format(java.util.Locale.ROOT, "%.1f", value);
     }
 
     /** Formats a millisecond duration in seconds. */

@@ -13,6 +13,7 @@ import com.google.gson.JsonParser;
 import eu.startales.spacepixels.transients.TransientRequest;
 import eu.startales.spacepixels.transients.TransientRunResult;
 import eu.startales.spacepixels.transients.TransientsService;
+import io.github.ppissias.jtransient.engine.AutoTuneProfile;
 import io.github.ppissias.jtransient.fixedcamera.CameraSettings;
 
 import java.io.File;
@@ -40,18 +41,28 @@ final class TransientSteps {
      * @param clockOffsetSeconds camera clock offset east of UTC in seconds, or null
      * @param again true to rerun even when the output folder is already complete
      * @param settings camera and detection settings from the options
+     * @param autoTuneLevel Auto-Tune level or null off
+     * @param autoTunePointTarget point-flash target or null
+     * @param overrideStreakSigma true when the streak sigma option was given
+     * @param overrideStreakTrackSigma true when the streak-track sigma option was given
+     * @param overrideDottedTrailSigma true when the dotted-trail sigma option was given
+     * @param overridePointFlashSigma true when the point-flash sigma option was given
      * @param document command result document to fill
      * @param log progress stream
      * @return exit code
      * @throws Exception on unreadable frames or output failures
      */
     static int run(File folder, File output, File exclude, boolean screenOnly, Double clockOffsetSeconds,
-                   boolean again, CameraSettings settings, Map<String, Object> document, PrintStream log)
-            throws Exception {
+                   boolean again, CameraSettings settings, AutoTuneProfile autoTuneLevel,
+                   Double autoTunePointTarget, boolean overrideStreakSigma, boolean overrideStreakTrackSigma,
+                   boolean overrideDottedTrailSigma, boolean overridePointFlashSigma,
+                   Map<String, Object> document, PrintStream log) throws Exception {
         TransientRunResult result;
         try {
-            result = TransientsService.run(new TransientRequest(folder, output, exclude, screenOnly,
-                    clockOffsetSeconds, again, settings), log::println);
+            TransientRequest request = new TransientRequest(folder, output, exclude, screenOnly, clockOffsetSeconds,
+                    again, settings, autoTuneLevel, autoTunePointTarget, overrideStreakSigma,
+                    overrideStreakTrackSigma, overrideDottedTrailSigma, overridePointFlashSigma);
+            result = TransientsService.run(request, log::println);
         } catch (IllegalArgumentException invalid) {
             throw new CliException(CliException.INVALID_INPUT, invalid.getMessage());
         }
@@ -82,7 +93,23 @@ final class TransientSteps {
         } else {
             document.put("frames", result.inventory.frames.size());
             document.put("counts", new LinkedHashMap<>(result.countsSummary()));
-            document.put("events", result.events.size());
+            document.put("events", result.mainEvents().size());
+            Map<String, Object> poor = new LinkedHashMap<>();
+            poor.put("frames", result.screening == null ? 0 : countPoorFrames(result));
+            poor.put("counts", new LinkedHashMap<>(result.poorConditionCountsSummary()));
+            poor.put("events", result.poorConditionEvents().size());
+            document.put("poorConditions", poor);
+            if (result.autoTune != null) {
+                Map<String, Object> tune = new LinkedHashMap<>();
+                tune.put("level", result.autoTune.level.name());
+                tune.put("pointTargetPerHour", result.autoTune.pointTargetPerHour);
+                tune.put("chosenThresholds", new LinkedHashMap<>(result.autoTune.chosenSigmas));
+                tune.put("measuredNullRates", new LinkedHashMap<>(result.autoTune.measuredNullRates));
+                tune.put("sampledHours", result.autoTune.sampledHours);
+                tune.put("sampledFrames", result.autoTune.sampledFrames);
+                tune.put("poorConditionSharePercent", Math.round(result.autoTune.poorConditionShare * 10000.0) / 100.0);
+                document.put("autoTune", tune);
+            }
             document.put("durationMillis", result.totalMillis);
         }
         return CliException.OK;
@@ -118,6 +145,36 @@ final class TransientSteps {
         double parsed = number(option, value, otherwise);
         if (parsed <= 0.0) {
             throw new CliException(CliException.INVALID_INPUT, option + " must be greater than 0, not '" + value + "'.");
+        }
+        return parsed;
+    }
+
+    /** Counts frames touching screening poor-condition flags. */
+    private static int countPoorFrames(TransientRunResult result) {
+        int n = 0;
+        for (int i = 0; i < result.inventory.frames.size(); i++) if (result.isPoorConditionFrame(i)) n++;
+        return n;
+    }
+
+    /**
+     * Parses a non-negative finite number option (for example an Auto-Tune point target).
+     *
+     * @param option option name including dashes
+     * @param value option text, or null
+     * @return parsed value, or null when not given
+     * @throws CliException when the text is not a non-negative finite number
+     */
+    static Double nonNegative(String option, String value) {
+        if (value == null) return null;
+        double parsed;
+        try {
+            parsed = Double.parseDouble(value.trim());
+            if (!Double.isFinite(parsed)) throw new NumberFormatException();
+        } catch (NumberFormatException notANumber) {
+            throw new CliException(CliException.INVALID_INPUT, option + " must be a number, not '" + value + "'.");
+        }
+        if (parsed < 0.0) {
+            throw new CliException(CliException.INVALID_INPUT, option + " must be 0 or more, not '" + value + "'.");
         }
         return parsed;
     }

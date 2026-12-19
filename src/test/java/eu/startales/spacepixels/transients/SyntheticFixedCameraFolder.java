@@ -139,7 +139,10 @@ public final class SyntheticFixedCameraFolder {
             injected.point = findPoint(POINT_FRAME, taken);
         }
         if (withTrack) {
-            injected.track = findLine(TRACK_FRAME, 70.0, taken);
+            // Each frame sees a streak of the same length at the object's speed over the 40 s cadence.
+            double streakLength = 40.0;
+            double separation = streakLength * CADENCE_MILLIS / (double) EXPOSURE_MILLIS;
+            injected.track = findLine(TRACK_FRAME, separation + streakLength, taken);
             taken.add(injected.track);
         }
         LocalDateTime start = LocalDateTime.of(2026, 1, 1, 22, 0, 0);
@@ -164,13 +167,14 @@ public final class SyntheticFixedCameraFolder {
                 addGaussian(img, injected.point[0], injected.point[1], 75.0, 1.0);
             }
             if (withTrack && (k == TRACK_FRAME || k == TRACK_FRAME + 1)) {
-                double mx = 0.5 * (injected.track[0] + injected.track[2]);
-                double my = 0.5 * (injected.track[1] + injected.track[3]);
-                if (k == TRACK_FRAME) {
-                    addStreak(img, injected.track[0], injected.track[1], mx, my, 70.0, 1.0);
-                } else {
-                    addStreak(img, mx, my, injected.track[2], injected.track[3], 70.0, 1.0);
-                }
+                double dx = injected.track[2] - injected.track[0], dy = injected.track[3] - injected.track[1];
+                double total = Math.hypot(dx, dy);
+                double ux = dx / total, uy = dy / total;
+                double streakLength = 40.0;
+                double separation = streakLength * CADENCE_MILLIS / (double) EXPOSURE_MILLIS;
+                double startAlong = k == TRACK_FRAME ? 0.0 : separation;
+                double sx = injected.track[0] + ux * startAlong, sy = injected.track[1] + uy * startAlong;
+                addStreak(img, sx, sy, sx + ux * streakLength, sy + uy * streakLength, 70.0, 1.0);
             }
             Random noise = new Random(500 + k);
             BufferedImage image = new BufferedImage(WIDTH, HEIGHT, BufferedImage.TYPE_INT_RGB);
