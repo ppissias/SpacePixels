@@ -64,7 +64,7 @@ sourceSets {
                 'eu/startales/spacepixels/report/**', 'eu/startales/spacepixels/skycatalog/**',
                 'eu/startales/spacepixels/solarsystem/**', 'eu/startales/spacepixels/preparation/**',
                 'eu/startales/spacepixels/mpc/**', 'eu/startales/spacepixels/board/**',
-                'eu/startales/spacepixels/evidence/**'
+                'eu/startales/spacepixels/evidence/**', 'eu/startales/spacepixels/transients/**'
         resources.include 'spacepixels-build.properties', 'eu/startales/spacepixels/util/**',
                 'eu/startales/spacepixels/tools/**', 'eu/startales/spacepixels/report/**'
     }

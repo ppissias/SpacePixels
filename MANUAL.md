@@ -1143,6 +1143,10 @@ Click **Run iterations**. Each pass builds its own master and uses the same anal
 
 Results are written in an `iterative_detections_*` folder beside the source files. Its index links each completed report and the selected input list, with observing span, findings and pass outcome. Failed or declined passes are identified, and later passes can continue. Cancel stops further work and preserves completed reports and their index; if nothing finished, the unfinished run folder is removed. Counts are per pass: the same object may appear in several reports. Consolidating those findings into a combined report is a planned enhancement.
 
+### Fixed-camera transients
+
+A fixed camera (a tripod sequence of JPEG, PNG, BMP, GIF or TIFF frames) can be analysed without a workspace or plate solving with `spacepixels-cli transients <folder>`. The command screens the sequence (sky, noise, condition flags, foreground and hot-pixel masks, local star shape, star motion and its rate check), then finds single-frame streaks, cross-frame streak tracks, dotted trails and point flashes, and writes `transient_report.html` and `transients.json` into a new `transients_<date>_<time>` folder inside the frames' folder or into `--output <dir>`. Frames are only read. `--screen-only` writes the screening report only; `--exclude` takes rectangles from an `excluded_areas.json` file; `--clock-offset +HH:MM` converts camera-clock times to UTC; `--again` reruns a completed output folder. See [CLI.md](CLI.md#transients) for the JSON layout and options. This first version is oriented to streaks and reports diffuse cloud patches honestly; FITS and XISF inputs are not yet read by this command.
+
 ### Command line
 
 `spacepixels-cli` runs detection and batch workflows without the window. From a Windows installation folder, you can run directly on a single aligned folder without creating a workspace:

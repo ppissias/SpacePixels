@@ -1,0 +1,200 @@
+/*
+ * SpacePixels
+ *
+ * Copyright (c)2020-2026, Petros Pissias.
+ * See the LICENSE file included in this distribution.
+ *
+ */
+package eu.startales.spacepixels.transients;
+
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import eu.startales.spacepixels.util.RunDirectories;
+import io.github.ppissias.jtransient.execution.CancellationScope;
+import io.github.ppissias.jtransient.fixedcamera.CameraDetector;
+import io.github.ppissias.jtransient.fixedcamera.CameraEvent;
+import io.github.ppissias.jtransient.fixedcamera.CameraFrame;
+import io.github.ppissias.jtransient.fixedcamera.CameraScreening;
+import io.github.ppissias.jtransient.fixedcamera.CameraScreeningResult;
+import io.github.ppissias.jtransient.fixedcamera.CameraSettings;
+
+import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.function.Consumer;
+
+/**
+ * Fixed-camera transient analysis service: scans a folder in time order, runs the streaming
+ * screening and detection passes from JTransient one frame at a time, and writes the HTML report,
+ * {@code transients.json} and the pictures those reference. The window and the command line call
+ * the same service.
+ *
+ * <p>Frames are read twice in streaming fashion (screening and detection); report pictures read
+ * only the event frames and their neighbours afterwards. No full night is held in memory.</p>
+ */
+public final class TransientsService {
+    /** Name of the machine-readable result file in the output folder. */
+    public static final String JSON_FILE = "transients.json";
+    /** Name of the HTML report in the output folder. */
+    public static final String REPORT_FILE = "transient_report.html";
+
+    private TransientsService() {
+    }
+
+    /**
+     * Runs the analysis for one request, reporting progress text to {@code progress}.
+     *
+     * @param request run request
+     * @param progress progress sink, or null
+     * @return run result
+     * @throws IOException when a frame or output file cannot be read or written
+     * @throws IllegalArgumentException for invalid inputs or excluded areas
+     */
+    public static TransientRunResult run(TransientRequest request, Consumer<String> progress) throws IOException {
+        if (request == null) throw new IllegalArgumentException("request must not be null");
+        long tAll = System.currentTimeMillis();
+        File outputDir;
+        if (request.outputFolder != null) {
+            outputDir = request.outputFolder;
+            File existingJson = new File(outputDir, JSON_FILE);
+            if (!request.again && existingJson.isFile() && isComplete(existingJson)) {
+                return new TransientRunResult(true, request.screenOnly, request.folder, outputDir,
+                        new File(outputDir, REPORT_FILE), existingJson, null, null, request.cameraSettings,
+                        request.clockOffsetSeconds, List.of(), List.of(), Set.of(), 0, 0,
+                        System.currentTimeMillis() - tAll);
+            }
+            Files.createDirectories(outputDir.toPath());
+        } else {
+            if (!request.folder.isDirectory()) {
+                throw new IllegalArgumentException("Fixed-camera folder not found: " + request.folder);
+            }
+            outputDir = RunDirectories.create(request.folder.toPath(), "transients_").toFile();
+        }
+        TransientInventory inventory = TransientInventory.scan(request.folder);
+        progress(progress, "Found " + inventory.frames.size() + " frames ("
+                + String.join(", ", inventory.formats) + ")");
+
+        CameraSettings settings = request.cameraSettings.copy();
+        List<int[]> excludedList = new ArrayList<>();
+        if (request.excludeFile != null) {
+            if (!request.excludeFile.isFile()) {
+                throw new IllegalArgumentException("Excluded areas file not found: " + request.excludeFile);
+            }
+            TransientExcludedAreas excluded = TransientExcludedAreas.read(request.excludeFile);
+            TransientFrameInfo first = inventory.frames.get(0);
+            if (excluded.width > 0 && excluded.height > 0
+                    && (excluded.width != first.width || excluded.height != first.height)) {
+                throw new IllegalArgumentException("Excluded areas are for " + excluded.width + "x" + excluded.height
+                        + " frames, not " + first.width + "x" + first.height + ".");
+            }
+            for (int[] r : excluded.rectangles) excludedList.add(r.clone());
+            settings.excludedAreas = excluded.asArray();
+        }
+
+        long tScreen = System.currentTimeMillis();
+        CameraScreening screening = new CameraScreening(settings);
+        long lastNotice = 0;
+        for (int i = 0; i < inventory.frames.size(); i++) {
+            checkCancelled();
+            TransientFrameInfo info = inventory.frames.get(i);
+            short[][] pixels = TransientImageReader.readGray(info.file);
+            screening.accept(new CameraFrame(info.index, info.fileName, info.timestampMillis, info.exposureMillis, pixels));
+            lastNotice = notice(progress, "Screening", i + 1, inventory.frames.size(), lastNotice);
+        }
+        CameraScreeningResult screeningResult = screening.finish();
+        long screenMillis = System.currentTimeMillis() - tScreen;
+        progress(progress, "Screening finished in " + seconds(screenMillis) + " s");
+
+        List<CameraEvent> events = new ArrayList<>();
+        Set<Integer> capped = new HashSet<>();
+        long tDetect = System.currentTimeMillis();
+        if (!request.screenOnly) {
+            CameraDetector detector = new CameraDetector(screeningResult, settings);
+            lastNotice = 0;
+            for (int i = 0; i < inventory.frames.size(); i++) {
+                checkCancelled();
+                TransientFrameInfo info = inventory.frames.get(i);
+                short[][] pixels = TransientImageReader.readGray(info.file);
+                events.addAll(detector.accept(new CameraFrame(info.index, info.fileName, info.timestampMillis,
+                        info.exposureMillis, pixels)));
+                lastNotice = notice(progress, "Detection", i + 1, inventory.frames.size(), lastNotice);
+            }
+            events.addAll(detector.finish());
+            capped.addAll(detector.tooManyEventsFrames());
+            events.sort(Comparator.comparingInt((CameraEvent e) -> e.firstFrameIndex)
+                    .thenComparingInt(e -> e.kind.ordinal())
+                    .thenComparingDouble(e -> e.x)
+                    .thenComparingDouble(e -> e.y));
+        }
+
+        TransientRunResult result = new TransientRunResult(false, request.screenOnly, request.folder, outputDir,
+                new File(outputDir, REPORT_FILE), new File(outputDir, JSON_FILE), inventory, screeningResult,
+                settings, request.clockOffsetSeconds, excludedList, events, capped, screenMillis,
+                System.currentTimeMillis() - tDetect, System.currentTimeMillis() - tAll);
+        checkCancelled();
+        long tWrite = System.currentTimeMillis();
+        TransientReportWriter.write(result, progress);
+        long writeMillis = System.currentTimeMillis() - tWrite;
+        long total = System.currentTimeMillis() - tAll;
+        progress(progress, "Wrote " + result.reportFile.getName() + " and " + result.jsonFile.getName()
+                + " (" + events.size() + " events) in " + seconds(total) + " s");
+        return new TransientRunResult(false, request.screenOnly, request.folder, outputDir, result.reportFile,
+                result.jsonFile, inventory, screeningResult, settings, request.clockOffsetSeconds, excludedList,
+                events, capped, screenMillis, result.detectionMillis + writeMillis, total);
+    }
+
+    /**
+     * Reads the completion flag from an existing transients.json file.
+     *
+     * @param jsonFile JSON file
+     * @return true when it parses and is marked complete
+     */
+    public static boolean isComplete(File jsonFile) {
+        try {
+            String text = Files.readString(jsonFile.toPath(), StandardCharsets.UTF_8);
+            JsonElement root = JsonParser.parseString(text);
+            if (!root.isJsonObject()) return false;
+            JsonObject obj = root.getAsJsonObject();
+            return obj.has("complete") && obj.get("complete").isJsonPrimitive() && obj.get("complete").getAsBoolean();
+        } catch (IOException | RuntimeException ignored) {
+            return false;
+        }
+    }
+
+    /** Throws when the current thread is interrupted or cancelled through JTransient's scope. */
+    private static void checkCancelled() {
+        if (Thread.currentThread().isInterrupted()) {
+            throw new java.util.concurrent.CancellationException("Fixed-camera run cancelled.");
+        }
+        CancellationScope.check();
+    }
+
+    /** Prints a throttled progress line. */
+    private static long notice(Consumer<String> progress, String stage, int done, int total, long lastMillis) {
+        long now = System.currentTimeMillis();
+        if (progress == null) return now;
+        if (done == total || now - lastMillis >= 2000L) {
+            int percent = total <= 0 ? 100 : (int) Math.round(100.0 * done / total);
+            progress.accept(stage + " " + done + "/" + total + " (" + percent + "%)");
+            return now;
+        }
+        return lastMillis;
+    }
+
+    /** Formats a millisecond duration in seconds. */
+    private static String seconds(long millis) {
+        return String.format(java.util.Locale.ROOT, "%.1f", millis / 1000.0);
+    }
+
+    /** Sends a progress line when a sink is given. */
+    private static void progress(Consumer<String> progress, String text) {
+        if (progress != null) progress.accept(text);
+    }
+}

@@ -247,6 +247,20 @@ final class Help {
                       uncertain for its circle to fit in a cut-out gets none and is only listed (tooUncertain).
                       With --picture, a picture panel. Without either, lists the panels with the user's marks (real,
                       artefact, unsure), comments and what cannot be shown; --remove and --title change the board.""";
+            case "transients": return """
+                    transients <folder> [--output <dir>] [--exclude <excluded_areas.json>] [--screen-only]
+                               [--clock-offset <+HH:MM|-HH:MM>] [--again]
+                      Analyses one folder of fixed-camera (tripod) frames in camera coordinates: a screening pass
+                      learns sky conditions, segments, foreground and hot-pixel masks, star shape and the star motion
+                      model; a detection pass finds single-frame streaks, cross-frame streak tracks, dotted trails
+                      and point flashes. Writes transient_report.html, transients.json and the pictures they
+                      reference into a new transients_<date>_<time> folder inside <folder>, or into --output <dir>.
+                      Frames are only read, never written. --screen-only stops after screening. --exclude takes
+                      rectangles from an existing excluded_areas.json file. --clock-offset gives the camera clock's
+                      offset east of UTC for UTC event times (for example +02:00); without it times stay as recorded.
+                      An already complete transients.json in --output is skipped unless --again is given.
+                      Supported inputs in this version are the Java image formats JPEG, PNG, BMP, GIF and TIFF;
+                      FITS and XISF are not yet read by this command.""";
             case "quality": return """
                     quality [<session>...] [--folder <dir>] [--profile <file>] [--workspace <folder>]
                       Runs standalone per-frame quality control without detection: background median and noise, FWHM,
@@ -315,9 +329,10 @@ final class Help {
                   profile            inspect, validate or update named settings in a detection profile
                   sky                pixel <-> RA/Dec and nearby stars, variables, DSOs, asteroids and masks
                   sources            extract sources in a frame or median stack (with optional region filter)
+                  transients         analyse a fixed-camera folder: streaks, tracks, dotted trails and point flashes
                   help <command>     the options of a command
 
                 Workspace commands find the workspace in the current folder or one above it, or use --workspace.
-                'detect', 'quality', 'tune', 'sky' and 'sources' accept --folder <dir> directly without a workspace.""";
+                'detect', 'quality', 'tune', 'sky' and 'sources' accept --folder <dir> directly without a workspace; 'transients' takes the folder directly.""";
     }
 }

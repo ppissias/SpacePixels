@@ -1,0 +1,133 @@
+/*
+ * SpacePixels
+ *
+ * Copyright (c)2020-2026, Petros Pissias.
+ * See the LICENSE file included in this distribution.
+ *
+ */
+package eu.startales.spacepixels.tools.cli;
+
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import eu.startales.spacepixels.transients.TransientRequest;
+import eu.startales.spacepixels.transients.TransientRunResult;
+import eu.startales.spacepixels.transients.TransientsService;
+
+import java.io.File;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * The {@code transients} command: runs the fixed-camera analysis on one folder and fills the JSON
+ * document printed to standard output.
+ */
+final class TransientSteps {
+    private TransientSteps() {
+    }
+
+    /**
+     * Runs the command.
+     *
+     * @param folder folder of fixed-camera frames
+     * @param output output folder or null for a new timestamped folder in {@code folder}
+     * @param exclude excluded areas file or null
+     * @param screenOnly true to stop after screening
+     * @param clockOffsetSeconds camera clock offset east of UTC in seconds, or null
+     * @param again true to rerun even when the output folder is already complete
+     * @param document command result document to fill
+     * @param log progress stream
+     * @return exit code
+     * @throws Exception on unreadable frames or output failures
+     */
+    static int run(File folder, File output, File exclude, boolean screenOnly, Double clockOffsetSeconds,
+                   boolean again, Map<String, Object> document, PrintStream log) throws Exception {
+        TransientRunResult result;
+        try {
+            result = TransientsService.run(new TransientRequest(folder, output, exclude, screenOnly,
+                    clockOffsetSeconds, again), log::println);
+        } catch (IllegalArgumentException invalid) {
+            throw new CliException(CliException.INVALID_INPUT, invalid.getMessage());
+        }
+        document.put("status", result.reused ? "skipped" : result.screenOnly ? "screen-only" : "complete");
+        document.put("folder", folder.getPath());
+        document.put("outputFolder", result.outputFolder.getAbsolutePath());
+        document.put("reportFile", result.reportFile.getAbsolutePath());
+        document.put("jsonFile", result.jsonFile.getAbsolutePath());
+        document.put("screenOnly", result.screenOnly);
+        if (result.reused) {
+            try {
+                JsonObject existing = JsonParser.parseString(Files.readString(result.jsonFile.toPath(),
+                        StandardCharsets.UTF_8)).getAsJsonObject();
+                if (existing.has("frames") && existing.get("frames").isJsonObject()
+                        && existing.getAsJsonObject("frames").has("count")) {
+                    document.put("frames", existing.getAsJsonObject("frames").get("count").getAsInt());
+                }
+                if (existing.has("counts") && existing.get("counts").isJsonObject()) {
+                    document.put("counts", toMap(existing.getAsJsonObject("counts")));
+                }
+                if (existing.has("counts") && existing.getAsJsonObject("counts").has("total")) {
+                    document.put("events", existing.getAsJsonObject("counts").get("total").getAsInt());
+                }
+            } catch (RuntimeException ignored) {
+                // The completion flag was already checked; a damaged summary still returns the file paths.
+            }
+            log.println("Already complete: " + result.jsonFile.getAbsolutePath() + " (use --again to run again)");
+        } else {
+            document.put("frames", result.inventory.frames.size());
+            Map<String, Object> counts = new LinkedHashMap<>();
+            for (Map.Entry<io.github.ppissias.jtransient.fixedcamera.CameraEventKind, Integer> e
+                    : result.countsByKind().entrySet()) {
+                counts.put(e.getKey().name(), e.getValue());
+            }
+            counts.put("total", result.events.size());
+            document.put("counts", counts);
+            document.put("events", result.events.size());
+            document.put("durationMillis", result.totalMillis);
+        }
+        return CliException.OK;
+    }
+
+    /**
+     * Parses a camera clock offset east of UTC: {@code +HH:MM}, {@code -HHMM},
+     * {@code +HH} or {@code Z}/{@code UTC} for zero.
+     *
+     * @param value option text, or null
+     * @return offset in seconds, or null when not given
+     * @throws CliException when the text is not a valid offset
+     */
+    static Double clockOffset(String value) {
+        if (value == null) return null;
+        String text = value.trim();
+        if (text.equalsIgnoreCase("Z") || text.equalsIgnoreCase("UTC") || text.equals("+00:00")
+                || text.equals("-00:00") || text.equals("0")) {
+            return 0.0;
+        }
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("^([+-])(\\d{1,2})(?::?(\\d{2}))?$").matcher(text);
+        if (!m.matches()) {
+            throw new CliException(CliException.INVALID_INPUT,
+                    "--clock-offset must be +HH:MM or -HH:MM (camera clock east of UTC), not '" + value + "'.");
+        }
+        int sign = m.group(1).equals("-") ? -1 : 1;
+        int hours = Integer.parseInt(m.group(2));
+        int minutes = m.group(3) == null ? 0 : Integer.parseInt(m.group(3));
+        if (hours > 14 || minutes > 59) {
+            throw new CliException(CliException.INVALID_INPUT,
+                    "--clock-offset has an out-of-range hour or minute: '" + value + "'.");
+        }
+        return sign * (hours * 3600.0 + minutes * 60.0);
+    }
+
+    /** Converts a JSON object's primitive values to a plain map. */
+    private static Map<String, Object> toMap(JsonObject obj) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        for (Map.Entry<String, JsonElement> e : obj.entrySet()) {
+            JsonElement v = e.getValue();
+            if (v.isJsonPrimitive()) out.put(e.getKey(), v.getAsInt());
+        }
+        return out;
+    }
+}

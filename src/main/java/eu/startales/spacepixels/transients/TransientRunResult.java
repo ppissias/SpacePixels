@@ -1,0 +1,140 @@
+/*
+ * SpacePixels
+ *
+ * Copyright (c)2020-2026, Petros Pissias.
+ * See the LICENSE file included in this distribution.
+ *
+ */
+package eu.startales.spacepixels.transients;
+
+import io.github.ppissias.jtransient.fixedcamera.CameraEvent;
+import io.github.ppissias.jtransient.fixedcamera.CameraEventKind;
+import io.github.ppissias.jtransient.fixedcamera.CameraScreeningResult;
+import io.github.ppissias.jtransient.fixedcamera.CameraSettings;
+
+import java.io.File;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.EnumMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Result of one fixed-camera transient analysis run: the inventory, screening result, events in
+ * chronological order and the written report and JSON files.
+ */
+public final class TransientRunResult {
+    /** True when an existing complete output folder was reused without reading frames. */
+    public final boolean reused;
+    /** True when the run stopped after screening. */
+    public final boolean screenOnly;
+    /** Input folder. */
+    public final File folder;
+    /** Output folder holding the report, JSON and pictures. */
+    public final File outputFolder;
+    /** Main HTML report file. */
+    public final File reportFile;
+    /** Machine-readable JSON file. */
+    public final File jsonFile;
+    /** Inventory of input frames, or null when an existing run was reused. */
+    public final TransientInventory inventory;
+    /** Screening result, or null when reused. */
+    public final CameraScreeningResult screening;
+    /** Settings snapshot used by the run. */
+    public final CameraSettings settings;
+    /** Camera clock offset east of UTC in seconds, or null. */
+    public final Double clockOffsetSeconds;
+    /** Excluded rectangles used, or empty. */
+    public final List<int[]> excludedAreas;
+    /** All events in chronological order; empty when screening only or reused. */
+    public final List<CameraEvent> events;
+    /** Frames capped because too many events were grouped. */
+    public final Set<Integer> cappedFrames;
+    /** Screening wall time in milliseconds. */
+    public final long screeningMillis;
+    /** Detection wall time in milliseconds, including picture and report writing. */
+    public final long detectionMillis;
+    /** Total wall time in milliseconds. */
+    public final long totalMillis;
+
+    /**
+     * Creates a run result.
+     *
+     * @param reused true when an existing complete run was reused
+     * @param screenOnly true when screening only was requested
+     * @param folder input folder
+     * @param outputFolder output folder
+     * @param reportFile report file
+     * @param jsonFile JSON file
+     * @param inventory frame inventory or null
+     * @param screening screening result or null
+     * @param settings settings used
+     * @param clockOffsetSeconds clock offset in seconds or null
+     * @param excludedAreas excluded rectangles
+     * @param events events in chronological order
+     * @param cappedFrames frames capped by the event cap
+     * @param screeningMillis screening time
+     * @param detectionMillis detection and output time
+     * @param totalMillis total time
+     */
+    public TransientRunResult(boolean reused, boolean screenOnly, File folder, File outputFolder,
+                              File reportFile, File jsonFile, TransientInventory inventory,
+                              CameraScreeningResult screening, CameraSettings settings, Double clockOffsetSeconds,
+                              List<int[]> excludedAreas, List<CameraEvent> events, Set<Integer> cappedFrames,
+                              long screeningMillis, long detectionMillis, long totalMillis) {
+        this.reused = reused;
+        this.screenOnly = screenOnly;
+        this.folder = folder;
+        this.outputFolder = outputFolder;
+        this.reportFile = reportFile;
+        this.jsonFile = jsonFile;
+        this.inventory = inventory;
+        this.screening = screening;
+        this.settings = settings;
+        this.clockOffsetSeconds = clockOffsetSeconds;
+        this.excludedAreas = Collections.unmodifiableList(excludedAreas == null ? new ArrayList<>() : excludedAreas);
+        this.events = Collections.unmodifiableList(events == null ? new ArrayList<>() : events);
+        this.cappedFrames = Collections.unmodifiableSet(cappedFrames == null ? new java.util.HashSet<>() : cappedFrames);
+        this.screeningMillis = screeningMillis;
+        this.detectionMillis = detectionMillis;
+        this.totalMillis = totalMillis;
+    }
+
+    /**
+     * Returns the number of events of each kind, including zero counts for absent kinds.
+     *
+     * @return counts by kind in enum order
+     */
+    public Map<CameraEventKind, Integer> countsByKind() {
+        Map<CameraEventKind, Integer> counts = new EnumMap<>(CameraEventKind.class);
+        for (CameraEventKind kind : CameraEventKind.values()) counts.put(kind, 0);
+        for (CameraEvent event : events) counts.merge(event.kind, 1, Integer::sum);
+        return counts;
+    }
+
+    /**
+     * Returns events active on each frame, in frame order. A multi-frame streak track appears on
+     * each of its frames.
+     *
+     * @return map from frame sequence index to events touching that frame
+     */
+    public Map<Integer, List<CameraEvent>> eventsByFrame() {
+        Map<Integer, List<CameraEvent>> out = new LinkedHashMap<>();
+        if (inventory == null) return out;
+        for (int i = 0; i < inventory.frames.size(); i++) {
+            List<CameraEvent> frameEvents = new ArrayList<>();
+            for (CameraEvent event : events) {
+                for (int fi : event.frameIndices) {
+                    if (fi == i) {
+                        frameEvents.add(event);
+                        break;
+                    }
+                }
+            }
+            if (!frameEvents.isEmpty()) out.put(i, frameEvents);
+        }
+        return out;
+    }
+}

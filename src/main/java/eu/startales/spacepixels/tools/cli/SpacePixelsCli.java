@@ -31,7 +31,7 @@ public final class SpacePixelsCli {
     /** Version of the JSON output's layout. */
     static final int SCHEMA_VERSION = 1;
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().serializeNulls().create();
-    private static final Set<String> FLAGS = Set.of("html", "data-only", "again", "help", "keep-intermediates", "measure-faint-movers", "refresh", "all-pairs", "all-observations", "one-object", "check-schema", "no-magnitudes", "no-video", "no-pdf", "no-find-orb", "no-stack", "no-search", "include", "clear", "whole-ellipse", "link-reports", "all", "stack", "sub-stacks", "save");
+    private static final Set<String> FLAGS = Set.of("html", "data-only", "again", "help", "keep-intermediates", "measure-faint-movers", "refresh", "all-pairs", "all-observations", "one-object", "check-schema", "no-magnitudes", "no-video", "no-pdf", "no-find-orb", "no-stack", "no-search", "include", "clear", "whole-ellipse", "link-reports", "all", "stack", "sub-stacks", "save", "screen-only");
 
     /** Not instantiated. */
     private SpacePixelsCli() { }
@@ -457,6 +457,18 @@ public final class SpacePixelsCli {
                         workspace, a.option("around"), radius, limit, log));
                 return CliException.OK;
             }
+            case "transients": {
+                if (a.positional.size() != 1) {
+                    throw new CliException(CliException.INVALID_INPUT,
+                            "transients needs one folder of fixed-camera frames.");
+                }
+                File folder = new File(a.positional.get(0));
+                File output = a.option("output") == null ? null : new File(a.option("output"));
+                File exclude = a.option("exclude") == null ? null : new File(a.option("exclude"));
+                Double clockOffset = TransientSteps.clockOffset(a.option("clock-offset"));
+                return TransientSteps.run(folder, output, exclude, a.flag("screen-only"), clockOffset,
+                        a.flag("again"), document, log);
+            }
             default:
                 throw new CliException(CliException.INVALID_INPUT, "Unknown command '" + a.command + "'. 'help' lists the commands.");
         }
@@ -464,7 +476,7 @@ public final class SpacePixelsCli {
 
     /** Commands that run directly on a folder, board or profile file without requiring a workspace file. */
     private static boolean isDirectCommand(Arguments a) {
-        return "profile".equals(a.command)
+        return "profile".equals(a.command) || "transients".equals(a.command)
                 || ("exclude".equals(a.command) && a.positional.isEmpty())
                 || (a.option("folder") != null && ("detect".equals(a.command) || "quality".equals(a.command)
                         || "tune".equals(a.command) || "sky".equals(a.command) || "sources".equals(a.command)));

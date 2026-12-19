@@ -563,6 +563,41 @@ Extracts sources from one unsigned 16-bit monochrome frame (default: the middle 
 - With `--around <x,y>` and optional `--radius` (default `100` px), filters to sources within that radius and sorts nearest first. Without `--around`, sorts brightest first (`totalFlux` descending) and caps output at `--limit` (default `200`; `0` for all), reporting `totalExtracted`, `matchingRegion` (when filtered) and `returned`.
 - Each source reports pixel position, sky `raDegrees`/`decDegrees` (when WCS is present), `totalFlux`, `peakSigma`, `integratedSigma`, `peakAdu` (and `saturated: true` at ≥ 65000 ADU), `pixelCount`, `fwhm`, `elongation`, `axisRatio`, extents, `fillFactor`, `angleDegrees`, `isStreak`, and nearest `gaiaMatch` when `sky_catalogue.json` and WCS are available.
 
+### `transients`
+
+```
+spacepixels-cli transients <folder> [--output <dir>] [--exclude <excluded_areas.json>] [--screen-only]
+                           [--clock-offset <+HH:MM|-HH:MM>] [--again]
+```
+
+Analyses one folder of fixed-camera (tripod) frames in camera pixel coordinates, without registration, master stacks or a workspace. This is the first fixed-camera version (F23): JPEG, PNG, BMP, GIF and TIFF files are read through Java's image readers (FITS and XISF are not yet read by this command); monochrome values come from the frame's luma. Frames are only read and never changed.
+
+- A streaming **screening** pass learns per-frame sky and noise, condition flags (`SKY_LEVEL_HIGH`, `NOISE_HIGH`, `STAR_COUNT_DROP`), segment breaks, a sky-normalised temporal median, static and occupancy foreground masks, hot pixels, local star shape and the projective star-motion model with its rate-ratio check.
+- A streaming **detection** pass computes the sky-normalised rolling-median residual, extracts Gaussian-smoothed sources, applies the star-presence test (neighbour smoothed residual at the predicted position, plus absence at the same camera position), rejects diffuse cloud patches by width and sharpness, and reports `STREAK`, `STREAK_TRACK`, `DOTTED_TRAIL` and `POINT_FLASH` events. More than 50 events in one frame caps that frame and records it.
+- Output goes to a new `transients_<date>_<time>` folder inside `<folder>`, or into `--output <dir>`. The folder holds `transient_report.html`, `transients.json`, `transient_report.css`, `star_motion.png`, `masks.png`, `events_map.png`, full-size viewable frame copies and event thumbnails under `frames/`, and before/event/after cut-outs under `events/`.
+- `--screen-only` stops after screening and writes only the screening report and JSON (no events).
+- `--exclude <excluded_areas.json>` reads rectangles in the existing excluded areas format (`width`, `height`, `areas: [{x, y, width, height}]`), requires them to match the frame size, applies them exactly without dilation and lists them in the report and JSON.
+- `--clock-offset +HH:MM` gives the camera clock offset east of UTC; times from the camera clock are then shown in UTC (with `Z`) in the report and JSON. Without it, times are shown as recorded. File-modification fallback times are already system time.
+- `--again` reruns into an `--output` folder that already holds a complete `transients.json`; otherwise such a folder is skipped with `status: "skipped"`. An interrupted run leaves no complete JSON, so rerunning starts again and replaces its own generated files.
+- Supported EXIF tags are `DateTimeOriginal`/`DateTimeDigitized`/`DateTime` with `SubSecTimeOriginal` and `ExposureTime`; without EXIF the file modification time is used and reported as the time source.
+
+The service behind the command (`TransientsService` in `eu.startales.spacepixels.transients`) is internal to SpacePixels for now; the command is its documented entry point and the window will call the same service later.
+
+The command's stdout document adds `status` (`complete`, `screen-only` or `skipped`), `folder`, `outputFolder`, `reportFile`, `jsonFile`, `screenOnly`, `frames`, `counts` (by event kind plus `total`), `events` and (for a fresh run) `durationMillis`.
+
+`transients.json` (schemaVersion 1) contains:
+
+- `complete`, `screenOnly`, `generatedAt`, `version`, `folder`, `outputFolder`, `reportFile`, `jsonFile`, `clockOffsetSeconds`;
+- `settings`: the fixed-camera settings used;
+- `frames`: `count`, `width`, `height`, `formats`, `skippedFiles`, `timeSpan` (`start`, `end`, `seconds`), `timeSources`, `cadence` (`medianSeconds`, `minSeconds`, `maxSeconds`), `gaps` (`afterFrame`, `afterFile`, `gapSeconds`), `exposedFraction` and `exposedPercent`;
+- `screening`: `segments`, each with `firstFrame`, `lastFrame`, `width`, `height`, `motion` (`focalLengthPx`, `centerX`, `centerY`, `poleAlphaRad`, `poleBetaRad`, `fitRmsPx`, `fitMedianPx`, `fitMatches`, `measuredRateRatio`, `timeCheckMessage`, or null), `starShape` (3 × 3 `majorFwhmGrid`, `minorFwhmGrid`, `elongationGrid`, `samples`) and mask summaries (`hotPixelCount`, `hotPixels` as `[x,y]` pairs, `foregroundFraction`, `foregroundPercent`); `conditionCounts`, `flaggedFrames` and `cappedFrames`;
+- `excludedAreas`: `{x, y, width, height}` rectangles;
+- `counts`: event counts by kind and `total`;
+- `screeningImages`: `starMotion`, `masks`, `eventsMap`;
+- `eventFrames`: every frame with an event, with `frame`, `file`, `time`, `timeSource`, `width`, `height` and `events`. Each event has `id` (E1…), `kind`, `matches` (signs it fits, not a forced label), `frames` (indices; a streak track appears on each of its frames), `primaryFrame`, `file`, `time`, `timeSource`, `x`, `y`, `start`/`end` (`x`,`y`), `lengthPx`, `angleRadians`, `angleDegrees`, `peakSnr`, `dottedSpacingPx`, `sourceCount`, `starShaped`, `reason`, `colour` (`red`,`green`,`blue` at the brightest point, or null) and `images` (`before`, `event`, `after`, `frameView`, `frameThumbnail`).
+
+The report presents the general information first, then screening (segments, conditions, pole and star paths, masks, excluded areas), the counts and a map of all events, then one card per event with before/event/after cut-outs, what it matches and why, time, frame, position, length, direction, brightness, colour, a whole-frame thumbnail and links to the full-size viewable copy and the original file.
+
 ## Agent boards
 
 A board is how an agent shows its results to the user in SpacePixels, and how the user's verdicts get back to the agent ([feature request F38](FEATURE-REQUESTS.md#f38-agent-board-the-agent-shows-results-and-the-user-reviews-them)). The agent writes the board file, with `board` or directly. The user opens it from **Agent ▾ → Open board…** in the main window, with no session open, and marks each panel. On panels linked to detection reports (`objects`), **Open report** opens the HTML report in the browser and **Asteroids & Comets…** opens that report directly in the Asteroids & Comets window (pre-selecting the object) without changing the main window's session. The marks are saved in a separate review file, so the agent never overwrites the user's marks and the user never changes the agent's panels. The window reads the board again whenever its file changes, so panels appear while the agent works.
