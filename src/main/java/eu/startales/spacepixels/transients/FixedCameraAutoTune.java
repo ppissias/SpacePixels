@@ -680,7 +680,8 @@ final class FixedCameraAutoTune {
             events.addAll(detector.finish());
         }
         Map<String, Integer> failureAbsorbed = new LinkedHashMap<>();
-        Map<String, Integer> failureNoEvent = new LinkedHashMap<>();
+        Map<String, Integer> failureBelow = new LinkedHashMap<>();
+        Map<String, Integer> failureRejected = new LinkedHashMap<>();
         for (Injection inj : placedAll) {
             if (matched(inj, events)) {
                 recovered.get(inj.type).merge(inj.amplitudeKey, 1, Integer::sum);
@@ -693,14 +694,16 @@ final class FixedCameraAutoTune {
                     for (int f : e.frameIndices) if (f == inj.firstFrame || (inj.secondFrame >= 0 && f == inj.secondFrame)) active = true;
                     if (active && Math.hypot(e.x - cx, e.y - cy) <= 120.0) { otherNear = true; break; }
                 }
-                if (otherNear) failureAbsorbed.merge(inj.type, 1, Integer::sum);
-                else failureNoEvent.merge(inj.type, 1, Integer::sum);
+                if (otherNear) { failureAbsorbed.merge(inj.type, 1, Integer::sum); continue; }
+                double chosenSigma = inj.type.equals("point_flash") ? sens.pointFlashSigma
+                        : inj.type.equals("satellite") ? sens.streakTrackSigma : sens.streakSigma;
+                if (inj.amplitudeSigma < chosenSigma) failureBelow.merge(inj.type, 1, Integer::sum);
+                else failureRejected.merge(inj.type, 1, Integer::sum);
             }
         }
-        if (!failureAbsorbed.isEmpty() || !failureNoEvent.isEmpty()) {
-            notes.add("Bright injection failures (>=16 sigma): inside mask/border/excluded 0 (sites placed only in detectable clean area), poor-condition frame 0, near star 0 by placement rejection, absorbed or wrong kind near site "
-                    + failureAbsorbed + ", no event near site (star test, shape or threshold) " + failureNoEvent + ".");
-        }
+        notes.add("Bright injection failures (>=16 sigma): inside foreground/border/excluded 0 (all placed sites in detectable clean area), poor-condition frame 0, near star 0 by placement rejection, absorbed or wrong kind near site "
+                + failureAbsorbed + ", below chosen threshold " + failureBelow
+                + ", rejected by star test or shape (no event near site) " + failureRejected + ".");
         int totalInjected = placedAll.size();
         int totalExpected = cases.size();
         if (totalInjected < totalExpected) {
@@ -825,7 +828,7 @@ final class FixedCameraAutoTune {
     private static boolean clearPoint(short[][] px, double cx, double cy, CameraScreeningResult screening,
                                       int frameIndex, List<int[]> taken) {
         SegmentModel seg = screening.segmentFor(frameIndex);
-        if (seg == null) return false;
+        if (seg == null || TransientConditions.isPoor(screening, frameIndex)) return false;
         for (int[] t : taken) {
             if (Math.abs(t[0] - frameIndex) <= 3 && Math.hypot(t[1] - cx, t[2] - cy) < Math.max(t[3], 18)) return false;
         }
@@ -859,7 +862,7 @@ final class FixedCameraAutoTune {
                                     CameraScreeningResult screening, int frameIndex, List<int[]> taken,
                                     int takenFrame, double centreX, double centreY, double minTaken) {
         SegmentModel seg = screening.segmentFor(frameIndex);
-        if (seg == null) return false;
+        if (seg == null || TransientConditions.isPoor(screening, frameIndex)) return false;
         for (int[] t : taken) {
             if (Math.abs(t[0] - takenFrame) <= 3
                     && Math.hypot(t[1] - centreX, t[2] - centreY) < Math.max(minTaken, t[3])) return false;
@@ -1192,8 +1195,10 @@ final class FixedCameraAutoTune {
             nullCounts.put(kind, count);
             nullRates.put(kind, cleanHours > 0 ? count / cleanHours : 0.0);
         }
+        List<Block> sampleBlocks = new ArrayList<>();
+        for (AcceptedBlock b : accepted) sampleBlocks.add(b.block);
         return new TransientAutoTuneResult(level, pointTarget, total, poorCount, cleanCount, cleanHours,
-                0, new ArrayList<>(), chosen, nullRates, nullCounts,
+                0, sampleBlocks, chosen, nullRates, nullCounts,
                 estimated, profileSigmas, profileNullRates, profileTargets, injected, recovered, notes);
     }
 

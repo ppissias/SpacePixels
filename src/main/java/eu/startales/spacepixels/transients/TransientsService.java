@@ -139,23 +139,67 @@ public final class TransientsService {
                     java.util.Collections.emptyList(), screeningResult.segments(), 0), detectSettings);
             List<CameraEvent> nullEvents = new ArrayList<>();
             long[] nullNanos = {0L};
+            java.util.concurrent.BlockingQueue<CameraFrame> nullQueue = new java.util.concurrent.ArrayBlockingQueue<>(4);
+            CameraFrame poison = new CameraFrame(-1, "poison", -1, -1, new short[][]{{0}});
+            java.util.concurrent.atomic.AtomicReference<Throwable> nullError = new java.util.concurrent.atomic.AtomicReference<>();
+            Thread nullThread = new Thread(() -> {
+                try {
+                    while (true) {
+                        CameraFrame frame = nullQueue.take();
+                        if (frame.frameIndex < 0) break;
+                        long nt = System.nanoTime();
+                        nullEvents.addAll(nullDetector.accept(frame));
+                        nullNanos[0] += System.nanoTime() - nt;
+                    }
+                    nullEvents.addAll(nullDetector.finish());
+                } catch (Throwable failure) {
+                    nullError.set(failure);
+                }
+            }, "transients-null-detector");
+            nullThread.start();
+            final CameraScreeningResult flaggedScreen = screeningResult;
             detector.setResidualListener((frame, negated) -> {
-                long nt = System.nanoTime();
-                nullEvents.addAll(nullDetector.accept(new CameraFrame(frame.frameIndex, frame.label,
-                        frame.timestampMillis, frame.exposureMillis, negated)));
-                nullNanos[0] += System.nanoTime() - nt;
+                // Already poor-condition frames (twilight, screening flags) need no null-rate measurement.
+                if (TransientConditions.isPoor(flaggedScreen, frame.frameIndex)) return;
+                CameraFrame nf = new CameraFrame(frame.frameIndex, frame.label, frame.timestampMillis,
+                        frame.exposureMillis, negated);
+                try {
+                    while (!nullQueue.offer(nf, 100, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                        if (nullError.get() != null) {
+                            throw new RuntimeException("Null-condition detector stopped: " + nullError.get().getMessage(),
+                                    nullError.get());
+                        }
+                        if (!nullThread.isAlive()) throw new RuntimeException("Null-condition detector stopped.");
+                        checkCancelled();
+                    }
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new java.util.concurrent.CancellationException("Fixed-camera run cancelled.");
+                }
             });
             lastNotice = 0;
-            for (int i = 0; i < inventory.frames.size(); i++) {
-                checkCancelled();
-                TransientFrameInfo info = inventory.frames.get(i);
-                short[][] pixels = TransientImageReader.readGray(info.file);
-                events.addAll(detector.accept(new CameraFrame(info.index, info.fileName, info.timestampMillis,
-                        info.exposureMillis, pixels)));
-                lastNotice = notice(progress, "Detection", i + 1, inventory.frames.size(), lastNotice);
+            try {
+                for (int i = 0; i < inventory.frames.size(); i++) {
+                    checkCancelled();
+                    TransientFrameInfo info = inventory.frames.get(i);
+                    short[][] pixels = TransientImageReader.readGray(info.file);
+                    events.addAll(detector.accept(new CameraFrame(info.index, info.fileName, info.timestampMillis,
+                            info.exposureMillis, pixels)));
+                    lastNotice = notice(progress, "Detection", i + 1, inventory.frames.size(), lastNotice);
+                }
+                events.addAll(detector.finish());
+                nullQueue.put(poison);
+                nullThread.join();
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                nullThread.interrupt();
+                throw new java.util.concurrent.CancellationException("Fixed-camera run cancelled.");
             }
-            events.addAll(detector.finish());
-            nullEvents.addAll(nullDetector.finish());
+            if (nullError.get() != null) {
+                Throwable t = nullError.get();
+                if (t instanceof RuntimeException re) throw re;
+                throw new IOException("Null-condition detection failed: " + t.getMessage(), t);
+            }
             screeningResult = TransientConditions.withNullFlags(screeningResult, inventory.frames, nullEvents);
             capped.addAll(detector.tooManyEventsFrames());
             progress(progress, "Null-condition check took " + seconds(nullNanos[0] / 1_000_000L)
@@ -193,6 +237,11 @@ public final class TransientsService {
         long total = System.currentTimeMillis() - tAll;
         progress(progress, "Wrote " + result.reportFile.getName() + " and " + result.jsonFile.getName()
                 + " (" + events.size() + " events) in " + seconds(total) + " s");
+        long peakHeap = 0;
+        for (java.lang.management.MemoryPoolMXBean pool : java.lang.management.ManagementFactory.getMemoryPoolMXBeans()) {
+            if (pool.getType() == java.lang.management.MemoryType.HEAP) peakHeap = Math.max(peakHeap, pool.getPeakUsage().getUsed());
+        }
+        progress(progress, "Peak heap used: " + (peakHeap / (1024L * 1024L)) + " MB");
         return new TransientRunResult(false, request.screenOnly, request.folder, outputDir, result.reportFile,
                 result.jsonFile, inventory, screeningResult, settings, request.clockOffsetSeconds, excludedList,
                 events, capped, screenMillis, result.detectionMillis + writeMillis, total, autoTune);
