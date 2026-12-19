@@ -200,15 +200,28 @@ public final class TransientsService {
                 if (t instanceof RuntimeException re) throw re;
                 throw new IOException("Null-condition detection failed: " + t.getMessage(), t);
             }
-            screeningResult = TransientConditions.withNullFlags(screeningResult, inventory.frames, nullEvents);
+            int nullBefore = nullEvents.size();
+            List<CameraEvent> filteredNull = new ArrayList<>(TransientConditions.removeAlongsideReal(nullEvents, events,
+                    inventory.frames, Math.round(settings.rollingWindowSeconds * 1000.0)));
+            StringBuilder removedFrames = new StringBuilder();
+            int removedCount = 0;
+            for (CameraEvent e : nullEvents) {
+                if (filteredNull.contains(e)) continue;
+                removedCount++;
+                int mid = e.frameIndices[e.frameIndices.length / 2];
+                if (removedFrames.length() > 0) removedFrames.append(',');
+                removedFrames.append(mid);
+            }
+            screeningResult = TransientConditions.withNullFlags(screeningResult, inventory.frames, filteredNull);
             capped.addAll(detector.tooManyEventsFrames());
             progress(progress, "Null-condition check took " + seconds(nullNanos[0] / 1_000_000L)
-                    + " s (" + nullEvents.size() + " null events)");
+                    + " s (" + filteredNull.size() + " null events; " + removedCount
+                    + " alongside real events removed at middle frames [" + removedFrames + "])");
             if (autoTuneAfterDetection) {
                 checkCancelled();
                 progress(progress, "Auto-Tune (" + request.autoTuneLevel.displayName() + ") from clean night null events");
                 List<CameraEvent> broadReal = new ArrayList<>(events);
-                autoTune = FixedCameraAutoTune.tuneFromNight(inventory, screeningResult, broadReal, nullEvents,
+                autoTune = FixedCameraAutoTune.tuneFromNight(inventory, screeningResult, broadReal, filteredNull,
                         settings, request, progress);
                 if (!request.overrideStreakSigma) settings.streakSigma = autoTune.chosenSigmas.get("STREAK");
                 if (!request.overrideStreakTrackSigma) settings.streakTrackSigma = autoTune.chosenSigmas.get("STREAK_TRACK");

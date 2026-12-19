@@ -124,4 +124,56 @@ final class TransientConditions {
         }
         return new CameraScreeningResult(out, screening.segments(), screening.screeningMillis);
     }
+
+    /** Halo/ghost margin around a real event line, derived from the measured null-event distances (max 7.7 px). */
+    static final double ALONGSIDE_MARGIN_PX = 10.0;
+    /** Minimum fraction of the null event line that must overlap the real event line along-track. */
+    static final double ALONGSIDE_MIN_OVERLAP = 0.25;
+
+    /**
+     * Removes null events that lie alongside a real event line (perpendicular distance within
+     * {@link #ALONGSIDE_MARGIN_PX} and overlapping along the line by at least
+     * {@link #ALONGSIDE_MIN_OVERLAP}) in the same frame or within the rolling window, so bright
+     * trail halos or rolling-median ghosts do not trigger cloud flags or inflate null rates.
+     *
+     * @return new list of kept null events
+     */
+    static java.util.List<CameraEvent> removeAlongsideReal(
+            java.util.List<CameraEvent> nullEvents, java.util.List<CameraEvent> realEvents,
+            java.util.List<TransientFrameInfo> frames, long windowMillis) {
+        java.util.List<CameraEvent> out = new java.util.ArrayList<>();
+        for (CameraEvent n : nullEvents) {
+            if (n.kind == io.github.ppissias.jtransient.fixedcamera.CameraEventKind.POINT_FLASH) {
+                out.add(n);
+                continue;
+            }
+            boolean alongside = false;
+            int mid = n.frameIndices.length > 0 ? n.frameIndices[n.frameIndices.length / 2] : -1;
+            long nt = mid >= 0 && mid < frames.size() ? frames.get(mid).timestampMillis : 0;
+            for (CameraEvent r : realEvents) {
+                if (r.kind == io.github.ppissias.jtransient.fixedcamera.CameraEventKind.POINT_FLASH) continue;
+                boolean timeOk = false;
+                for (int f : r.frameIndices) {
+                    if (f >= 0 && f < frames.size() && Math.abs(frames.get(f).timestampMillis - nt) <= windowMillis) {
+                        timeOk = true; break;
+                    }
+                }
+                if (!timeOk) continue;
+                double dx = r.x2 - r.x1, dy = r.y2 - r.y1, len = Math.hypot(dx, dy);
+                if (len < 1e-6) continue;
+                double ux = dx / len, uy = dy / len;
+                double nx = n.x - r.x1, ny = n.y - r.y1;
+                double perp = Math.abs(-nx * uy + ny * ux);
+                if (perp > ALONGSIDE_MARGIN_PX) continue;
+                double a1 = (n.x1 - r.x1) * ux + (n.y1 - r.y1) * uy;
+                double a2 = (n.x2 - r.x1) * ux + (n.y2 - r.y1) * uy;
+                double lo = Math.min(a1, a2), hi = Math.max(a1, a2);
+                double overlap = Math.max(0, Math.min(hi, len) - Math.max(lo, 0));
+                double frac = overlap / Math.max(1.0, hi - lo);
+                if (frac >= ALONGSIDE_MIN_OVERLAP) { alongside = true; break; }
+            }
+            if (!alongside) out.add(n);
+        }
+        return out;
+    }
 }
