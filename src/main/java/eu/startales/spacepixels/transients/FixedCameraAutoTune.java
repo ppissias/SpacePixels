@@ -273,8 +273,8 @@ final class FixedCameraAutoTune {
                 if (sampledHours + 1e-9 < requiredHours) {
                     sig.put(kind, currentSigma(settings, kind));
                     rates.put(kind, 0.0);
-                    if (profile == level) {
-                        notes.add("Not enough clean data to verify the " + level.displayName().toLowerCase(Locale.ROOT)
+                    {
+                        notes.add("Not enough clean data to verify the " + profile.displayName().toLowerCase(Locale.ROOT)
                                 + " target for " + kind + " (sampled " + String.format(Locale.ROOT, "%.2f", sampledHours)
                                 + " h, need " + String.format(Locale.ROOT, "%.2f", requiredHours)
                                 + " h); kept the configured threshold.");
@@ -1057,8 +1057,8 @@ final class FixedCameraAutoTune {
                     for (CameraEvent e : nullClean) if (kindName(e.kind).equals(kind) && e.peakSnr >= 6.0) at6++;
                     double rate6 = cleanHours > 0 ? at6 / cleanHours : 0.0;
                     rates.put(kind, rate6);
-                    if (profile == level) {
-                        notes.add("Not enough clean data to verify the " + level.displayName().toLowerCase(Locale.ROOT)
+                    {
+                        notes.add("Not enough clean data to verify the " + profile.displayName().toLowerCase(Locale.ROOT)
                                 + " target for " + kind + " (clean " + String.format(Locale.ROOT, "%.2f", cleanHours)
                                 + " h, need " + String.format(Locale.ROOT, "%.2f", requiredHours)
                                 + " h; clean exposure resolves only about " + String.format(Locale.ROOT, "%.2f",
