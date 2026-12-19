@@ -108,7 +108,7 @@ public final class TransientsService {
             screening.accept(new CameraFrame(info.index, info.fileName, info.timestampMillis, info.exposureMillis, pixels));
             lastNotice = notice(progress, "Screening", i + 1, inventory.frames.size(), lastNotice);
         }
-        CameraScreeningResult screeningResult = screening.finish();
+        CameraScreeningResult screeningResult = TransientConditions.withNightFlags(screening.finish());
         long screenMillis = System.currentTimeMillis() - tScreen;
         progress(progress, "Screening finished in " + seconds(screenMillis) + " s");
 
@@ -132,6 +132,16 @@ public final class TransientsService {
         long tDetect = System.currentTimeMillis();
         if (!request.screenOnly) {
             CameraDetector detector = new CameraDetector(screeningResult, settings);
+            CameraDetector nullDetector = new CameraDetector(new CameraScreeningResult(
+                    java.util.Collections.emptyList(), screeningResult.segments(), 0), settings);
+            List<CameraEvent> nullEvents = new ArrayList<>();
+            long[] nullNanos = {0L};
+            detector.setResidualListener((frame, negated) -> {
+                long nt = System.nanoTime();
+                nullEvents.addAll(nullDetector.accept(new CameraFrame(frame.frameIndex, frame.label,
+                        frame.timestampMillis, frame.exposureMillis, negated)));
+                nullNanos[0] += System.nanoTime() - nt;
+            });
             lastNotice = 0;
             for (int i = 0; i < inventory.frames.size(); i++) {
                 checkCancelled();
@@ -142,7 +152,11 @@ public final class TransientsService {
                 lastNotice = notice(progress, "Detection", i + 1, inventory.frames.size(), lastNotice);
             }
             events.addAll(detector.finish());
+            nullEvents.addAll(nullDetector.finish());
+            screeningResult = TransientConditions.withNullFlags(screeningResult, inventory.frames, nullEvents);
             capped.addAll(detector.tooManyEventsFrames());
+            progress(progress, "Null-condition check took " + seconds(nullNanos[0] / 1_000_000L)
+                    + " s (" + nullEvents.size() + " null events)");
             events.sort(Comparator.comparingInt((CameraEvent e) -> e.firstFrameIndex)
                     .thenComparingInt(e -> e.kind.ordinal())
                     .thenComparingDouble(e -> e.x)

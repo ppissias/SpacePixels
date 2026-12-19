@@ -93,6 +93,10 @@ public final class TransientAutoTuneResult {
     public final Map<String, Map<String, Integer>> injectionInjected;
     /** Recovered counts by type and amplitude sigma: type -> amplitude text -> count. */
     public final Map<String, Map<String, Integer>> injectionRecovered;
+    /** Amplitude in sky-noise sigma where recovery first reaches 50%, by type; -1 when not reached. */
+    public final Map<String, Double> recovery50;
+    /** Amplitude in sky-noise sigma where recovery first reaches 90%, by type; -1 when not reached. */
+    public final Map<String, Double> recovery90;
     /** Informational notes (for example rejected blocks or fallback). */
     public final List<String> notes;
 
@@ -146,6 +150,8 @@ public final class TransientAutoTuneResult {
         this.profileTargets = copyNested(profileTargets);
         this.injectionInjected = copyNestedInt(injectionInjected);
         this.injectionRecovered = copyNestedInt(injectionRecovered);
+        this.recovery50 = recoveryLevel(this.injectionRecovered, this.injectionInjected, 0.5);
+        this.recovery90 = recoveryLevel(this.injectionRecovered, this.injectionInjected, 0.9);
         this.notes = Collections.unmodifiableList(new ArrayList<>(notes));
     }
 
@@ -161,6 +167,30 @@ public final class TransientAutoTuneResult {
         Map<String, Map<String, Integer>> out = new LinkedHashMap<>();
         for (Map.Entry<String, Map<String, Integer>> e : source.entrySet()) {
             out.put(e.getKey(), Collections.unmodifiableMap(new LinkedHashMap<>(e.getValue())));
+        }
+        return Collections.unmodifiableMap(out);
+    }
+
+    /** First amplitude where recovered/injected reaches the fraction; linear interpolation, -1 if never. */
+    private static Map<String, Double> recoveryLevel(Map<String, Map<String, Integer>> recovered,
+                                                      Map<String, Map<String, Integer>> injected, double fraction) {
+        Map<String, Double> out = new LinkedHashMap<>();
+        for (String type : INJECTION_TYPES) {
+            double answer = -1.0;
+            double prevAmp = -1, prevFrac = 0;
+            for (double amp : AMPLITUDES) {
+                String key = String.format(java.util.Locale.ROOT, "%.0f", amp);
+                int inj = injected.get(type).getOrDefault(key, 0);
+                int rec = recovered.get(type).getOrDefault(key, 0);
+                double f = inj > 0 ? rec / (double) inj : 0.0;
+                if (f >= fraction) {
+                    if (prevAmp < 0 || f <= prevFrac) answer = amp;
+                    else answer = prevAmp + (amp - prevAmp) * (fraction - prevFrac) / (f - prevFrac);
+                    break;
+                }
+                prevAmp = amp; prevFrac = f;
+            }
+            out.put(type, answer);
         }
         return Collections.unmodifiableMap(out);
     }

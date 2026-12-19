@@ -209,9 +209,32 @@ final class FixedCameraAutoTune {
             }
             accepted.add(new AcceptedBlock(block, nullPixels, broadEvents));
         }
+        if (accepted.size() >= 2) {
+            List<Double> rates = new ArrayList<>();
+            for (AcceptedBlock b : accepted) {
+                int nonPoint = 0;
+                for (CameraEvent e : b.broadEvents) if (e.kind != CameraEventKind.POINT_FLASH) nonPoint++;
+                rates.add(b.block.hours > 0 ? nonPoint / b.block.hours : 0.0);
+            }
+            List<Double> sorted = new ArrayList<>(rates);
+            Collections.sort(sorted);
+            double median = sorted.size() % 2 == 1 ? sorted.get(sorted.size() / 2)
+                    : 0.5 * (sorted.get(sorted.size() / 2 - 1) + sorted.get(sorted.size() / 2));
+            double cut = Math.max(8.0, 2.5 * median);
+            for (int i = accepted.size() - 1; i >= 0; i--) {
+                if (rates.get(i) > cut) {
+                    Block b = accepted.remove(i).block;
+                    rejected++;
+                    notes.add("Rejected dirty block frames " + b.startFrame + "-" + b.endFrame + " (broad null rate "
+                            + String.format(Locale.ROOT, "%.1f/h", rates.get(i)) + " vs cut "
+                            + String.format(Locale.ROOT, "%.1f/h", cut) + " from the sampled blocks).");
+                }
+            }
+        }
         if (accepted.isEmpty()) {
             notes.add("No clean sample blocks: Auto-Tune kept the configured thresholds.");
         }
+
         int sampledFrames = 0;
         double sampledHours = 0.0;
         List<Block> blocks = new ArrayList<>();
@@ -221,6 +244,12 @@ final class FixedCameraAutoTune {
             sampledFrames += b.block.frameCount;
             sampledHours += b.block.hours;
             broadAll.addAll(b.broadEvents);
+        }
+        for (CameraEvent e : broadAll) {
+            notes.add("Null event: " + e.kind + " frame " + e.firstFrameIndex + " peak "
+                    + String.format(Locale.ROOT, "%.1f", e.peakSnr) + " sigma at ("
+                    + String.format(Locale.ROOT, "%.0f", e.x) + ", " + String.format(Locale.ROOT, "%.0f", e.y)
+                    + ") - " + e.reason);
         }
 
         // Profiles from the broad null rates.
@@ -238,6 +267,18 @@ final class FixedCameraAutoTune {
                 if (accepted.isEmpty()) {
                     sig.put(kind, currentSigma(settings, kind));
                     rates.put(kind, 0.0);
+                    continue;
+                }
+                double requiredHours = target > 1e-9 ? 3.0 / target : Double.POSITIVE_INFINITY;
+                if (sampledHours + 1e-9 < requiredHours) {
+                    sig.put(kind, currentSigma(settings, kind));
+                    rates.put(kind, 0.0);
+                    if (profile == level) {
+                        notes.add("Not enough clean data to verify the " + level.displayName().toLowerCase(Locale.ROOT)
+                                + " target for " + kind + " (sampled " + String.format(Locale.ROOT, "%.2f", sampledHours)
+                                + " h, need " + String.format(Locale.ROOT, "%.2f", requiredHours)
+                                + " h); kept the configured threshold.");
+                    }
                     continue;
                 }
                 double pick = GRID[GRID.length - 1];
@@ -559,9 +600,12 @@ final class FixedCameraAutoTune {
         List<Injection> placedAll = new ArrayList<>();
         List<CameraEvent> events = new ArrayList<>();
         List<Injection> cases = new ArrayList<>();
+        int repeats = accepted.size() >= 3 ? 7 : accepted.size() == 2 ? 10 : 3;
         for (String type : TransientAutoTuneResult.INJECTION_TYPES) {
-            for (double amp : AMPLITUDES) cases.add(new Injection(type, amp, amplitudeKey(amp), -1, -1,
-                    0, 0, 0, 0, 0, 0, 0));
+            for (double amp : AMPLITUDES) {
+                for (int rep = 0; rep < repeats; rep++) cases.add(new Injection(type, amp, amplitudeKey(amp),
+                        -1, -1, 0, 0, 0, 0, 0, 0, 0));
+            }
         }
         int cursor = 0;
         for (AcceptedBlock block : accepted) {
@@ -764,7 +808,7 @@ final class FixedCameraAutoTune {
         SegmentModel seg = screening.segmentFor(frameIndex);
         if (seg == null) return false;
         for (int[] t : taken) {
-            if (Math.hypot(t[1] - cx, t[2] - cy) < Math.max(t[3], 18)) return false;
+            if (Math.abs(t[0] - frameIndex) <= 3 && Math.hypot(t[1] - cx, t[2] - cy) < Math.max(t[3], 18)) return false;
         }
         int r = 7;
         int x0 = (int) Math.max(0, Math.floor(cx) - r), x1 = (int) Math.min(px[0].length - 1, Math.ceil(cx) + r);
@@ -798,7 +842,8 @@ final class FixedCameraAutoTune {
         SegmentModel seg = screening.segmentFor(frameIndex);
         if (seg == null) return false;
         for (int[] t : taken) {
-            if (Math.hypot(t[1] - centreX, t[2] - centreY) < Math.max(minTaken, t[3])) return false;
+            if (Math.abs(t[0] - takenFrame) <= 3
+                    && Math.hypot(t[1] - centreX, t[2] - centreY) < Math.max(minTaken, t[3])) return false;
         }
         double sky = frameSky(screening, frameIndex), noise = frameNoiseValue(screening, frameIndex);
         int height = px.length, width = px[0].length;

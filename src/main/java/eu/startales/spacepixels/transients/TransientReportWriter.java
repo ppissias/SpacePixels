@@ -659,6 +659,8 @@ final class TransientReportWriter {
             sensitivity.put(type, sm);
         }
         out.put("sensitivity", sensitivity);
+        out.put("recovery50Sigma", new LinkedHashMap<>(t.recovery50));
+        out.put("recovery90Sigma", new LinkedHashMap<>(t.recovery90));
         out.put("notes", new ArrayList<>(t.notes));
         return out;
     }
@@ -716,6 +718,12 @@ final class TransientReportWriter {
             h.append("</tr>");
         }
         h.append("</table>");
+        h.append("<p class='note'>Recovery brightness (50% / 90%): ");
+        for (String type : TransientAutoTuneResult.INJECTION_TYPES) {
+            h.append(esc(type)).append(" ").append(String.format(Locale.ROOT, "%.1f / %.1f sigma; ",
+                    t.recovery50.get(type), t.recovery90.get(type)));
+        }
+        h.append("</p>");
         if (!t.blocks.isEmpty()) {
             h.append("<h3>Sampled clean blocks</h3><table><tr><th>Start frame</th><th>End frame</th><th>Frames</th><th>Hours</th></tr>");
             for (TransientAutoTuneResult.Block b : t.blocks) {
