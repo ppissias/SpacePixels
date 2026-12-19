@@ -568,6 +568,11 @@ Extracts sources from one unsigned 16-bit monochrome frame (default: the middle 
 ```
 spacepixels-cli transients <folder> [--output <dir>] [--exclude <excluded_areas.json>] [--screen-only]
                            [--clock-offset <+HH:MM|-HH:MM>] [--again]
+                           [--streaks on|off] [--streak-sigma <sigma>]
+                           [--streak-tracks on|off] [--streak-track-sigma <sigma>]
+                           [--dotted-trails on|off] [--dotted-trail-sigma <sigma>]
+                           [--point-flashes on|off] [--point-flash-sigma <sigma>]
+                           [--min-streak-length <px>]
 ```
 
 Analyses one folder of fixed-camera (tripod) frames in camera pixel coordinates, without registration, master stacks or a workspace. This is the first fixed-camera version (F23): JPEG, PNG, BMP, GIF and TIFF files are read through Java's image readers (FITS and XISF are not yet read by this command); monochrome values come from the frame's luma. Frames are only read and never changed.
@@ -579,6 +584,7 @@ Analyses one folder of fixed-camera (tripod) frames in camera pixel coordinates,
 - `--exclude <excluded_areas.json>` reads rectangles in the existing excluded areas format (`width`, `height`, `areas: [{x, y, width, height}]`), requires them to match the frame size, applies them exactly without dilation and lists them in the report and JSON.
 - `--clock-offset +HH:MM` gives the camera clock offset east of UTC; times from the camera clock are then shown in UTC (with `Z`) in the report and JSON. Without it, times are shown as recorded. File-modification fallback times are already system time.
 - `--again` reruns into an `--output` folder that already holds a complete `transients.json`; otherwise such a folder is skipped with `status: "skipped"`. An interrupted run leaves no complete JSON, so rerunning starts again and replaces its own generated files.
+- Detection kinds and thresholds are configurable per kind: `--streaks on|off` with `--streak-sigma <sigma>` (default on, 6 sigma); `--streak-tracks on|off` with `--streak-track-sigma <sigma>` (default on, 6 sigma); `--dotted-trails on|off` with `--dotted-trail-sigma <sigma>` (default on, 6 sigma); and `--point-flashes on|off` with `--point-flash-sigma <sigma>` (default off, 15 sigma when on). `--min-streak-length <px>` sets the minimum reported length of single-frame streaks and streak tracks (default 15 px). The chosen values are recorded in `transients.json` under `settings` and in the report's general information.
 - Supported EXIF tags are `DateTimeOriginal`/`DateTimeDigitized`/`DateTime` with `SubSecTimeOriginal` and `ExposureTime`; without EXIF the file modification time is used and reported as the time source.
 
 The service behind the command (`TransientsService` in `eu.startales.spacepixels.transients`) is internal to SpacePixels for now; the command is its documented entry point and the window will call the same service later.
@@ -588,7 +594,7 @@ The command's stdout document adds `status` (`complete`, `screen-only` or `skipp
 `transients.json` (schemaVersion 1) contains:
 
 - `complete`, `screenOnly`, `generatedAt`, `version`, `folder`, `outputFolder`, `reportFile`, `jsonFile`, `clockOffsetSeconds`;
-- `settings`: the fixed-camera settings used;
+- `settings`: the fixed-camera settings used, including `streaksEnabled`, `streakSigma`, `streakTracksEnabled`, `streakTrackSigma`, `dottedTrailsEnabled`, `dottedTrailSigma`, `pointFlashesEnabled`, `pointFlashSigma` and `minStreakLengthPx`;
 - `frames`: `count`, `width`, `height`, `formats`, `skippedFiles`, `timeSpan` (`start`, `end`, `seconds`), `timeSources`, `cadence` (`medianSeconds`, `minSeconds`, `maxSeconds`), `gaps` (`afterFrame`, `afterFile`, `gapSeconds`), `exposedFraction` and `exposedPercent`;
 - `screening`: `segments`, each with `firstFrame`, `lastFrame`, `width`, `height`, `motion` (`focalLengthPx`, `centerX`, `centerY`, `poleAlphaRad`, `poleBetaRad`, `fitRmsPx`, `fitMedianPx`, `fitMatches`, `measuredRateRatio`, `timeCheckMessage`, or null), `starShape` (3 × 3 `majorFwhmGrid`, `minorFwhmGrid`, `elongationGrid`, `samples`) and mask summaries (`hotPixelCount`, `hotPixels` as `[x,y]` pairs, `foregroundFraction`, `foregroundPercent`); `conditionCounts`, `flaggedFrames` and `cappedFrames`;
 - `excludedAreas`: `{x, y, width, height}` rectangles;
@@ -596,7 +602,7 @@ The command's stdout document adds `status` (`complete`, `screen-only` or `skipp
 - `screeningImages`: `starMotion`, `masks`, `eventsMap`;
 - `eventFrames`: every frame with an event, with `frame`, `file`, `time`, `timeSource`, `width`, `height` and `events`. Each event has `id` (E1…), `kind`, `matches` (signs it fits, not a forced label), `frames` (indices; a streak track appears on each of its frames), `primaryFrame`, `file`, `time`, `timeSource`, `x`, `y`, `start`/`end` (`x`,`y`), `lengthPx`, `angleRadians`, `angleDegrees`, `peakSnr`, `dottedSpacingPx`, `sourceCount`, `starShaped`, `reason`, `colour` (`red`,`green`,`blue` at the brightest point, or null) and `images` (`before`, `event`, `after`, `frameView`, `frameThumbnail`).
 
-The report presents the general information first, then screening (segments, conditions, pole and star paths, masks, excluded areas), the counts and a map of all events, then one card per event with before/event/after cut-outs, what it matches and why, time, frame, position, length, direction, brightness, colour, a whole-frame thumbnail and links to the full-size viewable copy and the original file.
+The report presents the general information first (including the detection kinds, thresholds and minimum streak length used), then screening (segments, conditions, pole and star paths, masks, excluded areas), the counts and a map of all events, then one card per event with before/event/after cut-outs, what it matches and why, time, frame, position, length, direction, brightness, colour, a whole-frame thumbnail and links to the full-size viewable copy and the original file.
 
 ## Agent boards
 

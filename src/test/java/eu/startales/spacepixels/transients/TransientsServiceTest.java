@@ -10,6 +10,7 @@ package eu.startales.spacepixels.transients;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import io.github.ppissias.jtransient.fixedcamera.CameraSettings;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -63,8 +64,10 @@ public class TransientsServiceTest {
         SyntheticFixedCameraFolder.Injected injected = SyntheticFixedCameraFolder.write(folder, true);
         File out = temporary.newFolder("output");
         List<String> log = new ArrayList<>();
-        TransientRunResult result = TransientsService.run(new TransientRequest(folder, out, null, false, null, true),
-                log::add);
+        CameraSettings settings = new CameraSettings();
+        settings.pointFlashesEnabled = true;
+        TransientRunResult result = TransientsService.run(new TransientRequest(folder, out, null, false, null, true,
+                settings), log::add);
         assertFalse(result.reused);
         assertTrue(result.reportFile.isFile());
         assertTrue(result.jsonFile.isFile());
@@ -119,6 +122,62 @@ public class TransientsServiceTest {
         assertTrue(seg.getAsJsonObject("starShape").get("samples").getAsInt() > 0);
     }
 
+    /** Default detection kinds and thresholds apply, appear in the report and JSON, and options change events. */
+    @Test
+    public void defaultKindsAppearInReportAndOptionsChangeEvents() throws Exception {
+        File folder = temporary.newFolder("kind_frames");
+        SyntheticFixedCameraFolder.write(folder, true);
+        File out = temporary.newFolder("kind_default");
+        TransientRunResult defaults = TransientsService.run(new TransientRequest(folder, out, null, false, null, true),
+                null);
+        JsonObject root = json(defaults.jsonFile);
+        JsonObject settings = root.getAsJsonObject("settings");
+        assertTrue(settings.get("streaksEnabled").getAsBoolean());
+        assertEquals(6.0, settings.get("streakSigma").getAsDouble(), 0.0);
+        assertTrue(settings.get("streakTracksEnabled").getAsBoolean());
+        assertEquals(6.0, settings.get("streakTrackSigma").getAsDouble(), 0.0);
+        assertTrue(settings.get("dottedTrailsEnabled").getAsBoolean());
+        assertEquals(6.0, settings.get("dottedTrailSigma").getAsDouble(), 0.0);
+        assertFalse(settings.get("pointFlashesEnabled").getAsBoolean());
+        assertEquals(15.0, settings.get("pointFlashSigma").getAsDouble(), 0.0);
+        assertEquals(15.0, settings.get("minStreakLengthPx").getAsDouble(), 0.0);
+        assertTrue("defaults should find injected streaks", count(root, "STREAK") >= 1);
+        assertTrue("defaults should find injected dotted trails", count(root, "DOTTED_TRAIL") >= 1);
+        assertEquals("point flashes are off by default", 0, count(root, "POINT_FLASH"));
+        String html = Files.readString(defaults.reportFile.toPath(), StandardCharsets.UTF_8);
+        assertTrue("report general information should list kind settings",
+                html.contains("Point flashes") && html.contains("off; threshold 15.0 sigma"));
+        assertTrue(html.contains("Minimum streak length") && html.contains("15.0 px (streaks and streak tracks)"));
+
+        CameraSettings changed = new CameraSettings();
+        changed.pointFlashesEnabled = true;
+        File out2 = temporary.newFolder("kind_changed");
+        TransientRunResult withPoints = TransientsService.run(new TransientRequest(folder, out2, null, false, null,
+                true, changed), null);
+        JsonObject root2 = json(withPoints.jsonFile);
+        assertTrue("enabling point flashes should report the injected flash", count(root2, "POINT_FLASH") >= 1);
+        assertTrue(root2.getAsJsonObject("settings").get("pointFlashesEnabled").getAsBoolean());
+
+        CameraSettings streaksOff = new CameraSettings();
+        streaksOff.streaksEnabled = false;
+        streaksOff.streakTracksEnabled = false;
+        File out3 = temporary.newFolder("kind_no_streaks");
+        TransientRunResult noStreaks = TransientsService.run(new TransientRequest(folder, out3, null, false, null,
+                true, streaksOff), null);
+        JsonObject root3 = json(noStreaks.jsonFile);
+        assertEquals("streaks off should remove streak events", 0, count(root3, "STREAK"));
+        assertEquals("streak tracks off should remove track events", 0, count(root3, "STREAK_TRACK"));
+        assertTrue("dotted trails stay on", count(root3, "DOTTED_TRAIL") >= 1);
+
+        CameraSettings longMinimum = new CameraSettings();
+        longMinimum.minStreakLengthPx = 500.0;
+        File out4 = temporary.newFolder("kind_long_minimum");
+        TransientRunResult noShort = TransientsService.run(new TransientRequest(folder, out4, null, false, null, true,
+                longMinimum), null);
+        JsonObject root4 = json(noShort.jsonFile);
+        assertEquals("minimum length above the injected streak should remove it", 0, count(root4, "STREAK"));
+    }
+
     /** Screen-only writes the screening report and JSON and records no events. */
     @Test
     public void screenOnlySkipsDetection() throws Exception {
@@ -153,8 +212,10 @@ public class TransientsServiceTest {
                 "{\"version\":1,\"width\":%d,\"height\":%d,\"areas\":[{\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d}]}",
                 SyntheticFixedCameraFolder.WIDTH, SyntheticFixedCameraFolder.HEIGHT, x, y, w, h), StandardCharsets.UTF_8);
         File out = temporary.newFolder("exclude_output");
-        TransientRunResult result = TransientsService.run(new TransientRequest(folder, out, exclude, false, null, true),
-                null);
+        CameraSettings settings = new CameraSettings();
+        settings.pointFlashesEnabled = true;
+        TransientRunResult result = TransientsService.run(new TransientRequest(folder, out, exclude, false, null, true,
+                settings), null);
         JsonObject root = json(result.jsonFile);
         JsonArray areas = root.getAsJsonArray("excludedAreas");
         assertEquals(1, areas.size());

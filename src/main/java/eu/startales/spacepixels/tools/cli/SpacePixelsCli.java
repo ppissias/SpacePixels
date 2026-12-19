@@ -466,8 +466,26 @@ public final class SpacePixelsCli {
                 File output = a.option("output") == null ? null : new File(a.option("output"));
                 File exclude = a.option("exclude") == null ? null : new File(a.option("exclude"));
                 Double clockOffset = TransientSteps.clockOffset(a.option("clock-offset"));
+                io.github.ppissias.jtransient.fixedcamera.CameraSettings settings =
+                        new io.github.ppissias.jtransient.fixedcamera.CameraSettings();
+                settings.streaksEnabled = TransientSteps.onOff("--streaks", a.option("streaks"), settings.streaksEnabled);
+                settings.streakSigma = TransientSteps.sigma("--streak-sigma", a.option("streak-sigma"), settings.streakSigma);
+                settings.streakTracksEnabled = TransientSteps.onOff("--streak-tracks", a.option("streak-tracks"),
+                        settings.streakTracksEnabled);
+                settings.streakTrackSigma = TransientSteps.sigma("--streak-track-sigma", a.option("streak-track-sigma"),
+                        settings.streakTrackSigma);
+                settings.dottedTrailsEnabled = TransientSteps.onOff("--dotted-trails", a.option("dotted-trails"),
+                        settings.dottedTrailsEnabled);
+                settings.dottedTrailSigma = TransientSteps.sigma("--dotted-trail-sigma",
+                        a.option("dotted-trail-sigma"), settings.dottedTrailSigma);
+                settings.pointFlashesEnabled = TransientSteps.onOff("--point-flashes", a.option("point-flashes"),
+                        settings.pointFlashesEnabled);
+                settings.pointFlashSigma = TransientSteps.sigma("--point-flash-sigma", a.option("point-flash-sigma"),
+                        settings.pointFlashSigma);
+                settings.minStreakLengthPx = TransientSteps.minLength("--min-streak-length",
+                        a.option("min-streak-length"), settings.minStreakLengthPx);
                 return TransientSteps.run(folder, output, exclude, a.flag("screen-only"), clockOffset,
-                        a.flag("again"), document, log);
+                        a.flag("again"), settings, document, log);
             }
             default:
                 throw new CliException(CliException.INVALID_INPUT, "Unknown command '" + a.command + "'. 'help' lists the commands.");

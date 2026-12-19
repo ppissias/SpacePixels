@@ -70,6 +70,46 @@ public class TransientsCliTest {
         assertTrue(html.contains("+7200 s east of UTC"));
     }
 
+    /** Detection kind options change the output and their defaults are recorded. */
+    @Test public void transientsKindAndThresholdOptions() throws Exception {
+        File folder = temporary.newFolder("option_frames");
+        SyntheticFixedCameraFolder.write(folder, true);
+        File out = temporary.newFolder("option_out");
+        Run defaults = run("transients", folder.getPath(), "--output", out.getPath());
+        assertEquals(defaults.log + defaults.json, 0, defaults.exitCode);
+        JsonObject saved = JsonParser.parseString(java.nio.file.Files.readString(
+                java.nio.file.Path.of(defaults.json.get("jsonFile").getAsString()),
+                StandardCharsets.UTF_8)).getAsJsonObject();
+        JsonObject settings = saved.getAsJsonObject("settings");
+        assertFalse(settings.get("pointFlashesEnabled").getAsBoolean());
+        assertEquals(15.0, settings.get("pointFlashSigma").getAsDouble(), 0.0);
+        assertEquals(6.0, settings.get("streakSigma").getAsDouble(), 0.0);
+        assertEquals(15.0, settings.get("minStreakLengthPx").getAsDouble(), 0.0);
+        assertEquals(0, saved.getAsJsonObject("counts").get("POINT_FLASH").getAsInt());
+        assertTrue(saved.getAsJsonObject("counts").get("STREAK").getAsInt() >= 1);
+
+        Run points = run("transients", folder.getPath(), "--output", out.getPath(), "--again",
+                "--point-flashes", "on", "--point-flash-sigma", "15");
+        assertEquals(points.log + points.json, 0, points.exitCode);
+        assertTrue("point flashes option should add point events",
+                points.json.getAsJsonObject("counts").get("POINT_FLASH").getAsInt() >= 1);
+        JsonObject pointSaved = JsonParser.parseString(java.nio.file.Files.readString(
+                java.nio.file.Path.of(points.json.get("jsonFile").getAsString()),
+                StandardCharsets.UTF_8)).getAsJsonObject();
+        assertTrue(pointSaved.getAsJsonObject("settings").get("pointFlashesEnabled").getAsBoolean());
+
+        Run noStreaks = run("transients", folder.getPath(), "--output", out.getPath(), "--again",
+                "--streaks", "off", "--streak-tracks", "off", "--dotted-trails", "off");
+        assertEquals(noStreaks.log + noStreaks.json, 0, noStreaks.exitCode);
+        assertEquals(0, noStreaks.json.getAsJsonObject("counts").get("STREAK").getAsInt());
+        assertEquals(0, noStreaks.json.getAsJsonObject("counts").get("DOTTED_TRAIL").getAsInt());
+
+        Run tooShort = run("transients", folder.getPath(), "--output", out.getPath(), "--again",
+                "--min-streak-length", "500");
+        assertEquals(tooShort.log + tooShort.json, 0, tooShort.exitCode);
+        assertEquals(0, tooShort.json.getAsJsonObject("counts").get("STREAK").getAsInt());
+    }
+
     /** Screen-only and invalid input are reported with the CLI conventions. */
     @Test public void transientsScreenOnlyAndInvalidInput() throws Exception {
         File folder = temporary.newFolder("screen_only");
@@ -91,6 +131,9 @@ public class TransientsCliTest {
         assertEquals(CliException.INVALID_INPUT, badOffset.exitCode);
         Run badExclude = run("transients", folder.getPath(), "--exclude", new File(temporary.getRoot(), "none.json").getPath());
         assertEquals(CliException.INVALID_INPUT, badExclude.exitCode);
+        assertEquals(CliException.INVALID_INPUT, run("transients", folder.getPath(), "--streaks", "maybe").exitCode);
+        assertEquals(CliException.INVALID_INPUT, run("transients", folder.getPath(), "--streak-sigma", "0").exitCode);
+        assertEquals(CliException.INVALID_INPUT, run("transients", folder.getPath(), "--min-streak-length", "-1").exitCode);
     }
 
     /** Clock offsets parse as east-of-UTC seconds. */

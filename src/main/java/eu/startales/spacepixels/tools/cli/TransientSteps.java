@@ -13,6 +13,7 @@ import com.google.gson.JsonParser;
 import eu.startales.spacepixels.transients.TransientRequest;
 import eu.startales.spacepixels.transients.TransientRunResult;
 import eu.startales.spacepixels.transients.TransientsService;
+import io.github.ppissias.jtransient.fixedcamera.CameraSettings;
 
 import java.io.File;
 import java.io.PrintStream;
@@ -38,17 +39,19 @@ final class TransientSteps {
      * @param screenOnly true to stop after screening
      * @param clockOffsetSeconds camera clock offset east of UTC in seconds, or null
      * @param again true to rerun even when the output folder is already complete
+     * @param settings camera and detection settings from the options
      * @param document command result document to fill
      * @param log progress stream
      * @return exit code
      * @throws Exception on unreadable frames or output failures
      */
     static int run(File folder, File output, File exclude, boolean screenOnly, Double clockOffsetSeconds,
-                   boolean again, Map<String, Object> document, PrintStream log) throws Exception {
+                   boolean again, CameraSettings settings, Map<String, Object> document, PrintStream log)
+            throws Exception {
         TransientRunResult result;
         try {
             result = TransientsService.run(new TransientRequest(folder, output, exclude, screenOnly,
-                    clockOffsetSeconds, again), log::println);
+                    clockOffsetSeconds, again, settings), log::println);
         } catch (IllegalArgumentException invalid) {
             throw new CliException(CliException.INVALID_INPUT, invalid.getMessage());
         }
@@ -89,6 +92,69 @@ final class TransientSteps {
             document.put("durationMillis", result.totalMillis);
         }
         return CliException.OK;
+    }
+
+    /**
+     * Parses an on/off option.
+     *
+     * @param option option name including dashes
+     * @param value option text, or null
+     * @param otherwise value when not given
+     * @return parsed switch
+     * @throws CliException when the text is neither on nor off
+     */
+    static boolean onOff(String option, String value, boolean otherwise) {
+        if (value == null) return otherwise;
+        String text = value.trim();
+        if (text.equalsIgnoreCase("on")) return true;
+        if (text.equalsIgnoreCase("off")) return false;
+        throw new CliException(CliException.INVALID_INPUT, option + " must be on or off, not '" + value + "'.");
+    }
+
+    /**
+     * Parses a positive source threshold in noise sigmas.
+     *
+     * @param option option name including dashes
+     * @param value option text, or null
+     * @param otherwise value when not given
+     * @return parsed threshold
+     * @throws CliException when the text is not a positive finite number
+     */
+    static double sigma(String option, String value, double otherwise) {
+        double parsed = number(option, value, otherwise);
+        if (parsed <= 0.0) {
+            throw new CliException(CliException.INVALID_INPUT, option + " must be greater than 0, not '" + value + "'.");
+        }
+        return parsed;
+    }
+
+    /**
+     * Parses a non-negative minimum streak length in pixels.
+     *
+     * @param option option name including dashes
+     * @param value option text, or null
+     * @param otherwise value when not given
+     * @return parsed length
+     * @throws CliException when the text is negative or not a number
+     */
+    static double minLength(String option, String value, double otherwise) {
+        double parsed = number(option, value, otherwise);
+        if (parsed < 0.0) {
+            throw new CliException(CliException.INVALID_INPUT, option + " must be 0 or more, not '" + value + "'.");
+        }
+        return parsed;
+    }
+
+    /** Parses a finite number option. */
+    private static double number(String option, String value, double otherwise) {
+        if (value == null) return otherwise;
+        try {
+            double parsed = Double.parseDouble(value.trim());
+            if (!Double.isFinite(parsed)) throw new NumberFormatException();
+            return parsed;
+        } catch (NumberFormatException notANumber) {
+            throw new CliException(CliException.INVALID_INPUT, option + " must be a number, not '" + value + "'.");
+        }
     }
 
     /**

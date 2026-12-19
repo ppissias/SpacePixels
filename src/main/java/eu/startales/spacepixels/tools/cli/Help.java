@@ -250,6 +250,11 @@ final class Help {
             case "transients": return """
                     transients <folder> [--output <dir>] [--exclude <excluded_areas.json>] [--screen-only]
                                [--clock-offset <+HH:MM|-HH:MM>] [--again]
+                               [--streaks on|off] [--streak-sigma <sigma>]
+                               [--streak-tracks on|off] [--streak-track-sigma <sigma>]
+                               [--dotted-trails on|off] [--dotted-trail-sigma <sigma>]
+                               [--point-flashes on|off] [--point-flash-sigma <sigma>]
+                               [--min-streak-length <px>]
                       Analyses one folder of fixed-camera (tripod) frames in camera coordinates: a screening pass
                       learns sky conditions, segments, foreground and hot-pixel masks, star shape and the star motion
                       model; a detection pass finds single-frame streaks, cross-frame streak tracks, dotted trails
@@ -259,6 +264,9 @@ final class Help {
                       rectangles from an existing excluded_areas.json file. --clock-offset gives the camera clock's
                       offset east of UTC for UTC event times (for example +02:00); without it times stay as recorded.
                       An already complete transients.json in --output is skipped unless --again is given.
+                      Detection options: --streaks, --streak-tracks and --dotted-trails are on at 6 sigma by default;
+                      --point-flashes is off by default and uses 15 sigma when on; each kind has its own threshold
+                      option; --min-streak-length defaults to 15 px for streaks and streak tracks.
                       Supported inputs in this version are the Java image formats JPEG, PNG, BMP, GIF and TIFF;
                       FITS and XISF are not yet read by this command.""";
             case "quality": return """

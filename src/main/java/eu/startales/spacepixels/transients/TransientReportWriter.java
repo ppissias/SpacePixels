@@ -313,7 +313,15 @@ final class TransientReportWriter {
         settings.put("maxWindowFrames", r.settings.maxWindowFrames);
         settings.put("screeningReservoirFrames", r.settings.screeningReservoirFrames);
         settings.put("starDetectionSigma", r.settings.starDetectionSigma);
-        settings.put("sourceSigma", r.settings.sourceSigma);
+        settings.put("streaksEnabled", r.settings.streaksEnabled);
+        settings.put("streakSigma", r.settings.streakSigma);
+        settings.put("streakTracksEnabled", r.settings.streakTracksEnabled);
+        settings.put("streakTrackSigma", r.settings.streakTrackSigma);
+        settings.put("dottedTrailsEnabled", r.settings.dottedTrailsEnabled);
+        settings.put("dottedTrailSigma", r.settings.dottedTrailSigma);
+        settings.put("pointFlashesEnabled", r.settings.pointFlashesEnabled);
+        settings.put("pointFlashSigma", r.settings.pointFlashSigma);
+        settings.put("minStreakLengthPx", r.settings.minStreakLengthPx);
         settings.put("sourceMinPixels", r.settings.sourceMinPixels);
         settings.put("presenceFraction", r.settings.presenceFraction);
         settings.put("presenceFloorSigma", r.settings.presenceFloorSigma);
@@ -555,6 +563,11 @@ final class TransientReportWriter {
         return null;
     }
 
+    /** Formats one detection kind's switch and threshold for the general information table. */
+    private static String kindSetting(boolean enabled, double sigma) {
+        return String.format(Locale.ROOT, "%s; threshold %.1f sigma", enabled ? "on" : "off", sigma);
+    }
+
     /** Builds the HTML report. */
     private static String buildHtml(TransientRunResult r, List<EventView> views, Map<Integer, String> frameViews,
                                     String starMotionImage, String masksImage, String mapImage) {
@@ -596,6 +609,12 @@ final class TransientReportWriter {
                 inv.medianCadenceSeconds, inv.minCadenceSeconds, inv.maxCadenceSeconds));
         row(h, "Exposed fraction", String.format(Locale.ROOT,
                 "%.1f %% of the elapsed span; events between exposures are missed", inv.exposedFraction * 100.0));
+        row(h, "Streaks", kindSetting(r.settings.streaksEnabled, r.settings.streakSigma));
+        row(h, "Streak tracks", kindSetting(r.settings.streakTracksEnabled, r.settings.streakTrackSigma));
+        row(h, "Dotted trails", kindSetting(r.settings.dottedTrailsEnabled, r.settings.dottedTrailSigma));
+        row(h, "Point flashes", kindSetting(r.settings.pointFlashesEnabled, r.settings.pointFlashSigma));
+        row(h, "Minimum streak length", String.format(Locale.ROOT, "%.1f px (streaks and streak tracks)",
+                r.settings.minStreakLengthPx));
         row(h, "Frames changed", "never; the original files are only read");
         h.append("</table>");
         if (!inv.gaps.isEmpty()) {
