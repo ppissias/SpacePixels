@@ -216,6 +216,25 @@ public final class TransientInventory {
         return new TransientInventory(folder, frames, skipped, formatList, rawDecoderText);
     }
 
+    TransientInventory without(java.util.Map<Integer, String> failed) {
+        if (failed == null || failed.isEmpty()) return this;
+        List<TransientFrameInfo> kept = new ArrayList<>();
+        for (TransientFrameInfo f : frames) {
+            if (failed.containsKey(f.index)) continue;
+            TransientFrameInfo nf = new TransientFrameInfo(kept.size(), f.file, f.format, f.width, f.height,
+                    f.timestampMillis, f.fromCameraClock, f.timeSource, f.exposureMillis, f.exposureSource);
+            nf.pixelFile = f.pixelFile;
+            kept.add(nf);
+        }
+        List<String> newSkipped = new ArrayList<>(skippedFiles);
+        for (Map.Entry<Integer, String> e : failed.entrySet()) {
+            int idx = e.getKey();
+            String name = idx >= 0 && idx < frames.size() ? frames.get(idx).fileName : ("frame " + idx);
+            newSkipped.add(name + " (" + e.getValue() + ")");
+        }
+        return new TransientInventory(folder, kept, newSkipped, formats, rawDecoder);
+    }
+
     /** Returns the lower-case extension of a file, or an empty string. */
     static String extension(File file) {
         String name = file.getName();

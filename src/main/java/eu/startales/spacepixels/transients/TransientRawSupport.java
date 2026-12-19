@@ -101,7 +101,12 @@ final class TransientRawSupport {
             int y1 = flip ? height - 2 - yTop : yTop + 1;
             for (int x2 = 0; x2 < w2; x2++) {
                 int x0 = 2 * x2, x1 = x0 + 1;
-                double mean = 0.25 * (mosaic[y0][x0] + mosaic[y0][x1] + mosaic[y1][x0] + mosaic[y1][x1]);
+                double a = mosaic[y0][x0], b = mosaic[y0][x1], c = mosaic[y1][x0], d = mosaic[y1][x1];
+                if (a > 32767 || b > 32767 || c > 32767 || d > 32767 || a < -32768 || b < -32768
+                        || c < -32768 || d < -32768) {
+                    throw new IOException("RAW pixel values exceed the signed 16-bit range (16-bit-scaled DNG is not supported).");
+                }
+                double mean = 0.25 * (a + b + c + d);
                 long v = Math.round(mean);
                 out[y2][x2] = (short) Math.max(Short.MIN_VALUE, Math.min(Short.MAX_VALUE, v));
             }
@@ -110,8 +115,8 @@ final class TransientRawSupport {
     }
 
     /** Converts all RAW frames of the inventory into half-size mono caches under the output folder. */
-    static void convertAll(TransientInventory inventory, File outputDir, Decoder decoder, Consumer<String> progress)
-            throws IOException {
+    static void convertAll(TransientInventory inventory, File outputDir, Decoder decoder, Consumer<String> progress,
+                           Map<Integer, String> failed) throws IOException {
         List<TransientFrameInfo> raws = new ArrayList<>();
         for (TransientFrameInfo f : inventory.frames) {
             if (isRaw(TransientInventory.extension(f.file))) raws.add(f);
@@ -122,7 +127,20 @@ final class TransientRawSupport {
         Files.createDirectories(cacheDir.toPath());
         File workRoot = new File(outputDir, "raw_work");
         Files.createDirectories(workRoot.toPath());
+        long cacheEstimate = 0;
+        for (TransientFrameInfo rawFrame : raws) cacheEstimate += (long) rawFrame.width * rawFrame.height * 2L;
+        TransientFrameInfo firstRaw = raws.get(0);
+        long batchFitsEstimate = (long) Math.min(BATCH_SIZE, raws.size()) * (firstRaw.width * 2L) * (firstRaw.height * 2L) * 2L;
+        long estimate = cacheEstimate + batchFitsEstimate;
+        long usable = outputDir.getUsableSpace();
+        if (usable > 0 && usable < estimate) {
+            throw new IOException("Not enough free space in the output drive for RAW decoding: need about "
+                    + (estimate / (1024L * 1024L)) + " MB (cache " + (cacheEstimate / (1024L * 1024L))
+                    + " MB plus one batch of FITS " + (batchFitsEstimate / (1024L * 1024L)) + " MB), "
+                    + "available " + (usable / (1024L * 1024L)) + " MB.");
+        }
         long t0 = System.currentTimeMillis();
+        long cacheBytes = 0;
         for (int base = 0; base < raws.size(); base += BATCH_SIZE) {
             int end = Math.min(raws.size(), base + BATCH_SIZE);
             Path work = workRoot.toPath().resolve(String.format(Locale.ROOT, "batch_%04d", base));
@@ -154,25 +172,37 @@ final class TransientRawSupport {
                     Thread.currentThread().interrupt();
                     throw new IOException("RAW conversion interrupted.", interrupted);
                 }
-                if (result.exitCode() != 0 || !result.output().contains("Script execution finished successfully")) {
-                    throw new IOException("Siril RAW conversion failed for batch " + base + ": " + result.output());
-                }
+                int batchOk = 0;
+                boolean scriptFailed = result.exitCode() != 0 || !result.output().contains("Script execution finished successfully");
                 for (int i = base; i < end; i++) {
                     TransientFrameInfo info = raws.get(i);
-                    Path fit = work.resolve(String.format(Locale.ROOT, "out_%04d.fit", i - base));
-                    if (!Files.isRegularFile(fit)) {
-                        fit = work.resolve(String.format(Locale.ROOT, "out_%04d.fits", i - base));
+                    if (scriptFailed) { failed.put(info.index, "Siril RAW conversion failed"); continue; }
+                    try {
+                        Path fit = work.resolve(String.format(Locale.ROOT, "out_%04d.fit", i - base));
+                        if (!Files.isRegularFile(fit)) {
+                            fit = work.resolve(String.format(Locale.ROOT, "out_%04d.fits", i - base));
+                        }
+                        if (!Files.isRegularFile(fit)) throw new IOException("Siril produced no output");
+                        short[][] mono = readMonoFits(fit.toFile());
+                        File cache = new File(cacheDir, String.format(Locale.ROOT, "frame_%05d.mono16", info.index));
+                        writeMonoCache(cache, mono);
+                        cacheBytes += (long) mono.length * mono[0].length * 2L;
+                        info.pixelFile = cache;
+                        info.width = mono[0].length;
+                        info.height = mono.length;
+                        batchOk++;
+                    } catch (IOException | RuntimeException failure) {
+                        failed.put(info.index, "camera raw: " + failure.getMessage());
                     }
-                    short[][] mono = readMonoFits(fit.toFile());
-                    File cache = new File(cacheDir, String.format(Locale.ROOT, "frame_%05d.mono16", info.index));
-                    writeMonoCache(cache, mono);
-                    info.pixelFile = cache;
-                    info.width = mono[0].length;
-                    info.height = mono.length;
+                }
+                if (batchOk == 0) {
+                    throw new IOException("Siril RAW conversion produced no readable frame in batch " + base + ": "
+                            + result.output());
                 }
                 if (progress != null) {
-                    progress.accept(String.format(Locale.ROOT, "RAW decoded %d/%d with Siril %s (%.1f s)",
-                            end, raws.size(), decoder.version, (System.currentTimeMillis() - t0) / 1000.0));
+                    progress.accept(String.format(Locale.ROOT, "RAW decoded %d/%d with Siril %s (%.1f s; cache %.0f MB)",
+                            end, raws.size(), decoder.version, (System.currentTimeMillis() - t0) / 1000.0,
+                            cacheBytes / (1024.0 * 1024.0)));
                 }
             } finally {
                 deleteTree(work);

@@ -27,6 +27,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 
@@ -91,7 +92,9 @@ public final class TransientsService {
                 + (rawDecoder == null ? "" : "; camera RAW decoded with Siril " + rawDecoder.version));
         if (rawDecoder != null) {
             checkCancelled();
-            TransientRawSupport.convertAll(inventory, outputDir, rawDecoder, progress);
+            Map<Integer, String> failedRaw = new java.util.LinkedHashMap<>();
+            TransientRawSupport.convertAll(inventory, outputDir, rawDecoder, progress, failedRaw);
+            if (!failedRaw.isEmpty()) inventory = inventory.without(failedRaw);
         }
 
         CameraSettings settings = request.cameraSettings.copy();
@@ -265,6 +268,7 @@ public final class TransientsService {
         checkCancelled();
         long tWrite = System.currentTimeMillis();
         TransientReportWriter.write(result, progress);
+        if (!request.keepRawCache) TransientRawSupport.deleteTree(new File(outputDir, "raw_cache").toPath());
         long writeMillis = System.currentTimeMillis() - tWrite;
         long total = System.currentTimeMillis() - tAll;
         progress(progress, "Wrote " + result.reportFile.getName() + " and " + result.jsonFile.getName()

@@ -363,6 +363,7 @@ final class TransientImageRenderer {
     /** Returns an RGB colour sample from a colour image around a position, or null. */
     static int[] colourAt(BufferedImage color, double x, double y) {
         if (color == null) return null;
+        if (x < 0 || y < 0 || x >= color.getWidth() || y >= color.getHeight()) return null;
         int ix = (int) Math.round(x), iy = (int) Math.round(y);
         int bestX = ix, bestY = iy, bestLuma = -1;
         for (int dy = -2; dy <= 2; dy++) {
@@ -379,6 +380,7 @@ final class TransientImageRenderer {
                 }
             }
         }
+        if (bestX < 0 || bestY < 0 || bestX >= color.getWidth() || bestY >= color.getHeight()) return null;
         int rgb = color.getRGB(bestX, bestY);
         return new int[]{(rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255};
     }

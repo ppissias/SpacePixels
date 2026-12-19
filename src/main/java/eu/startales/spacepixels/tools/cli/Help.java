@@ -250,6 +250,7 @@ final class Help {
             case "transients": return """
                     transients <folder> [--output <dir>] [--exclude <excluded_areas.json>] [--screen-only]
                                [--clock-offset <+HH:MM|-HH:MM>] [--again] [--siril <siril-cli>]
+                               [--keep-raw-cache]
                                [--auto-tune off|low|medium|high|maximum]
                                [--auto-tune-point-target <events/hour>]
                                [--streaks on|off] [--streak-sigma <sigma>]

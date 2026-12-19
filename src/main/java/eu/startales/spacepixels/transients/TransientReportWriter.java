@@ -263,7 +263,8 @@ final class TransientReportWriter {
                     color = TransientImageReader.readColor(info.file);
                     colorCache.put(pf, color);
                 }
-                v.colour = TransientImageRenderer.colourAt(color, e.x, e.y);
+                v.colour = color.getWidth() == info.width && color.getHeight() == info.height
+                        ? TransientImageRenderer.colourAt(color, e.x, e.y) : null;
             } catch (IOException ignored) {
                 v.colour = null;
             }
