@@ -8,7 +8,7 @@ A request is a proposal until the maintainer decides on it. A settled choice is 
 |---|---|---|
 | [F04](#f04-command-line-for-asteroid-searches-by-ai-agents) | Command line for asteroid searches by AI agents | Stages 1–3 (22 commands, incl. `object --link-reports`, `quality`, `tune`, `profile`, `sky`, `sources`) implemented (2026-12-09); `picture`, `masks`, lock file, extra `objects` flags and `--progress json` deferred until needed |
 | [F09](#f09-consolidated-super-report-for-iterative-runs) | Consolidated "super report" for iterative runs | Retained for future work; matching and evidence-selection policy to be proposed |
-| [F23](#f23-fixed-camera-and-all-sky-sequence-analysis) | Fixed-camera and all-sky sequence analysis | Decided 2026-12-19: meteors first; generic camera, camera pixels, a separate mode; FITS, XISF and what Java reads (TIFF, JPEG, PNG), no camera raw; a screening pass learns the background, star motion and star shape, then a detection pass; sample nights found; first-version surface to decide |
+| [F23](#f23-fixed-camera-and-all-sky-sequence-analysis) | Fixed-camera and all-sky sequence analysis | Ready to implement (2026-12-19): a `transients` command and report for frames from a fixed camera; meteors, aircraft, satellites and other transients; FITS, XISF and what Java reads, no camera raw; a screening pass learns the background, hot pixels, star motion and star shape, then a detection pass; sample nights found |
 | [F24](#f24-calibrated-magnitudes-for-variable-stars) | Calibrated magnitudes for variable stars | Reviewed 2026-11-03; estimated-G scope proposed, implementation deferred |
 | [F34](#f34-moving-object-light-curves-and-rotation-periods) | Moving-object light curves and rotation periods | Light curves shipped (F33 stage 5 + JTransient MP-1); rotation-period search remains open (F33 retired) |
 | [F35](#f35-raw-colour-frames-in-the-viewers) | Raw colour frames in the viewers | Left for later (2026-11-24); the rest of the Bayer-metadata request is implemented |
@@ -114,12 +114,14 @@ Basic iterative detection is implemented: independent runs over growing subsets 
 
 **Decision (made, 2026-12-19):** "We should definitely read JPEG, PNG, and whatever Java can easily read, and also TIFF for sure. And of course also fits like we do now, fits and XIF [XISF] images." "I think there should be like a first round, like it should screen, like it should first go through all the files to like learn the background and the movement of the stars, and then it should do like the regular pass to detect any kind of transients. Mostly this could be for meteor hunting, but it could be like also planes and other kind of transients."
 
+**Decision (made, 2026-12-19):** "I think we should also record aircraft, satellites and other transients, because in the end it would be, I don't think it would be a significant burden in the whole like feature." "still we could have these classifications, like already try to think and see what matches." "we are mature enough to start the implementation, and then I think we should start indeed just as part of like testing to command line, like, and then it produces a report." The report shows "some general information, then the detections", with an overlay showing where each detection is in the image, "and then the image is just opened in a new tab, and the user can do whatever they want with the image. And it could also produce, I mean, of course, like a JSON file with all the files that contain like detections." "We should also think about think and identify hot pixels. That should be easy because everything is fixed. So this should be like learned as part of the background."
+
 **What these decisions resolve.**
 - **Generic camera.** Nothing is entered per camera or lens. The scale, the star motion, the star shape, the cadence, the noise, the foreground and the hot pixels are measured from the frames. No plate solution is needed.
 - **Formats.** The formats SpacePixels reads now (FITS, tile-compressed FITS, XISF) and every format Java reads without an extra library: TIFF, JPEG, PNG, BMP and GIF. Camera raw files are not read: no maintained raw decoder is written in Java. [jrawio](https://github.com/tidalwave-it/jrawio-src) (Apache-2.0) is dormant, targets Java 1.5, has only pre-release versions and predates Canon CR3; [java-raw](https://github.com/qrux/java-raw) has no licence and its author calls it "very broken"; LibRaw and its Java bindings are native code. Users convert raw files to TIFF or FITS with their own software first, as the 2016 sample night was converted to calibrated TIFF by a stacking program.
 - **Camera pixels.** Each result is a frame number, the time as recorded, and positions in camera pixels. Sky coordinates, SatChecker identification and meteor-shower association move to the second version.
 - **A separate mode.** It has its own entry (a window and a CLI command), its own output folder and its own night report. Frames never go through import, preparation, alignment, quality control, Auto-Tune or the session report, and the aligned pipeline is unchanged. Shared code is called, not copied: JTransient's source extraction, streak shape classification and streak linking; SpacePixels' frame readers, report styling and viewers. JPlateSolve is not needed in the first version; a solved frame could later give the pixel scale and the pole.
-- **Purpose.** Meteor hunting first, then aircraft, satellites and any other transient: streaks in one frame, streaks that continue across frames, dotted trails and point-like transients, flashes included. No isolated bright event is assumed to be astronomical.
+- **Purpose.** Meteors, aircraft, satellites and any other transient are all recorded, and each event says which of them it matches: streaks in one frame, streaks that continue across frames, dotted trails and point-like transients, flashes included. No isolated bright event is assumed to be astronomical.
 - **Two passes.** A screening pass reads every frame first to learn the background, the motion of the stars, their usual shape in each part of the frame and the conditions through the night; a detection pass then reads the frames again and flags whatever moves or looks differently. Star paths are not assumed to be straight. See [learned star motion and shape](#learned-star-motion-and-star-shape).
 
 **Application and engine ownership.** SpacePixels owns the chronological file inventory, reading, batching, progress, cancel and resume, and the night report; JTransient owns detection and the science. The two meet through an explicit streaming contract (below).
@@ -213,6 +215,8 @@ Shape alone is not enough: a short meteor or a slow satellite can move in the st
 - **Dotted trail:** a streak made of evenly spaced dots, as from an aircraft's blinking lights.
 - **A, point transient:** point-like light in one frame. Its sharpness is compared with the local star shape, because a cosmic ray or hot pixel is sharper than a star, and it is checked against the hot-pixel map and any streak path.
 
+Each event also says what it matches (meteor, satellite, aircraft, a point flash), with the signs that fit and those that do not; see [the first version](#f23-first-version-ready-to-implement-2026-12-19).
+
 **Thresholds.** Set from the measured noise, with false alarms per hour measured on negated frames minus their background (the null test used for the faint-streak gate). The calibrated Auto-Tune works on aligned stacks and does not carry over.
 
 **Contract.** JTransient gets two entry points, one per pass. Each accepts monochrome frames one at a time in time order and says when each frame can be released. Screening returns the sky model (for each segment: the learned motion, the star shape by region, the camera-fixed background, the hot-pixel map and the foreground mask), the conditions timeline and the time check; detection takes the sky model and returns the events and timings. Results must not depend on how the application reads the frames. SpacePixels does the inventory (formats, times, gaps), read-ahead, progress, cancel and resume (the screening saved once, detection saved per segment), the screening report and the night report: a conditions timeline, the learned motion (the pole and the star paths drawn on a frame), the events with cut-outs from the frames before, during and after, and a map of all events on one frame.
@@ -221,18 +225,42 @@ Shape alone is not enough: a short meteor or a slow satellite can move in the st
 
 **Validation.** Start with the samples: the 2017 JPEG night (the 27 kept frames, labelled by what each shows, are the first known events), then the 2016 TIFF night with its times from file names. Add nights that are clear, partly cloudy and moonlit, with twilight edges and with heavy air traffic. Inject synthetic streaks and flashes into real frames, including streaks along the stars' direction with a star-like length, to measure recovery by brightness, length and rate. Use negated frames and a cloudy night as negative controls. Measure how well the learned motion predicts the stars across the frame, false alarms per clear hour, events across segment edges and resumes, throughput and peak memory.
 
-### F23 decision points
+### F23 first version (ready to implement, 2026-12-19)
 
-1. **Times and settings from EXIF.** Java's own TIFF reading gives the TIFF and EXIF tags; JPEG EXIF needs a small reader or metadata-extractor (Apache-2.0, pure Java). Proposed: Java's own reading first, metadata-extractor only if it falls short.
-2. **First version's surface.** Proposed: one service with a CLI command and the night report first, then the window, both calling the same service.
-3. **The kinds above** (S, ST, dotted trail, A, moving object), described by measurements, with an identification only in the second version.
-4. **Colour of events.** Each event's colour measured from colour frames, for the report. Proposed: yes; it costs little and helps to recognise aircraft lights.
+**Settled by the maintainer's decisions.**
+- **A command-line run that writes a report.** The window comes later and calls the same service.
+- **All kinds are recorded:** meteors, aircraft, satellites and other transients.
+- **Hot pixels** are learned in the screening pass, as part of the camera-fixed background, and left out of detection.
+- **The report** gives the general information first, then the detections. Each detection shows where it is in the image, with an overlay, and links to the image, which opens in a new tab.
+- **A JSON file** lists every file with detections, and the detections in it.
 
+**Proposed for the first version** (confirm or change when implementation starts):
+1. **The command.** `spacepixels-cli transients <folder>`, with `--output <dir>`, `--exclude <excluded_areas.json>` and `--screen-only`; it follows the CLI's [output and exit-code conventions](CLI.md#output-and-exit-codes) and needs no workspace. (`sky` is already a command.)
+2. **Where results go.** A new `transients_<date>_<time>` folder next to the frames, as `detections_<date>_<time>` is now, or the `--output` folder. Frames are never written or changed. Runs on the sample nights write to a scratch folder.
+3. **What each event matches.** Each event lists the kinds whose signs it shows, with the measurements, instead of one forced label:
+   - **meteor:** one frame, nothing at its place before or after, straight or nearly so, brightness changing along the streak, often cut off by the frame edge or the foreground;
+   - **satellite:** continues end to end across consecutive frames along a smooth path at a steady rate, steady in brightness or flaring;
+   - **aircraft:** a dotted, blinking trail, usually across several frames and slower; red, green and white lights in colour frames;
+   - **point flash:** star-shaped light in one frame, missing from its neighbours; a cosmic ray or hot pixel is told apart by its sharpness and the hot-pixel map;
+   - **other:** fails the star test without matching any of these.
+   Light over much of the frame at once (lightning, headlights on cloud, a torch) is a condition in the timeline, not an event.
+4. **The report** (`transient_report.html`, in the style of the SpacePixels reports):
+   - **General information.** The folder, frames and formats, the time span and where the times came from, the cadence and gaps, and how much of the night was exposed: 15 s every 17 s is 88% in the 2017 night, 20 s every 28 s is 71% in the 2016 night, and a meteor between exposures is missed. Also the segments and conditions timeline, the learned pole and star paths on a frame, the hot pixels and the foreground mask, the excluded areas, and the counts by kind.
+   - **Detections.** One entry per event: cut-outs from the frame before, the frame itself and the frame after, with the event outlined; what it matches and why; time, frame, position, length, direction, brightness and colour; and a small picture of the whole frame with the event marked.
+   - **The image link.** Browsers show JPEG and PNG but not TIFF, FITS or XISF. For every frame with an event, the report writes a full-size viewable copy, stretched for display and with the overlay, and the event links to it; the original file is linked as well.
+   - **A map of all events** on one frame.
+5. **The JSON file** (`transients.json`). The run's settings and versions and the screening summary, then every frame that has an event: its file, its time and where the time came from, and its events, each with its kinds and evidence, pixel positions and end points, length, direction, brightness, colour and frames. The schema goes in CLI.md.
+6. **Hot pixels in detail.** Pixels that stand above their surroundings in the camera-fixed background are hot. A pixel that lights up at the same camera position in many frames, while the sky moves, is a warm pixel and joins them. Both are listed in the screening report.
+7. **Excluded areas.** Rectangles in the existing `excluded_areas.json` format, for lights or trees the learned foreground mask misses.
+8. **Too many events in one frame** (twilight, cloud, passing headlights) are capped and the frame is marked as a condition, instead of filling the report.
+9. **Times.** An optional `--clock-offset` states the camera clock's zone or error, so meteor times can be given in UTC. Without it, times stay as recorded.
+10. **EXIF.** Java's own metadata reading first, and metadata-extractor (Apache-2.0, pure Java) only if it falls short.
+11. **Tests and documentation.** Unit tests with injected events. The 2017 night, with its 27 kept frames labelled, joins the reference datasets with a baseline once the first version runs. CLI.md, MANUAL.md and README.md describe the command.
 ### F23 next steps
 
 1. A scratch spike of the two passes on the 2017 JPEG night, then the 2016 TIFF night: screen the night (star motion, local star shape, background, segments, the time check), measure how well the learned motion predicts the stars across the frame, then measure the star test on the kept events and injected ones, meteors first, whether the pixel-level check adds anything, false alarms per hour, throughput and memory.
 2. Write the input and output contract here and in JTransient, for agreement.
-3. First version: the screening and detection passes in camera coordinates in JTransient; inventory, streaming reads, cancel and resume, the screening report and the night report in SpacePixels.
+3. First version, as above: the screening and detection passes in camera coordinates in JTransient; the `transients` command, inventory, streaming reads, cancel and resume, the report and the JSON file in SpacePixels.
 4. Second version: sky coordinates for every frame from the learned pole and an alt/az calibration; SatChecker identification; meteor shower association; several cameras.
 
 ## F24. Calibrated magnitudes for variable stars
