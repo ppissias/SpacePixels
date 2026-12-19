@@ -81,13 +81,7 @@ final class TransientSteps {
             log.println("Already complete: " + result.jsonFile.getAbsolutePath() + " (use --again to run again)");
         } else {
             document.put("frames", result.inventory.frames.size());
-            Map<String, Object> counts = new LinkedHashMap<>();
-            for (Map.Entry<io.github.ppissias.jtransient.fixedcamera.CameraEventKind, Integer> e
-                    : result.countsByKind().entrySet()) {
-                counts.put(e.getKey().name(), e.getValue());
-            }
-            counts.put("total", result.events.size());
-            document.put("counts", counts);
+            document.put("counts", new LinkedHashMap<>(result.countsSummary()));
             document.put("events", result.events.size());
             document.put("durationMillis", result.totalMillis);
         }

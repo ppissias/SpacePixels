@@ -178,6 +178,45 @@ public class TransientsServiceTest {
         assertEquals("minimum length above the injected streak should remove it", 0, count(root4, "STREAK"));
     }
 
+    /** Single-frame streaks and multi-frame tracks have separate counts, categories and report sections. */
+    @Test
+    public void singleFrameStreaksAndMultiFrameTracksAreSeparated() throws Exception {
+        File folder = temporary.newFolder("separation_frames");
+        SyntheticFixedCameraFolder.write(folder, true, true);
+        File out = temporary.newFolder("separation_output");
+        TransientRunResult result = TransientsService.run(new TransientRequest(folder, out, null, false, null, true),
+                null);
+        JsonObject root = json(result.jsonFile);
+        JsonObject counts = root.getAsJsonObject("counts");
+        int streaks = count(root, "STREAK");
+        int tracks = count(root, "STREAK_TRACK");
+        assertTrue("injected single-frame meteor should be a STREAK, got " + counts, streaks >= 1);
+        assertTrue("injected two-frame track should be a STREAK_TRACK, got " + counts, tracks >= 1);
+        assertEquals("singleFrameStreaks should equal STREAK count", streaks, counts.get("singleFrameStreaks").getAsInt());
+        assertEquals("multiFrameTracks should equal STREAK_TRACK count", tracks, counts.get("multiFrameTracks").getAsInt());
+        assertTrue(counts.has("singleFrameDottedTrails") && counts.has("multiFrameDottedTrails"));
+        JsonObject streakEvent = null, trackEvent = null;
+        for (var fe : root.getAsJsonArray("eventFrames")) {
+            for (var ev : fe.getAsJsonObject().getAsJsonArray("events")) {
+                JsonObject e = ev.getAsJsonObject();
+                if (e.get("kind").getAsString().equals("STREAK") && streakEvent == null) streakEvent = e;
+                if (e.get("kind").getAsString().equals("STREAK_TRACK") && trackEvent == null) trackEvent = e;
+            }
+        }
+        assertNotNull(streakEvent);
+        assertEquals("single-frame-streak", streakEvent.get("category").getAsString());
+        assertEquals(1, streakEvent.get("frameCount").getAsInt());
+        assertTrue(streakEvent.getAsJsonArray("matches").toString().contains("meteor candidate"));
+        assertNotNull(trackEvent);
+        assertEquals("multi-frame-track", trackEvent.get("category").getAsString());
+        assertEquals(2, trackEvent.get("frameCount").getAsInt());
+        assertTrue(trackEvent.getAsJsonArray("matches").toString().contains("satellite candidate"));
+        String html = Files.readString(result.reportFile.toPath(), StandardCharsets.UTF_8);
+        assertTrue(html.contains("Single-frame streaks (meteor candidates)"));
+        assertTrue(html.contains("Multi-frame tracks (satellites)"));
+        assertTrue(html.contains("Multi-frame track (satellite candidate)"));
+    }
+
     /** Screen-only writes the screening report and JSON and records no events. */
     @Test
     public void screenOnlySkipsDetection() throws Exception {

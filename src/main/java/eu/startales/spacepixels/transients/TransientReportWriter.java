@@ -159,13 +159,37 @@ final class TransientReportWriter {
         return views;
     }
 
+    /** Returns the report category label of an event. */
+    private static String categoryLabel(CameraEvent e) {
+        switch (e.kind) {
+            case STREAK: return "Single-frame streak (meteor candidate)";
+            case STREAK_TRACK: return "Multi-frame track (satellite candidate)";
+            case DOTTED_TRAIL: return "Aircraft trail";
+            case POINT_FLASH: return "Point flash";
+            default: return e.kind.name();
+        }
+    }
+
+    /** Returns the short category key used in JSON. */
+    private static String categoryKey(CameraEvent e) {
+        switch (e.kind) {
+            case STREAK: return "single-frame-streak";
+            case STREAK_TRACK: return "multi-frame-track";
+            case DOTTED_TRAIL: return "aircraft-trail";
+            case POINT_FLASH: return "point-flash";
+            default: return e.kind.name().toLowerCase(Locale.ROOT);
+        }
+    }
+
     /** Returns the sign descriptions an event matches. */
     private static List<String> matchesFor(CameraEvent e) {
         List<String> out = new ArrayList<>();
         switch (e.kind) {
-            case STREAK -> out.add("meteor or satellite (single-frame streak)");
-            case STREAK_TRACK -> out.add("satellite or aircraft (continues across frames along a smooth path)");
-            case DOTTED_TRAIL -> out.add("aircraft (evenly spaced dotted or blinking trail)");
+            case STREAK -> out.add("meteor candidate (single-frame streak)");
+            case STREAK_TRACK -> out.add("satellite candidate (multi-frame track)");
+            case DOTTED_TRAIL -> out.add(e.frameIndices.length > 1
+                    ? "aircraft trail (dotted or beaded trail across consecutive frames)"
+                    : "aircraft trail (dotted or beaded trail)");
             case POINT_FLASH -> {
                 if (e.reason != null && e.reason.contains("sharper than local star")) {
                     out.add("cosmic ray or hot pixel (sharper than the local star)");
@@ -380,12 +404,7 @@ final class TransientReportWriter {
             excluded.add(m);
         }
         root.put("excludedAreas", excluded);
-        Map<String, Object> counts = new LinkedHashMap<>();
-        for (Map.Entry<CameraEventKind, Integer> e : r.countsByKind().entrySet()) {
-            counts.put(e.getKey().name(), e.getValue());
-        }
-        counts.put("total", r.events.size());
-        root.put("counts", counts);
+        root.put("counts", new LinkedHashMap<>(r.countsSummary()));
         Map<String, Object> images = new LinkedHashMap<>();
         images.put("starMotion", starMotionImage);
         images.put("masks", masksImage);
@@ -514,6 +533,8 @@ final class TransientReportWriter {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", v.id);
         m.put("kind", e.kind.name());
+        m.put("category", categoryKey(e));
+        m.put("frameCount", e.frameIndices.length);
         m.put("matches", v.matches);
         List<Integer> frameIndices = new ArrayList<>();
         for (int fi : e.frameIndices) frameIndices.add(fi);
@@ -561,6 +582,12 @@ final class TransientReportWriter {
     private static EventView findView(List<EventView> views, CameraEvent e) {
         for (EventView v : views) if (v.event == e) return v;
         return null;
+    }
+
+    /** Appends one count table row. */
+    private static void countRow(StringBuilder h, String group, String kind, int count) {
+        h.append("<tr><td>").append(esc(group)).append("</td><td>").append(kind).append("</td><td>")
+                .append(count).append("</td></tr>");
     }
 
     /** Formats one detection kind's switch and threshold for the general information table. */
@@ -708,10 +735,15 @@ final class TransientReportWriter {
                     .append("<a href='").append(masksImage).append("' target='_blank'><img class='wide' src='")
                     .append(masksImage).append("' alt='Foreground and hot-pixel masks'></a>");
         }
-        h.append("<h3>Counts by kind</h3><table><tr><th>Kind</th><th>Count</th></tr>");
-        for (Map.Entry<CameraEventKind, Integer> e : r.countsByKind().entrySet()) {
-            h.append("<tr><td>").append(e.getKey().name()).append("</td><td>").append(e.getValue()).append("</td></tr>");
-        }
+        h.append("<h3>Event counts</h3><table><tr><th>Group</th><th>Kind</th><th>Count</th></tr>");
+        countRow(h, "Single-frame streaks (meteor candidates)", CameraEventKind.STREAK.name(),
+                r.singleFrameStreakCount());
+        countRow(h, "Multi-frame tracks (satellites)", CameraEventKind.STREAK_TRACK.name(), r.multiFrameTrackCount());
+        int dotted = r.singleFrameDottedTrailCount() + r.multiFrameDottedTrailCount();
+        countRow(h, "Aircraft trails (single-frame " + r.singleFrameDottedTrailCount() + ", multi-frame "
+                + r.multiFrameDottedTrailCount() + ")", CameraEventKind.DOTTED_TRAIL.name(), dotted);
+        countRow(h, "Point flashes", CameraEventKind.POINT_FLASH.name(), r.countsByKind().get(CameraEventKind.POINT_FLASH));
+        h.append("<tr><td><b>Total</b></td><td></td><td><b>").append(r.events.size()).append("</b></td></tr>");
         h.append("</table></section>\n");
 
         if (r.screenOnly) {
@@ -720,14 +752,32 @@ final class TransientReportWriter {
             h.append("<section class='panel'><h2>Detections</h2><p>No transient events were found in the analysed frames.</p></section>\n");
         } else {
             h.append("<section class='panel'><h2>Detections</h2><p>")
-                    .append(views.size()).append(" events. Each event lists the signs it matches, the measurements and where it lies in the frame.</p>");
+                    .append(views.size()).append(" events: ").append(r.singleFrameStreakCount())
+                    .append(" single-frame streak(s) (meteor candidates), ").append(r.multiFrameTrackCount())
+                    .append(" multi-frame track(s) (satellites), ")
+                    .append(r.singleFrameDottedTrailCount() + r.multiFrameDottedTrailCount())
+                    .append(" aircraft trail(s) and ")
+                    .append(r.countsByKind().get(CameraEventKind.POINT_FLASH)).append(" point flash(es). ")
+                    .append("Each event lists the signs it matches, the measurements and where it lies in the frame.</p>");
             if (mapImage != null) {
                 h.append("<h3>Map of all events</h3><p class='note'>All events drawn on the middle frame for orientation; positions are in each event's own frame coordinates.</p>")
                         .append("<a href='").append(mapImage).append("' target='_blank'><img class='wide' src='")
                         .append(mapImage).append("' alt='Map of all events'></a>");
             }
             h.append("</section>\n");
-            for (EventView v : views) h.append(renderEventCard(v, r, inv));
+            CameraEventKind[] order = {CameraEventKind.STREAK, CameraEventKind.STREAK_TRACK,
+                    CameraEventKind.DOTTED_TRAIL, CameraEventKind.POINT_FLASH};
+            for (CameraEventKind kind : order) {
+                List<EventView> group = new ArrayList<>();
+                for (EventView v : views) if (v.event.kind == kind) group.add(v);
+                if (group.isEmpty()) continue;
+                String heading = kind == CameraEventKind.STREAK ? "Single-frame streaks (meteor candidates)"
+                        : kind == CameraEventKind.STREAK_TRACK ? "Multi-frame tracks (satellites)"
+                        : kind == CameraEventKind.DOTTED_TRAIL ? "Aircraft trails" : "Point flashes";
+                h.append("<section class='panel'><h2>").append(heading).append(" (").append(group.size())
+                        .append(")</h2></section>\n");
+                for (EventView v : group) h.append(renderEventCard(v, r, inv));
+            }
         }
         h.append("</body></html>\n");
         return h.toString();
@@ -738,7 +788,8 @@ final class TransientReportWriter {
         CameraEvent e = v.event;
         StringBuilder h = new StringBuilder();
         h.append("<article class='event-card' id='").append(v.id.toLowerCase(Locale.ROOT)).append("'>");
-        h.append("<h3>").append(v.id).append(" &middot; ").append(e.kind.name()).append("</h3>");
+        h.append("<h3>").append(v.id).append(" &middot; ").append(e.kind.name()).append(" &middot; ")
+                .append(esc(categoryLabel(e))).append("</h3>");
         h.append("<div class='cutouts'>");
         cutout(h, "Frame before", v.beforeImage);
         cutout(h, "Event frame", v.eventImage);

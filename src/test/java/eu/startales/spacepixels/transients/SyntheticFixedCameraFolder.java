@@ -42,6 +42,8 @@ public final class SyntheticFixedCameraFolder {
     public static final int DOTTED_FRAME = 11;
     /** Frame at which a point flash is injected. */
     public static final int POINT_FRAME = 9;
+    /** First frame of the optional two-frame satellite streak track. */
+    public static final int TRACK_FRAME = 4;
     /** Number of frames in the synthetic sequence. */
     public static final int FRAME_COUNT = 15;
     private static final double SKY = 100.0;
@@ -60,6 +62,8 @@ public final class SyntheticFixedCameraFolder {
         public double[] dotted;
         /** Point flash coordinates, or null. */
         public double[] point;
+        /** Two-frame track start/end coordinates, or null. */
+        public double[] track;
     }
 
     static {
@@ -109,6 +113,21 @@ public final class SyntheticFixedCameraFolder {
      * @throws IOException when a frame cannot be written
      */
     public static Injected write(File folder, boolean withEvents) throws IOException {
+        return write(folder, withEvents, false);
+    }
+
+    /**
+     * Writes the synthetic sequence, optionally with the meteor, dotted trail and point flash and
+     * with a two-frame satellite streak track in frames {@link #TRACK_FRAME} and
+     * {@link #TRACK_FRAME}{@code + 1}.
+     *
+     * @param folder folder to create or fill
+     * @param withEvents true to inject the meteor, dotted trail and point flash
+     * @param withTrack true to inject a two-frame streak track
+     * @return injected event geometry
+     * @throws IOException when a frame cannot be written
+     */
+    public static Injected write(File folder, boolean withEvents, boolean withTrack) throws IOException {
         if (!folder.isDirectory() && !folder.mkdirs()) throw new IOException("Cannot create " + folder);
         Injected injected = new Injected();
         List<double[]> taken = new ArrayList<>();
@@ -118,6 +137,10 @@ public final class SyntheticFixedCameraFolder {
             injected.dotted = findLine(DOTTED_FRAME, 72.0, taken);
             taken.add(injected.dotted);
             injected.point = findPoint(POINT_FRAME, taken);
+        }
+        if (withTrack) {
+            injected.track = findLine(TRACK_FRAME, 70.0, taken);
+            taken.add(injected.track);
         }
         LocalDateTime start = LocalDateTime.of(2026, 1, 1, 22, 0, 0);
         for (int k = 0; k < FRAME_COUNT; k++) {
@@ -139,6 +162,15 @@ public final class SyntheticFixedCameraFolder {
             }
             if (withEvents && k == POINT_FRAME) {
                 addGaussian(img, injected.point[0], injected.point[1], 75.0, 1.0);
+            }
+            if (withTrack && (k == TRACK_FRAME || k == TRACK_FRAME + 1)) {
+                double mx = 0.5 * (injected.track[0] + injected.track[2]);
+                double my = 0.5 * (injected.track[1] + injected.track[3]);
+                if (k == TRACK_FRAME) {
+                    addStreak(img, injected.track[0], injected.track[1], mx, my, 70.0, 1.0);
+                } else {
+                    addStreak(img, mx, my, injected.track[2], injected.track[3], 70.0, 1.0);
+                }
             }
             Random noise = new Random(500 + k);
             BufferedImage image = new BufferedImage(WIDTH, HEIGHT, BufferedImage.TYPE_INT_RGB);

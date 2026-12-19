@@ -114,6 +114,61 @@ public final class TransientRunResult {
         return counts;
     }
 
+    /** Returns the number of single-frame streak events (meteor candidates). */
+    public int singleFrameStreakCount() {
+        return countKind(CameraEventKind.STREAK);
+    }
+
+    /** Returns the number of multi-frame streak-track events (satellite candidates). */
+    public int multiFrameTrackCount() {
+        return countKind(CameraEventKind.STREAK_TRACK);
+    }
+
+    /** Returns the number of single-frame dotted-trail events. */
+    public int singleFrameDottedTrailCount() {
+        int n = 0;
+        for (CameraEvent e : events) {
+            if (e.kind == CameraEventKind.DOTTED_TRAIL && e.frameIndices.length <= 1) n++;
+        }
+        return n;
+    }
+
+    /** Returns the number of multi-frame dotted-trail events. */
+    public int multiFrameDottedTrailCount() {
+        int n = 0;
+        for (CameraEvent e : events) {
+            if (e.kind == CameraEventKind.DOTTED_TRAIL && e.frameIndices.length > 1) n++;
+        }
+        return n;
+    }
+
+    /** Counts events of one kind. */
+    private int countKind(CameraEventKind kind) {
+        int n = 0;
+        for (CameraEvent e : events) if (e.kind == kind) n++;
+        return n;
+    }
+
+    /**
+     * Returns the count summary used in the command output and JSON: every kind (including zero
+     * counts), the separated single-frame streak and multi-frame track counts, dotted-trail splits
+     * and the total.
+     *
+     * @return ordered count map
+     */
+    public Map<String, Integer> countsSummary() {
+        Map<String, Integer> out = new LinkedHashMap<>();
+        for (Map.Entry<CameraEventKind, Integer> e : countsByKind().entrySet()) {
+            out.put(e.getKey().name(), e.getValue());
+        }
+        out.put("singleFrameStreaks", singleFrameStreakCount());
+        out.put("multiFrameTracks", multiFrameTrackCount());
+        out.put("singleFrameDottedTrails", singleFrameDottedTrailCount());
+        out.put("multiFrameDottedTrails", multiFrameDottedTrailCount());
+        out.put("total", events.size());
+        return out;
+    }
+
     /**
      * Returns events active on each frame, in frame order. A multi-frame streak track appears on
      * each of its frames.
