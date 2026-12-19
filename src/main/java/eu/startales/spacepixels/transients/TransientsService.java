@@ -77,9 +77,21 @@ public final class TransientsService {
             }
             outputDir = RunDirectories.create(request.folder.toPath(), "transients_").toFile();
         }
-        TransientInventory inventory = TransientInventory.scan(request.folder);
+        TransientRawSupport.Decoder rawDecoder = null;
+        try {
+            rawDecoder = TransientRawSupport.decoder(request.sirilExecutablePath);
+        } catch (IOException invalidSiril) {
+            throw new IllegalArgumentException("Siril is not usable for camera RAW decoding: " + invalidSiril.getMessage());
+        }
+        String rawLabel = rawDecoder == null ? null : "Siril " + rawDecoder.version + " camera raw";
+        TransientInventory inventory = TransientInventory.scan(request.folder, rawDecoder, rawLabel);
         progress(progress, "Found " + inventory.frames.size() + " frames ("
-                + String.join(", ", inventory.formats) + ")");
+                + String.join(", ", inventory.formats) + ")"
+                + (rawDecoder == null ? "" : "; camera RAW decoded with Siril " + rawDecoder.version));
+        if (rawDecoder != null) {
+            checkCancelled();
+            TransientRawSupport.convertAll(inventory, outputDir, rawDecoder, progress);
+        }
 
         CameraSettings settings = request.cameraSettings.copy();
         List<int[]> excludedList = new ArrayList<>();
@@ -104,7 +116,7 @@ public final class TransientsService {
         for (int i = 0; i < inventory.frames.size(); i++) {
             checkCancelled();
             TransientFrameInfo info = inventory.frames.get(i);
-            short[][] pixels = TransientImageReader.readGray(info.file);
+            short[][] pixels = TransientImageReader.readGray(info.pixelFile != null ? info.pixelFile : info.file);
             screening.accept(new CameraFrame(info.index, info.fileName, info.timestampMillis, info.exposureMillis, pixels));
             lastNotice = notice(progress, "Screening", i + 1, inventory.frames.size(), lastNotice);
         }
@@ -182,7 +194,7 @@ public final class TransientsService {
                 for (int i = 0; i < inventory.frames.size(); i++) {
                     checkCancelled();
                     TransientFrameInfo info = inventory.frames.get(i);
-                    short[][] pixels = TransientImageReader.readGray(info.file);
+                    short[][] pixels = TransientImageReader.readGray(info.pixelFile != null ? info.pixelFile : info.file);
                     events.addAll(detector.accept(new CameraFrame(info.index, info.fileName, info.timestampMillis,
                             info.exposureMillis, pixels)));
                     lastNotice = notice(progress, "Detection", i + 1, inventory.frames.size(), lastNotice);
@@ -200,30 +212,19 @@ public final class TransientsService {
                 if (t instanceof RuntimeException re) throw re;
                 throw new IOException("Null-condition detection failed: " + t.getMessage(), t);
             }
-            int nullBefore = nullEvents.size();
-            List<CameraEvent> filteredNull = new ArrayList<>(TransientConditions.removeAlongsideReal(nullEvents, events,
-                    inventory.frames, Math.round(settings.rollingWindowSeconds * 1000.0)));
-            StringBuilder removedFrames = new StringBuilder();
-            int removedCount = 0;
-            for (CameraEvent e : nullEvents) {
-                if (filteredNull.contains(e)) continue;
-                removedCount++;
-                int mid = e.frameIndices[e.frameIndices.length / 2];
-                if (removedFrames.length() > 0) removedFrames.append(',');
-                removedFrames.append(mid);
-            }
-            int[] places = TransientConditions.nullPlaceCounts(inventory.frames, filteredNull);
-            screeningResult = TransientConditions.withNullFlags(screeningResult, inventory.frames, filteredNull, places);
+            List<CameraEvent> rawNull = new ArrayList<>(nullEvents);
+            int[] places = TransientConditions.nullPlaceCounts(inventory.frames, rawNull);
+            screeningResult = TransientConditions.withNullFlags(screeningResult, inventory.frames, rawNull, places);
             capped.addAll(detector.tooManyEventsFrames());
             progress(progress, "Null-condition check took " + seconds(nullNanos[0] / 1_000_000L)
-                    + " s (" + filteredNull.size() + " null events; " + removedCount
-                    + " alongside real events removed at middle frames [" + removedFrames + "])");
+                    + " s (" + rawNull.size() + " null events)");
             StringBuilder flagRanges = new StringBuilder();
-            int rStart = -1, rMax = 0, rMaxFrame = -1;
+            int rStart = -1, rMax = 0, rMaxFrame = -1, rCount = 0;
             for (int i = 0; i <= inventory.frames.size(); i++) {
                 boolean flagged = i < inventory.frames.size() && screeningResult.hasCondition(i,
                         io.github.ppissias.jtransient.fixedcamera.ConditionFlag.NULL_RATE_HIGH);
                 if (flagged) {
+                    rCount++;
                     if (rStart < 0) { rStart = i; rMax = 0; rMaxFrame = -1; }
                     if (places[i] > rMax) { rMax = places[i]; rMaxFrame = i; }
                 } else if (rStart >= 0) {
@@ -233,12 +234,12 @@ public final class TransientsService {
                     rStart = -1;
                 }
             }
-            progress(progress, "NULL_RATE_HIGH ranges: " + flagRanges);
+            progress(progress, "NULL_RATE_HIGH frames " + rCount + ": " + flagRanges);
             if (autoTuneAfterDetection) {
                 checkCancelled();
                 progress(progress, "Auto-Tune (" + request.autoTuneLevel.displayName() + ") from clean night null events");
                 List<CameraEvent> broadReal = new ArrayList<>(events);
-                autoTune = FixedCameraAutoTune.tuneFromNight(inventory, screeningResult, broadReal, filteredNull,
+                autoTune = FixedCameraAutoTune.tuneFromNight(inventory, screeningResult, broadReal, rawNull,
                         settings, request, progress);
                 if (!request.overrideStreakSigma) settings.streakSigma = autoTune.chosenSigmas.get("STREAK");
                 if (!request.overrideStreakTrackSigma) settings.streakTrackSigma = autoTune.chosenSigmas.get("STREAK_TRACK");
