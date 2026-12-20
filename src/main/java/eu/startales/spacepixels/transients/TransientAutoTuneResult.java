@@ -208,66 +208,40 @@ public final class TransientAutoTuneResult {
         return copyNested(source);
     }
 
-    /** Exact Clopper-Pearson two-sided 90 % binomial interval {low, high} for k of n. */
+    /**
+     * Exact Clopper-Pearson two-sided 90 % binomial interval {low, high} for k of n. The low bound
+     * is the success probability at which k or more successes have a 5 % chance; the high bound is
+     * the one at which k or fewer have a 5 % chance.
+     */
     static double[] binomial90(int k, int n) {
         if (n <= 0) return new double[]{0.0, 1.0};
-        double alpha = 0.10;
-        double low = k <= 0 ? 0.0 : betaInverse(alpha / 2.0, k, n - k + 1);
-        double high = k >= n ? 1.0 : betaInverse(1.0 - alpha / 2.0, k + 1, n - k);
-        return new double[]{Math.max(0.0, low), Math.min(1.0, high)};
+        double low = k <= 0 ? 0.0 : probabilityWhereCdfIs(k - 1, n, 0.95);
+        double high = k >= n ? 1.0 : probabilityWhereCdfIs(k, n, 0.05);
+        return new double[]{low, high};
     }
 
-    private static double betaInverse(double p, double a, double b) {
+    /** The success probability p at which P(X <= j) = target, X ~ Binomial(n, p); P falls as p rises. */
+    private static double probabilityWhereCdfIs(int j, int n, double target) {
         double lo = 0.0, hi = 1.0;
-        for (int it = 0; it < 80; it++) {
+        for (int it = 0; it < 60; it++) {
             double mid = 0.5 * (lo + hi);
-            if (betai(a, b, mid) < p) lo = mid; else hi = mid;
+            if (binomialCdf(j, n, mid) > target) lo = mid; else hi = mid;
         }
         return 0.5 * (lo + hi);
     }
 
-    /** Regularized incomplete beta function I_x(a,b). */
-    private static double betai(double a, double b, double x) {
-        if (x <= 0.0) return 0.0;
-        if (x >= 1.0) return 1.0;
-        double bt = Math.exp(logGamma(a + b) - logGamma(a) - logGamma(b)
-                + a * Math.log(x) + b * Math.log(1.0 - x));
-        if (x < (a + 1.0) / (a + b + 2.0)) return bt * betacf(a, b, x) / a;
-        return 1.0 - bt * betacf(b, a, 1.0 - x) / b;
-    }
-
-    private static double betacf(double a, double b, double x) {
-        double qab = a + b, qap = a + 1.0, qam = a - 1.0;
-        double c = 1.0, d = 1.0 - qab * x / qap;
-        if (Math.abs(d) < 1e-30) d = 1e-30;
-        d = 1.0 / d;
-        double h = d;
-        for (int m = 1; m <= 300; m++) {
-            int m2 = 2 * m;
-            double aa = m * (b - m) * x / ((qam + m2) * (a + m2));
-            d = 1.0 + aa * d; if (Math.abs(d) < 1e-30) d = 1e-30;
-            c = 1.0 + aa / c; if (Math.abs(c) < 1e-30) c = 1e-30;
-            d = 1.0 / d; h *= d * c;
-            aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2));
-            d = 1.0 + aa * d; if (Math.abs(d) < 1e-30) d = 1e-30;
-            c = 1.0 + aa / c; if (Math.abs(c) < 1e-30) c = 1e-30;
-            d = 1.0 / d;
-            double del = d * c;
-            h *= del;
-            if (Math.abs(del - 1.0) < 3e-14) break;
+    /** P(X <= j) for X ~ Binomial(n, p): the probabilities of 0..j successes, each from the last in logs. */
+    private static double binomialCdf(int j, int n, double p) {
+        if (j >= n || p <= 0.0) return 1.0;
+        if (p >= 1.0) return 0.0;
+        double logOdds = Math.log(p) - Math.log1p(-p);
+        double logTerm = n * Math.log1p(-p);
+        double sum = Math.exp(logTerm);
+        for (int i = 1; i <= j; i++) {
+            logTerm += Math.log((n - i + 1) / (double) i) + logOdds;
+            sum += Math.exp(logTerm);
         }
-        return h;
-    }
-
-    /** Lanczos approximation of ln Gamma(z). */
-    private static double logGamma(double z) {
-        double[] c = {76.18009172947146, -86.50532032941677, 24.01409824083091,
-                -1.231739572450155, 0.1208650973866179e-2, -0.5395239384953e-5};
-        double y = z, tmp = z + 5.5;
-        tmp -= (z + 0.5) * Math.log(tmp);
-        double ser = 1.000000000190015;
-        for (double v : c) ser += v / ++y;
-        return -tmp + Math.log(2.5066282746310005 * ser / z);
+        return sum;
     }
 
     private static Map<String, Map<String, Double>> copyNested(Map<String, Map<String, Double>> source) {
