@@ -8,6 +8,8 @@
 package eu.startales.spacepixels.gui;
 
 import eu.startales.spacepixels.config.AppConfig;
+import eu.startales.spacepixels.detection.RunPreviewScope;
+import eu.startales.spacepixels.detection.RunPreviewSink;
 import eu.startales.spacepixels.config.ApplicationSettings;
 import eu.startales.spacepixels.jobs.Job;
 import eu.startales.spacepixels.jobs.JobCancelledException;
@@ -16,11 +18,13 @@ import eu.startales.spacepixels.jobs.JobCoordinator;
 import eu.startales.spacepixels.jobs.JobOutcome;
 import eu.startales.spacepixels.session.ApplicationStorage;
 import eu.startales.spacepixels.transients.TransientFrameProbe;
+import eu.startales.spacepixels.transients.TransientProgress;
 import eu.startales.spacepixels.transients.TransientRequest;
 import eu.startales.spacepixels.transients.TransientRunResult;
 import eu.startales.spacepixels.transients.TransientsService;
 import eu.startales.spacepixels.util.RunDirectories;
 import io.github.ppissias.jtransient.engine.AutoTuneProfile;
+import io.github.ppissias.jtransient.execution.CancellationScope;
 import io.github.ppissias.jtransient.fixedcamera.CameraSettings;
 
 import javax.swing.*;
@@ -31,15 +35,11 @@ import java.awt.*;
 import java.io.File;
 import java.io.IOException;
 import java.util.Locale;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import java.util.prefs.Preferences;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /** Configuration dialog for fixed-camera (all-sky) transient analysis. */
 final class FixedCameraTransientsDialog extends JDialog {
-    private static final Pattern PERCENT = Pattern.compile("\\((\\d+)%\\)");
     private static final String PREF_LATEST_REPORT = "fixedCamera.latestReport";
     /** Measured peak heap of the full 2017 night with sensitivity on (peak 1295 MB under -Xmx1500m). */
     static final long NEEDED_SENSITIVITY_BYTES = 1295L * 1024L * 1024L;
@@ -801,19 +801,19 @@ final class FixedCameraTransientsDialog extends JDialog {
 
     private void startJob(FixedCameraTransientsConfig config, TransientRequest request, File createdDir,
                           File chosenParent) {
+        RunPreviewSink previews = mainPanel.previewSink();
         Job<TransientRunResult> job = (JobContext context) -> {
-            AtomicInteger last = new AtomicInteger(0);
-            java.util.function.Consumer<String> progress = line -> {
-                if (context.isCancelled()) throw new JobCancelledException();
-                int pct = last.get();
-                Matcher m = PERCENT.matcher(line);
-                if (m.find()) pct = Math.min(99, Integer.parseInt(m.group(1)));
-                last.set(pct);
-                context.progress(pct, line);
-            };
-            TransientRunResult result = TransientsService.run(request, progress);
-            context.progress(100, "Fixed-camera analysis finished");
-            return JobOutcome.completed(result);
+            // Cancel reaches the loops, the Siril batches and the worker threads through the cancellation scope.
+            try (CancellationScope cancellation = CancellationScope.open(context::isCancelled);
+                 RunPreviewScope preview = previews == null ? null : RunPreviewScope.open(previews)) {
+                TransientProgress progress = new TransientProgress((percent, line) -> {
+                    if (context.isCancelled()) throw new JobCancelledException();
+                    context.progress(percent, line);
+                });
+                TransientRunResult result = TransientsService.run(request, progress);
+                context.progress(100, "Fixed-camera analysis finished");
+                return JobOutcome.completed(result);
+            }
         };
         JobCoordinator.OutcomeHandler<TransientRunResult> handler = (handle, outcome) -> {
             if (outcome instanceof JobOutcome.Completed<TransientRunResult> completed) {

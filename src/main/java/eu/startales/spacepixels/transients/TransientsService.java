@@ -10,8 +10,11 @@ package eu.startales.spacepixels.transients;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import eu.startales.spacepixels.detection.RunPreviewScope;
+import eu.startales.spacepixels.detection.RunPreviewSink;
 import eu.startales.spacepixels.util.RunDirectories;
 import io.github.ppissias.jtransient.execution.CancellationScope;
+import io.github.ppissias.jtransient.execution.CancellationToken;
 import io.github.ppissias.jtransient.fixedcamera.CameraDetector;
 import io.github.ppissias.jtransient.fixedcamera.CameraEvent;
 import io.github.ppissias.jtransient.fixedcamera.CameraFrame;
@@ -60,7 +63,23 @@ public final class TransientsService {
      * @throws IllegalArgumentException for invalid inputs or excluded areas
      */
     public static TransientRunResult run(TransientRequest request, Consumer<String> progress) throws IOException {
+        return run(request, TransientProgress.lines(progress));
+    }
+
+    /**
+     * Runs the analysis for one request, reporting progress lines with the whole run's percentage. A
+     * {@link CancellationScope} open on the calling thread stops the run, including a Siril batch and the worker
+     * threads; a {@link RunPreviewScope} open on it receives pictures of the work for a live view.
+     *
+     * @param request run request
+     * @param progress progress with percentages, or null
+     * @return run result
+     * @throws IOException when a frame or output file cannot be read or written
+     * @throws IllegalArgumentException for invalid inputs or excluded areas
+     */
+    public static TransientRunResult run(TransientRequest request, TransientProgress progress) throws IOException {
         if (request == null) throw new IllegalArgumentException("request must not be null");
+        if (progress == null) progress = TransientProgress.lines(null);
         long tAll = System.currentTimeMillis();
         File outputDir;
         if (request.outputFolder != null) {
@@ -97,6 +116,7 @@ public final class TransientsService {
         // Refuse clearly mixed header sizes before spending time on RAW conversion; the exact
         // decoded-size check runs again below because RAW header sizes can differ slightly.
         requireUniformFrameSize(inventory, true);
+        progress.plan(plan(inventory, request, rawDecoder == null ? 0 : rawFrameCount(inventory)));
         if (rawDecoder != null) {
             checkCancelled();
             Map<Integer, String> failedRaw = new java.util.LinkedHashMap<>();
@@ -123,6 +143,8 @@ public final class TransientsService {
         }
 
         long tScreen = System.currentTimeMillis();
+        RunPreviewSink pictures = RunPreviewScope.currentSink();
+        progress.begin(TransientProgress.Stage.SCREEN);
         CameraScreening screening = new CameraScreening(settings);
         long lastNotice = 0;
         for (int i = 0; i < inventory.frames.size(); i++) {
@@ -130,6 +152,9 @@ public final class TransientsService {
             TransientFrameInfo info = inventory.frames.get(i);
             short[][] pixels = TransientImageReader.readGray(info.pixelFile != null ? info.pixelFile : info.file);
             screening.accept(new CameraFrame(info.index, info.fileName, info.timestampMillis, info.exposureMillis, pixels));
+            progress.step(i + 1, inventory.frames.size());
+            TransientLivePictures.offerFrame(pictures, pixels, "Screening · frame " + (i + 1) + " of "
+                    + inventory.frames.size());
             lastNotice = notice(progress, "Screening", i + 1, inventory.frames.size(), lastNotice);
         }
         CameraScreeningResult screeningResult = TransientConditions.withNightFlags(screening.finish());
@@ -143,6 +168,7 @@ public final class TransientsService {
         boolean sensitivityAfterDetection = !request.screenOnly && request.measureSensitivity;
         if (request.screenOnly && request.autoTuneLevel != null) {
             checkCancelled();
+            progress.begin(TransientProgress.Stage.AUTO_TUNE);
             progress(progress, "Auto-Tune (" + request.autoTuneLevel.displayName() + ")");
             autoTune = FixedCameraAutoTune.tune(inventory, screeningResult, settings, request, progress);
             if (!request.overrideStreakSigma) settings.streakSigma = autoTune.chosenSigmas.get("STREAK");
@@ -169,8 +195,9 @@ public final class TransientsService {
             java.util.concurrent.BlockingQueue<CameraFrame> nullQueue = new java.util.concurrent.ArrayBlockingQueue<>(4);
             CameraFrame poison = new CameraFrame(-1, "poison", -1, -1, new short[][]{{0}});
             java.util.concurrent.atomic.AtomicReference<Throwable> nullError = new java.util.concurrent.atomic.AtomicReference<>();
+            CancellationToken cancellation = CancellationScope.current();
             Thread nullThread = new Thread(() -> {
-                try {
+                try (CancellationScope scope = CancellationScope.open(cancellation)) {
                     while (true) {
                         CameraFrame frame = nullQueue.take();
                         if (frame.frameIndex < 0) break;
@@ -183,6 +210,7 @@ public final class TransientsService {
                     nullError.set(failure);
                 }
             }, "transients-null-detector");
+            nullThread.setDaemon(true);
             nullThread.start();
             final CameraScreeningResult flaggedScreen = screeningResult;
             detector.setResidualListener((frame, negated) -> {
@@ -192,6 +220,9 @@ public final class TransientsService {
                         frame.exposureMillis, negated);
                 try {
                     while (!nullQueue.offer(nf, 100, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                        if (nullError.get() instanceof java.util.concurrent.CancellationException cancelled) {
+                            throw cancelled;
+                        }
                         if (nullError.get() != null) {
                             throw new RuntimeException("Null-condition detector stopped: " + nullError.get().getMessage(),
                                     nullError.get());
@@ -205,22 +236,35 @@ public final class TransientsService {
                 }
             });
             lastNotice = 0;
+            progress.begin(TransientProgress.Stage.DETECT);
+            TransientLivePictures.DetectionView view = new TransientLivePictures.DetectionView(pictures,
+                    autoTuneAfterDetection ? "Detection, every kind at 6 sigma for Auto-Tune" : "Detection",
+                    autoTuneAfterDetection ? "candidates" : "events", inventory.frames.size());
+            boolean detected = false;
             try {
                 for (int i = 0; i < inventory.frames.size(); i++) {
                     checkCancelled();
                     TransientFrameInfo info = inventory.frames.get(i);
                     short[][] pixels = TransientImageReader.readGray(info.pixelFile != null ? info.pixelFile : info.file);
-                    events.addAll(detector.accept(new CameraFrame(info.index, info.fileName, info.timestampMillis,
-                            info.exposureMillis, pixels)));
+                    List<CameraEvent> found = detector.accept(new CameraFrame(info.index, info.fileName,
+                            info.timestampMillis, info.exposureMillis, pixels));
+                    events.addAll(found);
+                    view.accepted(info.index, pixels, found, detector);
+                    progress.step(i + 1, inventory.frames.size());
                     lastNotice = notice(progress, "Detection", i + 1, inventory.frames.size(), lastNotice);
                 }
                 events.addAll(detector.finish());
                 nullQueue.put(poison);
                 nullThread.join();
+                detected = true;
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
-                nullThread.interrupt();
                 throw new java.util.concurrent.CancellationException("Fixed-camera run cancelled.");
+            } finally {
+                if (!detected) {
+                    // A cancelled or failed pass must not leave the null-condition thread waiting for frames.
+                    nullThread.interrupt();
+                }
             }
             if (nullError.get() != null) {
                 Throwable t = nullError.get();
@@ -262,6 +306,7 @@ public final class TransientsService {
             progress(progress, "NULL_RATE_HIGH frames " + rCount + ": " + flagRanges);
             if (autoTuneAfterDetection) {
                 checkCancelled();
+                progress.begin(TransientProgress.Stage.AUTO_TUNE);
                 progress(progress, "Auto-Tune (" + request.autoTuneLevel.displayName() + ") from clean night null events");
                 List<CameraEvent> broadReal = new ArrayList<>(events);
                 autoTune = FixedCameraAutoTune.tuneFromNight(inventory, screeningResult, broadReal, rawNull,
@@ -292,6 +337,10 @@ public final class TransientsService {
                 settings, request.clockOffsetSeconds, excludedList, events, capped, screenMillis,
                 System.currentTimeMillis() - tDetect, System.currentTimeMillis() - tAll, autoTune);
         checkCancelled();
+        progress.replan(TransientProgress.Stage.REPORT, inventory.frames.size() * TransientProgress.REPORT_COST
+                + events.size() * TransientProgress.REPORT_EVENT_COST);
+        progress.begin(TransientProgress.Stage.REPORT);
+        progress(progress, "Writing the report (" + events.size() + " events)");
         long tWrite = System.currentTimeMillis();
         result.suggestedPlaces = persistentSuggestions.places;
         result.suggestedExclusionsFile = new File(outputDir, TransientReportWriter.SUGGESTED_EXCLUSIONS_FILE);
@@ -333,6 +382,43 @@ public final class TransientsService {
         } catch (IOException | RuntimeException ignored) {
             return false;
         }
+    }
+
+    /**
+     * The expected work of each stage of a run, in detection frames, for the progress bar.
+     *
+     * @param inventory the run's frames
+     * @param request the run's request
+     * @param rawToDecode camera RAW frames Siril must decode
+     * @return expected work per stage that runs
+     */
+    static Map<TransientProgress.Stage, Double> plan(TransientInventory inventory, TransientRequest request,
+                                                     int rawToDecode) {
+        int frames = inventory.frames.size();
+        int blockFrames = FixedCameraAutoTune.blockFrameCount(inventory, request.cameraSettings, frames);
+        Map<TransientProgress.Stage, Double> plan = new java.util.EnumMap<>(TransientProgress.Stage.class);
+        plan.put(TransientProgress.Stage.DECODE, rawToDecode * TransientProgress.DECODE_COST);
+        plan.put(TransientProgress.Stage.SCREEN, frames * TransientProgress.SCREEN_COST);
+        if (!request.screenOnly) plan.put(TransientProgress.Stage.DETECT, (double) frames);
+        if (request.autoTuneLevel != null) {
+            // After detection: one re-run of up to three sample blocks. Screen-only: a null pass and a broad pass per
+            // candidate block, then a verification pass.
+            double blocks = Math.min(frames, 3.0 * blockFrames);
+            plan.put(TransientProgress.Stage.AUTO_TUNE, request.screenOnly ? 3.0 * blocks : blocks);
+        }
+        boolean sensitivity = request.measureSensitivity && (!request.screenOnly || request.autoTuneLevel != null);
+        if (sensitivity) plan.put(TransientProgress.Stage.SENSITIVITY, TransientProgress.SENSITIVITY_COST);
+        plan.put(TransientProgress.Stage.REPORT, frames * TransientProgress.REPORT_COST);
+        return plan;
+    }
+
+    /** Camera RAW frames in the inventory. */
+    private static int rawFrameCount(TransientInventory inventory) {
+        int count = 0;
+        for (TransientFrameInfo frame : inventory.frames) {
+            if (TransientRawSupport.isRaw(TransientInventory.extension(frame.file))) count++;
+        }
+        return count;
     }
 
     /** Throws when the current thread is interrupted or cancelled through JTransient's scope. */

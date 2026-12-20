@@ -344,7 +344,7 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
                 }
                 setProgressBarWorking();
                 progressDialog.beginPreview(handle.kind() == JobKind.DETECTION || handle.kind() == JobKind.ITERATIVE_DETECTION
-                        || handle.kind() == JobKind.AUTO_TUNE);
+                        || handle.kind() == JobKind.AUTO_TUNE || handle.kind() == JobKind.FIXED_CAMERA_TRANSIENTS);
                 progressDialog.beginDetails(handle.kind() == JobKind.FRAME_PREPARATION);
                 progressDialog.offerCancel(handle.kind().cancellable() ? () -> jobs.cancel() : null);
                 if (texts.indeterminate()) {

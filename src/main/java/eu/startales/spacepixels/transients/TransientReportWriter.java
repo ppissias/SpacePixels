@@ -9,8 +9,11 @@ package eu.startales.spacepixels.transients;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import eu.startales.spacepixels.detection.RunPreviewScope;
+import eu.startales.spacepixels.detection.RunPreviewSink;
 import eu.startales.spacepixels.util.BuildInfo;
 import eu.startales.spacepixels.util.StagedFile;
+import io.github.ppissias.jtransient.execution.CancellationScope;
 import io.github.ppissias.jtransient.fixedcamera.CameraEvent;
 import io.github.ppissias.jtransient.fixedcamera.CameraEventKind;
 import io.github.ppissias.jtransient.fixedcamera.CameraScreeningResult;
@@ -36,7 +39,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.function.Consumer;
 
 /**
  * Writes the fixed-camera transient report: {@code transient_report.html}, {@code transients.json},
@@ -73,7 +75,7 @@ final class TransientReportWriter {
      * @param progress progress sink or null
      * @throws IOException when a file cannot be read or written
      */
-    static void write(TransientRunResult result, Consumer<String> progress) throws IOException {
+    static void write(TransientRunResult result, TransientProgress progress) throws IOException {
         File outDir = result.outputFolder;
         Files.createDirectories(outDir.toPath());
         writeCss(new File(outDir, "transient_report.css"));
@@ -87,8 +89,8 @@ final class TransientReportWriter {
         if (!result.screenOnly && !views.isEmpty()) {
             Files.createDirectories(framesDir.toPath());
             Files.createDirectories(eventsDir.toPath());
-            writeEventPictures(result, views, eventsDir);
-            writeFrameViews(result, views, framesDir, frameViews, frameThumbs);
+            writeEventPictures(result, views, eventsDir, progress);
+            writeFrameViews(result, views, framesDir, frameViews, frameThumbs, progress);
             for (EventView v : views) {
                 v.frameView = frameViews.get(v.primaryFrame);
                 v.frameThumb = frameThumbs.get(v.primaryFrame);
@@ -219,9 +221,9 @@ final class TransientReportWriter {
         }
     }
 
-    /** Renders the before, event and after cut-outs of every event. */
+    /** Renders the before, event and after cut-outs of every event: the first half of the report's progress. */
     private static void writeEventPictures(TransientRunResult result, List<EventView> views,
-                                           File eventsDir) throws IOException {
+                                           File eventsDir, TransientProgress progress) throws IOException {
         List<TransientFrameInfo> infos = result.inventory.frames;
         Map<Integer, short[][]> grayCache = new LinkedHashMap<>(8, 0.75f, true) {
             @Override
@@ -235,7 +237,12 @@ final class TransientReportWriter {
                 return size() > 3;
             }
         };
+        RunPreviewSink pictures = RunPreviewScope.currentSink();
+        int done = 0;
         for (EventView v : views) {
+            CancellationScope.check();
+            progress.step(done++, 2 * views.size());
+            progress.refresh();
             CameraEvent e = v.event;
             int pf = v.primaryFrame;
             if (pf < 0 || pf >= infos.size()) continue;
@@ -245,8 +252,10 @@ final class TransientReportWriter {
             int[] rect = TransientImageRenderer.cutoutRect(e, info.width, info.height);
             String base = String.format(Locale.ROOT, "e%04d", v.number);
             v.eventImage = "events/" + base + "_event.png";
-            TransientImageRenderer.writePng(new File(eventsDir, base + "_event.png").toPath(),
-                    TransientImageRenderer.renderCrop(target, rect, levels[0], levels[1], e, v.id));
+            BufferedImage eventCrop = TransientImageRenderer.renderCrop(target, rect, levels[0], levels[1], e, v.id);
+            TransientImageRenderer.writePng(new File(eventsDir, base + "_event.png").toPath(), eventCrop);
+            TransientLivePictures.offerImage(pictures, eventCrop, "Writing the report · " + v.id + " of "
+                    + views.size() + " · frame " + (pf + 1) + " · " + categoryLabel(e));
             if (pf > 0) {
                 short[][] before = gray(grayCache, infos, pf - 1);
                 v.beforeImage = "events/" + base + "_before.png";
@@ -284,9 +293,10 @@ final class TransientReportWriter {
         return g;
     }
 
-    /** Renders full-size and thumbnail views for every frame with an active event. */
+    /** Renders full-size and thumbnail views for every frame with an active event: the second half of the progress. */
     private static void writeFrameViews(TransientRunResult result, List<EventView> views, File framesDir,
-                                        Map<Integer, String> frameViews, Map<Integer, String> frameThumbs)
+                                        Map<Integer, String> frameViews, Map<Integer, String> frameThumbs,
+                                        TransientProgress progress)
             throws IOException {
         List<TransientFrameInfo> infos = result.inventory.frames;
         Map<Integer, List<CameraEvent>> byFrame = new LinkedHashMap<>();
@@ -301,7 +311,11 @@ final class TransientReportWriter {
         }
         List<Integer> frames = new ArrayList<>(byFrame.keySet());
         Collections.sort(frames);
+        int done = 0;
         for (int fi : frames) {
+            CancellationScope.check();
+            progress.step(frames.size() + done++, 2 * frames.size());
+            progress.refresh();
             if (fi < 0 || fi >= infos.size()) continue;
             TransientFrameInfo info = infos.get(fi);
             short[][] gray = TransientImageReader.readGray(info.pixelFile != null ? info.pixelFile : info.file);

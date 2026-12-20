@@ -7,12 +7,16 @@
  */
 package eu.startales.spacepixels.transients;
 
+import eu.startales.spacepixels.detection.RunPreviewScope;
+import eu.startales.spacepixels.detection.RunPreviewSink;
 import eu.startales.spacepixels.fits.BayerMosaic;
 import eu.startales.spacepixels.fits.FitsInput;
 import eu.startales.spacepixels.fits.FitsPixelConverter;
 import eu.startales.spacepixels.preparation.PreparationProcess;
 import eu.startales.spacepixels.preparation.SirilInstallation;
 import eu.startales.spacepixels.preparation.SirilPreparationRecipe;
+import io.github.ppissias.jtransient.execution.CancellationScope;
+import io.github.ppissias.jtransient.execution.CancellationToken;
 import io.github.ppissias.jtransient.fixedcamera.CameraSettings;
 import nom.tam.fits.BasicHDU;
 import nom.tam.fits.Fits;
@@ -37,7 +41,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.function.Consumer;
 
 /**
  * Optional camera RAW decoding through an external Siril CLI installation. SpacePixels keeps
@@ -114,8 +117,12 @@ final class TransientRawSupport {
         return out;
     }
 
-    /** Converts all RAW frames of the inventory into half-size mono caches under the output folder. */
-    static void convertAll(TransientInventory inventory, File outputDir, Decoder decoder, Consumer<String> progress,
+    /**
+     * Converts all RAW frames of the inventory into half-size mono caches under the output folder. The run's
+     * cancellation stops the Siril batch under way; the bar moves with each frame Siril saves, and the live view is
+     * offered the decoded frames.
+     */
+    static void convertAll(TransientInventory inventory, File outputDir, Decoder decoder, TransientProgress progress,
                            Map<Integer, String> failed) throws IOException {
         List<TransientFrameInfo> raws = new ArrayList<>();
         for (TransientFrameInfo f : inventory.frames) {
@@ -146,8 +153,16 @@ final class TransientRawSupport {
         }
         long t0 = System.currentTimeMillis();
         long cacheBytes = 0;
+        CancellationToken cancellation = CancellationScope.current();
+        RunPreviewSink pictures = RunPreviewScope.currentSink();
+        progress.begin(TransientProgress.Stage.DECODE);
+        progress.accept("Decoding " + raws.size() + " camera RAW frames with Siril " + decoder.version);
+        try {
         for (int base = 0; base < raws.size(); base += BATCH_SIZE) {
+            CancellationScope.check();
             int end = Math.min(raws.size(), base + BATCH_SIZE);
+            int batchStart = base;
+            int[] saved = {0};
             Path work = workRoot.toPath().resolve(String.format(Locale.ROOT, "batch_%04d", base));
             deleteTree(work);
             Files.createDirectories(work);
@@ -172,7 +187,17 @@ final class TransientRawSupport {
                                     work.resolve("siril.cfg").toString(), "-d", work.toString(), "-s",
                                     work.resolve("convert.ssf").toString()),
                             work, Map.of(), work.resolve("convert.log").toFile().toPath(), Duration.ofHours(4),
-                            () -> Thread.currentThread().isInterrupted());
+                            () -> Thread.currentThread().isInterrupted() || cancellation.isCancellationRequested(),
+                            text -> {
+                                // Siril logs "Saving FITS: file out_0003.fit, ..." once per decoded frame.
+                                int from = 0;
+                                while ((from = text.indexOf("Saving FITS", from)) >= 0) {
+                                    saved[0]++;
+                                    from += 11;
+                                }
+                                progress.step(batchStart + saved[0], raws.size());
+                                progress.refresh();
+                            });
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
                     throw new IOException("RAW conversion interrupted.", interrupted);
@@ -180,6 +205,7 @@ final class TransientRawSupport {
                 int batchOk = 0;
                 boolean scriptFailed = result.exitCode() != 0 || !result.output().contains("Script execution finished successfully");
                 for (int i = base; i < end; i++) {
+                    CancellationScope.check();
                     TransientFrameInfo info = raws.get(i);
                     if (scriptFailed) { failed.put(info.index, "Siril RAW conversion failed"); continue; }
                     try {
@@ -196,6 +222,8 @@ final class TransientRawSupport {
                         info.width = mono[0].length;
                         info.height = mono.length;
                         batchOk++;
+                        TransientLivePictures.offerFrame(pictures, mono, "Decoding camera RAW with Siril · frame "
+                                + (i + 1) + " of " + raws.size());
                     } catch (IOException | RuntimeException failure) {
                         failed.put(info.index, "camera raw: " + failure.getMessage());
                     }
@@ -228,16 +256,32 @@ final class TransientRawSupport {
                         sizesKnown = true;
                     }
                 }
-                if (progress != null) {
-                    progress.accept(String.format(Locale.ROOT, "RAW decoded %d/%d with Siril %s (%.1f s; cache %.0f MB)",
-                            end, raws.size(), decoder.version, (System.currentTimeMillis() - t0) / 1000.0,
-                            cacheBytes / (1024.0 * 1024.0)));
-                }
+                progress.step(end, raws.size());
+                progress.accept(String.format(Locale.ROOT, "RAW decoded %d/%d with Siril %s (%.1f s; cache %.0f MB)",
+                        end, raws.size(), decoder.version, (System.currentTimeMillis() - t0) / 1000.0,
+                        cacheBytes / (1024.0 * 1024.0)));
             } finally {
-                deleteTree(work);
+                deleteWorkFolder(work);
             }
         }
-        deleteTree(workRoot.toPath());
+        } finally {
+            deleteWorkFolder(workRoot.toPath());
+        }
+    }
+
+    /** Deletes a Siril work folder; a file that a stopped Siril process still held is retried for up to a second. */
+    private static void deleteWorkFolder(Path folder) {
+        for (int attempt = 0; attempt < 10 && Files.exists(folder); attempt++) {
+            if (attempt > 0) {
+                try {
+                    Thread.sleep(100);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
+            deleteTree(folder);
+        }
     }
 
     /** Reads a Siril raw colour mosaic FITS and returns its half-size mono super-pixel mean. */

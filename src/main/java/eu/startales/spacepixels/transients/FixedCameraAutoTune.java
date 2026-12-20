@@ -7,6 +7,8 @@
  */
 package eu.startales.spacepixels.transients;
 
+import eu.startales.spacepixels.detection.RunPreviewScope;
+import eu.startales.spacepixels.detection.RunPreviewSink;
 import eu.startales.spacepixels.transients.TransientAutoTuneResult.Block;
 import io.github.ppissias.jtransient.engine.AutoTuneProfile;
 import io.github.ppissias.jtransient.execution.CancellationScope;
@@ -21,6 +23,7 @@ import io.github.ppissias.jtransient.fixedcamera.ConditionFlag;
 import io.github.ppissias.jtransient.fixedcamera.FrameCondition;
 import io.github.ppissias.jtransient.fixedcamera.SegmentModel;
 
+import java.awt.Color;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -196,7 +199,7 @@ final class FixedCameraAutoTune {
      * @throws IOException when a sampled frame cannot be read
      */
     static TransientAutoTuneResult tune(TransientInventory inventory, CameraScreeningResult screening,
-                                        CameraSettings settings, TransientRequest request, Consumer<String> progress)
+                                        CameraSettings settings, TransientRequest request, TransientProgress progress)
             throws IOException {
         long started = System.currentTimeMillis();
         AutoTuneProfile level = request.autoTuneLevel;
@@ -275,6 +278,7 @@ final class FixedCameraAutoTune {
             int nonPoint = 0;
             for (CameraEvent e : broadEvents) if (e.kind != CameraEventKind.POINT_FLASH) nonPoint++;
             double rate = block.hours > 0 ? nonPoint / block.hours : 0.0;
+            progress.step(Math.min(acceptedTarget, accepted.size() + rejected + 1), acceptedTarget + 1);
             progress(progress, "Auto-Tune: candidate block " + chosen.start + "-" + chosen.end
                     + " broad null rate " + String.format(Locale.ROOT, "%.1f/h", rate));
             if (rate > DIRTY_BLOCK_NULL_RATE_PER_HOUR) {
@@ -455,7 +459,8 @@ final class FixedCameraAutoTune {
         }
     }
 
-    private static int blockFrameCount(TransientInventory inventory, CameraSettings settings, int total) {
+    /** Frames in one sample block: twice the rolling window less one, 5 to 45, at most the night's frames. */
+    static int blockFrameCount(TransientInventory inventory, CameraSettings settings, int total) {
         // Enough consecutive frames for every target in the block to have its full +/- rolling window.
         int needed = 2 * Math.max(1, settings.maxWindowFrames) - 1;
         int block = Math.max(5, Math.min(45, needed));
@@ -666,8 +671,9 @@ final class FixedCameraAutoTune {
                                          Map<String, Map<String, Integer>> mergedWithReal,
                                          Map<String, Map<String, Integer>> wrongKind,
                                          Map<String, Map<String, Integer>> missed, List<String> notes,
-                                         Consumer<String> progress)
+                                         TransientProgress progress)
             throws IOException {
+        progress.begin(TransientProgress.Stage.SENSITIVITY);
         CameraSettings sens = settings.copy();
         sens.streaksEnabled = true;
         sens.streakTracksEnabled = true;
@@ -730,6 +736,7 @@ final class FixedCameraAutoTune {
         List<BlockInjector> injectors = new ArrayList<>();
         for (AcceptedBlock ab : use) injectors.add(new BlockInjector(ab, inventory));
         CancellationToken token = CancellationScope.current();
+        RunPreviewSink pictures = RunPreviewScope.currentSink();
         int threads = Math.min(3, injectors.size());
         ExecutorService pool = Executors.newFixedThreadPool(threads, r -> {
             Thread t = new Thread(r, "autotune-injection");
@@ -751,7 +758,7 @@ final class FixedCameraAutoTune {
                 for (int b = 0; b < injectors.size(); b++) {
                     final BlockInjector bi = injectors.get(b);
                     final List<InjectionCase> part = assigned.get(b);
-                    futures.add(pool.submit(() -> runBlockPass(bi, part, passNo, screening, sens, token)));
+                    futures.add(pool.submit(() -> runBlockPass(bi, part, passNo, screening, sens, token, pictures)));
                 }
                 List<InjectionCase> leftover = new ArrayList<>();
                 int placedThis = 0;
@@ -790,10 +797,9 @@ final class FixedCameraAutoTune {
                             + " could not be placed in a clear site/time slot.");
                     break;
                 }
-                if (progress != null) {
-                    progress.accept("Sensitivity pass " + pass + ": "
-                            + (cases.size() - pending.size()) + " of " + cases.size() + " injections placed");
-                }
+                progress.step(cases.size() - pending.size(), cases.size());
+                progress.accept("Sensitivity pass " + pass + ": "
+                        + (cases.size() - pending.size()) + " of " + cases.size() + " injections placed");
             }
         } finally {
             pool.shutdownNow();
@@ -839,7 +845,7 @@ final class FixedCameraAutoTune {
 
     private static PassResult runBlockPass(BlockInjector bi, List<InjectionCase> cases, int pass,
                                            CameraScreeningResult screening, CameraSettings sens,
-                                           CancellationToken token) throws IOException {
+                                           CancellationToken token, RunPreviewSink pictures) throws IOException {
         try (CancellationScope scope = CancellationScope.open(token)) {
             int n = bi.n;
             boolean[] used = new boolean[n];
@@ -882,8 +888,45 @@ final class FixedCameraAutoTune {
             events.addAll(detector.finish());
             List<InjectionResult> results = new ArrayList<>();
             for (Injection inj : placed) results.add(new InjectionResult(inj.sample, classify(inj, events)));
+            if (pictures != null) {
+                int shown = Math.floorMod(pass, placed.size());
+                Injection inj = placed.get(shown);
+                offerInjectionPicture(pictures, inj, results.get(shown).outcome, copies.get(inj.firstFrame - bi.start),
+                        pass);
+            }
             return new PassResult(leftover, results);
         }
+    }
+
+    /**
+     * Offers the live view a cut-out of one injected object in its first frame, ringed green when the detector found
+     * it as the right kind, amber when found as another kind or merged with a real object, and red when missed.
+     */
+    private static void offerInjectionPicture(RunPreviewSink pictures, Injection inj, InjectionOutcome outcome,
+                                              short[][] frame, int pass) {
+        if (frame == null) return;
+        boolean point = inj.sample.type.equals("point_flash");
+        double x = point ? inj.x : inj.x + inj.ux * inj.length / 2.0;
+        double y = point ? inj.y : inj.y + inj.uy * inj.length / 2.0;
+        double radius = point ? 10.0 : inj.length / 2.0 + 10.0;
+        Color color = switch (outcome) {
+            case RECOVERED -> TransientLivePictures.FOUND;
+            case MISSED -> TransientLivePictures.MISSED;
+            default -> TransientLivePictures.OTHER;
+        };
+        String kind = switch (inj.sample.type) {
+            case "meteor" -> "synthetic meteor";
+            case "satellite" -> "synthetic satellite track (first frame)";
+            default -> "synthetic point flash";
+        };
+        String result = switch (outcome) {
+            case RECOVERED -> "found";
+            case MERGED_WITH_REAL -> "found, merged with a real object";
+            case WRONG_KIND -> "found as another kind";
+            case MISSED -> "missed";
+        };
+        TransientLivePictures.offerRing(pictures, frame, x, y, radius, color, "Sensitivity pass " + pass + " · frame "
+                + (inj.firstFrame + 1) + " · " + kind + " at " + inj.sample.amplitudeKey + " sigma · " + result);
     }
 
     private static List<Integer> freeStarts(boolean[] used, int n, int occ) {
@@ -1232,7 +1275,7 @@ final class FixedCameraAutoTune {
     static TransientAutoTuneResult tuneFromNight(TransientInventory inventory, CameraScreeningResult screening,
                                                  List<CameraEvent> broadReal, List<CameraEvent> broadNull,
                                                  CameraSettings requested, TransientRequest request,
-                                                 Consumer<String> progress) throws IOException {
+                                                 TransientProgress progress) throws IOException {
         AutoTuneProfile level = request.autoTuneLevel;
         double pointTarget = request.autoTunePointTarget != null ? request.autoTunePointTarget : levelTarget(level);
         int total = inventory.frames.size();
@@ -1363,10 +1406,17 @@ final class FixedCameraAutoTune {
             eff.dottedTrailSigma = chosen.get("DOTTED_TRAIL");
             eff.pointFlashSigma = chosen.get("POINT_FLASH");
             eff.maxEventsPerFrame = Integer.MAX_VALUE;
+            int checkFrames = 0;
+            for (AcceptedBlock block : accepted) checkFrames += block.block.endFrame - block.block.startFrame + 1;
+            int checkedFrames = 0;
+            RunPreviewSink pictures = RunPreviewScope.currentSink();
+            progress.accept("Auto-Tune: checking " + accepted.size() + " sample block"
+                    + (accepted.size() == 1 ? "" : "s") + " at the chosen thresholds");
             for (AcceptedBlock block : accepted) {
                 int start = block.block.startFrame, end = block.block.endFrame;
                 List<short[][]> realPixels = new ArrayList<>();
                 for (int i = start; i <= end; i++) {
+                    checkCancelled();
                     realPixels.add(TransientImageReader.readGray(inventory.frames.get(i).pixelFile != null ? inventory.frames.get(i).pixelFile : inventory.frames.get(i).file));
                 }
                 CameraDetector det = new CameraDetector(screening, eff);
@@ -1375,6 +1425,10 @@ final class FixedCameraAutoTune {
                     TransientFrameInfo info = inventory.frames.get(start + i);
                     actual.addAll(det.accept(new CameraFrame(start + i, info.fileName, info.timestampMillis,
                             info.exposureMillis, realPixels.get(i))));
+                    progress.step(++checkedFrames, checkFrames);
+                    progress.refresh();
+                    TransientLivePictures.offerFrame(pictures, realPixels.get(i), "Auto-Tune check at the chosen"
+                            + " thresholds · frame " + (start + i + 1) + " of " + total);
                 }
                 actual.addAll(det.finish());
                 actual = filterEvents(actual, chosen, requested);
@@ -1431,7 +1485,7 @@ final class FixedCameraAutoTune {
     static TransientAutoTuneResult measureSensitivityFixed(TransientInventory inventory,
                                                            CameraScreeningResult screening,
                                                            CameraSettings requested, TransientRequest request,
-                                                           Consumer<String> progress) throws IOException {
+                                                           TransientProgress progress) throws IOException {
         int total = inventory.frames.size();
         boolean[] clean = new boolean[total];
         int cleanCount = 0, poorCount = 0;
