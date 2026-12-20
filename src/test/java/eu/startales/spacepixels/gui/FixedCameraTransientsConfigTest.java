@@ -7,6 +7,7 @@
  */
 package eu.startales.spacepixels.gui;
 
+import eu.startales.spacepixels.transients.SavedFramesFixture;
 import eu.startales.spacepixels.transients.TransientRequest;
 import io.github.ppissias.jtransient.engine.AutoTuneProfile;
 import io.github.ppissias.jtransient.fixedcamera.CameraSettings;
@@ -276,6 +277,56 @@ public class FixedCameraTransientsConfigTest {
         assertFalse(check.rawWillSkip);
         assertEquals(2, check.rawFileCount);
         assertTrue(check.excludedFileNames.contains("small.jpg"));
+    }
+
+    /**
+     * RAW files converted in an earlier run need no Siril: the check counts them, names their folder, decodes or
+     * skips only the rest, and refuses the folder of saved frames itself as the source.
+     */
+    @Test
+    public void rawFramesConvertedEarlierNeedNoSiril() throws Exception {
+        File source = temporary.newFolder("raw_saved");
+        File first = new File(source, "frame_1.NEF");
+        File second = new File(source, "frame_2.NEF");
+        writeRawHeader(first, 64, 48);
+        writeRawHeader(second, 64, 48);
+        File saved = SavedFramesFixture.save(source, new File[]{first, second}, new short[][][]{
+                SavedFramesFixture.flat(32, 24, 100), SavedFramesFixture.flat(32, 24, 100)});
+
+        FixedCameraTransientsConfig.Check all = new FixedCameraTransientsConfig(source, null, null, "",
+                new CameraSettings(), true, AutoTuneProfile.MEDIUM, null, true).check();
+        assertTrue(all.errors.toString(), all.ok());
+        assertEquals(2, all.savedRawCount);
+        assertEquals(0, all.rawToDecode);
+        assertFalse(all.rawWillSkip);
+        assertEquals(saved.getName(), all.savedFolderName);
+        assertTrue(all.rawMessage, all.rawMessage.startsWith("All 2 camera RAW frames were converted in an earlier run ("
+                + saved.getName() + "); none needs decoding."));
+
+        writeRawHeader(new File(source, "frame_3.NEF"), 64, 48);
+        FixedCameraTransientsConfig.Check noSiril = new FixedCameraTransientsConfig(source, null, null, "",
+                new CameraSettings(), true, AutoTuneProfile.MEDIUM, null, true).check();
+        assertTrue(noSiril.errors.toString(), noSiril.ok());
+        assertEquals(1, noSiril.rawToDecode);
+        assertTrue(noSiril.rawWillSkip);
+        assertTrue(noSiril.rawMessage, noSiril.rawMessage.contains("2 of 3 camera RAW frames were converted"));
+        assertTrue(noSiril.rawMessage, noSiril.rawMessage.contains("the other 1 will be skipped"));
+
+        File siril = temporary.newFile("siril-cli.exe");
+        writeText(siril, "x");
+        FixedCameraTransientsConfig saving = new FixedCameraTransientsConfig(source, null, null,
+                siril.getAbsolutePath(), new CameraSettings(), true, AutoTuneProfile.MEDIUM, null, true, false, true);
+        FixedCameraTransientsConfig.Check withSiril = saving.check();
+        assertFalse(withSiril.rawWillSkip);
+        assertTrue(withSiril.rawMessage, withSiril.rawMessage.contains(
+                "Siril will decode the other 1 and save them in the source folder (about 1 MB)."));
+        assertTrue(saving.toRequest(temporary.newFolder("out")).saveConvertedFrames);
+
+        FixedCameraTransientsConfig.Check wrongFolder = new FixedCameraTransientsConfig(saved, null, null, "",
+                new CameraSettings(), true, AutoTuneProfile.MEDIUM, null, true).check();
+        assertFalse(wrongFolder.ok());
+        assertTrue(wrongFolder.errors.toString(), wrongFolder.errors.get(0).contains(
+                "converted by an earlier fixed-camera run; choose the folder with the RAW files"));
     }
 
     @Test

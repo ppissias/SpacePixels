@@ -50,6 +50,7 @@ final class TransientSteps {
      * @param sirilExecutablePath Siril CLI for camera RAW files or null
      * @param keepRawCache true to keep the RAW mono cache
      * @param measureSensitivity true to measure injected sensitivity
+     * @param saveConvertedFrames true to save decoded RAW frames in the folder for later runs
      * @param document command result document to fill
      * @param log progress stream
      * @return exit code
@@ -60,13 +61,13 @@ final class TransientSteps {
                    Double autoTunePointTarget, boolean overrideStreakSigma, boolean overrideStreakTrackSigma,
                    boolean overrideDottedTrailSigma, boolean overridePointFlashSigma,
                    String sirilExecutablePath, boolean keepRawCache, boolean measureSensitivity,
-                   Map<String, Object> document, PrintStream log) throws Exception {
+                   boolean saveConvertedFrames, Map<String, Object> document, PrintStream log) throws Exception {
         TransientRunResult result;
         try {
             TransientRequest request = new TransientRequest(folder, output, exclude, screenOnly, clockOffsetSeconds,
                     again, settings, autoTuneLevel, autoTunePointTarget, overrideStreakSigma,
                     overrideStreakTrackSigma, overrideDottedTrailSigma, overridePointFlashSigma,
-                    sirilExecutablePath, keepRawCache, measureSensitivity);
+                    sirilExecutablePath, keepRawCache, measureSensitivity, null, saveConvertedFrames);
             result = TransientsService.run(request, log::println);
         } catch (IllegalArgumentException invalid) {
             throw new CliException(CliException.INVALID_INPUT, invalid.getMessage());

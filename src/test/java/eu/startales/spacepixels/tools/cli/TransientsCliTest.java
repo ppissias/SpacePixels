@@ -9,6 +9,7 @@ package eu.startales.spacepixels.tools.cli;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import eu.startales.spacepixels.transients.SavedFramesFixture;
 import eu.startales.spacepixels.transients.SyntheticFixedCameraFolder;
 import org.junit.Rule;
 import org.junit.Test;
@@ -71,6 +72,23 @@ public class TransientsCliTest {
     }
 
     /** Detection kind options change the output and their defaults are recorded. */
+    /** RAW frames converted in an earlier run are used without Siril; their folder is refused as the source. */
+    @Test public void transientsUsesSavedConvertedFrames() throws Exception {
+        File images = temporary.newFolder("saved_images");
+        SyntheticFixedCameraFolder.write(images, true);
+        File source = temporary.newFolder("saved_raw");
+        File saved = SavedFramesFixture.saveFromImages(images, source);
+        Run run = run("transients", source.getPath(), "--output", temporary.newFolder("saved_out").getPath(),
+                "--no-sensitivity", "--save-converted-frames");
+        assertEquals(run.log + run.json, 0, run.exitCode);
+        assertEquals("complete", run.json.get("status").getAsString());
+        assertTrue(run.log, run.log.contains("converted in an earlier run, in " + saved.getName()));
+
+        Run refused = run("transients", saved.getPath(), "--no-sensitivity");
+        assertEquals(refused.log + refused.json, CliException.INVALID_INPUT, refused.exitCode);
+        assertTrue(refused.log + refused.json, (refused.log + refused.json).contains("converted by an earlier"));
+    }
+
     @Test public void transientsKindAndThresholdOptions() throws Exception {
         File folder = temporary.newFolder("option_frames");
         SyntheticFixedCameraFolder.write(folder, true);

@@ -96,7 +96,19 @@ final class FixedCameraTransientsDialog extends JDialog {
             "Siril decodes camera RAW files (CR2, CR3, NEF, NRW, ARW, DNG, ORF, RW2, PEF, RAF, SRW) into a private"
             + " half-size monochrome cache inside the output folder. The original files are not changed.<br><br>Without"
             + " a path, RAW files are skipped and only standard images are analysed; when only RAW files remain, the run"
-            + " is refused. The path is saved as the application's Siril path when you run.";
+            + " is refused. The path is saved as the application's Siril path when you run.<br><br>To keep the decoded"
+            + " frames for later runs, tick <b>Save converted RAW frames for future runs</b>.";
+    private static final String SAVE_TIP =
+            "Keep the frames Siril decodes in a prepared_<date>_<time> folder inside the source folder, so later runs"
+            + " on this folder skip the decoding.";
+    private static final String SAVE_INFO =
+            "Decoding camera RAW with Siril can take longer than the analysis itself. With this option the decoded"
+            + " half-size monochrome frames are saved in a prepared_&lt;date&gt;_&lt;time&gt; folder inside the source"
+            + " folder, two bytes per pixel (about 9 MB a frame for an 18-megapixel camera). The original RAW files are"
+            + " not changed.<br><br>Every later run on this folder uses the saved frame of each RAW file whose size and"
+            + " date are unchanged, with or without this option and even without a Siril path, and decodes only the"
+            + " rest. The frames are recorded after each batch of 25, so a cancelled run keeps the batches it finished."
+            + "<br><br>Delete the prepared folder to free the space; the next run then decodes again.";
     private static final String STREAKS_TIP = "Single-frame streaks, such as meteors. On by default at 6 sigma.";
     private static final String STREAKS_INFO =
             "Streaks are line-like events that appear in one frame only, such as meteors. They must be at least the"
@@ -140,6 +152,8 @@ final class FixedCameraTransientsDialog extends JDialog {
     private final JCheckBox autoTuneBox = new JCheckBox("Auto-Tune levels");
     private final JComboBox<AutoTuneProfile> levelBox = new JComboBox<>();
     private final JCheckBox sensitivityBox = new JCheckBox("Measure detection sensitivity (+~10 min)");
+    private final JCheckBox saveFramesBox = new JCheckBox("Save converted RAW frames for future runs");
+    private final JPanel savePanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 2, 0));
     private final JLabel rawLabel = new JLabel(" ");
     private final JLabel checkLabel = new JLabel(" ");
     private final JLabel customLabel = new JLabel(" ");
@@ -248,6 +262,14 @@ final class FixedCameraTransientsDialog extends JDialog {
         rawLabel.setForeground(new Color(0xB35F00));
         rawLabel.setToolTipText("Camera RAW files found in the source folder and whether Siril will decode them.");
         addRow(form, row++, "", rawLabel);
+        saveFramesBox.setName("fixedCamera.saveConvertedFrames");
+        saveFramesBox.setToolTipText(SAVE_TIP);
+        savePanel.setOpaque(false);
+        savePanel.setVisible(false);
+        savePanel.add(saveFramesBox);
+        savePanel.add(infoIcon("fixedCamera.info.saveConvertedFrames", "Save converted RAW frames", SAVE_TIP,
+                SAVE_INFO));
+        addRow(form, row++, "", savePanel);
 
         JPanel moreToggleRow = new JPanel(new BorderLayout());
         moreButton.setToolTipText("Show or hide the detection kinds, thresholds, minimum streak length and point-flash target.");
@@ -298,7 +320,8 @@ final class FixedCameraTransientsDialog extends JDialog {
         sourceField.getDocument().addDocumentListener(changed);
         excludeField.getDocument().addDocumentListener(changed);
         sirilField.getDocument().addDocumentListener(changed);
-        for (JCheckBox box : new JCheckBox[]{autoTuneBox, sensitivityBox, streaksBox, tracksBox, dottedBox, pointsBox}) {
+        for (JCheckBox box : new JCheckBox[]{autoTuneBox, sensitivityBox, saveFramesBox, streaksBox, tracksBox,
+                dottedBox, pointsBox}) {
             box.addActionListener(e -> settingsChanged());
         }
         useLargestSetBox.addActionListener(e -> settingsChanged());
@@ -499,6 +522,7 @@ final class FixedCameraTransientsDialog extends JDialog {
         levelBox.setSelectedItem(level);
         levelBox.setEnabled(autoTuneBox.isSelected());
         sensitivityBox.setSelected(prefs.getBoolean("fixedCamera.sensitivity", true));
+        saveFramesBox.setSelected(prefs.getBoolean("fixedCamera.saveConvertedFrames", false));
         CameraSettings saved = new CameraSettings();
         saved.streaksEnabled = prefs.getBoolean("fixedCamera.streaks", saved.streaksEnabled);
         saved.streakTracksEnabled = prefs.getBoolean("fixedCamera.tracks", saved.streakTracksEnabled);
@@ -529,6 +553,7 @@ final class FixedCameraTransientsDialog extends JDialog {
         prefs.put("fixedCamera.level", levelBox.getSelectedItem() == null ? FixedCameraTransientsConfig.DEFAULT_LEVEL.name()
                 : ((AutoTuneProfile) levelBox.getSelectedItem()).name());
         prefs.putBoolean("fixedCamera.sensitivity", sensitivityBox.isSelected());
+        prefs.putBoolean("fixedCamera.saveConvertedFrames", saveFramesBox.isSelected());
         prefs.putBoolean("fixedCamera.streaks", streaksBox.isSelected());
         prefs.putBoolean("fixedCamera.tracks", tracksBox.isSelected());
         prefs.putBoolean("fixedCamera.dotted", dottedBox.isSelected());
@@ -577,7 +602,7 @@ final class FixedCameraTransientsDialog extends JDialog {
         AutoTuneProfile level = (AutoTuneProfile) levelBox.getSelectedItem();
         return new FixedCameraTransientsConfig(source, output, exclude, sirilField.getText(), currentSettings(),
                 autoTuneBox.isSelected(), level, target > 0 ? target : null, sensitivityBox.isSelected(),
-                useLargestSetBox.isSelected());
+                useLargestSetBox.isSelected(), saveFramesBox.isSelected());
     }
 
     private void fieldsChanged() {
@@ -661,14 +686,15 @@ final class FixedCameraTransientsDialog extends JDialog {
 
     private void applyCheck(FixedCameraTransientsConfig.Check check) {
         if (check.rawFilesPresent) {
-            rawLabel.setText(check.rawWillSkip
-                    ? "<html>" + check.rawFileCount + " camera RAW file(s) found: they will be skipped unless the Siril path is set.</html>"
-                    : "<html>" + check.rawFileCount + " camera RAW file(s) will be decoded with Siril.</html>");
+            rawLabel.setText(UiStyle.htmlWrappedTo(480, esc(check.rawMessage)));
             rawLabel.setVisible(true);
         } else {
             rawLabel.setText(" ");
             rawLabel.setVisible(false);
         }
+        // Saving is offered for a folder with RAW files, and matters only when Siril has frames to decode.
+        savePanel.setVisible(check.rawFilesPresent);
+        saveFramesBox.setEnabled(check.rawToDecode > 0 && !check.rawWillSkip);
         boolean mixed = check.largestSet != null && !check.mixedSets.isEmpty();
         if (mixed) {
             int excluded = 0;
@@ -688,7 +714,7 @@ final class FixedCameraTransientsDialog extends JDialog {
         showLargestSetChoice(mixed);
         String error = check.errors.isEmpty() ? null : check.errors.get(0);
         String warning = null;
-        for (String w : check.warnings) if (!w.contains("RAW file")) { warning = w; break; }
+        for (String w : check.warnings) if (!w.equals(check.rawMessage)) { warning = w; break; }
         if (error != null) {
             checkLabel.setText(UiStyle.htmlWrappedTo(480, "<b>" + esc(error) + "</b>"));
             checkLabel.setForeground(new Color(0xB00020));

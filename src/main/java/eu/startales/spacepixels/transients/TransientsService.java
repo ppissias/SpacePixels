@@ -79,6 +79,9 @@ public final class TransientsService {
      */
     public static TransientRunResult run(TransientRequest request, TransientProgress progress) throws IOException {
         if (request == null) throw new IllegalArgumentException("request must not be null");
+        if (TransientPreparedFrames.isSavedFramesFolder(request.folder)) {
+            throw new IllegalArgumentException(savedFramesFolderMessage(request.folder));
+        }
         if (progress == null) progress = TransientProgress.lines(null);
         long tAll = System.currentTimeMillis();
         File outputDir;
@@ -106,21 +109,43 @@ public final class TransientsService {
         } catch (IOException invalidSiril) {
             throw new IllegalArgumentException("Siril is not usable for camera RAW decoding: " + invalidSiril.getMessage());
         }
-        String rawLabel = rawDecoder == null ? null : "Siril "
-                + rawDecoder.version.replaceFirst("(?i)^siril\\s*", "") + " camera raw";
-        TransientInventory inventory = TransientInventory.scan(request.folder, rawDecoder, rawLabel,
-                request.excludedFileNames);
+        TransientPreparedFrames savedFrames = TransientPreparedFrames.find(request.folder);
+        TransientInventory inventory = TransientInventory.scan(request.folder, rawDecoder,
+                rawDecoder == null ? null : rawLabel(rawDecoder.version), request.excludedFileNames, savedFrames);
+        int reused = rawFrameCount(inventory, true);
+        int toDecode = rawDecoder == null ? 0 : rawFrameCount(inventory, false);
+        inventory = inventory.withRawDecoder(rawDescription(rawDecoder, inventory, savedFrames, reused, toDecode));
         progress(progress, "Found " + inventory.frames.size() + " frames ("
                 + String.join(", ", inventory.formats) + ")"
-                + (rawDecoder == null ? "" : "; camera RAW decoded with Siril " + rawDecoder.version));
+                + (reused == 0 ? "" : "; " + reused + " camera RAW frame" + (reused == 1 ? "" : "s")
+                        + " converted in an earlier run, in " + savedFrames.folder().getName())
+                + (toDecode == 0 ? "" : "; camera RAW decoded with Siril " + rawDecoder.version));
         // Refuse clearly mixed header sizes before spending time on RAW conversion; the exact
         // decoded-size check runs again below because RAW header sizes can differ slightly.
         requireUniformFrameSize(inventory, true);
-        progress.plan(plan(inventory, request, rawDecoder == null ? 0 : rawFrameCount(inventory)));
-        if (rawDecoder != null) {
+        // Frames converted earlier take their exact size now, as decoded frames do, for the exact check below.
+        for (TransientFrameInfo frame : inventory.frames) {
+            TransientPreparedFrames.Saved saved = TransientRawSupport.needsDecoding(frame) ? null
+                    : savedFrames.lookup(frame.file);
+            if (saved != null) {
+                frame.width = saved.width();
+                frame.height = saved.height();
+            }
+        }
+        progress.plan(plan(inventory, request, toDecode));
+        if (toDecode > 0) {
             checkCancelled();
+            TransientPreparedFrames.Writer saveTo = null;
+            if (request.saveConvertedFrames) {
+                try {
+                    saveTo = TransientPreparedFrames.writer(request.folder);
+                } catch (IOException notWritable) {
+                    throw new IOException("Cannot save the converted frames in " + request.folder + ": "
+                            + notWritable.getMessage(), notWritable);
+                }
+            }
             Map<Integer, String> failedRaw = new java.util.LinkedHashMap<>();
-            TransientRawSupport.convertAll(inventory, outputDir, rawDecoder, progress, failedRaw);
+            TransientRawSupport.convertAll(inventory, outputDir, rawDecoder, saveTo, progress, failedRaw);
             if (!failedRaw.isEmpty()) inventory = inventory.without(failedRaw);
         }
         requireUniformFrameSize(inventory, false);
@@ -412,13 +437,58 @@ public final class TransientsService {
         return plan;
     }
 
-    /** Camera RAW frames in the inventory. */
-    private static int rawFrameCount(TransientInventory inventory) {
+    /** Camera RAW frames in the inventory that already have decoded pixels ({@code converted}) or still need them. */
+    static int rawFrameCount(TransientInventory inventory, boolean converted) {
         int count = 0;
         for (TransientFrameInfo frame : inventory.frames) {
-            if (TransientRawSupport.isRaw(TransientInventory.extension(frame.file))) count++;
+            if (TransientRawSupport.isRaw(TransientInventory.extension(frame.file))
+                    && TransientRawSupport.needsDecoding(frame) != converted) {
+                count++;
+            }
         }
         return count;
+    }
+
+    /**
+     * Why a folder of frames saved by an earlier run cannot be the source: the run needs the folder holding the
+     * original frames, which also holds this one.
+     *
+     * @param folder the chosen folder
+     * @return the message
+     */
+    public static String savedFramesFolderMessage(File folder) {
+        File parent = folder.getAbsoluteFile().getParentFile();
+        return "This folder holds camera RAW frames converted by an earlier fixed-camera run; choose the folder with the"
+                + " RAW files" + (parent == null ? "" : ", " + parent) + ".";
+    }
+
+    /** The report's name for a Siril version, such as "Siril 1.4.4 camera raw". */
+    private static String rawLabel(String sirilVersion) {
+        String version = sirilVersion == null ? "" : sirilVersion.replaceFirst("(?i)^siril\\s*", "");
+        return "Siril " + (version.isBlank() ? "" : version + " ") + "camera raw";
+    }
+
+    /**
+     * How the run's camera RAW frames were decoded, for the report: by this run's Siril, by an earlier run's, or
+     * both; null without RAW frames.
+     */
+    private static String rawDescription(TransientRawSupport.Decoder decoder, TransientInventory inventory,
+                                         TransientPreparedFrames saved, int reused, int toDecode) {
+        if (reused == 0) return toDecode == 0 && decoder == null ? null : inventory.rawDecoder;
+        String earlier = null;
+        for (TransientFrameInfo frame : inventory.frames) {
+            TransientPreparedFrames.Saved savedFrame = TransientRawSupport.needsDecoding(frame) ? null
+                    : saved.lookup(frame.file);
+            if (savedFrame != null) {
+                earlier = rawLabel(savedFrame.decoder());
+                break;
+            }
+        }
+        String reusedText = reused + " frame" + (reused == 1 ? "" : "s") + " converted in an earlier run ("
+                + saved.folder().getName() + ")";
+        if (toDecode == 0) return earlier + ", " + reusedText;
+        String now = rawLabel(decoder.version);
+        return now + "; " + reusedText + (earlier == null || earlier.equals(now) ? "" : " by " + earlier);
     }
 
     /** Throws when the current thread is interrupted or cancelled through JTransient's scope. */

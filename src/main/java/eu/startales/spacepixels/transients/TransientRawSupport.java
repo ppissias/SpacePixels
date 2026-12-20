@@ -61,6 +61,15 @@ final class TransientRawSupport {
         return RAW_EXTENSIONS.contains(extension == null ? "" : extension.toLowerCase(Locale.ROOT));
     }
 
+    /**
+     * True for a camera RAW frame whose pixels are not decoded yet: its pixel file is still the RAW file itself,
+     * not a decoded frame from this run's cache or an earlier run's saved frames.
+     */
+    static boolean needsDecoding(TransientFrameInfo frame) {
+        return isRaw(TransientInventory.extension(frame.file))
+                && (frame.pixelFile == null || frame.pixelFile.equals(frame.file));
+    }
+
     /** Resolved Siril executable and version; null when no RAW decoding is configured. */
     static final class Decoder {
         final Path executable;
@@ -118,19 +127,29 @@ final class TransientRawSupport {
     }
 
     /**
-     * Converts all RAW frames of the inventory into half-size mono caches under the output folder. The run's
-     * cancellation stops the Siril batch under way; the bar moves with each frame Siril saves, and the live view is
-     * offered the decoded frames.
+     * Converts the RAW frames of the inventory that have no decoded frame yet into half-size mono frames: into a
+     * cache under the output folder, or with {@code saved} into the source folder's saved frames, whose manifest is
+     * rewritten after each Siril batch. The run's cancellation stops the Siril batch under way; the bar moves with
+     * each frame Siril saves, and the live view is offered the decoded frames.
+     *
+     * @param inventory the run's frames; each decoded frame gets its pixel file and exact size
+     * @param outputDir the run's output folder, for the cache and Siril's work folder
+     * @param decoder Siril
+     * @param saved where to save the frames for later runs, or null to cache them for this run only
+     * @param progress the run's progress
+     * @param failed receives the index and reason of each frame that could not be decoded
+     * @throws IOException when Siril cannot run or decodes nothing in a batch, or the drive is too full
      */
-    static void convertAll(TransientInventory inventory, File outputDir, Decoder decoder, TransientProgress progress,
+    static void convertAll(TransientInventory inventory, File outputDir, Decoder decoder,
+                           TransientPreparedFrames.Writer saved, TransientProgress progress,
                            Map<Integer, String> failed) throws IOException {
         List<TransientFrameInfo> raws = new ArrayList<>();
         for (TransientFrameInfo f : inventory.frames) {
-            if (isRaw(TransientInventory.extension(f.file))) raws.add(f);
+            if (needsDecoding(f)) raws.add(f);
         }
         if (raws.isEmpty()) return;
         if (decoder == null) throw new IOException("RAW decoding needs a configured Siril installation.");
-        File cacheDir = new File(outputDir, "raw_cache");
+        File cacheDir = saved != null ? saved.folder() : new File(outputDir, "raw_cache");
         Files.createDirectories(cacheDir.toPath());
         File workRoot = new File(outputDir, "raw_work");
         Files.createDirectories(workRoot.toPath());
@@ -143,26 +162,20 @@ final class TransientRawSupport {
         TransientFrameInfo firstRaw = raws.get(0);
         long batchFitsEstimate = (long) Math.min(BATCH_SIZE, raws.size())
                 * Math.max(0, firstRaw.width) * 2L * Math.max(0, firstRaw.height) * 2L * 2L;
-        long estimate = cacheEstimate + batchFitsEstimate;
-        long usable = outputDir.getUsableSpace();
-        if (sizesKnown && usable > 0 && usable < estimate) {
-            throw new IOException("Not enough free space in the output drive for RAW decoding: need about "
-                    + (estimate / (1024L * 1024L)) + " MB (cache " + (cacheEstimate / (1024L * 1024L))
-                    + " MB plus one batch of FITS " + (batchFitsEstimate / (1024L * 1024L)) + " MB), "
-                    + "available " + (usable / (1024L * 1024L)) + " MB.");
-        }
+        if (sizesKnown) requireSpace(cacheDir, outputDir, cacheEstimate, batchFitsEstimate, saved != null);
         long t0 = System.currentTimeMillis();
         long cacheBytes = 0;
         CancellationToken cancellation = CancellationScope.current();
         RunPreviewSink pictures = RunPreviewScope.currentSink();
         progress.begin(TransientProgress.Stage.DECODE);
-        progress.accept("Decoding " + raws.size() + " camera RAW frames with Siril " + decoder.version);
+        progress.accept("Decoding " + raws.size() + " camera RAW frames with Siril " + decoder.version
+                + (saved == null ? "" : "; saving them in " + saved.folder().getName() + " for later runs"));
         try {
         for (int base = 0; base < raws.size(); base += BATCH_SIZE) {
             CancellationScope.check();
             int end = Math.min(raws.size(), base + BATCH_SIZE);
             int batchStart = base;
-            int[] saved = {0};
+            int[] sirilSaved = {0};
             Path work = workRoot.toPath().resolve(String.format(Locale.ROOT, "batch_%04d", base));
             deleteTree(work);
             Files.createDirectories(work);
@@ -192,10 +205,10 @@ final class TransientRawSupport {
                                 // Siril logs "Saving FITS: file out_0003.fit, ..." once per decoded frame.
                                 int from = 0;
                                 while ((from = text.indexOf("Saving FITS", from)) >= 0) {
-                                    saved[0]++;
+                                    sirilSaved[0]++;
                                     from += 11;
                                 }
-                                progress.step(batchStart + saved[0], raws.size());
+                                progress.step(batchStart + sirilSaved[0], raws.size());
                                 progress.refresh();
                             });
                 } catch (InterruptedException interrupted) {
@@ -215,8 +228,10 @@ final class TransientRawSupport {
                         }
                         if (!Files.isRegularFile(fit)) throw new IOException("Siril produced no output");
                         short[][] mono = readMonoFits(fit.toFile());
-                        File cache = new File(cacheDir, String.format(Locale.ROOT, "frame_%05d.mono16", info.index));
+                        File cache = saved != null ? saved.frameFile(info.file)
+                                : new File(cacheDir, String.format(Locale.ROOT, "frame_%05d.mono16", info.index));
                         writeMonoCache(cache, mono);
+                        if (saved != null) saved.add(info.file, mono[0].length, mono.length, decoder.version);
                         cacheBytes += (long) mono.length * mono[0].length * 2L;
                         info.pixelFile = cache;
                         info.width = mono[0].length;
@@ -228,6 +243,8 @@ final class TransientRawSupport {
                         failed.put(info.index, "camera raw: " + failure.getMessage());
                     }
                 }
+                // Record the batch at once, so that a later cancel keeps it for the next run.
+                if (saved != null) saved.publish();
                 if (batchOk == 0) {
                     throw new IOException("Siril RAW conversion produced no readable frame in batch " + base + ": "
                             + result.output());
@@ -243,16 +260,9 @@ final class TransientRawSupport {
                         }
                     }
                     if (w > 0 && h > 0) {
-                        long allCache = (long) raws.size() * w * h * 2L;
+                        long allCache = (long) (raws.size() - end) * w * h * 2L;
                         long fitsBatch = (long) Math.min(BATCH_SIZE, raws.size()) * (w * 2L) * (h * 2L) * 2L;
-                        long need = allCache + fitsBatch;
-                        long free = outputDir.getUsableSpace();
-                        if (free > 0 && free < need) {
-                            throw new IOException("Not enough free space in the output drive for RAW decoding: need about "
-                                    + (need / (1024L * 1024L)) + " MB (cache " + (allCache / (1024L * 1024L))
-                                    + " MB plus one batch of FITS " + (fitsBatch / (1024L * 1024L)) + " MB), "
-                                    + "available " + (free / (1024L * 1024L)) + " MB.");
-                        }
+                        requireSpace(cacheDir, outputDir, allCache, fitsBatch, saved != null);
                         sizesKnown = true;
                     }
                 }
@@ -266,6 +276,46 @@ final class TransientRawSupport {
         }
         } finally {
             deleteWorkFolder(workRoot.toPath());
+            if (saved != null) saved.discardIfEmpty();
+        }
+    }
+
+    /**
+     * Refuses to decode when a drive lacks the space for the decoded frames still to come and one batch of Siril's
+     * FITS output; the two may lie on different drives when the frames are saved in the source folder.
+     */
+    private static void requireSpace(File frameDir, File workDir, long frameBytes, long batchBytes, boolean saving)
+            throws IOException {
+        long mb = 1024L * 1024L;
+        long workFree = workDir.getUsableSpace();
+        String frames = saving ? "saved frames " : "cache ";
+        if (sameDrive(frameDir, workDir)) {
+            long need = frameBytes + batchBytes;
+            if (workFree > 0 && workFree < need) {
+                throw new IOException("Not enough free space in the " + (saving ? "source folder's drive" : "output drive")
+                        + " for RAW decoding: need about " + (need / mb) + " MB (" + frames + (frameBytes / mb)
+                        + " MB plus one batch of FITS " + (batchBytes / mb) + " MB), available " + (workFree / mb)
+                        + " MB.");
+            }
+            return;
+        }
+        long frameFree = frameDir.getUsableSpace();
+        if (frameFree > 0 && frameFree < frameBytes) {
+            throw new IOException("Not enough free space in the source folder's drive to save the converted frames: "
+                    + "need about " + (frameBytes / mb) + " MB, available " + (frameFree / mb) + " MB.");
+        }
+        if (workFree > 0 && workFree < batchBytes) {
+            throw new IOException("Not enough free space in the output drive for one batch of Siril FITS: need about "
+                    + (batchBytes / mb) + " MB, available " + (workFree / mb) + " MB.");
+        }
+    }
+
+    /** True when two folders lie on the same drive, or when that cannot be told. */
+    private static boolean sameDrive(File a, File b) {
+        try {
+            return Files.getFileStore(a.toPath()).equals(Files.getFileStore(b.toPath()));
+        } catch (IOException | RuntimeException unknown) {
+            return true;
         }
     }
 
@@ -301,7 +351,8 @@ final class TransientRawSupport {
         }
     }
 
-    private static void writeMonoCache(File file, short[][] mono) throws IOException {
+    /** Writes a half-size mono frame in the cache format that {@link #readMonoCache(File)} reads. */
+    static void writeMonoCache(File file, short[][] mono) throws IOException {
         try (DataOutputStream out = new DataOutputStream(new BufferedOutputStream(new FileOutputStream(file)))) {
             out.writeBytes("SPMONO16");
             out.writeInt(mono[0].length);

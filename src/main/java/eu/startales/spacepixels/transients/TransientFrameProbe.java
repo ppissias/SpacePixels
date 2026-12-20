@@ -19,6 +19,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /** Reads frame pixel sizes from headers without decoding pixels. */
 public final class TransientFrameProbe {
@@ -41,6 +42,36 @@ public final class TransientFrameProbe {
     }
 
     private TransientFrameProbe() {
+    }
+
+    /**
+     * Camera RAW frames of a folder that an earlier run converted and saved, and that still match their RAW files.
+     *
+     * @param rawNames the names of the RAW files with a saved frame
+     * @param folderName the newest folder they come from, or null when there are none
+     */
+    public record SavedFrames(Set<String> rawNames, String folderName) {
+    }
+
+    /**
+     * Finds the camera RAW frames of a source folder that an earlier run converted and saved.
+     *
+     * @param folder source folder
+     * @return the saved frames that still match their RAW files
+     */
+    public static SavedFrames savedFrames(File folder) {
+        TransientPreparedFrames saved = TransientPreparedFrames.find(folder);
+        return new SavedFrames(saved.rawNames(), saved.folder() == null ? null : saved.folder().getName());
+    }
+
+    /**
+     * Whether a folder holds frames saved by an earlier fixed-camera run, rather than original frames.
+     *
+     * @param folder chosen folder
+     * @return true for a folder of saved frames
+     */
+    public static boolean isSavedFramesFolder(File folder) {
+        return TransientPreparedFrames.isSavedFramesFolder(folder);
     }
 
     /**

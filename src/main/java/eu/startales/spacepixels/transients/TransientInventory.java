@@ -135,6 +135,26 @@ public final class TransientInventory {
      */
     static TransientInventory scan(File folder, TransientRawSupport.Decoder rawDecoder, String rawDecoderText,
                                    Set<String> excludedFileNames) throws IOException {
+        return scan(folder, rawDecoder, rawDecoderText, excludedFileNames, TransientPreparedFrames.none());
+    }
+
+    /**
+     * Scans a folder like {@link #scan(File, TransientRawSupport.Decoder, String, Set)}, taking camera RAW frames
+     * converted in an earlier run from {@code saved}: such a frame is kept even without a decoder and reads its
+     * pixels from the saved frame. Like a RAW frame still to decode, it has its approximate header size.
+     *
+     * @param folder folder to scan
+     * @param rawDecoder RAW decoder, or null when RAW files without a saved frame are skipped
+     * @param rawDecoderText decoder description, or null
+     * @param excludedFileNames file names in the folder to leave out, or null for none
+     * @param saved frames converted in earlier runs, or null for none
+     * @return inventory
+     * @throws IOException when the folder cannot be listed
+     * @throws IllegalArgumentException when the folder is missing, not a directory or has no readable frames
+     */
+    static TransientInventory scan(File folder, TransientRawSupport.Decoder rawDecoder, String rawDecoderText,
+                                   Set<String> excludedFileNames, TransientPreparedFrames saved) throws IOException {
+        TransientPreparedFrames converted = saved == null ? TransientPreparedFrames.none() : saved;
         if (folder == null || !folder.isDirectory()) {
             throw new IllegalArgumentException("Fixed-camera folder not found: " + folder);
         }
@@ -158,7 +178,8 @@ public final class TransientInventory {
             }
             String ext = extension(file);
             boolean isRaw = TransientRawSupport.isRaw(ext);
-            if (isRaw && rawDecoder == null) {
+            TransientPreparedFrames.Saved savedFrame = isRaw ? converted.lookup(file) : null;
+            if (isRaw && rawDecoder == null && savedFrame == null) {
                 skipped.add(file.getName() + " (camera raw: configure Siril to decode RAW files)");
                 continue;
             }
@@ -170,7 +191,9 @@ public final class TransientInventory {
             String exposureSource = null;
             if (isRaw) {
                 ExifReader.Metadata exif = ExifReader.readRaw(file);
-                // Header dimensions are optional: Siril's decoded FITS supplies the exact size later.
+                // Header dimensions are optional: Siril's decoded FITS supplies the exact size later. A frame
+                // converted in an earlier run also keeps its header size here, so that the early check compares it
+                // with the frames still to decode; the run takes its exact size after that check.
                 width = exif.width > 0 ? exif.width / 2 : 0;
                 height = exif.height > 0 ? exif.height / 2 : 0;
                 if (exif.timestampMillis != null) {
@@ -227,11 +250,21 @@ public final class TransientInventory {
         List<TransientFrameInfo> frames = new ArrayList<>(raw.size());
         for (int i = 0; i < raw.size(); i++) {
             TransientFrameInfo f = raw.get(i);
-            frames.add(new TransientFrameInfo(i, f.file, f.format, f.width, f.height, f.timestampMillis,
-                    f.fromCameraClock, f.timeSource, f.exposureMillis, f.exposureSource));
+            TransientFrameInfo frame = new TransientFrameInfo(i, f.file, f.format, f.width, f.height,
+                    f.timestampMillis, f.fromCameraClock, f.timeSource, f.exposureMillis, f.exposureSource);
+            TransientPreparedFrames.Saved savedFrame = TransientRawSupport.isRaw(extension(f.file))
+                    ? converted.lookup(f.file) : null;
+            if (savedFrame != null) frame.pixelFile = savedFrame.frame();
+            frames.add(frame);
         }
         List<String> formatList = new ArrayList<>(formats);
         return new TransientInventory(folder, frames, skipped, formatList, rawDecoderText);
+    }
+
+    /** The same frames with another camera RAW decoder description. */
+    TransientInventory withRawDecoder(String description) {
+        return new TransientInventory(folder, new ArrayList<>(frames), new ArrayList<>(skippedFiles), formats,
+                description);
     }
 
     TransientInventory without(java.util.Map<Integer, String> failed) {

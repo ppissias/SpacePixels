@@ -250,7 +250,7 @@ final class Help {
             case "transients": return """
                     transients <folder> [--output <dir>] [--exclude <excluded_areas.json>] [--screen-only]
                                [--clock-offset <+HH:MM|-HH:MM>] [--again] [--siril <siril-cli>]
-                               [--keep-raw-cache] [--no-sensitivity]
+                               [--keep-raw-cache] [--save-converted-frames] [--no-sensitivity]
                                [--auto-tune off|low|medium|high|maximum]
                                [--auto-tune-point-target <events/hour>]
                                [--streaks on|off] [--streak-sigma <sigma>]
@@ -264,7 +264,11 @@ final class Help {
                       and point flashes. Writes transient_report.html, transients.json, suggested_excluded_areas.json
                       and the pictures they reference into a new transients_<date>_<time> folder inside <folder>, or
                       into --output <dir>.
-                      Frames are only read, never written. --screen-only stops after screening. --exclude takes
+                      Frames are only read, never changed. Camera RAW files are decoded with Siril (--siril or the
+                      saved Siril path); --save-converted-frames saves the decoded frames in a
+                      prepared_<date>_<time> folder inside <folder>, and every later run on <folder> uses them for
+                      RAW files whose size and time are unchanged, even without Siril. --screen-only stops after
+                      screening. --exclude takes
                       rectangles from an existing excluded_areas.json file. suggested_excluded_areas.json lists boxes
                       around persistent null-event places as suggestions only (never applied); review them before
                       using them with --exclude, because a persistent cloud bank can repeat in one place too.

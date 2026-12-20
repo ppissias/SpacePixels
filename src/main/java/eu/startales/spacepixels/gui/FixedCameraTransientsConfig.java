@@ -11,6 +11,7 @@ import eu.startales.spacepixels.transients.TransientExcludedAreas;
 import eu.startales.spacepixels.transients.TransientFrameProbe;
 import eu.startales.spacepixels.transients.TransientInventory;
 import eu.startales.spacepixels.transients.TransientRequest;
+import eu.startales.spacepixels.transients.TransientsService;
 import io.github.ppissias.jtransient.engine.AutoTuneProfile;
 import io.github.ppissias.jtransient.fixedcamera.CameraSettings;
 
@@ -36,6 +37,10 @@ final class FixedCameraTransientsConfig {
         boolean rawFilesPresent;
         int rawFileCount;
         final List<String> rawFileNames = new ArrayList<>();
+        /** RAW files converted and saved by an earlier run, still matching; empty when there are none. */
+        Set<String> savedRawNames = Set.of();
+        /** The newest folder of saved frames, or null. */
+        String savedFolderName;
         int frameWidth;
         int frameHeight;
         /** Frame sets sorted largest first; empty when no header size can be read. */
@@ -54,6 +59,14 @@ final class FixedCameraTransientsConfig {
         boolean rawFilesPresent;
         boolean rawWillSkip;
         int rawFileCount;
+        /** RAW frames of the run converted in an earlier run, which need no decoding. */
+        int savedRawCount;
+        /** RAW frames of the run that Siril must decode, or that will be skipped without it. */
+        int rawToDecode;
+        /** The newest folder of saved frames, or null. */
+        String savedFolderName;
+        /** What happens to the camera RAW files, for the line under the Siril path; null without RAW files. */
+        String rawMessage;
         int frameWidth;
         int frameHeight;
         /** All frame sets when the folder mixes sizes or types; empty otherwise. */
@@ -81,6 +94,8 @@ final class FixedCameraTransientsConfig {
     final boolean measureSensitivity;
     /** True when a mixed folder should run on its largest frame set only. */
     final boolean useLargestSet;
+    /** True to save the frames Siril decodes in the source folder for later runs. */
+    final boolean saveConvertedFrames;
 
     FixedCameraTransientsConfig(File sourceFolder, File outputFolder, File excludeFile, String sirilPath,
                                 CameraSettings settings, boolean autoTuneEnabled, AutoTuneProfile autoTuneLevel,
@@ -92,6 +107,14 @@ final class FixedCameraTransientsConfig {
     FixedCameraTransientsConfig(File sourceFolder, File outputFolder, File excludeFile, String sirilPath,
                                 CameraSettings settings, boolean autoTuneEnabled, AutoTuneProfile autoTuneLevel,
                                 Double autoTunePointTarget, boolean measureSensitivity, boolean useLargestSet) {
+        this(sourceFolder, outputFolder, excludeFile, sirilPath, settings, autoTuneEnabled, autoTuneLevel,
+                autoTunePointTarget, measureSensitivity, useLargestSet, false);
+    }
+
+    FixedCameraTransientsConfig(File sourceFolder, File outputFolder, File excludeFile, String sirilPath,
+                                CameraSettings settings, boolean autoTuneEnabled, AutoTuneProfile autoTuneLevel,
+                                Double autoTunePointTarget, boolean measureSensitivity, boolean useLargestSet,
+                                boolean saveConvertedFrames) {
         this.sourceFolder = sourceFolder;
         this.outputFolder = outputFolder;
         this.excludeFile = excludeFile;
@@ -102,6 +125,7 @@ final class FixedCameraTransientsConfig {
         this.autoTunePointTarget = autoTunePointTarget;
         this.measureSensitivity = measureSensitivity;
         this.useLargestSet = useLargestSet;
+        this.saveConvertedFrames = saveConvertedFrames;
     }
 
     /** Names of files with camera RAW extensions directly in the folder. */
@@ -157,11 +181,20 @@ final class FixedCameraTransientsConfig {
             out.errors.add("Choose an existing source folder.");
             return out;
         }
+        if (TransientFrameProbe.isSavedFramesFolder(sourceFolder)) {
+            out.errors.add(TransientsService.savedFramesFolderMessage(sourceFolder));
+            return out;
+        }
         String siril = sirilPath == null ? "" : sirilPath.trim();
         out.sirilConfigured = !siril.isEmpty();
         out.rawFileNames.addAll(rawFileNames(sourceFolder));
         out.rawFileCount = out.rawFileNames.size();
         out.rawFilesPresent = out.rawFileCount > 0;
+        if (out.rawFilesPresent) {
+            TransientFrameProbe.SavedFrames saved = TransientFrameProbe.savedFrames(sourceFolder);
+            out.savedRawNames = saved.rawNames();
+            out.savedFolderName = saved.folderName();
+        }
         if (out.sirilConfigured && !new File(siril).isFile()) {
             out.errors.add("The Siril path does not exist: " + siril);
         }
@@ -179,7 +212,7 @@ final class FixedCameraTransientsConfig {
                 out.frameHeight = inventory.frames.get(0).height;
             }
         } catch (IOException | IllegalArgumentException failure) {
-            if (!out.rawFilesPresent || !out.sirilConfigured) {
+            if (!out.rawFilesPresent || (!out.sirilConfigured && out.savedRawNames.isEmpty())) {
                 out.noReadableError = "The source folder has no readable image frames"
                         + (out.rawFilesPresent ? " and camera RAW files need Siril to be configured." : ".");
             }
@@ -216,6 +249,8 @@ final class FixedCameraTransientsConfig {
         int width = facts.frameWidth;
         int height = facts.frameHeight;
         int rawCount = facts.rawFileCount;
+        int savedCount = 0;
+        for (String rawName : facts.rawFileNames) if (facts.savedRawNames.contains(rawName)) savedCount++;
         boolean hasStandard = facts.hasStandardImages;
         if (acceptLargest) {
             width = largest.width;
@@ -226,7 +261,12 @@ final class FixedCameraTransientsConfig {
             }
             out.excludedFileNames = Set.copyOf(excluded);
             rawCount = 0;
-            for (String rawName : facts.rawFileNames) if (!excluded.contains(rawName)) rawCount++;
+            savedCount = 0;
+            for (String rawName : facts.rawFileNames) {
+                if (excluded.contains(rawName)) continue;
+                rawCount++;
+                if (facts.savedRawNames.contains(rawName)) savedCount++;
+            }
             hasStandard = !largest.isRaw();
         } else if (largest != null) {
             out.errors.add(TransientFrameProbe.mixedSetsMessage(out.mixedSets));
@@ -234,22 +274,20 @@ final class FixedCameraTransientsConfig {
         if (facts.noReadableError != null) {
             out.errors.add(facts.noReadableError);
         }
-        if (acceptLargest && largest.isRaw() && !facts.sirilConfigured) {
+        if (acceptLargest && largest.isRaw() && !facts.sirilConfigured && savedCount < rawCount) {
             out.errors.add("The largest set is camera RAW; set the Siril path to decode it.");
         }
         out.frameWidth = width;
         out.frameHeight = height;
         out.rawFileCount = rawCount;
         out.rawFilesPresent = rawCount > 0;
-        out.rawWillSkip = rawCount > 0 && !facts.sirilConfigured;
+        out.savedRawCount = savedCount;
+        out.rawToDecode = rawCount - savedCount;
+        out.savedFolderName = savedCount > 0 ? facts.savedFolderName : null;
+        out.rawWillSkip = out.rawToDecode > 0 && !facts.sirilConfigured;
         if (out.rawFilesPresent) {
-            if (out.rawWillSkip) {
-                out.warnings.add(width > 0
-                        ? rawCount + " camera RAW file(s) will be skipped: set the Siril path to decode them."
-                        : rawCount + " camera RAW file(s) found; set the Siril path to decode them.");
-            } else {
-                out.warnings.add(rawCount + " camera RAW file(s) will be decoded with Siril.");
-            }
+            out.rawMessage = rawMessage(out, width, height, facts.sirilConfigured, saveConvertedFrames);
+            out.warnings.add(out.rawMessage);
         }
         if (acceptLargest) {
             int others = out.excludedFileNames.size();
@@ -272,6 +310,36 @@ final class FixedCameraTransientsConfig {
             out.errors.add("The output folder is a file: " + outputFolder);
         }
         return out;
+    }
+
+    /** What happens to the run's camera RAW files: decoded, taken from an earlier run's saved frames, or skipped. */
+    private static String rawMessage(Check check, int width, int height, boolean sirilConfigured, boolean saving) {
+        int raw = check.rawFileCount;
+        int decode = check.rawToDecode;
+        if (check.savedRawCount == 0) {
+            if (check.rawWillSkip) {
+                return width > 0
+                        ? raw + " camera RAW file(s) will be skipped: set the Siril path to decode them."
+                        : raw + " camera RAW file(s) found; set the Siril path to decode them.";
+            }
+            return raw + " camera RAW file(s) will be decoded with Siril" + savingNote(saving, decode, width, height) + ".";
+        }
+        String earlier = (check.savedRawCount == raw ? "All " + raw : check.savedRawCount + " of " + raw)
+                + " camera RAW frames were converted in an earlier run (" + check.savedFolderName + ")";
+        if (decode == 0) return earlier + "; none needs decoding.";
+        if (!sirilConfigured) {
+            return earlier + "; the other " + decode + " will be skipped: set the Siril path to decode them.";
+        }
+        return earlier + "; Siril will decode the other " + decode + savingNote(saving, decode, width, height) + ".";
+    }
+
+    /** The space the saved frames will take, from the half-size frame size: two bytes per pixel. */
+    private static String savingNote(boolean saving, int frames, int width, int height) {
+        if (!saving) return "";
+        if (width <= 0 || height <= 0) return " and save them in the source folder";
+        long bytes = (long) frames * width * height * 2L;
+        return " and save them in the source folder (about " + Math.max(1, Math.round(bytes / (1024.0 * 1024.0)))
+                + " MB)";
     }
 
     /** Synchronous validation, for tests and non-window callers. */
@@ -299,6 +367,7 @@ final class FixedCameraTransientsConfig {
         boolean overridePoint = autoTuneEnabled && settings.pointFlashSigma != d.pointFlashSigma;
         return new TransientRequest(sourceFolder, resolvedOutputFolder, excludeFile, false, null, false, settings,
                 autoTuneLevel, autoTunePointTarget, overrideStreak, overrideTrack, overrideDotted, overridePoint,
-                sirilPath.isEmpty() ? null : sirilPath, false, measureSensitivity, excludedFileNames);
+                sirilPath.isEmpty() ? null : sirilPath, false, measureSensitivity, excludedFileNames,
+                saveConvertedFrames);
     }
 }
