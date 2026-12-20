@@ -18,12 +18,13 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * The text a user pastes into their own AI agent to discuss a session with it (feature request F61): where
- * SpacePixels' command line and this version's documentation are, the session's folders and latest report with a short
- * summary, and where the documentation says what an agent should know. It points to files instead of copying them,
- * since the agent reads them itself, and sets the agent no rules: the user's own agent settings decide what it may do.
- * The window's <b>Agent</b> menu and the command line's {@code context} both build it here. The site is named by its
- * observatory code only, never by its coordinates. Reads small files and lists folders: call it off the event thread.
+ * The text a user pastes into their own AI agent to discuss a session with it (feature request F61): where the
+ * running SpacePixels, its command line and this version's documentation are (by absolute path, including for a
+ * development build inside a checkout), the session's folders and latest report with a short summary, and where the
+ * documentation says what an agent should know. It points to files instead of copying them, since the agent reads
+ * them itself, and sets the agent no rules: the user's own agent settings decide what it may do. The window's
+ * <b>Agent</b> menu and the command line's {@code context} both build it here. The site is named by its observatory
+ * code only, never by its coordinates. Reads small files and lists folders: call it off the event thread.
  */
 public final class AgentPrompt {
     /** The documents the release ships in its {@code docs} folder, with what each is for. */
@@ -51,35 +52,122 @@ public final class AgentPrompt {
     /** Not instantiated. */
     private AgentPrompt() { }
 
-    /** Where this SpacePixels runs from: its command line and its documentation folder, each null when not found. */
-    record Installation(File commandLine, File docs) {
-        /** The installation of the running program, found from where its jar is. */
+    /**
+     * Where this SpacePixels runs from: the running program (executable, jar or development classes), its command
+     * line, its documentation folder and each shipped document's file, plus the Gradle wrapper when a development
+     * build has no built launcher yet. Locations are null or empty when not found.
+     */
+    record Installation(File program, File commandLine, File docs, Map<String, File> documentFiles,
+                        File gradleWrapper, boolean development) {
+        /** Nothing found around the running program. */
+        static final Installation NONE = new Installation(null, null, null, Map.of(), null, false);
+
+        Installation {
+            documentFiles = documentFiles == null ? Map.of() : Map.copyOf(documentFiles);
+        }
+
+        /** The installation of the running program, found from where its code is. */
         static Installation find() {
             try {
-                return at(new File(AgentPrompt.class.getProtectionDomain().getCodeSource().getLocation().toURI()));
+                File location = new File(AgentPrompt.class.getProtectionDomain().getCodeSource().getLocation().toURI())
+                        .getAbsoluteFile();
+                return at(location);
             } catch (Exception unknown) {
-                return new Installation(null, null);
+                return NONE;
             }
         }
 
         /**
-         * The installation around {@code jar}: in the Windows installer's folder, the jars are in {@code app}, with
-         * {@code docs} beside them and {@code spacepixels-cli.exe} above; in an archive, the jars are in {@code lib},
-         * with {@code docs} and {@code bin/spacepixels-cli} beside it. A build's classes folder is no installation.
+         * The installation around a jar, or the development build whose classes are {@code location}: in the Windows
+         * installer's folder, the jars are in {@code app}, with {@code docs} beside them and
+         * {@code spacepixels-cli.exe} above; in an archive, the jars are in {@code lib}, with {@code docs} and
+         * {@code bin/spacepixels-cli} beside it. A build's classes folder inside a SpacePixels checkout resolves to
+         * the project folder, the built launcher under {@code build/install/SpacePixels} when present (else the Gradle
+         * wrapper), and the project's local documents (JTransient's {@code ALGORITHM.md} from the sibling checkout).
+         * Any other classes folder is no installation.
          */
-        static Installation at(File jar) {
-            if (jar == null || !jar.isFile() || !jar.getName().endsWith(".jar") || jar.getParentFile() == null) {
-                return new Installation(null, null);
+        static Installation at(File location) {
+            if (location == null) return NONE;
+            File absolute = location.getAbsoluteFile();
+            if (absolute.isFile() && absolute.getName().endsWith(".jar")) {
+                Installation release = releaseAt(absolute);
+                if (release.commandLine() != null || release.docs() != null) return release;
+                File project = projectRoot(absolute.getParentFile());
+                return project == null ? NONE : developmentAt(project, absolute);
             }
+            if (absolute.isDirectory()) {
+                File project = projectRoot(absolute);
+                return project == null ? NONE : developmentAt(project, absolute);
+            }
+            return NONE;
+        }
+
+        /** An installer or archive installation around {@code jar}. */
+        private static Installation releaseAt(File jar) {
             File folder = jar.getParentFile();
-            File root = folder.getParentFile();
-            if (root == null) return new Installation(null, null);
+            File root = folder == null ? null : folder.getParentFile();
+            if (root == null) return NONE;
             boolean installer = folder.getName().equals("app");
             boolean windows = File.separatorChar == '\\';
             File cli = installer ? new File(root, "spacepixels-cli.exe")
                     : new File(new File(root, "bin"), windows ? "spacepixels-cli.bat" : "spacepixels-cli");
-            File docs = new File(installer ? folder : root, "docs");
-            return new Installation(cli.isFile() ? cli : null, docs.isDirectory() ? docs : null);
+            File launcher = installer ? new File(root, windows ? "SpacePixels.exe" : "SpacePixels")
+                    : new File(new File(root, "bin"), windows ? "SpacePixels.bat" : "SpacePixels");
+            File program = launcher.isFile() ? launcher : jar;
+            return installation(program, cli.isFile() ? cli : null, new File(installer ? folder : root, "docs"));
+        }
+
+        /** A checkout's development build, whose classes or jar are {@code launchedFrom}. */
+        private static Installation developmentAt(File project, File launchedFrom) {
+            boolean windows = File.separatorChar == '\\';
+            File installedCli = new File(project, "build/install/SpacePixels/bin/"
+                    + (windows ? "spacepixels-cli.bat" : "spacepixels-cli"));
+            File cli = installedCli.isFile() ? installedCli : null;
+            File wrapper = cli == null ? new File(project, windows ? "gradlew.bat" : "gradlew") : null;
+            File gradleWrapper = wrapper != null && wrapper.isFile() ? wrapper : null;
+            Map<String, File> documents = new LinkedHashMap<>();
+            for (String[] document : DOCUMENTS) {
+                File file = developmentDocument(project, document[0]);
+                if (file != null) documents.put(document[0], file);
+            }
+            return new Installation(launchedFrom, cli, project, documents, gradleWrapper, true);
+        }
+
+        /** A document in the checkout, with JTransient's ALGORITHM.md from the sibling checkout or built docs. */
+        private static File developmentDocument(File project, String name) {
+            File inProject = new File(project, name);
+            if (inProject.isFile()) return inProject;
+            if (!name.equals("ALGORITHM.md")) return null;
+            File sibling = project.getParentFile() == null ? null
+                    : new File(new File(project.getParentFile(), "JTransient"), name);
+            if (sibling != null && sibling.isFile()) return sibling;
+            File built = new File(project, "build/distribution-docs/ALGORITHM.md");
+            return built.isFile() ? built : null;
+        }
+
+        /** A release installation with the documents that exist in its docs folder. */
+        private static Installation installation(File program, File commandLine, File docs) {
+            File docsFolder = docs != null && docs.isDirectory() ? docs : null;
+            Map<String, File> documents = new LinkedHashMap<>();
+            if (docsFolder != null) {
+                for (String[] document : DOCUMENTS) {
+                    File file = new File(docsFolder, document[0]);
+                    if (file.isFile()) documents.put(document[0], file);
+                }
+            }
+            return new Installation(program, commandLine, docsFolder, documents, null, false);
+        }
+
+        /** The enclosing SpacePixels checkout around a build folder, or null when there is none. */
+        private static File projectRoot(File start) {
+            if (start == null) return null;
+            for (File dir = start.getAbsoluteFile(); dir != null; dir = dir.getParentFile()) {
+                if (new File(dir, "CLI.md").isFile() && new File(dir, "MANUAL.md").isFile()
+                        && new File(dir, "API.md").isFile() && new File(dir, "RELEASE_NOTES.md").isFile()) {
+                    return dir;
+                }
+            }
+            return null;
         }
     }
 
@@ -141,6 +229,7 @@ public final class AgentPrompt {
         d.put("frames", frames == null ? null : frames.getPath());
         File chosen = frames == null ? null : report(frames, report);
         d.put("report", chosen == null ? null : chosen.getPath());
+        d.put("program", installation.program() == null ? null : installation.program().getPath());
         d.put("commandLine", installation.commandLine() == null ? null : installation.commandLine().getPath());
         d.put("docs", installation.docs() == null ? null : installation.docs().getPath());
     }
@@ -250,7 +339,7 @@ public final class AgentPrompt {
         return t.toString();
     }
 
-    /** What SpacePixels is, the command line and the documentation of this version. */
+    /** What SpacePixels is, where this copy runs from, the command line and the documentation of this version. */
     private static void opening(StringBuilder t, Installation installation) {
         String version = BuildInfo.version("spacepixels");
         t.append("I would like to discuss an astronomy dataset with you. I analysed it with SpacePixels ").append(version)
@@ -258,21 +347,41 @@ public final class AgentPrompt {
                 .append(" calibrated astronomical frames. You can read the files below and run SpacePixels' command line.")
                 .append(" Please read the documentation it points to before you answer.\n");
         t.append("\nSpacePixels\n");
+        if (installation.program() != null) {
+            if (installation.development()) {
+                t.append("- Running SpacePixels: ").append(quoted(installation.program())).append(" (development build");
+                if (installation.docs() != null) t.append(" of ").append(quoted(installation.docs()));
+                t.append(").\n");
+            } else {
+                t.append("- Running SpacePixels: ").append(quoted(installation.program())).append(".\n");
+            }
+        }
         if (installation.commandLine() != null) {
-            t.append("- Command line: ").append(quoted(installation.commandLine())).append(". Every command prints one JSON")
-                    .append(" document; 'help' lists the commands and 'help <command>' gives one command's options.\n");
+            t.append("- Command line: ").append(quoted(installation.commandLine()));
+            if (installation.development()) t.append(" (built launcher of this development checkout)");
+            t.append(". Every command prints one JSON document; 'help' lists the commands and 'help <command>' gives one command's options.\n");
+        } else if (installation.gradleWrapper() != null) {
+            t.append("- Command line (development build): from ")
+                    .append(installation.docs() == null ? "the project folder" : quoted(installation.docs()))
+                    .append(", run ").append(quoted(installation.gradleWrapper()))
+                    .append(" -q spacepixelsCli -PcliArgs=\"<command> <options>\" (for example -PcliArgs=\"help\").")
+                    .append(" Every command prints one JSON document; 'help' lists the commands and 'help <command>' gives one command's options.\n");
         } else {
             t.append("- Command line: spacepixels-cli, beside the SpacePixels program (not found beside this build).")
                     .append(" Every command prints one JSON document; 'help' lists the commands.\n");
         }
-        if (installation.docs() != null) {
-            t.append("- Documentation of this version (Markdown), in ").append(quoted(installation.docs())).append(":\n");
-            for (String[] document : DOCUMENTS) t.append("  - ").append(document[0]).append(": ").append(document[1]).append('\n');
-        } else {
+        if (installation.documentFiles().isEmpty()) {
             t.append("- Documentation of this version, on GitHub:\n");
-            for (String[] document : DOCUMENTS) {
+        } else {
+            t.append("- Documentation of this version (Markdown), local files:\n");
+        }
+        for (String[] document : DOCUMENTS) {
+            File local = installation.documentFiles().get(document[0]);
+            if (local != null) {
+                t.append("  - ").append(document[0]).append(": ").append(quoted(local)).append(" — ").append(document[1]).append('\n');
+            } else {
                 String link = document[0].equals("ALGORITHM.md") ? ProjectDocs.jTransient(document[0]) : ProjectDocs.spacePixels(document[0]);
-                t.append("  - ").append(link).append(": ").append(document[1]).append('\n');
+                t.append("  - ").append(document[0]).append(": ").append(link).append(" — ").append(document[1]).append('\n');
             }
         }
     }

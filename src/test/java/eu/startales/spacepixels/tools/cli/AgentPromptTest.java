@@ -119,12 +119,20 @@ public class AgentPromptTest {
         File installer = temporary.newFolder("installed");
         File app = new File(installer, "app");
         assertTrue(new File(app, "docs").mkdirs());
+        for (String[] document : AgentPrompt.DOCUMENTS) {
+            Files.writeString(new File(new File(app, "docs"), document[0]).toPath(), "");
+        }
         File jar = new File(app, "spacepixels.jar");
         Files.writeString(jar.toPath(), "");
         Files.writeString(new File(installer, "spacepixels-cli.exe").toPath(), "");
         AgentPrompt.Installation found = AgentPrompt.Installation.at(jar);
         assertEquals(new File(installer, "spacepixels-cli.exe"), found.commandLine());
         assertEquals(new File(app, "docs"), found.docs());
+        String installedPrompt = AgentPrompt.text(null, null, null, null, null, found);
+        assertTrue(installedPrompt, installedPrompt.contains("- Command line: \""
+                + new File(installer, "spacepixels-cli.exe").getAbsolutePath() + "\""));
+        assertTrue(installedPrompt, installedPrompt.contains("  - CLI.md: \""
+                + new File(new File(app, "docs"), "CLI.md").getAbsolutePath() + "\""));
 
         File archive = temporary.newFolder("archive");
         File lib = new File(archive, "lib");
@@ -139,12 +147,74 @@ public class AgentPromptTest {
         assertEquals(new File(new File(archive, "bin"), script), unpacked.commandLine());
         assertEquals(new File(archive, "docs"), unpacked.docs());
 
-        // A build's classes folder is no installation: the prompt then points to GitHub.
+        // A classes folder outside a SpacePixels project is no installation: the prompt then points to GitHub.
         AgentPrompt.Installation build = AgentPrompt.Installation.at(temporary.newFolder("classes"));
         assertNull(build.commandLine());
         assertNull(build.docs());
         String prompt = AgentPrompt.text(null, null, null, null, null, build);
         assertTrue(prompt, prompt.contains("https://github.com/ppissias/SpacePixels/blob/"));
         assertTrue(prompt, prompt.contains("https://github.com/ppissias/JTransient/blob/"));
+    }
+
+    /**
+     * A development run inside a checkout reports the classes that run, the project folder, the built CLI under
+     * build/install and the local documents (JTransient's ALGORITHM.md from the sibling checkout) by absolute path.
+     */
+    @Test public void aDevelopmentBuildFindsTheCliAndLocalDocumentsByAbsolutePath() throws Exception {
+        File parent = temporary.newFolder("checkout");
+        File project = new File(parent, "SpacePixels");
+        assertTrue(project.mkdirs());
+        for (String doc : List.of("CLI.md", "MANUAL.md", "API.md", "RELEASE_NOTES.md")) {
+            Files.writeString(new File(project, doc).toPath(), "# " + doc, StandardCharsets.UTF_8);
+        }
+        File sibling = new File(parent, "JTransient");
+        assertTrue(sibling.mkdirs());
+        File algorithm = new File(sibling, "ALGORITHM.md");
+        Files.writeString(algorithm.toPath(), "# ALGORITHM.md", StandardCharsets.UTF_8);
+        File classes = new File(project, "build/classes/java/main");
+        assertTrue(classes.mkdirs());
+        String cliName = File.separatorChar == '\\' ? "spacepixels-cli.bat" : "spacepixels-cli";
+        File cli = new File(project, "build/install/SpacePixels/bin/" + cliName);
+        assertTrue(cli.getParentFile().mkdirs());
+        Files.writeString(cli.toPath(), "", StandardCharsets.UTF_8);
+        File wrapper = new File(project, File.separatorChar == '\\' ? "gradlew.bat" : "gradlew");
+        Files.writeString(wrapper.toPath(), "", StandardCharsets.UTF_8);
+
+        AgentPrompt.Installation found = AgentPrompt.Installation.at(classes);
+        assertEquals(classes.getAbsoluteFile(), found.program());
+        assertEquals(cli.getAbsoluteFile(), found.commandLine());
+        assertEquals(project.getAbsoluteFile(), found.docs());
+        assertTrue(found.development());
+        assertEquals(new File(project, "CLI.md").getAbsoluteFile(), found.documentFiles().get("CLI.md"));
+        assertEquals(algorithm.getAbsoluteFile(), found.documentFiles().get("ALGORITHM.md"));
+        String prompt = AgentPrompt.text(null, null, null, null, null, found);
+        assertTrue(prompt, prompt.contains("- Running SpacePixels: \"" + classes.getAbsolutePath()
+                + "\" (development build of \"" + project.getAbsolutePath() + "\")."));
+        assertTrue(prompt, prompt.contains("- Command line: \"" + cli.getAbsolutePath() + "\""));
+        assertTrue(prompt, prompt.contains("  - CLI.md: \"" + new File(project, "CLI.md").getAbsolutePath() + "\""));
+        assertTrue(prompt, prompt.contains("  - MANUAL.md: \"" + new File(project, "MANUAL.md").getAbsolutePath() + "\""));
+        assertTrue(prompt, prompt.contains("  - ALGORITHM.md: \"" + algorithm.getAbsolutePath() + "\""));
+    }
+
+    /** A development build without a built launcher names the Gradle wrapper and project folder by absolute path. */
+    @Test public void aDevelopmentBuildWithoutABuiltLauncherUsesTheGradleWrapper() throws Exception {
+        File parent = temporary.newFolder("checkout_wrapper");
+        File project = new File(parent, "SpacePixels");
+        assertTrue(project.mkdirs());
+        for (String doc : List.of("CLI.md", "MANUAL.md", "API.md", "RELEASE_NOTES.md")) {
+            Files.writeString(new File(project, doc).toPath(), "# " + doc, StandardCharsets.UTF_8);
+        }
+        File classes = new File(project, "build/classes/java/main");
+        assertTrue(classes.mkdirs());
+        File wrapper = new File(project, File.separatorChar == '\\' ? "gradlew.bat" : "gradlew");
+        Files.writeString(wrapper.toPath(), "", StandardCharsets.UTF_8);
+
+        AgentPrompt.Installation found = AgentPrompt.Installation.at(classes);
+        assertNull(found.commandLine());
+        assertEquals(wrapper.getAbsoluteFile(), found.gradleWrapper());
+        String prompt = AgentPrompt.text(null, null, null, null, null, found);
+        assertTrue(prompt, prompt.contains("- Command line (development build): from \"" + project.getAbsolutePath()
+                + "\", run \"" + wrapper.getAbsolutePath() + "\" -q spacepixelsCli -PcliArgs=\"<command> <options>\""));
+        assertTrue(prompt, prompt.contains("  - CLI.md: \"" + new File(project, "CLI.md").getAbsolutePath() + "\""));
     }
 }

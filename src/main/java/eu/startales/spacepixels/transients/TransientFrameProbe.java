@@ -115,48 +115,146 @@ public final class TransientFrameProbe {
     }
 
     /**
-     * Describes groups of different frame sizes for a refusal message. Small groups (up to five
-     * files) name up to three files; a RAW/non-RAW split adds a one-line hint.
+     * A group of frame files that share one header pixel size and one file format. RAW sizes are
+     * half the header size, like the decoded cache. Sets from {@link #frameSets(File)} come largest
+     * first.
+     */
+    public static final class FrameSet {
+        /** Frame width in pixels. */
+        public final int width;
+        /** Frame height in pixels. */
+        public final int height;
+        /** Upper-case display format, for example "JPEG", "TIFF" or "CR2". */
+        public final String format;
+        /** File names in file-name order. */
+        public final List<String> files;
+
+        /**
+         * Creates a frame set.
+         *
+         * @param width frame width in pixels
+         * @param height frame height in pixels
+         * @param format display format, as in {@link #describe()}
+         * @param files file names in the set
+         */
+        public FrameSet(int width, int height, String format, List<String> files) {
+            this.width = width;
+            this.height = height;
+            this.format = format;
+            this.files = List.copyOf(files);
+        }
+
+        /** Number of frames in the set. */
+        public int size() {
+            return files.size();
+        }
+
+        /** Whether the set holds camera RAW files. */
+        public boolean isRaw() {
+            return !files.isEmpty() && TransientRawSupport.isRaw(extension(files.get(0)));
+        }
+
+        /** For example "515 frames 2592x1728 CR2" or "1 frame 32x24 JPEG". */
+        public String describe() {
+            return size() + (size() == 1 ? " frame " : " frames ") + width + "x" + height + " " + format;
+        }
+
+        /** As {@link #describe()}, with up to three file names for sets of five frames or fewer. */
+        public String describeWithNames() {
+            if (size() > 5) return describe();
+            StringBuilder text = new StringBuilder(describe()).append(" (");
+            int shown = Math.min(3, size());
+            for (int i = 0; i < shown; i++) {
+                if (i > 0) text.append(", ");
+                text.append(files.get(i));
+            }
+            if (size() > shown) text.append(", ...");
+            return text.append(")").toString();
+        }
+    }
+
+    /**
+     * Groups frame files by header size and file format (for RAW, half the header size), largest
+     * sets first. A set is larger when it holds more frames; ties prefer the larger frame area,
+     * then a standard image format over RAW, then format name and file name. Files without a
+     * readable header size are omitted.
      *
-     * @param groups map "widthxheight" to file names
+     * @param folder frame folder
+     * @return frame sets, largest first; empty when no header size can be read
+     */
+    public static List<FrameSet> frameSets(File folder) {
+        List<FrameSet> sets = new ArrayList<>();
+        for (Map.Entry<String, List<String>> entry : frameSizeFiles(folder).entrySet()) {
+            int x = entry.getKey().indexOf('x');
+            int width = Integer.parseInt(entry.getKey().substring(0, x));
+            int height = Integer.parseInt(entry.getKey().substring(x + 1));
+            Map<String, List<String>> byFormat = new LinkedHashMap<>();
+            for (String name : entry.getValue()) {
+                byFormat.computeIfAbsent(displayFormat(name), key -> new ArrayList<>()).add(name);
+            }
+            for (Map.Entry<String, List<String>> group : byFormat.entrySet()) {
+                sets.add(new FrameSet(width, height, group.getKey(), group.getValue()));
+            }
+        }
+        sortLargestFirst(sets);
+        return sets;
+    }
+
+    /** Sorts frame sets largest first with the tie-break of {@link #frameSets(File)}. */
+    static void sortLargestFirst(List<FrameSet> sets) {
+        sets.sort((a, b) -> {
+            int byCount = Integer.compare(b.size(), a.size());
+            if (byCount != 0) return byCount;
+            int byArea = Long.compare((long) b.width * b.height, (long) a.width * a.height);
+            if (byArea != 0) return byArea;
+            int byRaw = Boolean.compare(a.isRaw(), b.isRaw());
+            if (byRaw != 0) return byRaw;
+            int byFormat = a.format.compareTo(b.format);
+            if (byFormat != 0) return byFormat;
+            String firstA = a.files.isEmpty() ? "" : a.files.get(0);
+            String firstB = b.files.isEmpty() ? "" : b.files.get(0);
+            return firstA.compareToIgnoreCase(firstB);
+        });
+    }
+
+    /**
+     * Describes mixed frame sets for a refusal or suggestion: the sets, the largest set to use,
+     * and how many frames it leaves out. Small sets (up to five files) name up to three files; a
+     * RAW/non-RAW split adds a one-line hint.
+     *
+     * @param sets frame sets, largest first, at least two
      * @return message ending in a period
      */
-    public static String mixedSizeMessage(Map<String, List<String>> groups) {
+    public static String mixedSetsMessage(List<FrameSet> sets) {
         StringBuilder list = new StringBuilder();
-        boolean anyAllRaw = false, anyAllNonRaw = false, anyAllJpeg = false;
-        for (Map.Entry<String, List<String>> entry : groups.entrySet()) {
-            List<String> names = entry.getValue();
-            int count = names.size();
+        boolean anyRaw = false, anyStandard = false, anyJpeg = false;
+        int total = 0;
+        for (FrameSet set : sets) {
             if (list.length() > 0) list.append(", ");
-            list.append(count).append(" frame").append(count == 1 ? "" : "s").append(" ").append(entry.getKey());
-            if (count <= 5) {
-                list.append(" (");
-                int shown = Math.min(3, count);
-                for (int i = 0; i < shown; i++) {
-                    if (i > 0) list.append(", ");
-                    list.append(names.get(i));
-                }
-                if (count > shown) list.append(", ...");
-                list.append(")");
-            }
-            boolean allRaw = !names.isEmpty(), allNonRaw = !names.isEmpty(), allJpeg = !names.isEmpty();
-            for (String name : names) {
-                String ext = extension(name);
-                boolean raw = TransientRawSupport.isRaw(ext);
-                allRaw &= raw;
-                allNonRaw &= !raw;
-                allJpeg &= ext.equals("jpg") || ext.equals("jpeg");
-            }
-            anyAllRaw |= allRaw;
-            anyAllNonRaw |= allNonRaw;
-            anyAllJpeg |= allNonRaw && allJpeg;
+            list.append(set.describeWithNames());
+            total += set.size();
+            anyRaw |= set.isRaw();
+            anyStandard |= !set.isRaw();
+            anyJpeg |= set.format.equals("JPEG");
         }
-        String message = "Mixed frame sizes in folder: " + list + ". Use frames of one size per run.";
-        if (anyAllRaw && anyAllNonRaw) {
-            message += anyAllJpeg ? " RAW and JPEG copies of the same shots? Move one set out."
+        FrameSet largest = sets.get(0);
+        int others = total - largest.size();
+        String message = "Mixed frame sizes or types in folder: " + list + ". Use only the largest set ("
+                + largest.describe() + "), excluding the other " + others + " frame" + (others == 1 ? "" : "s")
+                + ", or move the other frames to another folder.";
+        if (anyRaw && anyStandard) {
+            message += anyJpeg ? " RAW and JPEG copies of the same shots? Move one set out."
                     : " RAW and non-RAW copies of the same shots? Move one set out.";
         }
         return message;
+    }
+
+    /** Display format of a frame file: "JPEG" for .jpg/.jpeg, "TIFF" for .tif/.tiff, else the upper-case extension. */
+    static String displayFormat(String fileName) {
+        String ext = extension(fileName);
+        if (ext.equals("jpg") || ext.equals("jpeg")) return "JPEG";
+        if (ext.equals("tif") || ext.equals("tiff")) return "TIFF";
+        return ext.toUpperCase(Locale.ROOT);
     }
 
     private static Map<String, List<String>> copyGroups(Map<String, List<String>> groups) {

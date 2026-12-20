@@ -89,7 +89,8 @@ public final class TransientsService {
         }
         String rawLabel = rawDecoder == null ? null : "Siril "
                 + rawDecoder.version.replaceFirst("(?i)^siril\\s*", "") + " camera raw";
-        TransientInventory inventory = TransientInventory.scan(request.folder, rawDecoder, rawLabel);
+        TransientInventory inventory = TransientInventory.scan(request.folder, rawDecoder, rawLabel,
+                request.excludedFileNames);
         progress(progress, "Found " + inventory.frames.size() + " frames ("
                 + String.join(", ", inventory.formats) + ")"
                 + (rawDecoder == null ? "" : "; camera RAW decoded with Siril " + rawDecoder.version));
@@ -364,15 +365,26 @@ public final class TransientsService {
         return String.format(java.util.Locale.ROOT, "%.1f", millis / 1000.0);
     }
 
-    /** Refuses a folder whose frames differ in size, rather than mixing them in one run. */
+    /** Refuses a folder whose frames differ in size or type, rather than mixing them in one run. */
     private static void requireUniformFrameSize(TransientInventory inventory, boolean ignoreUnknown) {
-        Map<String, List<String>> groups = new LinkedHashMap<>();
+        Map<String, List<TransientFrameInfo>> grouped = new LinkedHashMap<>();
         for (TransientFrameInfo frame : inventory.frames) {
             if (ignoreUnknown && (frame.width <= 0 || frame.height <= 0)) continue;
-            groups.computeIfAbsent(frame.width + "x" + frame.height, key -> new ArrayList<>()).add(frame.fileName);
+            String format = TransientFrameProbe.displayFormat(frame.fileName);
+            grouped.computeIfAbsent(frame.width + "x" + frame.height + "|" + format, key -> new ArrayList<>())
+                    .add(frame);
         }
-        if (groups.size() <= 1) return;
-        throw new IllegalArgumentException(TransientFrameProbe.mixedSizeMessage(groups));
+        if (grouped.size() <= 1) return;
+        List<TransientFrameProbe.FrameSet> sets = new ArrayList<>();
+        for (List<TransientFrameInfo> frames : grouped.values()) {
+            TransientFrameInfo first = frames.get(0);
+            List<String> names = new ArrayList<>();
+            for (TransientFrameInfo frame : frames) names.add(frame.fileName);
+            sets.add(new TransientFrameProbe.FrameSet(first.width, first.height,
+                    TransientFrameProbe.displayFormat(first.fileName), names));
+        }
+        TransientFrameProbe.sortLargestFirst(sets);
+        throw new IllegalArgumentException(TransientFrameProbe.mixedSetsMessage(sets));
     }
 
     /** Sends a progress line when a sink is given. */

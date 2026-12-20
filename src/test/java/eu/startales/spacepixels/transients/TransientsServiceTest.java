@@ -442,8 +442,48 @@ public class TransientsServiceTest {
             throw new AssertionError("mixed frame sizes should be refused");
         } catch (IllegalArgumentException expected) {
             assertTrue(expected.getMessage(), expected.getMessage().contains("Mixed frame sizes"));
-            assertTrue(expected.getMessage(), expected.getMessage().contains("32x24 (a.jpg)"));
-            assertTrue(expected.getMessage(), expected.getMessage().contains("16x12 (b.jpg)"));
+            assertTrue(expected.getMessage(), expected.getMessage().contains("32x24 JPEG (a.jpg)"));
+            assertTrue(expected.getMessage(), expected.getMessage().contains("16x12 JPEG (b.jpg)"));
+            assertTrue(expected.getMessage(), expected.getMessage()
+                    .contains("Use only the largest set (1 frame 32x24 JPEG), excluding the other 1 frame"));
         }
+    }
+
+    /** A folder mixing file types of one size is also refused. */
+    @Test
+    public void mixedFrameTypesAreRefused() throws Exception {
+        File folder = temporary.newFolder("mixed_types");
+        ImageIO.write(new BufferedImage(32, 24, BufferedImage.TYPE_BYTE_GRAY), "jpg", new File(folder, "a.jpg"));
+        ImageIO.write(new BufferedImage(32, 24, BufferedImage.TYPE_BYTE_GRAY), "png", new File(folder, "b.png"));
+        File out = temporary.newFolder("mixed_types_out");
+        try {
+            TransientsService.run(new TransientRequest(folder, out, null, false, null, true), null);
+            throw new AssertionError("mixed frame types should be refused");
+        } catch (IllegalArgumentException expected) {
+            assertTrue(expected.getMessage(), expected.getMessage().contains("Mixed frame sizes or types"));
+            assertTrue(expected.getMessage(), expected.getMessage().contains("32x24 JPEG (a.jpg)"));
+            assertTrue(expected.getMessage(), expected.getMessage().contains("32x24 PNG (b.png)"));
+        }
+    }
+
+    /** Excluded file names leave the smaller sets out, so the largest set runs and lists them as skipped. */
+    @Test
+    public void excludedFileNamesRunOnlyTheLargestSet() throws Exception {
+        File folder = temporary.newFolder("mixed_excluded");
+        SyntheticFixedCameraFolder.write(folder, false);
+        File extra = new File(folder, "small_extra.jpg");
+        ImageIO.write(new BufferedImage(160, 120, BufferedImage.TYPE_BYTE_GRAY), "jpg", extra);
+        File out = temporary.newFolder("mixed_excluded_out");
+        TransientRunResult result = TransientsService.run(new TransientRequest(folder, out, null, true, null, true,
+                new CameraSettings(), null, null, false, false, false, false, null, false, false,
+                java.util.Set.of("small_extra.jpg")), null);
+        assertEquals(SyntheticFixedCameraFolder.FRAME_COUNT, result.inventory.frames.size());
+        assertTrue(result.inventory.skippedFiles.toString(),
+                result.inventory.skippedFiles.contains("small_extra.jpg (excluded: other frame size or type)"));
+        JsonObject root = json(result.jsonFile);
+        assertEquals(SyntheticFixedCameraFolder.FRAME_COUNT,
+                root.getAsJsonObject("frames").get("count").getAsInt());
+        assertTrue(root.getAsJsonObject("frames").get("skippedFiles").toString()
+                .contains("small_extra.jpg (excluded: other frame size or type)"));
     }
 }

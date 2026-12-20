@@ -118,6 +118,23 @@ public final class TransientInventory {
     /** Scans a folder, optionally decoding camera RAW through Siril; RAW is skipped when no decoder is given. */
     static TransientInventory scan(File folder, TransientRawSupport.Decoder rawDecoder, String rawDecoderText)
             throws IOException {
+        return scan(folder, rawDecoder, rawDecoderText, Set.of());
+    }
+
+    /**
+     * Scans a folder, optionally decoding camera RAW through Siril and leaving out named files.
+     * Excluded files are listed in {@link #skippedFiles} with the reason.
+     *
+     * @param folder folder to scan
+     * @param rawDecoder RAW decoder, or null when RAW files are skipped
+     * @param rawDecoderText decoder description, or null
+     * @param excludedFileNames file names in the folder to leave out, or null for none
+     * @return inventory
+     * @throws IOException when the folder cannot be listed
+     * @throws IllegalArgumentException when the folder is missing, not a directory or has no readable frames
+     */
+    static TransientInventory scan(File folder, TransientRawSupport.Decoder rawDecoder, String rawDecoderText,
+                                   Set<String> excludedFileNames) throws IOException {
         if (folder == null || !folder.isDirectory()) {
             throw new IllegalArgumentException("Fixed-camera folder not found: " + folder);
         }
@@ -130,10 +147,15 @@ public final class TransientInventory {
             if (IMAGE_EXTENSIONS.contains(ext) || TransientRawSupport.isRaw(ext)) candidates.add(f);
         }
         candidates.sort(Comparator.comparing(File::getName));
+        Set<String> excluded = excludedFileNames == null ? Set.of() : excludedFileNames;
         List<TransientFrameInfo> raw = new ArrayList<>();
         List<String> skipped = new ArrayList<>();
         Set<String> formats = new TreeSet<>();
         for (File file : candidates) {
+            if (excluded.contains(file.getName())) {
+                skipped.add(file.getName() + " (excluded: other frame size or type)");
+                continue;
+            }
             String ext = extension(file);
             boolean isRaw = TransientRawSupport.isRaw(ext);
             if (isRaw && rawDecoder == null) {

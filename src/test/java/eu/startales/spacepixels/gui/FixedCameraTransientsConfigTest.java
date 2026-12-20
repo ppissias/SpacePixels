@@ -19,6 +19,8 @@ import java.awt.image.BufferedImage;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.List;
+import java.util.Set;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -168,12 +170,19 @@ public class FixedCameraTransientsConfigTest {
                 new CameraSettings(), true, AutoTuneProfile.MEDIUM, null, true);
         FixedCameraTransientsConfig.Check check = config.check();
         assertFalse(check.ok());
-        assertTrue(check.errors.toString(), check.errors.get(0).contains("100x80"));
-        assertTrue(check.errors.toString(), check.errors.get(0).contains("32x24"));
+        assertTrue(check.errors.toString(), check.errors.get(0).contains("Mixed frame sizes or types"));
+        // Choosing the largest set (the JPEG here) still checks the exclusions against the exact 32x24 size.
+        FixedCameraTransientsConfig largest = new FixedCameraTransientsConfig(source, null, exclude, "",
+                new CameraSettings(), true, AutoTuneProfile.MEDIUM, null, true, true);
+        FixedCameraTransientsConfig.Check chosen = largest.check();
+        assertFalse(chosen.ok());
+        assertTrue(chosen.usingLargestSet);
+        assertTrue(chosen.errors.toString(), chosen.errors.get(0).contains("100x80"));
+        assertTrue(chosen.errors.toString(), chosen.errors.get(0).contains("32x24"));
     }
 
     @Test
-    public void mixedRawAndJpegNamesTheFilesAndSuggestsMovingOneSet() throws Exception {
+    public void mixedRawAndJpegSuggestsUsingTheLargestSet() throws Exception {
         File source = temporary.newFolder("raw_jpeg_copies");
         writeJpeg(new File(source, "frame_1.jpg"), 32, 24);
         writeRawHeader(new File(source, "frame_2.NEF"), 60, 40);
@@ -182,8 +191,9 @@ public class FixedCameraTransientsConfigTest {
         FixedCameraTransientsConfig.Check check = config.check();
         assertFalse(check.ok());
         String error = check.errors.get(0);
-        assertTrue(error, error.contains("1 frame 32x24 (frame_1.jpg)"));
-        assertTrue(error, error.contains("1 frame 30x20 (frame_2.NEF)"));
+        assertTrue(error, error.contains("1 frame 32x24 JPEG (frame_1.jpg)"));
+        assertTrue(error, error.contains("1 frame 30x20 NEF (frame_2.NEF)"));
+        assertTrue(error, error.contains("Use only the largest set (1 frame 32x24 JPEG), excluding the other 1 frame"));
         assertTrue(error, error.contains("RAW and JPEG copies of the same shots? Move one set out."));
     }
 
@@ -199,6 +209,73 @@ public class FixedCameraTransientsConfigTest {
         assertTrue(check.errors.toString(), check.errors.get(0).contains("Mixed frame sizes"));
         assertTrue(check.errors.toString(), check.errors.get(0).contains("32x24"));
         assertTrue(check.errors.toString(), check.errors.get(0).contains("30x20"));
+        assertTrue(check.errors.toString(), check.errors.get(0).contains("Use only the largest set (1 frame 32x24 NEF)"));
+    }
+
+    @Test
+    public void largestSetChoiceExcludesSmallerSetsFromTheRequest() throws Exception {
+        File source = temporary.newFolder("largest_set_choice");
+        writeJpeg(new File(source, "a_small.jpg"), 16, 12);
+        writeJpeg(new File(source, "b.jpg"), 32, 24);
+        writeJpeg(new File(source, "c.jpg"), 32, 24);
+        File output = temporary.newFolder("largest_set_output");
+        FixedCameraTransientsConfig rejected = new FixedCameraTransientsConfig(source, output, null, "",
+                new CameraSettings(), true, AutoTuneProfile.MEDIUM, null, true);
+        FixedCameraTransientsConfig.Check rejectedCheck = rejected.check();
+        assertFalse(rejectedCheck.ok());
+        assertTrue(rejectedCheck.errors.get(0), rejectedCheck.errors.get(0).contains("2 frames 32x24 JPEG"));
+        assertEquals(2, rejectedCheck.largestSet.size());
+
+        FixedCameraTransientsConfig chosen = new FixedCameraTransientsConfig(source, output, null, "",
+                new CameraSettings(), true, AutoTuneProfile.MEDIUM, null, true, true);
+        FixedCameraTransientsConfig.Check check = chosen.check();
+        assertTrue(check.errors.toString(), check.ok());
+        assertTrue(check.usingLargestSet);
+        assertEquals(Set.of("a_small.jpg"), check.excludedFileNames);
+        assertEquals(32, check.frameWidth);
+        assertEquals(24, check.frameHeight);
+        assertTrue(check.warnings.toString(), check.warnings.get(0).contains("Using only the largest set (2 frames 32x24 JPEG); 1 other frame will be excluded."));
+        TransientRequest request = chosen.toRequest(output, check.excludedFileNames);
+        assertEquals(Set.of("a_small.jpg"), request.excludedFileNames);
+    }
+
+    @Test
+    public void mixedTypesOfTheSameSizeAlsoSuggestTheLargestSet() throws Exception {
+        File source = temporary.newFolder("mixed_types_same_size");
+        writeJpeg(new File(source, "a.jpg"), 32, 24);
+        writeJpeg(new File(source, "b.jpg"), 32, 24);
+        ImageIO.write(new BufferedImage(32, 24, BufferedImage.TYPE_BYTE_GRAY), "png", new File(source, "c.png"));
+        FixedCameraTransientsConfig config = new FixedCameraTransientsConfig(source, null, null, "",
+                new CameraSettings(), true, AutoTuneProfile.MEDIUM, null, true, true);
+        FixedCameraTransientsConfig.Check check = config.check();
+        assertTrue(check.errors.toString(), check.ok());
+        assertTrue(check.usingLargestSet);
+        assertEquals(Set.of("c.png"), check.excludedFileNames);
+        assertEquals("JPEG", check.largestSet.format);
+    }
+
+    @Test
+    public void largestRawSetNeedsSirilAndExcludesASmallerStandardSet() throws Exception {
+        File source = temporary.newFolder("raw_largest_no_siril");
+        writeRawHeader(new File(source, "frame_1.NEF"), 64, 48);
+        writeRawHeader(new File(source, "frame_2.NEF"), 64, 48);
+        writeJpeg(new File(source, "small.jpg"), 16, 12);
+        FixedCameraTransientsConfig noSiril = new FixedCameraTransientsConfig(source, null, null, "",
+                new CameraSettings(), true, AutoTuneProfile.MEDIUM, null, true, true);
+        FixedCameraTransientsConfig.Check refused = noSiril.check();
+        assertFalse(refused.ok());
+        assertTrue(refused.errors.toString(), refused.errors.get(0).contains("largest set is camera RAW"));
+
+        File siril = temporary.newFile("siril-cli.exe");
+        writeText(siril, "x");
+        FixedCameraTransientsConfig withSiril = new FixedCameraTransientsConfig(source, null, null,
+                siril.getAbsolutePath(), new CameraSettings(), true, AutoTuneProfile.MEDIUM, null, true, true);
+        FixedCameraTransientsConfig.Check check = withSiril.check();
+        assertTrue(check.errors.toString(), check.ok());
+        assertTrue(check.rawFilesPresent);
+        assertFalse(check.rawWillSkip);
+        assertEquals(2, check.rawFileCount);
+        assertTrue(check.excludedFileNames.contains("small.jpg"));
     }
 
     @Test

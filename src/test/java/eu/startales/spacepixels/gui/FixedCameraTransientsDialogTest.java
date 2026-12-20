@@ -22,6 +22,7 @@ import java.awt.Component;
 import java.awt.Container;
 import java.awt.image.BufferedImage;
 import java.io.File;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -259,6 +260,76 @@ public class FixedCameraTransientsDialogTest {
             assertEquals("settings reuse the latest folder result", 2, probe.calls.get());
             assertTrue(onEdt(() -> checkText(dialog)).contains("Mixed frame sizes"));
             assertFalse(onEdt(() -> runEnabled(dialog)));
+        } finally {
+            close(ref, prefs);
+        }
+    }
+
+    @Test
+    public void mixedFolderSuggestsUsingTheLargestSetAndEnablesRunWhenAccepted() throws Exception {
+        File folder = temporary.newFolder("mixed_frames");
+        writeJpeg(new File(folder, "small.jpg"), 16, 12);
+        writeJpeg(new File(folder, "large_1.jpg"), 32, 24);
+        writeJpeg(new File(folder, "large_2.jpg"), 32, 24);
+        Preferences prefs = testPreferences(folder);
+        FixedCameraTransientsDialog[] ref = new FixedCameraTransientsDialog[1];
+        try {
+            SwingUtilities.invokeAndWait(() -> ref[0] = new FixedCameraTransientsDialog(null, null, null, null,
+                    prefs, new ControlledProbe()));
+            FixedCameraTransientsDialog dialog = ref[0];
+            waitUntil("mixed suggestion shown", () -> checkText(dialog).contains("Mixed frame sizes or types"));
+            assertFalse("mixed folder keeps Run disabled until accepted", onEdt(() -> runEnabled(dialog)));
+            JCheckBox useLargest = (JCheckBox) onEdt(() -> findByName(dialog.getContentPane(), "fixedCamera.useLargestSet"));
+            assertNotNull(useLargest);
+            assertTrue("suggestion visible", onEdt(() -> useLargest.isVisible() && useLargest.getParent().isVisible()));
+            String text = onEdt(() -> useLargest.getText());
+            assertTrue(text, text.contains("2 frames 32x24 JPEG"));
+            assertFalse("suggestion is not accepted by default", onEdt(() -> useLargest.isSelected()));
+
+            onEdt(() -> { useLargest.doClick(); return null; });
+            waitUntil("Run enabled after accepting the largest set", () -> runEnabled(dialog));
+            String accepted = onEdt(() -> checkText(dialog));
+            assertTrue(accepted, accepted.contains(
+                    "Using only the largest set (2 frames 32x24 JPEG); 1 other frame will be excluded."));
+            assertTrue(onEdt(() -> useLargest.isSelected()));
+        } finally {
+            close(ref, prefs);
+        }
+    }
+
+    @Test
+    public void showsTooltipsAndInfoIcons() throws Exception {
+        File folder = temporary.newFolder("tooltip_frames");
+        writeJpeg(new File(folder, "frame_1.jpg"), 32, 24);
+        Preferences prefs = testPreferences(folder);
+        FixedCameraTransientsDialog[] ref = new FixedCameraTransientsDialog[1];
+        try {
+            SwingUtilities.invokeAndWait(() -> ref[0] = new FixedCameraTransientsDialog(null, null, null, null,
+                    prefs, new ControlledProbe()));
+            FixedCameraTransientsDialog dialog = ref[0];
+            waitUntil("folder check completes", () -> runEnabled(dialog));
+            for (String info : List.of("fixedCamera.info.source", "fixedCamera.info.output",
+                    "fixedCamera.info.autoTune", "fixedCamera.info.sensitivity", "fixedCamera.info.exclude",
+                    "fixedCamera.info.siril", "fixedCamera.info.streaks", "fixedCamera.info.tracks",
+                    "fixedCamera.info.dotted", "fixedCamera.info.points", "fixedCamera.info.minLength",
+                    "fixedCamera.info.pointTarget")) {
+                Component component = onEdt(() -> findByName(dialog.getContentPane(), info));
+                assertNotNull(info, component);
+                JButton button = (JButton) component;
+                assertNotNull(info + " tooltip", button.getToolTipText());
+                assertFalse(info + " tooltip", button.getToolTipText().isBlank());
+            }
+            JTextField source = (JTextField) onEdt(() -> findByName(dialog.getContentPane(), "fixedCamera.source"));
+            assertNotNull("source folder tooltip", source.getToolTipText());
+            JCheckBox sensitivity = onEdt(() -> findCheckBox(dialog.getContentPane(), "Measure detection sensitivity"));
+            assertNotNull(sensitivity);
+            assertNotNull("sensitivity tooltip", sensitivity.getToolTipText());
+            JCheckBox autoTune = onEdt(() -> findCheckBox(dialog.getContentPane(), "Auto-Tune levels"));
+            assertNotNull(autoTune);
+            assertNotNull("Auto-Tune tooltip", autoTune.getToolTipText());
+            JCheckBox streaks = onEdt(() -> findCheckBox(dialog.getContentPane(), "Streaks"));
+            assertNotNull(streaks);
+            assertNotNull("Streaks tooltip", streaks.getToolTipText());
         } finally {
             close(ref, prefs);
         }

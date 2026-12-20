@@ -18,7 +18,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -288,27 +287,66 @@ public class TransientRawMetadataTest {
     }
 
     @Test
-    public void mixedSizeMessageNamesSmallGroupsAndHintsAtRawCopies() {
-        Map<String, List<String>> groups = new LinkedHashMap<>();
-        groups.put("2604x1738", List.of("Autosave.tif"));
+    public void mixedSetsMessageNamesSmallSetsAndSuggestsLargestSet() {
         List<String> many = new ArrayList<>();
         for (int i = 0; i < 515; i++) many.add("LIGHT_" + i + ".CR2");
-        groups.put("2592x1728", many);
-        String message = TransientFrameProbe.mixedSizeMessage(groups);
-        assertTrue(message, message.contains("1 frame 2604x1738 (Autosave.tif)"));
-        assertTrue(message, message.contains("515 frames 2592x1728"));
+        List<TransientFrameProbe.FrameSet> sets = new ArrayList<>(List.of(
+                new TransientFrameProbe.FrameSet(2592, 1728, "CR2", many),
+                new TransientFrameProbe.FrameSet(2604, 1738, "TIFF", List.of("Autosave.tif"))));
+        TransientFrameProbe.sortLargestFirst(sets);
+        String message = TransientFrameProbe.mixedSetsMessage(sets);
+        assertTrue(message, message.contains("1 frame 2604x1738 TIFF (Autosave.tif)"));
+        assertTrue(message, message.contains("515 frames 2592x1728 CR2"));
+        assertTrue(message, message.contains("Use only the largest set (515 frames 2592x1728 CR2), excluding the other 1 frame"));
         assertFalse(message, message.contains("LIGHT_0"));
         assertTrue(message, message.contains("RAW and non-RAW copies of the same shots? Move one set out."));
     }
 
     @Test
-    public void mixedSizeMessageShowsAtMostThreeNamesInSmallGroups() {
-        Map<String, List<String>> groups = new LinkedHashMap<>();
-        groups.put("32x24", List.of("a.jpg", "b.jpg", "c.jpg", "d.jpg", "e.jpg"));
-        groups.put("30x20", List.of("f.NEF"));
-        String message = TransientFrameProbe.mixedSizeMessage(groups);
-        assertTrue(message, message.contains("5 frames 32x24 (a.jpg, b.jpg, c.jpg, ...)"));
-        assertTrue(message, message.contains("1 frame 30x20 (f.NEF)"));
+    public void mixedSetsMessageShowsAtMostThreeNamesInSmallSets() {
+        List<TransientFrameProbe.FrameSet> sets = new ArrayList<>(List.of(
+                new TransientFrameProbe.FrameSet(32, 24, "JPEG",
+                        List.of("a.jpg", "b.jpg", "c.jpg", "d.jpg", "e.jpg")),
+                new TransientFrameProbe.FrameSet(30, 20, "NEF", List.of("f.NEF"))));
+        TransientFrameProbe.sortLargestFirst(sets);
+        String message = TransientFrameProbe.mixedSetsMessage(sets);
+        assertTrue(message, message.contains("5 frames 32x24 JPEG (a.jpg, b.jpg, c.jpg, ...)"));
+        assertTrue(message, message.contains("1 frame 30x20 NEF (f.NEF)"));
+        assertTrue(message, message.contains("Use only the largest set (5 frames 32x24 JPEG), excluding the other 1 frame"));
         assertTrue(message, message.contains("RAW and JPEG copies of the same shots? Move one set out."));
+    }
+
+    /** Frame sets group by both header size and format, with the largest count first and deterministic ties. */
+    @Test
+    public void frameSetsGroupBySizeAndTypeLargestFirst() throws Exception {
+        File folder = temporary.newFolder("frame_sets");
+        Files.write(new File(folder, "a.jpg").toPath(), jpeg(32, 24));
+        Files.write(new File(folder, "b.jpg").toPath(), jpeg(32, 24));
+        Files.write(new File(folder, "c.png").toPath(), png(32, 24));
+        Files.write(new File(folder, "d.NEF").toPath(), nefTiff(true, 64, 48, "2012:01:01 00:00:00",
+                "2026:01:01 00:00:00", "00", 1, 1));
+        List<TransientFrameProbe.FrameSet> sets = TransientFrameProbe.frameSets(folder);
+        assertEquals(3, sets.size());
+        assertEquals(2, sets.get(0).size());
+        assertEquals("JPEG", sets.get(0).format);
+        assertEquals(List.of("a.jpg", "b.jpg"), sets.get(0).files);
+        assertEquals("PNG", sets.get(1).format);
+        assertEquals("NEF", sets.get(2).format);
+        assertEquals(32, sets.get(2).width);
+        assertEquals(24, sets.get(2).height);
+    }
+
+    private static byte[] jpeg(int width, int height) throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(width, height,
+                java.awt.image.BufferedImage.TYPE_BYTE_GRAY), "jpg", out);
+        return out.toByteArray();
+    }
+
+    private static byte[] png(int width, int height) throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(width, height,
+                java.awt.image.BufferedImage.TYPE_BYTE_GRAY), "png", out);
+        return out.toByteArray();
     }
 }

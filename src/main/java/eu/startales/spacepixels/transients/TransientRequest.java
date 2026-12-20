@@ -11,6 +11,7 @@ import io.github.ppissias.jtransient.engine.AutoTuneProfile;
 import io.github.ppissias.jtransient.fixedcamera.CameraSettings;
 
 import java.io.File;
+import java.util.Set;
 
 /**
  * Inputs of one fixed-camera transient analysis run. Geometry, foreground, star shape, motion and
@@ -49,6 +50,8 @@ public final class TransientRequest {
     public final boolean keepRawCache;
     /** True to measure injected detection sensitivity; false when skipped. */
     public final boolean measureSensitivity;
+    /** File names in {@link #folder} to leave out of the run, for example the smaller frame sets; empty for all files. */
+    public final Set<String> excludedFileNames;
 
     /**
      * Creates a request with default fixed-camera settings.
@@ -195,6 +198,40 @@ public final class TransientRequest {
                             boolean overrideStreakSigma, boolean overrideStreakTrackSigma,
                             boolean overrideDottedTrailSigma, boolean overridePointFlashSigma,
                             String sirilExecutablePath, boolean keepRawCache, boolean measureSensitivity) {
+        this(folder, outputFolder, excludeFile, screenOnly, clockOffsetSeconds, again, cameraSettings,
+                autoTuneLevel, autoTunePointTarget, overrideStreakSigma, overrideStreakTrackSigma,
+                overrideDottedTrailSigma, overridePointFlashSigma, sirilExecutablePath, keepRawCache,
+                measureSensitivity, null);
+    }
+
+    /**
+     * Creates a request with every fixed-camera option and file names to leave out of the run.
+     *
+     * @param folder input folder
+     * @param outputFolder output folder or null
+     * @param excludeFile excluded areas file or null
+     * @param screenOnly true to stop after screening
+     * @param clockOffsetSeconds clock offset east of UTC in seconds, or null
+     * @param again true to ignore an already complete output folder
+     * @param cameraSettings settings to copy, or null for defaults
+     * @param autoTuneLevel Auto-Tune level, or null off
+     * @param autoTunePointTarget point-flash null target or null
+     * @param overrideStreakSigma true when streak sigma was given explicitly
+     * @param overrideStreakTrackSigma true when streak-track sigma was given explicitly
+     * @param overrideDottedTrailSigma true when dotted-trail sigma was given explicitly
+     * @param overridePointFlashSigma true when point-flash sigma was given explicitly
+     * @param sirilExecutablePath Siril CLI path for camera RAW decoding, or null
+     * @param keepRawCache true to keep the RAW mono cache after the report
+     * @param measureSensitivity true to measure injected detection sensitivity
+     * @param excludedFileNames file names in the folder to skip, or null for none
+     */
+    public TransientRequest(File folder, File outputFolder, File excludeFile, boolean screenOnly,
+                            Double clockOffsetSeconds, boolean again, CameraSettings cameraSettings,
+                            AutoTuneProfile autoTuneLevel, Double autoTunePointTarget,
+                            boolean overrideStreakSigma, boolean overrideStreakTrackSigma,
+                            boolean overrideDottedTrailSigma, boolean overridePointFlashSigma,
+                            String sirilExecutablePath, boolean keepRawCache, boolean measureSensitivity,
+                            Set<String> excludedFileNames) {
         this.folder = folder;
         this.outputFolder = outputFolder;
         this.excludeFile = excludeFile;
@@ -211,5 +248,6 @@ public final class TransientRequest {
         this.sirilExecutablePath = sirilExecutablePath;
         this.keepRawCache = keepRawCache;
         this.measureSensitivity = measureSensitivity;
+        this.excludedFileNames = excludedFileNames == null ? Set.of() : Set.copyOf(excludedFileNames);
     }
 }

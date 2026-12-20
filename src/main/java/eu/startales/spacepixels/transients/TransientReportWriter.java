@@ -906,8 +906,8 @@ final class TransientReportWriter {
         h.append("<section class='panel'><h2>General information</h2><table>");
         row(h, "Folder", esc(r.folder.getAbsolutePath()));
         row(h, "Frames", inv.frames.size() + " (" + String.join(", ", inv.formats) + ")"
-                + (inv.skippedFiles.isEmpty() ? "" : "; skipped " + inv.skippedFiles.size()
-                + " unsupported/unreadable files"));
+                + (inv.skippedFiles.isEmpty() ? "" : "; skipped " + inv.skippedFiles.size() + " other file"
+                + (inv.skippedFiles.size() == 1 ? "" : "s")));
         if (!inv.frames.isEmpty()) {
             TransientFrameInfo f0 = inv.frames.get(0);
             row(h, "Frame size", f0.width + " x " + f0.height + " px");
@@ -960,7 +960,7 @@ final class TransientReportWriter {
             h.append("</table>");
         }
         if (inv.skippedFiles.isEmpty()) {
-            h.append("<p class='note'>No unsupported or unreadable files were skipped.</p>");
+            h.append("<p class='note'>No files were skipped.</p>");
         } else {
             h.append("<p class='note'>Skipped files: ").append(esc(String.join(", ", inv.skippedFiles))).append("</p>");
         }
