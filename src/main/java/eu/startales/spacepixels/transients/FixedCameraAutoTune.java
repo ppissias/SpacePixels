@@ -10,6 +10,7 @@ package eu.startales.spacepixels.transients;
 import eu.startales.spacepixels.transients.TransientAutoTuneResult.Block;
 import io.github.ppissias.jtransient.engine.AutoTuneProfile;
 import io.github.ppissias.jtransient.execution.CancellationScope;
+import io.github.ppissias.jtransient.execution.CancellationToken;
 import io.github.ppissias.jtransient.fixedcamera.CameraDetector;
 import io.github.ppissias.jtransient.fixedcamera.CameraEvent;
 import io.github.ppissias.jtransient.fixedcamera.CameraEventKind;
@@ -24,19 +25,27 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Random;
 import java.util.Set;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.function.Consumer;
 
 /**
  * Fixed-camera Auto-Tune: samples up to three blocks of clean consecutive frames, runs a broad
  * negated-residual null pass with every kind at 6 sigma, chooses per-kind thresholds for the four
  * sensitivity profiles from the null event rates, verifies the chosen thresholds on the null
- * blocks and measures injected sensitivity for meteors, satellite tracks and point flashes.
+ * blocks and measures injected sensitivity for meteors, satellite tracks and point flashes: 50
+ * random-position objects of each kind and brightness, each in its own time slot at least three
+ * frames away from any other injection, matched by line containment and the right event category.
  *
  * <p>The null residuals follow the detector's rolling median: window frames in the same segment
  * and within {@link CameraSettings#rollingWindowSeconds}, evenly thinned to
@@ -54,6 +63,12 @@ final class FixedCameraAutoTune {
     private static final double AMP_DEFAULT_NOISE = 2.0;
     /** Keep injection sites clear of the detector's 25 pixel source-extraction border. */
     private static final int INJECT_BORDER = 30;
+    /** Injections per kind and brightness for the sensitivity table. */
+    static final int INJECTIONS_PER_KIND_LEVEL = 50;
+    /** Fixed seed for injection angles, lengths, positions and slot order. */
+    private static final long INJECTION_SEED = 0x5EED20261220L;
+    /** Random site attempts per time slot before trying another slot. */
+    private static final int INJECT_ATTEMPTS = 96;
 
     private FixedCameraAutoTune() {
     }
@@ -79,9 +94,7 @@ final class FixedCameraAutoTune {
 
     /** Geometry of one injected synthetic object. */
     private static final class Injection {
-        final String type;
-        final double amplitudeSigma;
-        final String amplitudeKey;
+        final InjectionCase sample;
         final int firstFrame;
         final int secondFrame;
         final double x;
@@ -91,11 +104,9 @@ final class FixedCameraAutoTune {
         final double length;
         final double secondX;
         final double secondY;
-        Injection(String type, double amplitudeSigma, String amplitudeKey, int firstFrame, int secondFrame,
-                  double x, double y, double ux, double uy, double length, double secondX, double secondY) {
-            this.type = type;
-            this.amplitudeSigma = amplitudeSigma;
-            this.amplitudeKey = amplitudeKey;
+        Injection(InjectionCase sample, int firstFrame, int secondFrame, double x, double y,
+                  double ux, double uy, double length, double secondX, double secondY) {
+            this.sample = sample;
             this.firstFrame = firstFrame;
             this.secondFrame = secondFrame;
             this.x = x;
@@ -105,6 +116,71 @@ final class FixedCameraAutoTune {
             this.length = length;
             this.secondX = secondX;
             this.secondY = secondY;
+        }
+    }
+
+    /** One planned synthetic object: kind, brightness and a fixed identity. */
+    private static final class InjectionCase {
+        final int id;
+        final String type;
+        final double amplitudeSigma;
+        final String amplitudeKey;
+        InjectionCase(int id, String type, double amplitudeSigma, String amplitudeKey) {
+            this.id = id;
+            this.type = type;
+            this.amplitudeSigma = amplitudeSigma;
+            this.amplitudeKey = amplitudeKey;
+        }
+    }
+
+    private enum InjectionOutcome { RECOVERED, MERGED_WITH_REAL, WRONG_KIND, MISSED }
+
+    private static final class InjectionResult {
+        final InjectionCase sample;
+        final InjectionOutcome outcome;
+        InjectionResult(InjectionCase sample, InjectionOutcome outcome) {
+            this.sample = sample;
+            this.outcome = outcome;
+        }
+    }
+
+    private static final class PassResult {
+        final List<InjectionCase> leftover;
+        final List<InjectionResult> results;
+        PassResult(List<InjectionCase> leftover, List<InjectionResult> results) {
+            this.leftover = leftover;
+            this.results = results;
+        }
+    }
+
+    /** One accepted clean block held in memory for the injection passes. */
+    private static final class BlockInjector {
+        final AcceptedBlock block;
+        final TransientInventory inventory;
+        final int start;
+        final int n;
+        final int width;
+        final int height;
+        final double cadence;
+        final double exposure;
+        final List<short[][]> original;
+        BlockInjector(AcceptedBlock block, TransientInventory inventory) throws IOException {
+            this.block = block;
+            this.inventory = inventory;
+            this.start = block.block.startFrame;
+            this.n = block.block.endFrame - block.block.startFrame + 1;
+            this.cadence = inventory.medianCadenceSeconds > 0 ? inventory.medianCadenceSeconds : 1.0;
+            double exp = 15.0;
+            TransientFrameInfo firstInfo = inventory.frames.get(start);
+            if (firstInfo.exposureMillis > 0) exp = Math.max(1.0, firstInfo.exposureMillis / 1000.0);
+            this.exposure = exp;
+            this.original = new ArrayList<>(n);
+            for (int k = 0; k < n; k++) {
+                TransientFrameInfo info = inventory.frames.get(start + k);
+                original.add(TransientImageReader.readGray(info.pixelFile != null ? info.pixelFile : info.file));
+            }
+            this.height = original.get(0).length;
+            this.width = original.get(0)[0].length;
         }
     }
 
@@ -331,15 +407,19 @@ final class FixedCameraAutoTune {
 
         Map<String, Map<String, Integer>> injected = emptyInjectionMap();
         Map<String, Map<String, Integer>> recovered = emptyInjectionMap();
+        Map<String, Map<String, Integer>> mergedWithReal = emptyInjectionMap();
+        Map<String, Map<String, Integer>> wrongKind = emptyInjectionMap();
+        Map<String, Map<String, Integer>> missed = emptyInjectionMap();
         if (!accepted.isEmpty()) {
-            measureInjection(inventory, screening, settings, chosen, request, accepted, injected, recovered, notes);
+            measureInjection(inventory, screening, settings, chosen, request, accepted, injected, recovered,
+                    mergedWithReal, wrongKind, missed, notes, progress);
         }
         Map<String, Double> estimated = profileNullRates.getOrDefault(level.name(), new LinkedHashMap<>());
         progress(progress, "Auto-Tune finished in " + String.format(Locale.ROOT, "%.1f",
                 (System.currentTimeMillis() - started) / 1000.0) + " s");
         return new TransientAutoTuneResult(level, pointTarget, total, poorFrames, sampledFrames, sampledHours,
                 rejected, blocks, chosen, nullRates, nullCounts, estimated, profileSigmas, profileNullRates,
-                profileTargets, injected, recovered, notes);
+                profileTargets, injected, recovered, mergedWithReal, wrongKind, missed, notes);
     }
 
     private static double levelTarget(AutoTuneProfile profile) {
@@ -567,11 +647,19 @@ final class FixedCameraAutoTune {
         return String.format(Locale.ROOT, "%.0f", amp);
     }
 
-    /** Injects synthetic meteors, two-frame tracks and point flashes into copies of sampled frames. */
+    /**
+     * Injects synthetic meteors, two-frame tracks and point flashes into copies of sampled frames in
+     * isolated time slots until {@link #INJECTIONS_PER_KIND_LEVEL} objects per kind and brightness
+     * are placed, then classifies each by segment containment and event category.
+     */
     private static void measureInjection(TransientInventory inventory, CameraScreeningResult screening,
                                          CameraSettings settings, Map<String, Double> chosen, TransientRequest request,
                                          List<AcceptedBlock> accepted, Map<String, Map<String, Integer>> injected,
-                                         Map<String, Map<String, Integer>> recovered, List<String> notes)
+                                         Map<String, Map<String, Integer>> recovered,
+                                         Map<String, Map<String, Integer>> mergedWithReal,
+                                         Map<String, Map<String, Integer>> wrongKind,
+                                         Map<String, Map<String, Integer>> missed, List<String> notes,
+                                         Consumer<String> progress)
             throws IOException {
         CameraSettings sens = settings.copy();
         sens.streaksEnabled = true;
@@ -586,119 +674,314 @@ final class FixedCameraAutoTune {
         sens.pointFlashSigma = override(request, settings, "POINT_FLASH") ? settings.pointFlashSigma
                 : chosen.get("POINT_FLASH");
         sens.maxEventsPerFrame = Integer.MAX_VALUE;
-        List<Injection> placedAll = new ArrayList<>();
-        List<CameraEvent> events = new ArrayList<>();
-        List<Injection> cases = new ArrayList<>();
-        int repeats = accepted.size() >= 3 ? 7 : accepted.size() == 2 ? 10 : 3;
+        List<InjectionCase> cases = new ArrayList<>();
+        int id = 0;
         for (String type : TransientAutoTuneResult.INJECTION_TYPES) {
             for (double amp : AMPLITUDES) {
-                for (int rep = 0; rep < repeats; rep++) cases.add(new Injection(type, amp, amplitudeKey(amp),
-                        -1, -1, 0, 0, 0, 0, 0, 0, 0));
+                String key = amplitudeKey(amp);
+                for (int rep = 0; rep < INJECTIONS_PER_KIND_LEVEL; rep++) {
+                    cases.add(new InjectionCase(id++, type, amp, key));
+                }
             }
         }
-        int cursor = 0;
-        for (AcceptedBlock block : accepted) {
-            checkCancelled();
-            int start = block.block.startFrame;
-            int end = block.block.endFrame;
-            int n = end - start + 1;
-            List<short[][]> original = new ArrayList<>(n);
-            List<short[][]> copies = new ArrayList<>(n);
-            for (int k = 0; k < n; k++) {
-                checkCancelled();
-                short[][] px = TransientImageReader.readGray(inventory.frames.get(start + k).pixelFile != null ? inventory.frames.get(start + k).pixelFile : inventory.frames.get(start + k).file);
-                original.add(px);
-                copies.add(null);
-            }
-            List<Injection> placed = new ArrayList<>();
-            List<int[]> takenCenters = new ArrayList<>(); // {frame, x, y, radius}
-            for (Injection template : cases) {
-                if (cursor >= n && template.type.equals("point_flash")) {
-                    // allow a second pass over frames when small sequences are crowded
+        Collections.shuffle(cases, new Random(INJECTION_SEED));
+        if (accepted.isEmpty()) {
+            notes.add("No clean sample blocks for the injection sensitivity test.");
+            return;
+        }
+        List<BlockInjector> injectors = new ArrayList<>();
+        for (AcceptedBlock ab : accepted) injectors.add(new BlockInjector(ab, inventory));
+        CancellationToken token = CancellationScope.current();
+        int threads = Math.min(3, injectors.size());
+        ExecutorService pool = Executors.newFixedThreadPool(threads, r -> {
+            Thread t = new Thread(r, "autotune-injection");
+            t.setDaemon(true);
+            return t;
+        });
+        List<InjectionCase> pending = cases;
+        int pass = 0;
+        int totalPlaced = 0;
+        try {
+            while (!pending.isEmpty()) {
+                CancellationScope.check();
+                pass++;
+                final int passNo = pass;
+                List<List<InjectionCase>> assigned = new ArrayList<>();
+                for (int b = 0; b < injectors.size(); b++) assigned.add(new ArrayList<>());
+                for (int i = 0; i < pending.size(); i++) assigned.get(i % injectors.size()).add(pending.get(i));
+                List<Future<PassResult>> futures = new ArrayList<>();
+                for (int b = 0; b < injectors.size(); b++) {
+                    final BlockInjector bi = injectors.get(b);
+                    final List<InjectionCase> part = assigned.get(b);
+                    futures.add(pool.submit(() -> runBlockPass(bi, part, passNo, screening, sens, token)));
                 }
-                Injection inj = placeInjection(template, inventory, screening, original, start, n, placed, takenCenters,
-                        cursor);
-                if (inj == null) continue;
-                int framePos = inj.firstFrame - start;
-                if (inj.secondFrame >= 0) cursor = Math.max(cursor, inj.secondFrame - start + 1);
-                else cursor = Math.max(cursor, framePos + 1);
-                if (cursor >= n) cursor = 0;
-                ensureCopy(copies, original, framePos);
-                double noise = frameNoise(screening, start + framePos);
-                double amp = inj.amplitudeSigma * noise;
-                if (inj.type.equals("point_flash")) {
-                    addGaussian(copies.get(framePos), inj.x, inj.y, amp, 1.0);
-                } else if (inj.type.equals("meteor")) {
-                    double x2 = inj.x + inj.ux * inj.length, y2 = inj.y + inj.uy * inj.length;
-                    addStreak(copies.get(framePos), inj.x, inj.y, x2, y2, amp, 1.0);
-                } else {
-                    double x2 = inj.x + inj.ux * inj.length, y2 = inj.y + inj.uy * inj.length;
-                    addStreak(copies.get(framePos), inj.x, inj.y, x2, y2, amp, 1.0);
-                    int secondPos = inj.secondFrame - start;
-                    ensureCopy(copies, original, secondPos);
-                    double noise2 = frameNoise(screening, inj.secondFrame);
-                    double sx = inj.secondX, sy = inj.secondY;
-                    addStreak(copies.get(secondPos), sx, sy, sx + inj.ux * inj.length, sy + inj.uy * inj.length,
-                            inj.amplitudeSigma * noise2, 1.0);
-                }
-                placed.add(inj);
-                placedAll.add(inj);
-                injected.get(inj.type).merge(inj.amplitudeKey, 1, Integer::sum);
-                int secondPos = inj.secondFrame >= 0 ? inj.secondFrame - start : framePos;
-                int minFrame = Math.min(framePos, secondPos), maxFrame = Math.max(framePos, secondPos);
-                double radius = inj.type.equals("point_flash") ? 14.0 : Math.max(24.0, inj.length);
-                for (int f = minFrame; f <= maxFrame; f++) {
-                    double cx = f == secondPos && inj.secondFrame >= 0 ? inj.secondX : inj.x;
-                    double cy = f == secondPos && inj.secondFrame >= 0 ? inj.secondY : inj.y;
-                    if (inj.type != "point_flash") {
-                        cx += inj.ux * inj.length / 2.0;
-                        cy += inj.uy * inj.length / 2.0;
+                List<InjectionCase> leftover = new ArrayList<>();
+                int placedThis = 0;
+                for (Future<PassResult> f : futures) {
+                    PassResult pr;
+                    try {
+                        pr = f.get();
+                    } catch (ExecutionException ef) {
+                        Throwable cause = ef.getCause();
+                        if (cause instanceof RuntimeException) throw (RuntimeException) cause;
+                        if (cause instanceof Error) throw (Error) cause;
+                        throw new IOException("Injection sensitivity measurement failed", cause);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        throw new IOException("Injection sensitivity measurement interrupted", ie);
                     }
-                    takenCenters.add(new int[]{(start + f), (int) Math.round(cx), (int) Math.round(cy), (int) radius});
+                    leftover.addAll(pr.leftover);
+                    placedThis += pr.results.size();
+                    for (InjectionResult ir : pr.results) {
+                        String type = ir.sample.type, key = ir.sample.amplitudeKey;
+                        injected.get(type).merge(key, 1, Integer::sum);
+                        if (ir.outcome == InjectionOutcome.RECOVERED) recovered.get(type).merge(key, 1, Integer::sum);
+                        else if (ir.outcome == InjectionOutcome.MERGED_WITH_REAL)
+                            mergedWithReal.get(type).merge(key, 1, Integer::sum);
+                        else if (ir.outcome == InjectionOutcome.WRONG_KIND)
+                            wrongKind.get(type).merge(key, 1, Integer::sum);
+                        else missed.get(type).merge(key, 1, Integer::sum);
+                    }
+                }
+                pending = leftover;
+                pending.sort(Comparator.comparingInt(c -> c.id));
+                totalPlaced += placedThis;
+                if (placedThis == 0) {
+                    notes.add("Injection sensitivity: placed " + totalPlaced + " of " + cases.size()
+                            + " synthetic objects; " + pending.size()
+                            + " could not be placed in a clear site/time slot.");
+                    break;
+                }
+                if (progress != null) {
+                    progress.accept("Auto-Tune sensitivity pass " + pass + ": "
+                            + (cases.size() - pending.size()) + " of " + cases.size() + " injections placed");
                 }
             }
-            if (placed.isEmpty()) continue;
+        } finally {
+            pool.shutdownNow();
+        }
+        int totalInjected = 0;
+        for (Map<String, Integer> row : injected.values()) for (int v : row.values()) totalInjected += v;
+        notes.add("Injection sensitivity: " + totalInjected + " synthetic objects placed ("
+                + INJECTIONS_PER_KIND_LEVEL + " per kind and brightness); recovery requires the event line to cover "
+                + "at least 50 % of the injected segment within 2 px and the right category (single-frame STREAK for "
+                + "meteors, multi-frame STREAK_TRACK containing both injected frames for satellites, POINT_FLASH for "
+                + "point flashes). Failures: found but merged with a real object " + mergedWithReal
+                + "; found as the wrong kind " + wrongKind + "; missed " + missed + ".");
+        if (totalInjected < cases.size()) {
+            notes.add("Injection placed " + totalInjected + " of " + cases.size()
+                    + " synthetic objects (no clear site or too few sampled frames).");
+        }
+    }
+
+    private static PassResult runBlockPass(BlockInjector bi, List<InjectionCase> cases, int pass,
+                                           CameraScreeningResult screening, CameraSettings sens,
+                                           CancellationToken token) throws IOException {
+        try (CancellationScope scope = CancellationScope.open(token)) {
+            int n = bi.n;
+            boolean[] used = new boolean[n];
+            List<short[][]> copies = new ArrayList<>(Collections.nCopies(n, null));
+            List<Injection> placed = new ArrayList<>();
+            List<InjectionCase> leftover = new ArrayList<>();
+            for (InjectionCase c : cases) {
+                CancellationScope.check();
+                int occ = c.type.equals("satellite") ? 2 : 1;
+                List<Integer> slots = freeStarts(used, n, occ);
+                if (slots.isEmpty()) {
+                    leftover.add(c);
+                    continue;
+                }
+                Injection placedOne = null;
+                for (int f : slots) {
+                    long seed = INJECTION_SEED ^ (c.id * 0x9E3779B97F4A7C15L)
+                            ^ ((long) pass * 0xBF58476D1CE4E5B9L) ^ ((long) f * 0x94D049BB133111EBL);
+                    Injection inj = tryPlaceRandom(c, bi, f, screening, new Random(seed));
+                    if (inj != null) {
+                        for (int k = f; k < f + occ; k++) used[k] = true;
+                        injectPixels(inj, bi, copies, screening);
+                        placed.add(inj);
+                        placedOne = inj;
+                        break;
+                    }
+                }
+                if (placedOne == null) leftover.add(c);
+            }
+            if (placed.isEmpty()) return new PassResult(leftover, Collections.emptyList());
             CameraDetector detector = new CameraDetector(screening, sens);
+            List<CameraEvent> events = new ArrayList<>();
             for (int k = 0; k < n; k++) {
-                checkCancelled();
-                TransientFrameInfo info = inventory.frames.get(start + k);
-                short[][] px = copies.get(k) != null ? copies.get(k) : original.get(k);
-                events.addAll(detector.accept(new CameraFrame(start + k, info.fileName, info.timestampMillis,
+                CancellationScope.check();
+                TransientFrameInfo info = bi.inventory.frames.get(bi.start + k);
+                short[][] px = copies.get(k) != null ? copies.get(k) : bi.original.get(k);
+                events.addAll(detector.accept(new CameraFrame(bi.start + k, info.fileName, info.timestampMillis,
                         info.exposureMillis, px)));
             }
             events.addAll(detector.finish());
+            List<InjectionResult> results = new ArrayList<>();
+            for (Injection inj : placed) results.add(new InjectionResult(inj.sample, classify(inj, events)));
+            return new PassResult(leftover, results);
         }
-        Map<String, Integer> failureAbsorbed = new LinkedHashMap<>();
-        Map<String, Integer> failureBelow = new LinkedHashMap<>();
-        Map<String, Integer> failureRejected = new LinkedHashMap<>();
-        for (Injection inj : placedAll) {
-            if (matched(inj, events)) {
-                recovered.get(inj.type).merge(inj.amplitudeKey, 1, Integer::sum);
-            } else if (inj.amplitudeSigma >= 16.0) {
-                boolean otherNear = false;
-                double cx = inj.type.equals("point_flash") ? inj.x : inj.x + inj.ux * inj.length / 2.0;
-                double cy = inj.type.equals("point_flash") ? inj.y : inj.y + inj.uy * inj.length / 2.0;
-                for (CameraEvent e : events) {
-                    boolean active = false;
-                    for (int f : e.frameIndices) if (f == inj.firstFrame || (inj.secondFrame >= 0 && f == inj.secondFrame)) active = true;
-                    if (active && Math.hypot(e.x - cx, e.y - cy) <= 120.0) { otherNear = true; break; }
+    }
+
+    private static List<Integer> freeStarts(boolean[] used, int n, int occ) {
+        List<Integer> out = new ArrayList<>();
+        for (int f = 0; f + occ <= n; f++) {
+            boolean ok = true;
+            for (int p = f; p < f + occ && ok; p++) {
+                for (int q = Math.max(0, p - 2); q <= Math.min(n - 1, p + 2); q++) {
+                    if (used[q]) {
+                        ok = false;
+                        break;
+                    }
                 }
-                if (otherNear) { failureAbsorbed.merge(inj.type, 1, Integer::sum); continue; }
-                double chosenSigma = inj.type.equals("point_flash") ? sens.pointFlashSigma
-                        : inj.type.equals("satellite") ? sens.streakTrackSigma : sens.streakSigma;
-                if (inj.amplitudeSigma < chosenSigma) failureBelow.merge(inj.type, 1, Integer::sum);
-                else failureRejected.merge(inj.type, 1, Integer::sum);
             }
+            if (ok) out.add(f);
         }
-        notes.add("Bright injection failures (>=16 sigma): inside foreground/border/excluded 0 (all placed sites in detectable clean area), poor-condition frame 0, near star 0 by placement rejection, absorbed or wrong kind near site "
-                + failureAbsorbed + ", below chosen threshold " + failureBelow
-                + ", rejected by star test or shape (no event near site) " + failureRejected + ".");
-        int totalInjected = placedAll.size();
-        int totalExpected = cases.size();
-        if (totalInjected < totalExpected) {
-            notes.add("Injection placed " + totalInjected + " of " + totalExpected
-                    + " synthetic objects (no clear site or too few sampled frames).");
+        return out;
+    }
+
+    private static Injection tryPlaceRandom(InjectionCase c, BlockInjector bi, int framePos,
+                                            CameraScreeningResult screening, Random rng) {
+        int n = bi.n, w = bi.width, h = bi.height;
+        int firstFrame = bi.start + framePos;
+        short[][] first = bi.original.get(framePos);
+        if (c.type.equals("point_flash")) {
+            for (int attempt = 0; attempt < INJECT_ATTEMPTS; attempt++) {
+                double cx = INJECT_BORDER + rng.nextDouble() * (w - 2.0 * INJECT_BORDER);
+                double cy = INJECT_BORDER + rng.nextDouble() * (h - 2.0 * INJECT_BORDER);
+                if (clearPoint(first, cx, cy, screening, firstFrame)) {
+                    return new Injection(c, firstFrame, -1, cx, cy, 0.0, 0.0, 0.0, 0.0, 0.0);
+                }
+            }
+            return null;
         }
+        if (c.type.equals("satellite") && framePos + 1 >= n) return null;
+        double minDim = Math.min(w, h);
+        double maxLength = Math.min(70.0, Math.max(24.0, minDim * 0.30));
+        double length = maxLength > 24.0 ? 24.0 + rng.nextDouble() * (maxLength - 24.0) : maxLength;
+        double separation = 0.0;
+        if (c.type.equals("satellite")) {
+            separation = length * bi.cadence / bi.exposure;
+            if (separation > minDim * 0.45) separation = minDim * 0.45;
+        }
+        for (int attempt = 0; attempt < INJECT_ATTEMPTS; attempt++) {
+            double angle = rng.nextDouble() * Math.PI * 2.0;
+            double ux = Math.cos(angle), uy = Math.sin(angle);
+            double x0 = INJECT_BORDER + rng.nextDouble() * (w - 2.0 * INJECT_BORDER);
+            double y0 = INJECT_BORDER + rng.nextDouble() * (h - 2.0 * INJECT_BORDER);
+            double x1 = x0 + ux * length, y1 = y0 + uy * length;
+            if (!clearBox(first, x0, y0, x1, y1, screening, firstFrame)) continue;
+            if (c.type.equals("meteor")) {
+                return new Injection(c, firstFrame, -1, x0, y0, ux, uy, length, 0.0, 0.0);
+            }
+            double sx = x0 + ux * separation, sy = y0 + uy * separation;
+            double ex = sx + ux * length, ey = sy + uy * length;
+            short[][] second = bi.original.get(framePos + 1);
+            if (!clearBox(second, sx, sy, ex, ey, screening, firstFrame + 1)) continue;
+            return new Injection(c, firstFrame, firstFrame + 1, x0, y0, ux, uy, length, sx, sy);
+        }
+        return null;
+    }
+
+    private static void injectPixels(Injection inj, BlockInjector bi, List<short[][]> copies,
+                                     CameraScreeningResult screening) {
+        int framePos = inj.firstFrame - bi.start;
+        ensureCopy(copies, bi.original, framePos);
+        double noise = frameNoise(screening, inj.firstFrame);
+        double amp = inj.sample.amplitudeSigma * noise;
+        if (inj.sample.type.equals("point_flash")) {
+            addGaussian(copies.get(framePos), inj.x, inj.y, amp, 1.0);
+            return;
+        }
+        addStreak(copies.get(framePos), inj.x, inj.y, inj.x + inj.ux * inj.length,
+                inj.y + inj.uy * inj.length, amp, 1.0);
+        if (inj.secondFrame >= 0) {
+            int secondPos = inj.secondFrame - bi.start;
+            ensureCopy(copies, bi.original, secondPos);
+            double noise2 = frameNoise(screening, inj.secondFrame);
+            addStreak(copies.get(secondPos), inj.secondX, inj.secondY,
+                    inj.secondX + inj.ux * inj.length, inj.secondY + inj.uy * inj.length,
+                    inj.sample.amplitudeSigma * noise2, 1.0);
+        }
+    }
+
+    private static InjectionOutcome classify(Injection inj, List<CameraEvent> events) {
+        double ax = inj.x, ay = inj.y;
+        double bx = inj.x + inj.ux * inj.length, by = inj.y + inj.uy * inj.length;
+        double cx = inj.secondX, cy = inj.secondY;
+        double dx = inj.secondX + inj.ux * inj.length, dy = inj.secondY + inj.uy * inj.length;
+        boolean anyCovering = false, anyMerged = false, anyRightPure = false;
+        for (CameraEvent e : events) {
+            boolean frameHit = containsFrame(e, inj.firstFrame)
+                    || (inj.secondFrame >= 0 && containsFrame(e, inj.secondFrame));
+            if (!frameHit) continue;
+            double cov1 = segmentCoverage(e, ax, ay, bx, by);
+            double cov2 = inj.secondFrame >= 0 ? segmentCoverage(e, cx, cy, dx, dy) : 0.0;
+            boolean covers = inj.sample.type.equals("satellite") ? (cov1 >= 0.5 || cov2 >= 0.5) : cov1 >= 0.5;
+            if (!covers) continue;
+            anyCovering = true;
+            boolean right;
+            if (inj.sample.type.equals("meteor")) {
+                right = e.kind == CameraEventKind.STREAK && containsFrame(e, inj.firstFrame);
+            } else if (inj.sample.type.equals("satellite")) {
+                right = e.kind == CameraEventKind.STREAK_TRACK && containsFrame(e, inj.firstFrame)
+                        && containsFrame(e, inj.secondFrame) && cov1 >= 0.5 && cov2 >= 0.5;
+            } else {
+                right = e.kind == CameraEventKind.POINT_FLASH && containsFrame(e, inj.firstFrame);
+            }
+            boolean merged = mergedWithReal(e, inj);
+            if (merged) anyMerged = true;
+            if (right && !merged) anyRightPure = true;
+        }
+        if (anyRightPure) return InjectionOutcome.RECOVERED;
+        if (anyMerged) return InjectionOutcome.MERGED_WITH_REAL;
+        if (anyCovering) return InjectionOutcome.WRONG_KIND;
+        return InjectionOutcome.MISSED;
+    }
+
+    private static boolean containsFrame(CameraEvent e, int frame) {
+        for (int f : e.frameIndices) if (f == frame) return true;
+        return false;
+    }
+
+    private static boolean mergedWithReal(CameraEvent e, Injection inj) {
+        if (inj.sample.type.equals("satellite")) {
+            for (int f : e.frameIndices) {
+                if (f != inj.firstFrame && f != inj.secondFrame) return true;
+            }
+            double sep = Math.hypot(inj.secondX - inj.x, inj.secondY - inj.y);
+            double expected = sep + inj.length;
+            double tol = Math.max(10.0, 0.25 * expected);
+            return e.length > expected + tol;
+        }
+        for (int f : e.frameIndices) if (f != inj.firstFrame) return true;
+        if (inj.sample.type.equals("meteor")) {
+            double tol = Math.max(8.0, 0.25 * inj.length);
+            return e.length > inj.length + tol;
+        }
+        return false;
+    }
+
+    /** Fraction of the segment within 2 px of the event line segment. */
+    private static double segmentCoverage(CameraEvent e, double x0, double y0, double x1, double y1) {
+        int samples = 100;
+        int covered = 0;
+        for (int i = 0; i <= samples; i++) {
+            double t = i / (double) samples;
+            double px = x0 + (x1 - x0) * t, py = y0 + (y1 - y0) * t;
+            if (pointSegmentDistance(px, py, e.x1, e.y1, e.x2, e.y2) <= 2.0) covered++;
+        }
+        return covered / (samples + 1.0);
+    }
+
+    private static double pointSegmentDistance(double px, double py, double x1, double y1,
+                                               double x2, double y2) {
+        double dx = x2 - x1, dy = y2 - y1;
+        double len2 = dx * dx + dy * dy;
+        if (len2 <= 1e-12) return Math.hypot(px - x1, py - y1);
+        double t = ((px - x1) * dx + (py - y1) * dy) / len2;
+        t = Math.max(0.0, Math.min(1.0, t));
+        return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
     }
 
     private static void ensureCopy(List<short[][]> copies, List<short[][]> original, int k) {
@@ -716,95 +999,6 @@ final class FixedCameraAutoTune {
         return AMP_DEFAULT_NOISE;
     }
 
-    /** Tries to place one injection at the first clear site, returning null when none is found. */
-    private static Injection placeInjection(Injection template, TransientInventory inventory,
-                                            CameraScreeningResult screening, List<short[][]> original, int start,
-                                            int n, List<Injection> placed, List<int[]> taken, int cursor) {
-        int height = original.get(0).length, width = original.get(0)[0].length;
-        double minDim = Math.min(width, height);
-        double length = template.type.equals("point_flash") ? 0.0 : Math.min(70.0, Math.max(24.0, minDim * 0.30));
-        double cadence = inventory.medianCadenceSeconds > 0 ? inventory.medianCadenceSeconds : 1.0;
-        double exposure = 15.0;
-        if (!inventory.frames.isEmpty() && inventory.frames.get(start).exposureMillis > 0) {
-            exposure = Math.max(1.0, inventory.frames.get(start).exposureMillis / 1000.0);
-        }
-        double separation = template.type.equals("satellite") ? length * cadence / exposure : 0.0;
-        if (separation > minDim * 0.45) separation = minDim * 0.45;
-        int order = template.type.equals("meteor") ? placed.size() : placed.size() + 11;
-        double[] angles = template.type.equals("point_flash") ? new double[]{0.0}
-                : new double[]{(0.37 + order * 0.41) % Math.PI, (0.37 + order * 0.41 + 1.05) % Math.PI,
-                (0.37 + order * 0.41 + 2.0) % Math.PI};
-        if (template.type.equals("satellite")) angles = new double[]{0.0, Math.PI / 2.0, 0.6, 2.2};
-        double minTaken = template.type.equals("point_flash") ? 22.0 : Math.max(30.0, length * 0.8);
-        minTaken = Math.min(minTaken, minDim * 0.22);
-        int step = (int) Math.max(4, Math.min(width, height) / 36.0);
-        int startPos = n > 0 ? Math.floorMod(cursor, n) : 0;
-        if (template.type.equals("point_flash")) {
-            for (int off = 0; off < n; off++) {
-                int framePos = (startPos + off) % n;
-                for (double cy = INJECT_BORDER; cy <= height - INJECT_BORDER; cy += step) {
-                    for (double cx = INJECT_BORDER; cx <= width - INJECT_BORDER; cx += step) {
-                        if (clearPoint(original.get(framePos), cx, cy, screening, start + framePos, taken)) {
-                            return new Injection(template.type, template.amplitudeSigma, template.amplitudeKey,
-                                    start + framePos, -1, cx, cy, 0, 0, 0, 0, 0);
-                        }
-                    }
-                }
-            }
-            return null;
-        }
-        for (double angle : angles) {
-            double ux = Math.cos(angle), uy = Math.sin(angle);
-            if (template.type.equals("meteor")) {
-                double margin = length * 0.5 + INJECT_BORDER;
-                if (margin * 2 >= width || margin * 2 >= height) continue;
-                for (int off = 0; off < n; off++) {
-                    int framePos = (startPos + off) % n;
-                    short[][] px = original.get(framePos);
-                    for (double cy = margin; cy <= height - margin; cy += step) {
-                        for (double cx = margin; cx <= width - margin; cx += step) {
-                            double x0 = cx - ux * length / 2, y0 = cy - uy * length / 2;
-                            if (clearBox(px, x0, y0, x0 + ux * length, y0 + uy * length, screening,
-                                    start + framePos, taken, start + framePos, cx, cy, minTaken)) {
-                                return new Injection(template.type, template.amplitudeSigma, template.amplitudeKey,
-                                        start + framePos, -1, x0, y0, ux, uy, length, 0, 0);
-                            }
-                        }
-                    }
-                }
-                continue;
-            }
-            // Satellite: two full streaks of equal length in consecutive frames at the object's speed.
-            if (ux < 0 || (ux == 0 && uy < 0)) { ux = -ux; uy = -uy; }
-            double minCenter = INJECT_BORDER + length * 0.5;
-            if (separation * Math.abs(ux) > width - length - 2 * INJECT_BORDER) continue;
-            if (separation * Math.abs(uy) > height - length - 2 * INJECT_BORDER) continue;
-            double c1MinX = minCenter + Math.max(0, -separation * ux);
-            double c1MaxX = width - minCenter - Math.max(0, separation * ux);
-            double c1MinY = minCenter + Math.max(0, -separation * uy);
-            double c1MaxY = height - minCenter - Math.max(0, separation * uy);
-            if (c1MinX > c1MaxX || c1MinY > c1MaxY) continue;
-            for (int off = 0; off + 1 < n; off++) {
-                int framePos = (startPos + off) % (n - 1);
-                short[][] first = original.get(framePos), second = original.get(framePos + 1);
-                for (double cy = c1MinY; cy <= c1MaxY; cy += step) {
-                    for (double cx = c1MinX; cx <= c1MaxX; cx += step) {
-                        double x0 = cx - ux * length / 2, y0 = cy - uy * length / 2;
-                        double sx = cx + ux * separation, sy = cy + uy * separation;
-                        double x1 = sx - ux * length / 2, y1 = sy - uy * length / 2;
-                        if (!clearBox(first, x0, y0, x0 + ux * length, y0 + uy * length, screening,
-                                start + framePos, taken, start + framePos, cx, cy, minTaken)) continue;
-                        if (!clearBox(second, x1, y1, x1 + ux * length, y1 + uy * length, screening,
-                                start + framePos + 1, taken, start + framePos + 1, sx, sy, minTaken)) continue;
-                        return new Injection(template.type, template.amplitudeSigma, template.amplitudeKey,
-                                start + framePos, start + framePos + 1, x0, y0, ux, uy, length, x1, y1);
-                    }
-                }
-            }
-        }
-        return null;
-    }
-
     private static double frameSky(CameraScreeningResult screening, int frameIndex) {
         FrameCondition c = screening.conditionFor(frameIndex);
         return c != null ? c.skyMedian : 0.0;
@@ -815,12 +1009,9 @@ final class FixedCameraAutoTune {
     }
 
     private static boolean clearPoint(short[][] px, double cx, double cy, CameraScreeningResult screening,
-                                      int frameIndex, List<int[]> taken) {
+                                      int frameIndex) {
         SegmentModel seg = screening.segmentFor(frameIndex);
         if (seg == null || TransientConditions.isPoor(screening, frameIndex)) return false;
-        for (int[] t : taken) {
-            if (Math.abs(t[0] - frameIndex) <= 3 && Math.hypot(t[1] - cx, t[2] - cy) < Math.max(t[3], 18)) return false;
-        }
         int r = 7;
         int x0 = (int) Math.max(0, Math.floor(cx) - r), x1 = (int) Math.min(px[0].length - 1, Math.ceil(cx) + r);
         int y0 = (int) Math.max(0, Math.floor(cy) - r), y1 = (int) Math.min(px.length - 1, Math.ceil(cy) + r);
@@ -848,14 +1039,9 @@ final class FixedCameraAutoTune {
     }
 
     private static boolean clearBox(short[][] px, double x0, double y0, double x1, double y1,
-                                    CameraScreeningResult screening, int frameIndex, List<int[]> taken,
-                                    int takenFrame, double centreX, double centreY, double minTaken) {
+                                    CameraScreeningResult screening, int frameIndex) {
         SegmentModel seg = screening.segmentFor(frameIndex);
         if (seg == null || TransientConditions.isPoor(screening, frameIndex)) return false;
-        for (int[] t : taken) {
-            if (Math.abs(t[0] - takenFrame) <= 3
-                    && Math.hypot(t[1] - centreX, t[2] - centreY) < Math.max(minTaken, t[3])) return false;
-        }
         double sky = frameSky(screening, frameIndex), noise = frameNoiseValue(screening, frameIndex);
         int height = px.length, width = px[0].length;
         double limit = sky + 5.0 * noise;
@@ -896,33 +1082,6 @@ final class FixedCameraAutoTune {
             }
         }
         return peak;
-    }
-
-    private static boolean matched(Injection inj, List<CameraEvent> events) {
-        for (CameraEvent e : events) {
-            boolean active = false, second = inj.secondFrame < 0;
-            for (int f : e.frameIndices) {
-                if (f == inj.firstFrame) active = true;
-                if (inj.secondFrame >= 0 && f == inj.secondFrame) second = true;
-            }
-            if (!active || !second) continue;
-            if (inj.type.equals("point_flash")) {
-                if (e.kind == CameraEventKind.POINT_FLASH && Math.hypot(e.x - inj.x, e.y - inj.y) <= 12.0) return true;
-            } else if (inj.type.equals("meteor")) {
-                if (e.kind == CameraEventKind.STREAK && e.frameIndices.length == 1) {
-                    double cx = inj.x + inj.ux * inj.length / 2.0, cy = inj.y + inj.uy * inj.length / 2.0;
-                    if (Math.hypot(e.x - cx, e.y - cy) <= Math.max(15.0, inj.length * 0.5)) return true;
-                }
-            } else {
-                if (e.kind == CameraEventKind.STREAK_TRACK) {
-                    double cx = 0.5 * (inj.x + inj.secondX + inj.ux * inj.length);
-                    double cy = 0.5 * (inj.y + inj.secondY + inj.uy * inj.length);
-                    double span = Math.hypot(inj.secondX - inj.x, inj.secondY - inj.y) + inj.length;
-                    if (Math.hypot(e.x - cx, e.y - cy) <= Math.max(25.0, span * 0.6)) return true;
-                }
-            }
-        }
-        return false;
     }
 
     private static void addGaussian(short[][] px, double cx, double cy, double amp, double sigma) {
@@ -1171,8 +1330,12 @@ final class FixedCameraAutoTune {
         }
         Map<String, Map<String, Integer>> injected = emptyInjectionMap();
         Map<String, Map<String, Integer>> recovered = emptyInjectionMap();
+        Map<String, Map<String, Integer>> mergedWithReal = emptyInjectionMap();
+        Map<String, Map<String, Integer>> wrongKind = emptyInjectionMap();
+        Map<String, Map<String, Integer>> missed = emptyInjectionMap();
         if (!accepted.isEmpty()) {
-            measureInjection(inventory, screening, requested, chosen, request, accepted, injected, recovered, notes);
+            measureInjection(inventory, screening, requested, chosen, request, accepted, injected, recovered,
+                    mergedWithReal, wrongKind, missed, notes, progress);
         } else {
             notes.add("No clean sample blocks for the injection sensitivity test.");
         }
@@ -1189,7 +1352,8 @@ final class FixedCameraAutoTune {
         for (AcceptedBlock b : accepted) sampleBlocks.add(b.block);
         return new TransientAutoTuneResult(level, pointTarget, total, poorCount, cleanCount, cleanHours,
                 0, sampleBlocks, chosen, nullRates, nullCounts,
-                estimated, profileSigmas, profileNullRates, profileTargets, injected, recovered, notes);
+                estimated, profileSigmas, profileNullRates, profileTargets, injected, recovered,
+                mergedWithReal, wrongKind, missed, notes);
     }
 
     private static List<int[]> cleanRunsSimple(TransientInventory inventory, CameraScreeningResult screening) {

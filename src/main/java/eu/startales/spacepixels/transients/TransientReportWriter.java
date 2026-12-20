@@ -699,6 +699,21 @@ final class TransientReportWriter {
             Map<String, Object> sm = new LinkedHashMap<>();
             sm.put("injected", new LinkedHashMap<>(t.injectionInjected.get(type)));
             sm.put("recovered", new LinkedHashMap<>(t.injectionRecovered.get(type)));
+            Map<String, Double> fractions = new LinkedHashMap<>();
+            for (Map.Entry<String, Double> e : t.injectionRecoveredFraction.get(type).entrySet()) {
+                fractions.put(e.getKey(), round4(e.getValue()));
+            }
+            sm.put("recoveredFraction", fractions);
+            Map<String, Object> ci = new LinkedHashMap<>();
+            for (double amp : TransientAutoTuneResult.AMPLITUDES) {
+                String key = String.format(Locale.ROOT, "%.0f", amp);
+                ci.put(key, List.of(round4(t.injectionCi90Low.get(type).get(key)),
+                        round4(t.injectionCi90High.get(type).get(key))));
+            }
+            sm.put("confidenceInterval90", ci);
+            sm.put("mergedWithReal", new LinkedHashMap<>(t.injectionMergedWithReal.get(type)));
+            sm.put("wrongKind", new LinkedHashMap<>(t.injectionWrongKind.get(type)));
+            sm.put("missed", new LinkedHashMap<>(t.injectionMissed.get(type)));
             sensitivity.put(type, sm);
         }
         out.put("sensitivity", sensitivity);
@@ -768,7 +783,7 @@ final class TransientReportWriter {
             h.append("</tr>");
         }
         h.append("</table>");
-        h.append("<h3>Injected sensitivity (recovered / injected)</h3><table><tr><th>Type</th>");
+        h.append("<h3>Injected sensitivity (recovered / injected; fraction and 90 % binomial interval)</h3><table><tr><th>Type</th>");
         for (double amp : TransientAutoTuneResult.AMPLITUDES) {
             h.append("<th>").append(String.format(Locale.ROOT, "%.0f sigma", amp)).append("</th>");
         }
@@ -779,7 +794,28 @@ final class TransientReportWriter {
                 String key = String.format(Locale.ROOT, "%.0f", amp);
                 int inj = t.injectionInjected.get(type).getOrDefault(key, 0);
                 int rec = t.injectionRecovered.get(type).getOrDefault(key, 0);
-                h.append("<td>").append(rec).append(" / ").append(inj).append("</td>");
+                double frac = t.injectionRecoveredFraction.get(type).getOrDefault(key, 0.0);
+                double lo = t.injectionCi90Low.get(type).getOrDefault(key, 0.0);
+                double hi = t.injectionCi90High.get(type).getOrDefault(key, 1.0);
+                h.append("<td>").append(rec).append(" / ").append(inj).append("<br>")
+                        .append(String.format(Locale.ROOT, "%.1f %% (%.1f-%.1f %%)",
+                                frac * 100.0, lo * 100.0, hi * 100.0)).append("</td>");
+            }
+            h.append("</tr>");
+        }
+        h.append("</table>");
+        h.append("<h3>Injection failures (merged with a real object / wrong kind / missed)</h3><table><tr><th>Type</th>");
+        for (double amp : TransientAutoTuneResult.AMPLITUDES) {
+            h.append("<th>").append(String.format(Locale.ROOT, "%.0f sigma", amp)).append("</th>");
+        }
+        h.append("</tr>");
+        for (String type : TransientAutoTuneResult.INJECTION_TYPES) {
+            h.append("<tr><td>").append(type).append("</td>");
+            for (double amp : TransientAutoTuneResult.AMPLITUDES) {
+                String key = String.format(Locale.ROOT, "%.0f", amp);
+                h.append("<td>").append(t.injectionMergedWithReal.get(type).getOrDefault(key, 0)).append(" / ")
+                        .append(t.injectionWrongKind.get(type).getOrDefault(key, 0)).append(" / ")
+                        .append(t.injectionMissed.get(type).getOrDefault(key, 0)).append("</td>");
             }
             h.append("</tr>");
         }

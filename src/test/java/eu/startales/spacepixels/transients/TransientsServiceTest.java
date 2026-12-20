@@ -344,8 +344,14 @@ public class TransientsServiceTest {
         JsonObject sensitivity = tune.getAsJsonObject("sensitivity");
         for (String type : List.of("meteor", "satellite", "point_flash")) {
             assertTrue(sensitivity.has(type));
-            assertTrue(sensitivity.getAsJsonObject(type).getAsJsonObject("injected").has("12"));
-            assertTrue(sensitivity.getAsJsonObject(type).getAsJsonObject("recovered").has("12"));
+            JsonObject st = sensitivity.getAsJsonObject(type);
+            assertEquals(50, st.getAsJsonObject("injected").get("12").getAsInt());
+            assertTrue(st.getAsJsonObject("recovered").has("12"));
+            assertTrue(st.getAsJsonObject("recoveredFraction").has("12"));
+            assertEquals(2, st.getAsJsonObject("confidenceInterval90").getAsJsonArray("12").size());
+            assertTrue(st.getAsJsonObject("mergedWithReal").has("12"));
+            assertTrue(st.getAsJsonObject("wrongKind").has("12"));
+            assertTrue(st.getAsJsonObject("missed").has("12"));
         }
         JsonObject settingsJson = root.getAsJsonObject("settings");
         assertEquals("applied streak threshold should match Auto-Tune", chosen.get("STREAK").getAsDouble(),
