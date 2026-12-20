@@ -389,12 +389,15 @@ public final class AgentPrompt {
     /** How results come back, where the agent's own files can go, and the place for the question. */
     private static void closing(StringBuilder t, File folder) {
         t.append("\nWorking together\n");
-        t.append("- Answer me here. When a picture, a blink of frames or my marks would help, you can write a board")
-                .append(" (CLI.md, \"Agent boards\"); I open it in SpacePixels from Agent ▾ → Open board….\n");
+        t.append("- Answer me here, or ask me through a board when you want my feedback on something you show me.\n");
         if (folder != null) {
             t.append("- Your own files can go in ").append(quoted(new File(folder, "_agent")))
                     .append(": a folder whose name starts with _ is never taken for a session.\n");
         }
+        t.append("- Use the boards function for any blink, image or other evidence you want to show me, or for any")
+                .append(" feedback you want from me: boards are made for this purpose (CLI.md, \"Agent boards\"). I open")
+                .append(" boards in SpacePixels from Agent ▾ → Open board…, and my marks, comments and clicked positions")
+                .append(" come back to you with 'board'.\n");
         t.append("\nMy question:\n");
     }
 

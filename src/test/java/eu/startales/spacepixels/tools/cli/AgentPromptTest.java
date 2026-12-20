@@ -53,6 +53,14 @@ public class AgentPromptTest {
         for (String[] document : AgentPrompt.DOCUMENTS) assertTrue(document[0], prompt.contains(document[0]));
         assertTrue(prompt, prompt.contains("\"For agents\""));
         assertTrue(prompt, prompt.contains("Agent ▾ → Open board…"));
+        String boards = "Use the boards function for any blink, image or other evidence you want to show me, or for any"
+                + " feedback you want from me: boards are made for this purpose";
+        int boardStart = prompt.indexOf("- " + boards);
+        int questionStart = prompt.indexOf("\n\nMy question:\n");
+        assertTrue("boards sentence present", boardStart > 0);
+        assertTrue("boards sentence comes before the question", questionStart > boardStart);
+        assertTrue("no other bullet follows the boards sentence",
+                prompt.substring(boardStart, questionStart).indexOf("\n- ") < 0);
         assertTrue(prompt, prompt.endsWith("\nMy question:\n"));
         assertFalse(prompt, prompt.contains("_agent"));
     }
