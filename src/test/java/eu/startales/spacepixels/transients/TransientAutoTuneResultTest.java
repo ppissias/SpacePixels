@@ -34,4 +34,15 @@ public class TransientAutoTuneResultTest {
                 FixedCameraAutoTune.injectionHeapBytes(123, 1920, 1280));
         assertEquals(0L, FixedCameraAutoTune.injectionHeapBytes(0, 1920, 1280));
     }
+
+    /** Heap admission notes show the full need, free heap and reserve so a trim or skip is explainable. */
+    @Test
+    public void sensitivityHeapNotesExplainTheReserve() {
+        assertEquals("Sensitivity measured with 2 of 3 clean blocks to fit the available heap "
+                        + "(all 3 need about 0.90 GB; 1.25 GB free, 0.40 GB kept in reserve).",
+                FixedCameraAutoTune.sensitivityTrimNote(2, 3, 904_396_800L, 1_250_000_000L, 402_653_184L));
+        assertEquals("Sensitivity not measured: all 3 clean blocks need about 0.90 GB; "
+                        + "0.50 GB free, 0.40 GB kept in reserve.",
+                FixedCameraAutoTune.sensitivitySkippedNote(3, 904_396_800L, 500_000_000L, 402_653_184L));
+    }
 }

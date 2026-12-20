@@ -26,6 +26,7 @@ import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -365,22 +366,16 @@ public final class TransientsService {
 
     /** Refuses a folder whose frames differ in size, rather than mixing them in one run. */
     private static void requireUniformFrameSize(TransientInventory inventory, boolean ignoreUnknown) {
-        java.util.Map<String, Integer> counts = new java.util.LinkedHashMap<>();
+        Map<String, List<String>> groups = new LinkedHashMap<>();
         for (TransientFrameInfo frame : inventory.frames) {
             if (ignoreUnknown && (frame.width <= 0 || frame.height <= 0)) continue;
-            counts.merge(frame.width + "x" + frame.height, 1, Integer::sum);
+            groups.computeIfAbsent(frame.width + "x" + frame.height, key -> new ArrayList<>()).add(frame.fileName);
         }
-        if (counts.size() <= 1) return;
-        StringBuilder sizes = new StringBuilder();
-        for (java.util.Map.Entry<String, Integer> entry : counts.entrySet()) {
-            if (sizes.length() > 0) sizes.append(", ");
-            sizes.append(entry.getValue()).append(" frame").append(entry.getValue() == 1 ? "" : "s")
-                    .append(" ").append(entry.getKey());
-        }
-        throw new IllegalArgumentException("Mixed frame sizes in folder: " + sizes
-                + ". Use frames of one size per run.");
+        if (groups.size() <= 1) return;
+        throw new IllegalArgumentException(TransientFrameProbe.mixedSizeMessage(groups));
     }
 
+    /** Sends a progress line when a sink is given. */
     private static void progress(Consumer<String> progress, String text) {
         if (progress != null) progress.accept(text);
     }

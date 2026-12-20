@@ -721,13 +721,11 @@ final class FixedCameraAutoTune {
             frames -= removed.block.frameCount;
         }
         if (use.isEmpty()) {
-            notes.add("Sensitivity not measured: needs about " + gb(fullEstimate) + ", " + gb(freeHeap) + " free.");
+            notes.add(sensitivitySkippedNote(accepted.size(), fullEstimate, freeHeap, reserve));
             return false;
         }
         if (use.size() < accepted.size()) {
-            notes.add("Sensitivity measured with " + use.size() + " of " + accepted.size()
-                    + " clean blocks to fit the available heap (needs about "
-                    + gb(injectionHeapBytes(frames, width, height)) + ", " + gb(freeHeap) + " free).");
+            notes.add(sensitivityTrimNote(use.size(), accepted.size(), fullEstimate, freeHeap, reserve));
         }
         List<BlockInjector> injectors = new ArrayList<>();
         for (AcceptedBlock ab : use) injectors.add(new BlockInjector(ab, inventory));
@@ -813,6 +811,19 @@ final class FixedCameraAutoTune {
                     + " synthetic objects (no clear site or too few sampled frames).");
         }
         return true;
+    }
+
+    /** Report note when only some clean blocks fit the available heap. */
+    static String sensitivityTrimNote(int usedBlocks, int totalBlocks, long fullEstimate, long freeHeap, long reserve) {
+        return "Sensitivity measured with " + usedBlocks + " of " + totalBlocks
+                + " clean blocks to fit the available heap (all " + totalBlocks + " need about "
+                + gb(fullEstimate) + "; " + gb(freeHeap) + " free, " + gb(reserve) + " kept in reserve).";
+    }
+
+    /** Report note when not even one clean block fits the available heap. */
+    static String sensitivitySkippedNote(int totalBlocks, long fullEstimate, long freeHeap, long reserve) {
+        return "Sensitivity not measured: all " + totalBlocks + " clean blocks need about "
+                + gb(fullEstimate) + "; " + gb(freeHeap) + " free, " + gb(reserve) + " kept in reserve.";
     }
 
     /** Estimated live heap for the sensitivity blocks: original frames plus half as many injected copies. */

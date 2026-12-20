@@ -17,6 +17,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
@@ -282,5 +285,30 @@ public class TransientRawMetadataTest {
         assertEquals(1, sizes.get("3016x2016").intValue());
         assertEquals(1, sizes.get("2500x2000").intValue());
         assertFalse(sizes.containsKey("0x0"));
+    }
+
+    @Test
+    public void mixedSizeMessageNamesSmallGroupsAndHintsAtRawCopies() {
+        Map<String, List<String>> groups = new LinkedHashMap<>();
+        groups.put("2604x1738", List.of("Autosave.tif"));
+        List<String> many = new ArrayList<>();
+        for (int i = 0; i < 515; i++) many.add("LIGHT_" + i + ".CR2");
+        groups.put("2592x1728", many);
+        String message = TransientFrameProbe.mixedSizeMessage(groups);
+        assertTrue(message, message.contains("1 frame 2604x1738 (Autosave.tif)"));
+        assertTrue(message, message.contains("515 frames 2592x1728"));
+        assertFalse(message, message.contains("LIGHT_0"));
+        assertTrue(message, message.contains("RAW and non-RAW copies of the same shots? Move one set out."));
+    }
+
+    @Test
+    public void mixedSizeMessageShowsAtMostThreeNamesInSmallGroups() {
+        Map<String, List<String>> groups = new LinkedHashMap<>();
+        groups.put("32x24", List.of("a.jpg", "b.jpg", "c.jpg", "d.jpg", "e.jpg"));
+        groups.put("30x20", List.of("f.NEF"));
+        String message = TransientFrameProbe.mixedSizeMessage(groups);
+        assertTrue(message, message.contains("5 frames 32x24 (a.jpg, b.jpg, c.jpg, ...)"));
+        assertTrue(message, message.contains("1 frame 30x20 (f.NEF)"));
+        assertTrue(message, message.contains("RAW and JPEG copies of the same shots? Move one set out."));
     }
 }

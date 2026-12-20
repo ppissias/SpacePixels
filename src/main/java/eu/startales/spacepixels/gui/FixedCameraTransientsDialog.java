@@ -31,6 +31,7 @@ import java.io.File;
 import java.io.IOException;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 import java.util.prefs.Preferences;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -72,18 +73,34 @@ final class FixedCameraTransientsDialog extends JDialog {
     private final JSpinner pointTarget = UiStyle.spinner(new SpinnerNumberModel(0.0, 0.0, 1000.0, 0.25));
     private final JButton runButton = new JButton("Run");
     private final JButton resetButton = new JButton("Reset to defaults");
-    private final Preferences prefs = Preferences.userNodeForPackage(FixedCameraTransientsDialog.class);
+    private final Preferences prefs;
     private final Timer checkTimer;
+    private final Function<FixedCameraTransientsConfig, FixedCameraTransientsConfig.FolderFacts> folderProbe;
     private final CameraSettings defaults = new CameraSettings();
     private String savedSirilPath;
     private boolean loading = true;
+    private SwingWorker<FixedCameraTransientsConfig.FolderFacts, Void> folderWorker;
+    private FixedCameraTransientsConfig.FolderFacts lastFacts;
+    private int checkGeneration;
+    private boolean awaitingFolderCheck;
 
     private FixedCameraTransientsDialog(JFrame owner, MainApplicationPanel mainPanel,
                                         ApplicationSettings applicationSettings, ApplicationStorage storage) {
+        this(owner, mainPanel, applicationSettings, storage,
+                Preferences.userNodeForPackage(FixedCameraTransientsDialog.class),
+                config -> FixedCameraTransientsConfig.probeFolder(config.sourceFolder, config.excludeFile, config.sirilPath));
+    }
+
+    FixedCameraTransientsDialog(JFrame owner, MainApplicationPanel mainPanel,
+                                ApplicationSettings applicationSettings, ApplicationStorage storage,
+                                Preferences prefs,
+                                Function<FixedCameraTransientsConfig, FixedCameraTransientsConfig.FolderFacts> folderProbe) {
         super(owner, "Fixed-camera transients", ModalityType.APPLICATION_MODAL);
         this.mainPanel = mainPanel;
         this.applicationSettings = applicationSettings;
         this.storage = storage;
+        this.prefs = prefs;
+        this.folderProbe = folderProbe;
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
         JPanel form = new WidthTrackingPanel();
         form.setLayout(new GridBagLayout());
@@ -147,7 +164,10 @@ final class FixedCameraTransientsDialog extends JDialog {
         getRootPane().registerKeyboardAction(e -> { rememberState(); dispose(); },
                 KeyStroke.getKeyStroke("ESCAPE"), JComponent.WHEN_IN_FOCUSED_WINDOW);
 
-        checkTimer = new Timer(300, e -> updateCheck());
+        sourceField.setName("fixedCamera.source");
+        checkLabel.setName("fixedCamera.check");
+        runButton.setName("fixedCamera.run");
+        checkTimer = new Timer(300, e -> startFolderCheck());
         checkTimer.setRepeats(false);
         DocumentListener changed = new DocumentListener() {
             @Override public void insertUpdate(DocumentEvent e) { fieldsChanged(); }
@@ -170,7 +190,7 @@ final class FixedCameraTransientsDialog extends JDialog {
         autoTuneBox.addActionListener(e -> levelBox.setEnabled(autoTuneBox.isSelected()));
         loadState();
         loading = false;
-        updateCheck();
+        startFolderCheck();
         updateCustomSummary();
         pack();
         WindowSizing.install(this, 760, 560);
@@ -372,17 +392,69 @@ final class FixedCameraTransientsDialog extends JDialog {
 
     private void fieldsChanged() {
         if (loading) return;
+        // Invalidate any folder check in flight and show the waiting state until the new one ends.
+        checkGeneration++;
+        awaitingFolderCheck = true;
+        lastFacts = null;
+        showCheckingState();
         checkTimer.restart();
     }
 
     private void settingsChanged() {
         if (loading) return;
-        updateCheck();
         updateCustomSummary();
+        if (awaitingFolderCheck || lastFacts == null) return;
+        applyCheck(currentConfig().check(lastFacts));
     }
 
-    private void updateCheck() {
-        FixedCameraTransientsConfig.Check check = currentConfig().check();
+    /** Shows the waiting state while the folder check runs off the event thread. */
+    private void showCheckingState() {
+        rawLabel.setText(" ");
+        rawLabel.setVisible(false);
+        checkLabel.setText("Checking frames\u2026");
+        runButton.setEnabled(false);
+    }
+
+    /** Starts a background folder check; settings changes reuse its result. */
+    private void startFolderCheck() {
+        checkTimer.stop();
+        if (folderWorker != null && !folderWorker.isDone()) folderWorker.cancel(false);
+        final int generation = ++checkGeneration;
+        final FixedCameraTransientsConfig snapshot = currentConfig();
+        awaitingFolderCheck = true;
+        lastFacts = null;
+        showCheckingState();
+        folderWorker = new SwingWorker<FixedCameraTransientsConfig.FolderFacts, Void>() {
+            @Override protected FixedCameraTransientsConfig.FolderFacts doInBackground() {
+                try {
+                    return folderProbe.apply(snapshot);
+                } catch (RuntimeException failure) {
+                    return FixedCameraTransientsConfig.failed("Could not check the source folder: "
+                            + (failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage()));
+                }
+            }
+
+            @Override protected void done() {
+                if (generation != checkGeneration || isCancelled()) return;
+                FixedCameraTransientsConfig.FolderFacts facts;
+                try {
+                    facts = get();
+                } catch (java.util.concurrent.CancellationException cancelled) {
+                    return;
+                } catch (Exception failure) {
+                    Throwable cause = failure.getCause() == null ? failure : failure.getCause();
+                    facts = FixedCameraTransientsConfig.failed("Could not check the source folder: "
+                            + (cause.getMessage() == null ? cause.getClass().getSimpleName() : cause.getMessage()));
+                }
+                awaitingFolderCheck = false;
+                lastFacts = facts;
+                applyCheck(currentConfig().check(facts));
+            }
+        };
+        folderWorker.execute();
+    }
+
+    private void applyCheck(FixedCameraTransientsConfig.Check check) {
         if (check.rawFilesPresent) {
             rawLabel.setText(check.rawWillSkip
                     ? "<html>" + check.rawFileCount + " camera RAW file(s) found: they will be skipped unless the Siril path is set.</html>"
@@ -434,8 +506,9 @@ final class FixedCameraTransientsDialog extends JDialog {
     }
 
     private void run() {
+        if (awaitingFolderCheck) return;
         FixedCameraTransientsConfig config = currentConfig();
-        FixedCameraTransientsConfig.Check check = config.check();
+        FixedCameraTransientsConfig.Check check = config.check(lastFacts);
         if (!check.ok()) {
             checkLabel.setText("<html><b>" + esc(check.errors.get(0)) + "</b></html>");
             checkLabel.setForeground(new Color(0xB00020));
@@ -565,6 +638,7 @@ final class FixedCameraTransientsDialog extends JDialog {
         SwingUtilities.invokeLater(() -> {
             FixedCameraTransientsDialog dialog = new FixedCameraTransientsDialog(mainPanel.getWindowFrame(),
                     mainPanel, applicationSettings, storage);
+            dialog.loading = true;
             dialog.sourceField.setText(config.sourceFolder == null ? "" : config.sourceFolder.getAbsolutePath());
             dialog.outputField.setText(config.outputFolder == null ? "" : config.outputFolder.getAbsolutePath());
             dialog.excludeField.setText(config.excludeFile == null ? "" : config.excludeFile.getAbsolutePath());
@@ -575,7 +649,8 @@ final class FixedCameraTransientsDialog extends JDialog {
             dialog.sensitivityBox.setSelected(config.measureSensitivity);
             dialog.applySettings(config.settings);
             dialog.pointTarget.setValue(config.autoTunePointTarget == null ? 0.0 : config.autoTunePointTarget);
-            dialog.updateCheck();
+            dialog.loading = false;
+            dialog.startFolderCheck();
             dialog.updateCustomSummary();
             dialog.setVisible(true);
         });

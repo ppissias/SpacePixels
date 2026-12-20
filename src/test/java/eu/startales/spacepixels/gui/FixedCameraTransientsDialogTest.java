@@ -1,0 +1,293 @@
+/*
+ * SpacePixels
+ *
+ * Copyright (c)2020-2026, Petros Pissias.
+ * See the LICENSE file included in this distribution.
+ *
+ */
+package eu.startales.spacepixels.gui;
+
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+
+import javax.imageio.ImageIO;
+import javax.swing.JButton;
+import javax.swing.JCheckBox;
+import javax.swing.JComponent;
+import javax.swing.JLabel;
+import javax.swing.JTextField;
+import javax.swing.SwingUtilities;
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.image.BufferedImage;
+import java.io.File;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
+import java.util.prefs.Preferences;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
+
+/** The fixed-camera dialog checks folders off the event thread and refuses stale results. */
+public class FixedCameraTransientsDialogTest {
+    @Rule
+    public final TemporaryFolder temporary = new TemporaryFolder();
+
+    private static void writeJpeg(File file, int width, int height) throws Exception {
+        ImageIO.write(new BufferedImage(width, height, BufferedImage.TYPE_BYTE_GRAY), "jpg", file);
+    }
+
+    private static Preferences testPreferences(File source) {
+        Preferences prefs = Preferences.userRoot().node("spacepixels-fixed-camera-test-" + UUID.randomUUID());
+        prefs.put("fixedCamera.source", source == null ? "" : source.getAbsolutePath());
+        prefs.put("fixedCamera.output", "");
+        prefs.put("fixedCamera.exclude", "");
+        return prefs;
+    }
+
+    private static <T> T onEdt(Callable<T> action) throws Exception {
+        AtomicReference<T> result = new AtomicReference<>();
+        AtomicReference<Exception> failure = new AtomicReference<>();
+        SwingUtilities.invokeAndWait(() -> {
+            try {
+                result.set(action.call());
+            } catch (Exception e) {
+                failure.set(e);
+            }
+        });
+        if (failure.get() != null) throw failure.get();
+        return result.get();
+    }
+
+    private static void waitUntil(String what, Callable<Boolean> condition) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (System.nanoTime() < deadline) {
+            if (onEdt(condition)) return;
+            Thread.sleep(20);
+        }
+        throw new AssertionError("Timed out waiting for " + what);
+    }
+
+    private static Component findByName(Container root, String name) {
+        if (name.equals(root.getName())) return root;
+        for (Component child : root.getComponents()) {
+            if (name.equals(child.getName())) return child;
+            if (child instanceof Container container) {
+                Component found = findByName(container, name);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    private static JCheckBox findCheckBox(Container root, String textPrefix) {
+        for (Component child : root.getComponents()) {
+            if (child instanceof JCheckBox box && box.getText() != null && box.getText().startsWith(textPrefix)) {
+                return box;
+            }
+            if (child instanceof Container container) {
+                JCheckBox found = findCheckBox(container, textPrefix);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    private static String checkText(FixedCameraTransientsDialog dialog) {
+        JLabel label = (JLabel) findByName(dialog.getContentPane(), "fixedCamera.check");
+        return label == null ? null : label.getText();
+    }
+
+    private static boolean runEnabled(FixedCameraTransientsDialog dialog) {
+        JButton button = (JButton) findByName(dialog.getContentPane(), "fixedCamera.run");
+        return button != null && button.isEnabled();
+    }
+
+    private static void toggleSensitivity(FixedCameraTransientsDialog dialog) throws Exception {
+        onEdt(() -> {
+            JCheckBox box = findCheckBox(dialog.getContentPane(), "Measure detection sensitivity");
+            assertNotNull("sensitivity checkbox", box);
+            box.doClick();
+            return null;
+        });
+    }
+
+    private static void close(FixedCameraTransientsDialog[] ref, Preferences prefs) throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            if (ref[0] != null) ref[0].dispose();
+        });
+        try {
+            prefs.removeNode();
+        } catch (Exception ignored) {
+            // Test preferences are best-effort cleanup only.
+        }
+    }
+
+    /** A probe that can hold named folders open and counts every call. */
+    private static final class ControlledProbe
+            implements Function<FixedCameraTransientsConfig, FixedCameraTransientsConfig.FolderFacts> {
+        final AtomicInteger calls = new AtomicInteger();
+        final Map<String, CountDownLatch> started = new ConcurrentHashMap<>();
+        final Map<String, CountDownLatch> release = new ConcurrentHashMap<>();
+
+        void block(File folder) {
+            String key = folder.getAbsolutePath();
+            started.put(key, new CountDownLatch(1));
+            release.put(key, new CountDownLatch(1));
+        }
+
+        CountDownLatch started(File folder) {
+            return started.get(folder.getAbsolutePath());
+        }
+
+        void release(File folder) {
+            release.get(folder.getAbsolutePath()).countDown();
+        }
+
+        @Override
+        public FixedCameraTransientsConfig.FolderFacts apply(FixedCameraTransientsConfig config) {
+            calls.incrementAndGet();
+            String key = config.sourceFolder == null ? "" : config.sourceFolder.getAbsolutePath();
+            CountDownLatch waiting = release.get(key);
+            CountDownLatch began = started.get(key);
+            if (began != null) began.countDown();
+            if (waiting != null) {
+                try {
+                    if (!waiting.await(5, TimeUnit.SECONDS)) return FixedCameraTransientsConfig.failed("probe timed out");
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    return FixedCameraTransientsConfig.failed("probe interrupted");
+                }
+            }
+            return FixedCameraTransientsConfig.probeFolder(config.sourceFolder, config.excludeFile, config.sirilPath);
+        }
+    }
+
+    @Test
+    public void showsCheckingKeepsRunDisabledAndReusesFactsForSettings() throws Exception {
+        File folder = temporary.newFolder("valid_frames");
+        writeJpeg(new File(folder, "frame_1.jpg"), 32, 24);
+        Preferences prefs = testPreferences(folder);
+        ControlledProbe probe = new ControlledProbe();
+        probe.block(folder);
+        FixedCameraTransientsDialog[] ref = new FixedCameraTransientsDialog[1];
+        try {
+            SwingUtilities.invokeAndWait(() -> ref[0] = new FixedCameraTransientsDialog(null, null, null, null,
+                    prefs, probe));
+            FixedCameraTransientsDialog dialog = ref[0];
+            assertTrue("folder probe should start", probe.started(folder).await(5, TimeUnit.SECONDS));
+            assertEquals(1, probe.calls.get());
+            String checking = onEdt(() -> checkText(dialog));
+            assertNotNull(checking);
+            assertTrue(checking, checking.contains("Checking frames"));
+            assertFalse("Run stays disabled while checking", onEdt(() -> runEnabled(dialog)));
+
+            // A settings change during the check neither starts another probe nor enables Run.
+            toggleSensitivity(dialog);
+            assertEquals(1, probe.calls.get());
+            assertTrue(onEdt(() -> checkText(dialog)).contains("Checking frames"));
+            assertFalse(onEdt(() -> runEnabled(dialog)));
+
+            probe.release(folder);
+            waitUntil("folder check completes", () -> runEnabled(dialog)
+                    && !checkText(dialog).contains("Checking frames"));
+
+            // Settings changes after completion reuse the cached folder facts.
+            toggleSensitivity(dialog);
+            assertEquals(1, probe.calls.get());
+            assertTrue(onEdt(() -> runEnabled(dialog)));
+            assertFalse(onEdt(() -> checkText(dialog)).contains("Checking frames"));
+        } finally {
+            close(ref, prefs);
+        }
+    }
+
+    @Test
+    public void staleFolderCheckResultIsDropped() throws Exception {
+        File first = temporary.newFolder("first_frames");
+        writeJpeg(new File(first, "first_1.jpg"), 32, 24);
+        File second = temporary.newFolder("second_frames");
+        writeJpeg(new File(second, "second_1.jpg"), 32, 24);
+        writeJpeg(new File(second, "second_2.jpg"), 16, 12);
+        Preferences prefs = testPreferences(first);
+        ControlledProbe probe = new ControlledProbe();
+        probe.block(first);
+        probe.block(second);
+        FixedCameraTransientsDialog[] ref = new FixedCameraTransientsDialog[1];
+        try {
+            SwingUtilities.invokeAndWait(() -> ref[0] = new FixedCameraTransientsDialog(null, null, null, null,
+                    prefs, probe));
+            FixedCameraTransientsDialog dialog = ref[0];
+            assertTrue(probe.started(first).await(5, TimeUnit.SECONDS));
+
+            JTextField source = (JTextField) onEdt(() -> findByName(dialog.getContentPane(), "fixedCamera.source"));
+            assertNotNull(source);
+            onEdt(() -> {
+                source.setText(second.getAbsolutePath());
+                return null;
+            });
+            assertTrue(probe.started(second).await(5, TimeUnit.SECONDS));
+            assertTrue(onEdt(() -> checkText(dialog)).contains("Checking frames"));
+            assertFalse(onEdt(() -> runEnabled(dialog)));
+
+            // The old folder finishes while the new check is pending: its result must be ignored.
+            probe.release(first);
+            Thread.sleep(150);
+            assertTrue("stale result must not replace the checking state",
+                    onEdt(() -> checkText(dialog)).contains("Checking frames"));
+            assertFalse(onEdt(() -> runEnabled(dialog)));
+
+            probe.release(second);
+            waitUntil("new folder result shown", () -> checkText(dialog).contains("Mixed frame sizes"));
+            String error = onEdt(() -> checkText(dialog));
+            assertTrue(error, error.contains("second_1.jpg"));
+            assertTrue(error, error.contains("second_2.jpg"));
+            assertFalse("mixed folder keeps Run disabled", onEdt(() -> runEnabled(dialog)));
+            assertEquals(2, probe.calls.get());
+
+            toggleSensitivity(dialog);
+            assertEquals("settings reuse the latest folder result", 2, probe.calls.get());
+            assertTrue(onEdt(() -> checkText(dialog)).contains("Mixed frame sizes"));
+            assertFalse(onEdt(() -> runEnabled(dialog)));
+        } finally {
+            close(ref, prefs);
+        }
+    }
+
+    @Test
+    public void folderProbeFailureShowsAnErrorAndKeepsRunDisabled() throws Exception {
+        File folder = temporary.newFolder("unreadable_frames");
+        writeJpeg(new File(folder, "frame_1.jpg"), 32, 24);
+        Preferences prefs = testPreferences(folder);
+        AtomicInteger calls = new AtomicInteger();
+        Function<FixedCameraTransientsConfig, FixedCameraTransientsConfig.FolderFacts> failing = config -> {
+            calls.incrementAndGet();
+            throw new IllegalStateException("drive offline");
+        };
+        FixedCameraTransientsDialog[] ref = new FixedCameraTransientsDialog[1];
+        try {
+            SwingUtilities.invokeAndWait(() -> ref[0] = new FixedCameraTransientsDialog(null, null, null, null,
+                    prefs, failing));
+            FixedCameraTransientsDialog dialog = ref[0];
+            waitUntil("probe error shown", () -> checkText(dialog).contains("Could not check the source folder: drive offline"));
+            assertFalse(onEdt(() -> runEnabled(dialog)));
+            assertEquals(1, calls.get());
+            toggleSensitivity(dialog);
+            assertEquals(1, calls.get());
+            assertTrue(onEdt(() -> checkText(dialog)).contains("drive offline"));
+            assertFalse(onEdt(() -> runEnabled(dialog)));
+        } finally {
+            close(ref, prefs);
+        }
+    }
+}

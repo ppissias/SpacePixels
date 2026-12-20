@@ -442,8 +442,8 @@ public class TransientsServiceTest {
             throw new AssertionError("mixed frame sizes should be refused");
         } catch (IllegalArgumentException expected) {
             assertTrue(expected.getMessage(), expected.getMessage().contains("Mixed frame sizes"));
-            assertTrue(expected.getMessage(), expected.getMessage().contains("32x24"));
-            assertTrue(expected.getMessage(), expected.getMessage().contains("16x12"));
+            assertTrue(expected.getMessage(), expected.getMessage().contains("32x24 (a.jpg)"));
+            assertTrue(expected.getMessage(), expected.getMessage().contains("16x12 (b.jpg)"));
         }
     }
 }

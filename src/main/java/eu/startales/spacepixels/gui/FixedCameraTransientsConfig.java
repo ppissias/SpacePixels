@@ -29,6 +29,17 @@ final class FixedCameraTransientsConfig {
     private static final Set<String> STANDARD_IMAGE_EXTENSIONS = Set.of("jpg", "jpeg", "png", "bmp", "gif", "tif", "tiff");
     static final AutoTuneProfile DEFAULT_LEVEL = AutoTuneProfile.MEDIUM;
 
+    /** Folder inspection result produced off the event thread. */
+    static final class FolderFacts {
+        final List<String> errors = new ArrayList<>();
+        final List<String> warnings = new ArrayList<>();
+        boolean rawFilesPresent;
+        boolean rawWillSkip;
+        int rawFileCount;
+        int frameWidth;
+        int frameHeight;
+    }
+
     static final class Check {
         final List<String> errors = new ArrayList<>();
         final List<String> warnings = new ArrayList<>();
@@ -98,28 +109,39 @@ final class FixedCameraTransientsConfig {
         return false;
     }
 
-    Check check() {
-        Check out = new Check();
+    /** Result for a folder probe that failed unexpectedly. */
+    static FolderFacts failed(String message) {
+        FolderFacts out = new FolderFacts();
+        out.errors.add(message);
+        return out;
+    }
+
+    /**
+     * Reads the folder part of the validation: RAW count, header sizes, first-frame size, readable
+     * frames and the exclusions file. Runs off the event thread in the window.
+     *
+     * @param sourceFolder source frame folder, or null
+     * @param excludeFile excluded areas file, or null
+     * @param sirilPath configured Siril path, or null
+     * @return folder facts
+     */
+    static FolderFacts probeFolder(File sourceFolder, File excludeFile, String sirilPath) {
+        FolderFacts out = new FolderFacts();
         if (sourceFolder == null || !sourceFolder.isDirectory()) {
             out.errors.add("Choose an existing source folder.");
             return out;
         }
+        String siril = sirilPath == null ? "" : sirilPath.trim();
         out.rawFileCount = rawFileCount(sourceFolder);
         out.rawFilesPresent = out.rawFileCount > 0;
-        boolean sirilSet = !sirilPath.isEmpty();
-        if (sirilSet && !new File(sirilPath).isFile()) {
-            out.errors.add("The Siril path does not exist: " + sirilPath);
+        boolean sirilSet = !siril.isEmpty();
+        if (sirilSet && !new File(siril).isFile()) {
+            out.errors.add("The Siril path does not exist: " + siril);
         }
         if (out.rawFilesPresent && !sirilSet) out.rawWillSkip = true;
-        Map<String, Integer> sizes = TransientFrameProbe.frameSizeCounts(sourceFolder);
-        if (sizes.size() > 1) {
-            StringBuilder list = new StringBuilder();
-            for (Map.Entry<String, Integer> entry : sizes.entrySet()) {
-                if (list.length() > 0) list.append(", ");
-                list.append(entry.getValue()).append(" frame").append(entry.getValue() == 1 ? "" : "s")
-                        .append(" ").append(entry.getKey());
-            }
-            out.errors.add("Mixed frame sizes in folder: " + list + ". Use frames of one size per run.");
+        Map<String, List<String>> groups = TransientFrameProbe.frameSizeFiles(sourceFolder);
+        if (groups.size() > 1) {
+            out.errors.add(TransientFrameProbe.mixedSizeMessage(groups));
         }
         int[] probed = TransientFrameProbe.firstFramePixelSize(sourceFolder);
         if (probed != null) {
@@ -148,11 +170,6 @@ final class FixedCameraTransientsConfig {
                 out.warnings.add(out.rawFileCount + " camera RAW file(s) will be decoded with Siril.");
             }
         }
-        if (outputFolder != null) {
-            if (outputFolder.exists() && !outputFolder.isDirectory()) {
-                out.errors.add("The output folder is a file: " + outputFolder);
-            }
-        }
         if (excludeFile != null) {
             if (!excludeFile.isFile()) {
                 out.errors.add("Exclusions file not found: " + excludeFile);
@@ -175,6 +192,31 @@ final class FixedCameraTransientsConfig {
             }
         }
         return out;
+    }
+
+    /** Combines cached folder facts with the fast output-folder check. */
+    Check check(FolderFacts facts) {
+        Check out = new Check();
+        if (facts == null) {
+            out.errors.add("Choose an existing source folder.");
+            return out;
+        }
+        out.errors.addAll(facts.errors);
+        out.warnings.addAll(facts.warnings);
+        out.rawFilesPresent = facts.rawFilesPresent;
+        out.rawWillSkip = facts.rawWillSkip;
+        out.rawFileCount = facts.rawFileCount;
+        out.frameWidth = facts.frameWidth;
+        out.frameHeight = facts.frameHeight;
+        if (outputFolder != null && outputFolder.exists() && !outputFolder.isDirectory()) {
+            out.errors.add("The output folder is a file: " + outputFolder);
+        }
+        return out;
+    }
+
+    /** Synchronous validation, for tests and non-window callers. */
+    Check check() {
+        return check(probeFolder(sourceFolder, excludeFile, sirilPath));
     }
 
     /** Builds the service request for the resolved output folder. */

@@ -173,6 +173,21 @@ public class FixedCameraTransientsConfigTest {
     }
 
     @Test
+    public void mixedRawAndJpegNamesTheFilesAndSuggestsMovingOneSet() throws Exception {
+        File source = temporary.newFolder("raw_jpeg_copies");
+        writeJpeg(new File(source, "frame_1.jpg"), 32, 24);
+        writeRawHeader(new File(source, "frame_2.NEF"), 60, 40);
+        FixedCameraTransientsConfig config = new FixedCameraTransientsConfig(source, null, null, "",
+                new CameraSettings(), true, AutoTuneProfile.MEDIUM, null, true);
+        FixedCameraTransientsConfig.Check check = config.check();
+        assertFalse(check.ok());
+        String error = check.errors.get(0);
+        assertTrue(error, error.contains("1 frame 32x24 (frame_1.jpg)"));
+        assertTrue(error, error.contains("1 frame 30x20 (frame_2.NEF)"));
+        assertTrue(error, error.contains("RAW and JPEG copies of the same shots? Move one set out."));
+    }
+
+    @Test
     public void mixedRawHeaderSizesAreRejected() throws Exception {
         File source = temporary.newFolder("mixed_raw_sizes");
         writeRawHeader(new File(source, "frame_1.NEF"), 64, 48);
