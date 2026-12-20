@@ -393,9 +393,14 @@ final class FixedCameraTransientsDialog extends JDialog {
             rawLabel.setVisible(false);
         }
         String error = check.errors.isEmpty() ? null : check.errors.get(0);
+        String warning = null;
+        for (String w : check.warnings) if (!w.contains("RAW file")) { warning = w; break; }
         if (error != null) {
             checkLabel.setText("<html><b>" + esc(error) + "</b></html>");
             checkLabel.setForeground(new Color(0xB00020));
+        } else if (warning != null) {
+            checkLabel.setText("<html>" + esc(warning) + "</html>");
+            checkLabel.setForeground(new Color(0xB35F00));
         } else {
             checkLabel.setText(" ");
         }

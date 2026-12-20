@@ -148,16 +148,12 @@ public final class TransientInventory {
             String exposureSource = null;
             if (isRaw) {
                 ExifReader.Metadata exif = ExifReader.readRaw(file);
-                if (exif.width <= 0 || exif.height <= 0) {
-                    skipped.add(file.getName() + " (camera raw: image dimensions not found in EXIF)");
-                    continue;
-                }
-                width = exif.width / 2;
-                height = exif.height / 2;
+                // Header dimensions are optional: Siril's decoded FITS supplies the exact size later.
+                width = exif.width > 0 ? exif.width / 2 : 0;
+                height = exif.height > 0 ? exif.height / 2 : 0;
                 if (exif.timestampMillis != null) {
                     timestamp = exif.timestampMillis;
                     fromCamera = true;
-                    timeSource = exif.exposureSource != null ? "EXIF (RAW)" : "EXIF DateTimeOriginal (RAW)";
                     timeSource = exif.timeSource != null ? exif.timeSource + " (RAW)" : "EXIF (RAW)";
                 } else {
                     timestamp = file.lastModified();

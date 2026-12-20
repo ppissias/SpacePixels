@@ -127,13 +127,18 @@ final class TransientRawSupport {
         Files.createDirectories(cacheDir.toPath());
         File workRoot = new File(outputDir, "raw_work");
         Files.createDirectories(workRoot.toPath());
+        boolean sizesKnown = true;
         long cacheEstimate = 0;
-        for (TransientFrameInfo rawFrame : raws) cacheEstimate += (long) rawFrame.width * rawFrame.height * 2L;
+        for (TransientFrameInfo rawFrame : raws) {
+            if (rawFrame.width <= 0 || rawFrame.height <= 0) sizesKnown = false;
+            cacheEstimate += (long) Math.max(0, rawFrame.width) * Math.max(0, rawFrame.height) * 2L;
+        }
         TransientFrameInfo firstRaw = raws.get(0);
-        long batchFitsEstimate = (long) Math.min(BATCH_SIZE, raws.size()) * (firstRaw.width * 2L) * (firstRaw.height * 2L) * 2L;
+        long batchFitsEstimate = (long) Math.min(BATCH_SIZE, raws.size())
+                * Math.max(0, firstRaw.width) * 2L * Math.max(0, firstRaw.height) * 2L * 2L;
         long estimate = cacheEstimate + batchFitsEstimate;
         long usable = outputDir.getUsableSpace();
-        if (usable > 0 && usable < estimate) {
+        if (sizesKnown && usable > 0 && usable < estimate) {
             throw new IOException("Not enough free space in the output drive for RAW decoding: need about "
                     + (estimate / (1024L * 1024L)) + " MB (cache " + (cacheEstimate / (1024L * 1024L))
                     + " MB plus one batch of FITS " + (batchFitsEstimate / (1024L * 1024L)) + " MB), "
@@ -198,6 +203,30 @@ final class TransientRawSupport {
                 if (batchOk == 0) {
                     throw new IOException("Siril RAW conversion produced no readable frame in batch " + base + ": "
                             + result.output());
+                }
+                if (!sizesKnown && base == 0) {
+                    // First decoded frame supplies the size for the free-space estimate.
+                    int w = 0, h = 0;
+                    for (int i = base; i < end; i++) {
+                        if (raws.get(i).width > 0 && raws.get(i).height > 0) {
+                            w = raws.get(i).width;
+                            h = raws.get(i).height;
+                            break;
+                        }
+                    }
+                    if (w > 0 && h > 0) {
+                        long allCache = (long) raws.size() * w * h * 2L;
+                        long fitsBatch = (long) Math.min(BATCH_SIZE, raws.size()) * (w * 2L) * (h * 2L) * 2L;
+                        long need = allCache + fitsBatch;
+                        long free = outputDir.getUsableSpace();
+                        if (free > 0 && free < need) {
+                            throw new IOException("Not enough free space in the output drive for RAW decoding: need about "
+                                    + (need / (1024L * 1024L)) + " MB (cache " + (allCache / (1024L * 1024L))
+                                    + " MB plus one batch of FITS " + (fitsBatch / (1024L * 1024L)) + " MB), "
+                                    + "available " + (free / (1024L * 1024L)) + " MB.");
+                        }
+                        sizesKnown = true;
+                    }
                 }
                 if (progress != null) {
                     progress.accept(String.format(Locale.ROOT, "RAW decoded %d/%d with Siril %s (%.1f s; cache %.0f MB)",

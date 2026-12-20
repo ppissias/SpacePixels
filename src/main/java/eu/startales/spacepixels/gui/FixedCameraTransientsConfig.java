@@ -19,12 +19,14 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 /** State of the fixed-camera dialog, its validation and the TransientRequest it builds. */
 final class FixedCameraTransientsConfig {
     private static final Set<String> RAW_EXTENSIONS = Set.of("cr2", "cr3", "nef", "nrw", "arw", "dng", "orf",
             "rw2", "pef", "raf", "srw");
+    private static final Set<String> STANDARD_IMAGE_EXTENSIONS = Set.of("jpg", "jpeg", "png", "bmp", "gif", "tif", "tiff");
     static final AutoTuneProfile DEFAULT_LEVEL = AutoTuneProfile.MEDIUM;
 
     static final class Check {
@@ -80,6 +82,22 @@ final class FixedCameraTransientsConfig {
         return count;
     }
 
+    /** Whether the folder also holds non-RAW images whose sizes are exact from the header. */
+    static boolean hasStandardImages(File folder) {
+        if (folder == null || !folder.isDirectory()) return false;
+        File[] files = folder.listFiles();
+        if (files == null) return false;
+        for (File f : files) {
+            if (!f.isFile()) continue;
+            String name = f.getName();
+            int dot = name.lastIndexOf('.');
+            if (dot >= 0 && STANDARD_IMAGE_EXTENSIONS.contains(name.substring(dot + 1).toLowerCase(Locale.ROOT))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     Check check() {
         Check out = new Check();
         if (sourceFolder == null || !sourceFolder.isDirectory()) {
@@ -93,6 +111,16 @@ final class FixedCameraTransientsConfig {
             out.errors.add("The Siril path does not exist: " + sirilPath);
         }
         if (out.rawFilesPresent && !sirilSet) out.rawWillSkip = true;
+        Map<String, Integer> sizes = TransientFrameProbe.frameSizeCounts(sourceFolder);
+        if (sizes.size() > 1) {
+            StringBuilder list = new StringBuilder();
+            for (Map.Entry<String, Integer> entry : sizes.entrySet()) {
+                if (list.length() > 0) list.append(", ");
+                list.append(entry.getValue()).append(" frame").append(entry.getValue() == 1 ? "" : "s")
+                        .append(" ").append(entry.getKey());
+            }
+            out.errors.add("Mixed frame sizes in folder: " + list + ". Use frames of one size per run.");
+        }
         int[] probed = TransientFrameProbe.firstFramePixelSize(sourceFolder);
         if (probed != null) {
             out.frameWidth = probed[0];
@@ -133,8 +161,13 @@ final class FixedCameraTransientsConfig {
                     TransientExcludedAreas areas = TransientExcludedAreas.read(excludeFile);
                     if (areas.width > 0 && areas.height > 0 && out.frameWidth > 0 && out.frameHeight > 0
                             && (areas.width != out.frameWidth || areas.height != out.frameHeight)) {
-                        out.errors.add("Excluded areas are for " + areas.width + "x" + areas.height
-                                + " frames, not " + out.frameWidth + "x" + out.frameHeight + ".");
+                        if (out.rawFilesPresent && !hasStandardImages(sourceFolder)) {
+                            out.warnings.add("Excluded areas are for " + areas.width + "x" + areas.height
+                                    + " frames; RAW header sizes are approximate, so the exact check runs after decoding.");
+                        } else {
+                            out.errors.add("Excluded areas are for " + areas.width + "x" + areas.height
+                                    + " frames, not " + out.frameWidth + "x" + out.frameHeight + ".");
+                        }
                     }
                 } catch (IOException | IllegalArgumentException bad) {
                     out.errors.add(bad.getMessage() == null ? "Invalid exclusions file." : bad.getMessage());

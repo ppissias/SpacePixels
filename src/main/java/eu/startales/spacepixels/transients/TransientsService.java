@@ -92,12 +92,16 @@ public final class TransientsService {
         progress(progress, "Found " + inventory.frames.size() + " frames ("
                 + String.join(", ", inventory.formats) + ")"
                 + (rawDecoder == null ? "" : "; camera RAW decoded with Siril " + rawDecoder.version));
+        // Refuse clearly mixed header sizes before spending time on RAW conversion; the exact
+        // decoded-size check runs again below because RAW header sizes can differ slightly.
+        requireUniformFrameSize(inventory, true);
         if (rawDecoder != null) {
             checkCancelled();
             Map<Integer, String> failedRaw = new java.util.LinkedHashMap<>();
             TransientRawSupport.convertAll(inventory, outputDir, rawDecoder, progress, failedRaw);
             if (!failedRaw.isEmpty()) inventory = inventory.without(failedRaw);
         }
+        requireUniformFrameSize(inventory, false);
 
         CameraSettings settings = request.cameraSettings.copy();
         List<int[]> excludedList = new ArrayList<>();
@@ -359,7 +363,24 @@ public final class TransientsService {
         return String.format(java.util.Locale.ROOT, "%.1f", millis / 1000.0);
     }
 
-    /** Sends a progress line when a sink is given. */
+    /** Refuses a folder whose frames differ in size, rather than mixing them in one run. */
+    private static void requireUniformFrameSize(TransientInventory inventory, boolean ignoreUnknown) {
+        java.util.Map<String, Integer> counts = new java.util.LinkedHashMap<>();
+        for (TransientFrameInfo frame : inventory.frames) {
+            if (ignoreUnknown && (frame.width <= 0 || frame.height <= 0)) continue;
+            counts.merge(frame.width + "x" + frame.height, 1, Integer::sum);
+        }
+        if (counts.size() <= 1) return;
+        StringBuilder sizes = new StringBuilder();
+        for (java.util.Map.Entry<String, Integer> entry : counts.entrySet()) {
+            if (sizes.length() > 0) sizes.append(", ");
+            sizes.append(entry.getValue()).append(" frame").append(entry.getValue() == 1 ? "" : "s")
+                    .append(" ").append(entry.getKey());
+        }
+        throw new IllegalArgumentException("Mixed frame sizes in folder: " + sizes
+                + ". Use frames of one size per run.");
+    }
+
     private static void progress(Consumer<String> progress, String text) {
         if (progress != null) progress.accept(text);
     }

@@ -38,6 +38,35 @@ public class FixedCameraTransientsConfigTest {
         Files.writeString(file.toPath(), text, StandardCharsets.UTF_8);
     }
 
+    /** Minimal little-endian TIFF RAW with EXIF PixelX/Y dimensions and no capture time. */
+    private static void writeRawHeader(File file, int fullWidth, int fullHeight) throws Exception {
+        byte[] b = new byte[64];
+        b[0] = 'I';
+        b[1] = 'I';
+        b[2] = 42;
+        b[4] = 8; // IFD0 at 8
+        b[8] = 1; // one IFD0 entry
+        b[10] = 0x69; // ExifIFD 0x8769
+        b[11] = (byte) 0x87;
+        b[12] = 4;
+        b[16] = 1;
+        b[18] = 26;
+        b[26] = 2; // EXIF IFD: PixelXDimension and PixelYDimension
+        int p = 28;
+        b[p] = 0x02;
+        b[p + 1] = (byte) 0xA0;
+        b[p + 2] = 4;
+        b[p + 4] = 1;
+        b[p + 8] = (byte) fullWidth;
+        p += 12;
+        b[p] = 0x03;
+        b[p + 1] = (byte) 0xA0;
+        b[p + 2] = 4;
+        b[p + 4] = 1;
+        b[p + 8] = (byte) fullHeight;
+        Files.write(file.toPath(), b);
+    }
+
     @Test
     public void buildsRequestFromDialogState() throws Exception {
         File source = temporary.newFolder("source");
@@ -105,6 +134,56 @@ public class FixedCameraTransientsConfigTest {
         assertFalse(check.ok());
         assertTrue(check.errors.toString(), check.errors.get(0).contains("100x80"));
         assertTrue(check.errors.toString(), check.errors.get(0).contains("32x24"));
+    }
+
+    @Test
+    public void rawExclusionsSizeMismatchIsOnlyAWarning() throws Exception {
+        File source = temporary.newFolder("raw_size_source");
+        writeRawHeader(new File(source, "frame_1.NEF"), 64, 48);
+        File siril = temporary.newFile("siril-cli.exe");
+        writeText(siril, "x");
+        File exclude = temporary.newFile("raw_wrong_size.json");
+        writeText(exclude, "{\"width\":100,\"height\":80,\"areas\":[]}");
+        FixedCameraTransientsConfig config = new FixedCameraTransientsConfig(source, null, exclude,
+                siril.getAbsolutePath(), new CameraSettings(), true, AutoTuneProfile.MEDIUM, null, true);
+        FixedCameraTransientsConfig.Check check = config.check();
+        assertTrue(check.errors.toString(), check.ok());
+        assertEquals(32, check.frameWidth);
+        assertEquals(24, check.frameHeight);
+        boolean found = false;
+        for (String w : check.warnings) {
+            if (w.contains("100x80") && w.contains("approximate") && w.contains("after decoding")) found = true;
+        }
+        assertTrue(check.warnings.toString(), found);
+    }
+
+    @Test
+    public void mixedFolderWithStandardImagesKeepsExactExclusionsCheck() throws Exception {
+        File source = temporary.newFolder("jpeg_with_raw_size");
+        writeJpeg(new File(source, "frame_1.jpg"), 32, 24);
+        writeRawHeader(new File(source, "frame_2.NEF"), 64, 48);
+        File exclude = temporary.newFile("mixed_wrong_size.json");
+        writeText(exclude, "{\"width\":100,\"height\":80,\"areas\":[]}");
+        FixedCameraTransientsConfig config = new FixedCameraTransientsConfig(source, null, exclude, "",
+                new CameraSettings(), true, AutoTuneProfile.MEDIUM, null, true);
+        FixedCameraTransientsConfig.Check check = config.check();
+        assertFalse(check.ok());
+        assertTrue(check.errors.toString(), check.errors.get(0).contains("100x80"));
+        assertTrue(check.errors.toString(), check.errors.get(0).contains("32x24"));
+    }
+
+    @Test
+    public void mixedRawHeaderSizesAreRejected() throws Exception {
+        File source = temporary.newFolder("mixed_raw_sizes");
+        writeRawHeader(new File(source, "frame_1.NEF"), 64, 48);
+        writeRawHeader(new File(source, "frame_2.NEF"), 60, 40);
+        FixedCameraTransientsConfig config = new FixedCameraTransientsConfig(source, null, null, "",
+                new CameraSettings(), true, AutoTuneProfile.MEDIUM, null, true);
+        FixedCameraTransientsConfig.Check check = config.check();
+        assertFalse(check.ok());
+        assertTrue(check.errors.toString(), check.errors.get(0).contains("Mixed frame sizes"));
+        assertTrue(check.errors.toString(), check.errors.get(0).contains("32x24"));
+        assertTrue(check.errors.toString(), check.errors.get(0).contains("30x20"));
     }
 
     @Test

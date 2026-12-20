@@ -429,4 +429,21 @@ public class TransientsServiceTest {
         assertTrue(html.contains("Poor-condition events"));
         assertTrue(html.contains("not included in these main counts"));
     }
+
+    /** A folder mixing frame sizes is refused after decoding, before screening or detection. */
+    @Test
+    public void mixedFrameSizesAreRefused() throws Exception {
+        File folder = temporary.newFolder("mixed_sizes");
+        ImageIO.write(new BufferedImage(32, 24, BufferedImage.TYPE_BYTE_GRAY), "jpg", new File(folder, "a.jpg"));
+        ImageIO.write(new BufferedImage(16, 12, BufferedImage.TYPE_BYTE_GRAY), "jpg", new File(folder, "b.jpg"));
+        File out = temporary.newFolder("mixed_sizes_out");
+        try {
+            TransientsService.run(new TransientRequest(folder, out, null, false, null, true), null);
+            throw new AssertionError("mixed frame sizes should be refused");
+        } catch (IllegalArgumentException expected) {
+            assertTrue(expected.getMessage(), expected.getMessage().contains("Mixed frame sizes"));
+            assertTrue(expected.getMessage(), expected.getMessage().contains("32x24"));
+            assertTrue(expected.getMessage(), expected.getMessage().contains("16x12"));
+        }
+    }
 }
