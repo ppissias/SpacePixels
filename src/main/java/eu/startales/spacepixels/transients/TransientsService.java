@@ -15,6 +15,7 @@ import eu.startales.spacepixels.detection.RunPreviewSink;
 import eu.startales.spacepixels.util.RunDirectories;
 import io.github.ppissias.jtransient.execution.CancellationScope;
 import io.github.ppissias.jtransient.execution.CancellationToken;
+import io.github.ppissias.jtransient.execution.WorkerPool;
 import io.github.ppissias.jtransient.fixedcamera.CameraDetector;
 import io.github.ppissias.jtransient.fixedcamera.CameraEvent;
 import io.github.ppissias.jtransient.fixedcamera.CameraFrame;
@@ -221,8 +222,14 @@ public final class TransientsService {
             CameraFrame poison = new CameraFrame(-1, "poison", -1, -1, new short[][]{{0}});
             java.util.concurrent.atomic.AtomicReference<Throwable> nullError = new java.util.concurrent.atomic.AtomicReference<>();
             CancellationToken cancellation = CancellationScope.current();
+            // Both detectors spread each frame's rolling median over these workers.
+            int frameWidth = inventory.frames.get(0).width;
+            int frameHeight = inventory.frames.get(0).height;
+            WorkerPool workers = WorkerPool.forAvailableProcessors();
             Thread nullThread = new Thread(() -> {
-                try (CancellationScope scope = CancellationScope.open(cancellation)) {
+                try (CancellationScope scope = CancellationScope.open(cancellation);
+                     WorkerPool.Scope rows = workers.open()) {
+                    workers.limitWork(frameHeight, frameWidth);
                     while (true) {
                         CameraFrame frame = nullQueue.take();
                         if (frame.frameIndex < 0) break;
@@ -266,7 +273,8 @@ public final class TransientsService {
                     autoTuneAfterDetection ? "Detection, every kind at 6 sigma for Auto-Tune" : "Detection",
                     autoTuneAfterDetection ? "candidates" : "events", inventory.frames.size());
             boolean detected = false;
-            try {
+            try (WorkerPool.Scope rows = workers.open()) {
+                workers.limitWork(frameHeight, frameWidth);
                 for (int i = 0; i < inventory.frames.size(); i++) {
                     checkCancelled();
                     TransientFrameInfo info = inventory.frames.get(i);
@@ -287,9 +295,12 @@ public final class TransientsService {
                 throw new java.util.concurrent.CancellationException("Fixed-camera run cancelled.");
             } finally {
                 if (!detected) {
-                    // A cancelled or failed pass must not leave the null-condition thread waiting for frames.
+                    // A cancelled or failed pass must not leave the null-condition thread waiting for frames, and
+                    // the workers close only after it has let go of them.
                     nullThread.interrupt();
+                    awaitEnd(nullThread);
                 }
+                workers.close();
             }
             if (nullError.get() != null) {
                 Throwable t = nullError.get();
@@ -489,6 +500,19 @@ public final class TransientsService {
         if (toDecode == 0) return earlier + ", " + reusedText;
         String now = rawLabel(decoder.version);
         return now + "; " + reusedText + (earlier == null || earlier.equals(now) ? "" : " by " + earlier);
+    }
+
+    /** Waits for a thread that was asked to stop, keeping this thread's interrupt status. */
+    private static void awaitEnd(Thread thread) {
+        boolean interrupted = Thread.interrupted();
+        while (thread.isAlive()) {
+            try {
+                thread.join(1000);
+            } catch (InterruptedException again) {
+                interrupted = true;
+            }
+        }
+        if (interrupted) Thread.currentThread().interrupt();
     }
 
     /** Throws when the current thread is interrupted or cancelled through JTransient's scope. */
