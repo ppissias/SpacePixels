@@ -261,10 +261,14 @@ final class Help {
                       Analyses one folder of fixed-camera (tripod) frames in camera coordinates: a screening pass
                       learns sky conditions, segments, foreground and hot-pixel masks, star shape and the star motion
                       model; a detection pass finds single-frame streaks, cross-frame streak tracks, dotted trails
-                      and point flashes. Writes transient_report.html, transients.json and the pictures they
-                      reference into a new transients_<date>_<time> folder inside <folder>, or into --output <dir>.
+                      and point flashes. Writes transient_report.html, transients.json, suggested_excluded_areas.json
+                      and the pictures they reference into a new transients_<date>_<time> folder inside <folder>, or
+                      into --output <dir>.
                       Frames are only read, never written. --screen-only stops after screening. --exclude takes
-                      rectangles from an existing excluded_areas.json file. --clock-offset gives the camera clock's
+                      rectangles from an existing excluded_areas.json file. suggested_excluded_areas.json lists boxes
+                      around persistent null-event places as suggestions only (never applied); review them before
+                      using them with --exclude, because a persistent cloud bank can repeat in one place too.
+                      --clock-offset gives the camera clock's
                       offset east of UTC for UTC event times (for example +02:00); without it times stay as recorded.
                       An already complete transients.json in --output is skipped unless --again is given.
                       Detection options: --streaks, --streak-tracks and --dotted-trails are on at 6 sigma by default;

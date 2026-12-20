@@ -129,6 +129,8 @@ public final class TransientsService {
         progress(progress, "Screening finished in " + seconds(screenMillis) + " s");
 
         TransientAutoTuneResult autoTune = null;
+        TransientConditions.PersistentPlaces persistentSuggestions =
+                new TransientConditions.PersistentPlaces(new ArrayList<>());
         boolean autoTuneAfterDetection = !request.screenOnly && request.autoTuneLevel != null;
         if (request.screenOnly && request.autoTuneLevel != null) {
             checkCancelled();
@@ -218,10 +220,20 @@ public final class TransientsService {
             }
             List<CameraEvent> rawNull = new ArrayList<>(nullEvents);
             int[] places = TransientConditions.nullPlaceCounts(inventory.frames, rawNull);
+            persistentSuggestions = TransientConditions.persistentPlaces(inventory.frames, rawNull);
             screeningResult = TransientConditions.withNullFlags(screeningResult, inventory.frames, rawNull, places);
             capped.addAll(detector.tooManyEventsFrames());
             progress(progress, "Null-condition check took " + seconds(nullNanos[0] / 1_000_000L)
-                    + " s (" + rawNull.size() + " null events)");
+                    + " s (" + rawNull.size() + " null events; suggested persistent places "
+                    + persistentSuggestions.places.size() + ")");
+            if (!persistentSuggestions.places.isEmpty()) {
+                StringBuilder sb = new StringBuilder();
+                for (TransientConditions.PersistentPlace p : persistentSuggestions.places) {
+                    if (sb.length() > 0) sb.append("; ");
+                    sb.append(p.description());
+                }
+                progress(progress, "Persistent null places (suggested exclusions only, not applied): " + sb);
+            }
             StringBuilder flagRanges = new StringBuilder();
             int rStart = -1, rMax = 0, rMaxFrame = -1, rCount = 0;
             for (int i = 0; i <= inventory.frames.size(); i++) {
@@ -267,6 +279,8 @@ public final class TransientsService {
                 System.currentTimeMillis() - tDetect, System.currentTimeMillis() - tAll, autoTune);
         checkCancelled();
         long tWrite = System.currentTimeMillis();
+        result.suggestedPlaces = persistentSuggestions.places;
+        result.suggestedExclusionsFile = new File(outputDir, TransientReportWriter.SUGGESTED_EXCLUSIONS_FILE);
         TransientReportWriter.write(result, progress);
         if (!request.keepRawCache) TransientRawSupport.deleteTree(new File(outputDir, "raw_cache").toPath());
         long writeMillis = System.currentTimeMillis() - tWrite;
@@ -278,9 +292,12 @@ public final class TransientsService {
             if (pool.getType() == java.lang.management.MemoryType.HEAP) peakHeap = Math.max(peakHeap, pool.getPeakUsage().getUsed());
         }
         progress(progress, "Peak heap used: " + (peakHeap / (1024L * 1024L)) + " MB");
-        return new TransientRunResult(false, request.screenOnly, request.folder, outputDir, result.reportFile,
-                result.jsonFile, inventory, screeningResult, settings, request.clockOffsetSeconds, excludedList,
-                events, capped, screenMillis, result.detectionMillis + writeMillis, total, autoTune);
+        TransientRunResult finalResult = new TransientRunResult(false, request.screenOnly, request.folder, outputDir,
+                result.reportFile, result.jsonFile, inventory, screeningResult, settings, request.clockOffsetSeconds,
+                excludedList, events, capped, screenMillis, result.detectionMillis + writeMillis, total, autoTune);
+        finalResult.suggestedPlaces = persistentSuggestions.places;
+        finalResult.suggestedExclusionsFile = new File(outputDir, TransientReportWriter.SUGGESTED_EXCLUSIONS_FILE);
+        return finalResult;
     }
 
     /**

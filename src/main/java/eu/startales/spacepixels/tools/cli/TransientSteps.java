@@ -102,6 +102,10 @@ final class TransientSteps {
             poor.put("counts", new LinkedHashMap<>(result.poorConditionCountsSummary()));
             poor.put("events", result.poorConditionEvents().size());
             document.put("poorConditions", poor);
+            if (result.suggestedExclusionsFile != null) {
+                document.put("suggestedExcludedAreas", result.suggestedExclusionsFile.getAbsolutePath());
+                document.put("suggestedExclusionCount", result.suggestedPlaces.size());
+            }
             if (result.autoTune != null) {
                 Map<String, Object> tune = new LinkedHashMap<>();
                 tune.put("level", result.autoTune.level.name());

@@ -102,8 +102,18 @@ public class TransientsServiceTest {
         assertTrue(new File(out, "star_motion.png").isFile());
         assertTrue(new File(out, "masks.png").isFile());
         assertTrue(new File(out, "events_map.png").isFile());
+        File suggested = new File(out, "suggested_excluded_areas.json");
+        assertTrue(suggested.isFile());
+        assertEquals(suggested.getAbsolutePath(), result.suggestedExclusionsFile.getAbsolutePath());
+        JsonObject suggestionRoot = json(suggested);
+        assertEquals(SyntheticFixedCameraFolder.WIDTH, suggestionRoot.get("width").getAsInt());
+        assertEquals(SyntheticFixedCameraFolder.HEIGHT, suggestionRoot.get("height").getAsInt());
+        assertTrue(suggestionRoot.getAsJsonArray("areas").isJsonArray());
+        assertEquals(suggested.getName(), root.get("suggestedExcludedAreas").getAsString());
+        assertTrue(root.getAsJsonArray("persistentPlaces").isJsonArray());
         String html = Files.readString(result.reportFile.toPath(), StandardCharsets.UTF_8);
         assertTrue(html.contains("Fixed-camera transients"));
+        assertTrue(html.contains("Suggested exclusions"));
         assertTrue(html.contains("Open full-size viewable copy"));
         assertTrue(html.contains("Original file"));
         assertTrue(html.contains("E1"));

@@ -52,6 +52,10 @@ public final class TransientRunResult {
     public final List<CameraEvent> events;
     /** Auto-Tune result, or null when Auto-Tune was off or an existing run was reused. */
     public final TransientAutoTuneResult autoTune;
+    /** Persistent null-event places suggested as excluded areas (never applied automatically). */
+    public java.util.List<TransientConditions.PersistentPlace> suggestedPlaces = new ArrayList<>();
+    /** Suggested exclusions JSON file, or null before writing. */
+    public File suggestedExclusionsFile;
     /** Frames capped because too many events were grouped. */
     public final Set<Integer> cappedFrames;
     /** Screening wall time in milliseconds. */

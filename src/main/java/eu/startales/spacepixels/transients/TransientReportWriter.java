@@ -44,6 +44,7 @@ import java.util.function.Consumer;
  * generated files replace earlier ones only when complete.
  */
 final class TransientReportWriter {
+    static final String SUGGESTED_EXCLUSIONS_FILE = "suggested_excluded_areas.json";
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().serializeNulls().create();
 
     /** Per-event derived information used by both the HTML and JSON output. */
@@ -133,6 +134,7 @@ final class TransientReportWriter {
                 if (progress != null) progress.accept("Reference frame picture skipped: " + failure.getMessage());
             }
         }
+        writeSuggestedExclusions(result);
         String json = buildJson(result, views, frameViews, frameThumbs, starMotionImage, masksImage, mapImage);
         try (StagedFile staged = new StagedFile(result.jsonFile)) {
             staged.writeString(json);
@@ -323,6 +325,35 @@ final class TransientReportWriter {
         return out;
     }
 
+    /** Writes suggested excluded areas (persistent null-event places plus 20 px margin); never applied. */
+    private static void writeSuggestedExclusions(TransientRunResult r) throws IOException {
+        Map<String, Object> root = new LinkedHashMap<>();
+        int width = 0, height = 0;
+        if (r.inventory != null && !r.inventory.frames.isEmpty()) {
+            width = r.inventory.frames.get(0).width;
+            height = r.inventory.frames.get(0).height;
+        }
+        root.put("width", width);
+        root.put("height", height);
+        List<Map<String, Object>> areas = new ArrayList<>();
+        for (TransientConditions.PersistentPlace p : r.suggestedPlaces) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("x", p.rect[0]); m.put("y", p.rect[1]); m.put("width", p.rect[2]); m.put("height", p.rect[3]);
+            m.put("nullEvents", p.events);
+            m.put("spanMinutes", round(p.spanMinutes));
+            m.put("windows", p.bins);
+            areas.add(m);
+        }
+        root.put("areas", areas);
+        File file = r.suggestedExclusionsFile != null ? r.suggestedExclusionsFile
+                : new File(r.outputFolder, SUGGESTED_EXCLUSIONS_FILE);
+        try (StagedFile staged = new StagedFile(file)) {
+            staged.writeString(GSON.toJson(root));
+            staged.publish();
+        }
+        r.suggestedExclusionsFile = file;
+    }
+
     /** Builds the JSON document. */
     private static String buildJson(TransientRunResult r, List<EventView> views, Map<Integer, String> frameViews,
                                     Map<Integer, String> frameThumbs, String starMotionImage, String masksImage,
@@ -420,6 +451,16 @@ final class TransientReportWriter {
         poor.put("counts", new LinkedHashMap<>(r.poorConditionCountsSummary()));
         root.put("poorConditions", poor);
         if (r.autoTune != null) root.put("autoTune", autoTuneJson(r.autoTune));
+        root.put("suggestedExcludedAreas", r.suggestedExclusionsFile == null ? null : r.suggestedExclusionsFile.getName());
+        List<Map<String, Object>> persistent = new ArrayList<>();
+        for (TransientConditions.PersistentPlace p : r.suggestedPlaces) {
+            Map<String, Object> pm = new LinkedHashMap<>();
+            pm.put("x", round(p.x)); pm.put("y", round(p.y));
+            pm.put("nullEvents", p.events); pm.put("spanMinutes", round(p.spanMinutes)); pm.put("windows", p.bins);
+            pm.put("rectangle", List.of(p.rect[0], p.rect[1], p.rect[2], p.rect[3]));
+            persistent.add(pm);
+        }
+        root.put("persistentPlaces", persistent);
         Map<String, Object> images = new LinkedHashMap<>();
         images.put("starMotion", starMotionImage);
         images.put("masks", masksImage);
@@ -665,6 +706,29 @@ final class TransientReportWriter {
         out.put("recovery90Sigma", new LinkedHashMap<>(t.recovery90));
         out.put("notes", new ArrayList<>(t.notes));
         return out;
+    }
+
+    /** Appends the suggested-exclusions section (never applied automatically). */
+    private static void appendSuggestedExclusionsHtml(StringBuilder h, TransientRunResult r) {
+        h.append("<section class='panel'><h2>Suggested exclusions</h2>");
+        if (r.suggestedPlaces.isEmpty()) {
+            h.append("<p class='note'>No place produced null events repeatedly through the night.</p></section>\n");
+            return;
+        }
+        h.append("<p class='note'>False alarms repeat at these places. The boxes are suggestions only and have not been applied; ")
+                .append("do not apply them blindly. Review each one first, because a persistent cloud bank or other real sky change ")
+                .append("can also repeat in one place, and excluding it would hide its cloud flag (for example, the whole-night ")
+                .append("cloud check can be lost if its worst frames sit inside a box). ")
+                .append("The same rectangles are in <code>").append(SUGGESTED_EXCLUSIONS_FILE).append("</code> for <code>--exclude</code>.</p>")
+                .append("<table><tr><th>#</th><th>x</th><th>y</th><th>width</th><th>height</th><th>Null events</th><th>Span (min)</th><th>5-min windows</th></tr>");
+        int i = 1;
+        for (TransientConditions.PersistentPlace p : r.suggestedPlaces) {
+            h.append("<tr><td>").append(i++).append("</td><td>").append(p.rect[0]).append("</td><td>").append(p.rect[1])
+                    .append("</td><td>").append(p.rect[2]).append("</td><td>").append(p.rect[3]).append("</td><td>")
+                    .append(p.events).append("</td><td>").append(String.format(Locale.ROOT, "%.1f", p.spanMinutes))
+                    .append("</td><td>").append(p.bins).append("</td></tr>");
+        }
+        h.append("</table></section>\n");
     }
 
     /** Appends the Auto-Tune section to the HTML report. */
@@ -953,6 +1017,7 @@ final class TransientReportWriter {
                     .append("</p>");
         }
         h.append("</section>\n");
+        appendSuggestedExclusionsHtml(h, r);
         appendAutoTuneHtml(h, r);
 
         if (r.screenOnly) {
