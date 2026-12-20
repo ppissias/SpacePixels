@@ -546,7 +546,7 @@ These optional tools are installed separately and used when configured:
 
 <img src="src/main/resources/eu/startales/spacepixels/gui/logos/siril.png" alt="Siril logo" width="40" height="40" />
 
-**Siril** by the Siril Development Team — The command-line backend for observing-session preparation: calibration, demosaicing, registration and optional reference stacking, according to the selected recipe ([Siril](https://siril.org/)). Reference: C. Richard et al., Journal of Open Source Software, 2024, 9(102), 7242. [DOI: 10.21105/joss.07242](https://doi.org/10.21105/joss.07242).
+**Siril** by the Siril Development Team — The command-line backend for observing-session preparation: calibration, demosaicing, registration and optional reference stacking, according to the selected recipe. It also decodes camera RAW frames for fixed-camera analysis ([Siril](https://siril.org/)). Reference: C. Richard et al., Journal of Open Source Software, 2024, 9(102), 7242. [DOI: 10.21105/joss.07242](https://doi.org/10.21105/joss.07242).
 
 <img src="src/main/resources/eu/startales/spacepixels/gui/logos/stellarium.png" alt="Stellarium logo" width="40" height="40" />
 
@@ -561,6 +561,7 @@ SpacePixels is built with the following open-source Java libraries and component
 - **FlatLaf** by FormDev Software — Desktop Look and Feel, themes and interface scaling ([FlatLaf](https://www.formdev.com/flatlaf/)).
 - **nom.tam.fits** — Java library for Flexible Image Transport System (FITS) I/O ([nom-tam-fits](https://nom-tam-fits.github.io/nom-tam-fits/)).
 - **Gson** by Google — Java library for JSON serialization and parsing ([github.com/google/gson](https://github.com/google/gson)).
+- **JOCL** by Marco Hutter — Java bindings for OpenCL, used for the GPU-accelerated first pass of the faint-mover search ([JOCL](http://www.jocl.org/)).
 - **JTransient & JPlateSolve** by Petros Pissias — Detection, tracking and photometry engine; ASTAP and Astrometry.net plate-solving integration ([JTransient](https://github.com/ppissias/JTransient), [JPlateSolve](https://github.com/ppissias/JPlateSolve)).
 - **Java / OpenJDK** — Java 21 runtime and Swing desktop; Windows packages bundle the runtime ([OpenJDK](https://openjdk.org/)).
 
