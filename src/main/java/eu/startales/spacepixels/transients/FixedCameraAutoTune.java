@@ -709,7 +709,13 @@ final class FixedCameraAutoTune {
         long fullEstimate = injectionHeapBytes(frames, width, height);
         Runtime runtime = Runtime.getRuntime();
         long freeHeap = runtime.maxMemory() - (runtime.totalMemory() - runtime.freeMemory());
-        long reserve = Math.max(64L * 1024L * 1024L, (long) (freeHeap * 0.15));
+        long reserve = Math.max(384L * 1024L * 1024L, (long) (freeHeap * 0.25));
+        if (fullEstimate > freeHeap - reserve) {
+            // Detection and the null pass leave dead objects behind; collect once before reducing blocks.
+            System.gc();
+            freeHeap = runtime.maxMemory() - (runtime.totalMemory() - runtime.freeMemory());
+            reserve = Math.max(384L * 1024L * 1024L, (long) (freeHeap * 0.25));
+        }
         while (!use.isEmpty() && injectionHeapBytes(frames, width, height) > freeHeap - reserve) {
             AcceptedBlock removed = use.remove(use.size() - 1);
             frames -= removed.block.frameCount;
