@@ -18,6 +18,7 @@ A request is a proposal until the maintainer decides on it. A settled choice is 
 | [F58](#f58-mpc-itf-check-for-recovered-and-added-nights) | MPC ITF check for recovered and added nights | Investigated and all decisions made (2026-12-18); ready to implement |
 | [F59](#f59-live-image-view-during-fixed-camera-transients-analysis) | Live image view during fixed-camera transients analysis | Proposed (2026-12-20); the first GUI version shows normal progress only |
 | [F60](#f60-fixed-camera-analysis-follow-ups) | Fixed-camera analysis: follow-ups | Open follow-ups recorded when F23 closed (2026-12-20) |
+| [F61](#f61-prompt-for-an-agent-a-sessions-context-to-paste-into-a-local-agent) | Prompt for an agent: a session's context to paste into a local agent | Proposed and decided (2026-12-20); ready to implement |
 
 Registration quality is owned by JTransient: [registration quality](../JTransient/FEATURE-REQUESTS.md#pt-5-registration-quality-and-shared-jitter-tolerances). ST-7 is closed: the maintainer confirmed that the [existing single faint-streak retention](../JTransient/ALGORITHM.md#135-faint-streak-search), using the shared elongation/size and shape checks, meets the request; no separate threshold is needed. The requested [plain-English scientific photometry overview](../JTransient/ALGORITHM.md#photometry-in-plain-english) is now in the algorithm reference. Application settings, reports and callers must follow any agreed engine changes in the same work.
 
@@ -339,3 +340,41 @@ No detection regression is needed, because detection is not touched.
 - **HEIC through Siril.** Modern phone sequences: Siril reads HEIC (three 8-bit layers, no usable DATE-OBS), so this needs `.heic` inventory, colour-to-luminance handling and a Java HEIF/ISO-BMFF EXIF reader for times; not implemented.
 - **Sidereal-tracked sequences.** A tracked mount is reported by the rate check ("star motion is ... what a fixed camera would show: tracked mount or wrong times") and is outside the fixed-camera path; perhaps something to consider as a separate mode or later extension.
 - **JTransient 1.1.6 publication.** The fixed-camera JTransient package `io.github.ppissias.jtransient.fixedcamera` is in JTransient 1.1.6 and its release notes draft is committed, but 1.1.6 is not yet published to Maven Central or tagged. Publishing it is a prerequisite before SpacePixels builds without the sibling-checkout flags or ships. Do not publish or tag without the maintainer.
+
+## F61. Prompt for an agent: a session's context to paste into a local agent
+
+**Request (2026-12-20).** "A command that kind of copies in text the context so that one can paste it on an agent, on a local agent, and ask whatever question they want to ask. So this context should have relevant paths, the last report, and should point to relevant documentation files." The documentation should come with the release: "maybe it's one additional thing that we should include, for example, the manual and other related documentation about the CLI, about how to create boards and so on." The **Agent** menu creates the initial prompt, "and the user can ask additional questions", for example "why do you think I have so many false positives?" "It should have more or less whatever an agent would need, so that the user can discuss a data set with him."
+
+It is a lighter first step towards [F38](#f38-agent-board-the-agent-shows-results-and-the-user-reviews-them)'s deferred assistant inside SpacePixels: SpacePixels writes the context, and the agent works through the command line, as it does now.
+
+**Decisions (made, 2026-12-20).**
+
+- **The design below:** "Agreed." The prompt points to files instead of copying them; one implementation serves a command and the **Agent** menu; the documentation ships with the release.
+- **Documentation in the release, text only:** "Text only." The pictures stay on GitHub.
+- **Commands that change the session ask first:** "For the permissions I agree, it should ask."
+- **No prompt per finding:** "Not sure yet... Lets leave it out for the moment, let's drop it." The prompt covers the session and its latest report.
+
+**Design.**
+
+1. **The prompt.** About one screen; it says where things are, and the agent reads them:
+   - SpacePixels, its version and the full path of the installed `spacepixels-cli`;
+   - the session folder, its prepared folder, the latest report folder with its `report-data.json` and `detection_config.json`, and the workspace file when there is one; without an open session, it says so;
+   - a short summary, so the agent starts with the picture: frames kept and rejected, findings per category, known objects, faint movers, and the settings that differ from the defaults;
+   - the documentation in the release, with what each file is for: `CLI.md` for the commands and boards, `MANUAL.md` for what the results mean, `API.md` for `report-data.json`, and JTransient's `ALGORITHM.md` for why detection finds what it finds;
+   - the ground rules (point 3), and a closing "My question:" for the user to type under.
+2. **One builder, two entry points.** `spacepixels-cli context [<session>] [--report <detections folder>] [--workspace <folder>]` prints it, in the command's JSON (`prompt`) like every command, or alone with `--text`. **Agent ▾ → Copy prompt for an agent…** shows the same text for the session open in the window, in a dialog with **Copy**. An agent can run `context` again later to see the latest report.
+3. **Ground rules.** SpacePixels cannot enforce them; the prompt asks the agent to follow them:
+   - commands that only read run freely: `inventory`, `objects` (without `--measure-faint-movers`), `quality`, `link`, `coverage`, `orbit`, `offsets`, `sky`, `sources`, `profile get`, and `board` or `exclude` without changes;
+   - the agent's own files (notes, trial profiles written with `--out`, pictures, boards, evidence packs) go into a `_agent` folder in the workspace (a folder starting with `_` is never a session), and `stamps` may add its pictures to the session;
+   - before anything that changes the session's results, the workspace or the user's settings, the agent asks, saying what will change and how to undo it: `detect`, `prepare`, `solve`, `exclude`, `identify`, `itf`, `objects --measure-faint-movers`, `object`, `recover --save`, `export`, `profile set` without `--out`, `tune --out` and `init`;
+   - each command's entry in [CLI.md](CLI.md) says which kind it is, and the prompt takes the list from one place.
+4. **Documentation in the release.** The zip, the tar and the installer get a `docs/` folder with `MANUAL.md`, `CLI.md`, `API.md`, `RELEASE_NOTES.md` and JTransient's `ALGORITHM.md`, about 0.7 MB. Their picture links point to GitHub at the version's tag. **Help → Manual** and **How agents make boards** also open the version's tag instead of `master`, so they match the installed version (they stay on GitHub, since a browser shows a local `.md` file as plain text).
+5. **Privacy.** The prompt names the observatory code, never the site coordinates, as the command line's output does. The dialog says in one line that the prompt holds local folder paths and that a cloud agent sends what is pasted to its provider.
+
+**Example.** The user copies the prompt for a session and asks why it has so many false positives. The agent reads the report and runs `objects` and `quality`, which only read: most faint movers come from a few consecutive frames, whose background is high and whose star count is low (a passing cloud) but which passed quality control. It proposes to leave those frames out and detect again. Both change the session (`exclude` saves `excluded_frames.json`, which the window also uses; `detect` writes a new report beside the old one and takes minutes), so it asks first and says how to undo it (`exclude --include`). After a yes, it compares the two reports (fewer faint movers, the known asteroids still found) and puts the remaining candidates on a board in `_agent` for the user to mark. Trying a setting is the same: a trial profile written with `profile set … --out` into `_agent` needs no question, but detecting with it does, and changing the saved profile (`profile set` without `--out`) always does.
+
+**Open points.**
+
+- Where `ALGORITHM.md` comes from in a release built against Maven Central. Proposed: JTransient's jar carries it (for example `META-INF/jtransient/ALGORITHM.md`) and the distribution copies it into `docs/`.
+
+**Verification.** Tests for the builder (paths, summary, no site coordinates, no open session), for `context`'s JSON and `--text`, for the dialog's **Copy**, and for `docs/` in the distribution (`verifyApplicationDistribution` and the installer's input check). A trial: the prompt pasted into a local agent on a real session, asking the false-positives question.
