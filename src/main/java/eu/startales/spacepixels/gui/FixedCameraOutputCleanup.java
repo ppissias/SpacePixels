@@ -12,17 +12,13 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Comparator;
-import java.util.List;
 
 /**
- * Guarded cleanup of a cancelled or failed fixed-camera run. A timestamped folder created by this run is
- * removed recursively only when it is the exact recorded path and a direct child of the source or chosen
- * output parent with the run-folder name; otherwise only the files the run writes are removed.
+ * Guarded cleanup of a cancelled or failed fixed-camera run. Only a timestamped folder created by this
+ * run is removed, and only when it is the exact recorded path and a direct child of the source or chosen
+ * output folder with the run-folder name. The service itself deletes raw_cache in a finally block.
  */
 final class FixedCameraOutputCleanup {
-    private static final List<String> WRITTEN_FILES = List.of("transient_report.html", "transients.json",
-            "transient_report.css", "suggested_excluded_areas.json");
-
     private FixedCameraOutputCleanup() {
     }
 
@@ -44,28 +40,6 @@ final class FixedCameraOutputCleanup {
         if (!parent.equals(sourcePath) && !parent.equals(chosenPath)) return false;
         deleteTree(path);
         return true;
-    }
-
-    /** Removes only the well-known files the run writes inside an existing output folder. */
-    static void removeWrittenFiles(File outputDir) {
-        if (outputDir == null) return;
-        Path dir = outputDir.toPath().toAbsolutePath().normalize();
-        Path cache = dir.resolve("raw_cache");
-        if (Files.isDirectory(cache)) deleteTree(cache);
-        for (String name : WRITTEN_FILES) {
-            try {
-                Files.deleteIfExists(dir.resolve(name));
-            } catch (IOException ignored) {
-                // Best effort cleanup; the run already failed or was cancelled.
-            }
-        }
-    }
-
-    /** Removes the created folder under the guard, else the written files inside the run's output folder. */
-    static void cleanup(File source, File chosenOutputParent, File createdDir, File outputDir) {
-        if (!removeCreatedFolder(source, chosenOutputParent, createdDir)) {
-            removeWrittenFiles(outputDir != null ? outputDir : createdDir);
-        }
     }
 
     private static void deleteTree(Path root) {

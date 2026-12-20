@@ -26,4 +26,12 @@ public class TransientAutoTuneResultTest {
             assertEquals("high for " + c[0] + "/" + c[1], c[3], ci[1], 2e-4);
         }
     }
+
+    /** Sensitivity heap estimate counts block frames plus half as many injected copies. */
+    @Test
+    public void injectionHeapEstimateCountsCopies() {
+        assertEquals((123L + 61L) * 1920L * 1280L * 2L,
+                FixedCameraAutoTune.injectionHeapBytes(123, 1920, 1280));
+        assertEquals(0L, FixedCameraAutoTune.injectionHeapBytes(0, 1920, 1280));
+    }
 }

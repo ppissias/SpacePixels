@@ -8,6 +8,7 @@
 package eu.startales.spacepixels.gui;
 
 import eu.startales.spacepixels.transients.TransientExcludedAreas;
+import eu.startales.spacepixels.transients.TransientFrameProbe;
 import eu.startales.spacepixels.transients.TransientInventory;
 import eu.startales.spacepixels.transients.TransientRequest;
 import io.github.ppissias.jtransient.engine.AutoTuneProfile;
@@ -92,10 +93,15 @@ final class FixedCameraTransientsConfig {
             out.errors.add("The Siril path does not exist: " + sirilPath);
         }
         if (out.rawFilesPresent && !sirilSet) out.rawWillSkip = true;
+        int[] probed = TransientFrameProbe.firstFramePixelSize(sourceFolder);
+        if (probed != null) {
+            out.frameWidth = probed[0];
+            out.frameHeight = probed[1];
+        }
         TransientInventory inventory = null;
         try {
             inventory = TransientInventory.scan(sourceFolder);
-            if (!inventory.frames.isEmpty()) {
+            if (out.frameWidth <= 0 && !inventory.frames.isEmpty()) {
                 out.frameWidth = inventory.frames.get(0).width;
                 out.frameHeight = inventory.frames.get(0).height;
             }
@@ -139,13 +145,13 @@ final class FixedCameraTransientsConfig {
     }
 
     /** Builds the service request for the resolved output folder. */
-    TransientRequest toRequest(File resolvedOutputFolder, boolean again) {
+    TransientRequest toRequest(File resolvedOutputFolder) {
         CameraSettings d = new CameraSettings();
         boolean overrideStreak = autoTuneEnabled && settings.streakSigma != d.streakSigma;
         boolean overrideTrack = autoTuneEnabled && settings.streakTrackSigma != d.streakTrackSigma;
         boolean overrideDotted = autoTuneEnabled && settings.dottedTrailSigma != d.dottedTrailSigma;
         boolean overridePoint = autoTuneEnabled && settings.pointFlashSigma != d.pointFlashSigma;
-        return new TransientRequest(sourceFolder, resolvedOutputFolder, excludeFile, false, null, again, settings,
+        return new TransientRequest(sourceFolder, resolvedOutputFolder, excludeFile, false, null, false, settings,
                 autoTuneLevel, autoTunePointTarget, overrideStreak, overrideTrack, overrideDotted, overridePoint,
                 sirilPath.isEmpty() ? null : sirilPath, false, measureSensitivity);
     }

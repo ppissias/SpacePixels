@@ -91,7 +91,7 @@ final class FixedCameraTransientsDialog extends JDialog {
         int row = 0;
         addRow(form, row++, "Source folder", browsePanel(sourceField, "Choose fixed-camera source folder", true));
         addRow(form, row++, "Output folder", browsePanel(outputField, "Choose output folder", true));
-        JLabel outputNote = new JLabel("<html>Leave blank for a new <code>transients_&lt;date&gt;_&lt;time&gt;</code> folder inside the source folder.</html>");
+        JLabel outputNote = new JLabel("<html>Leave blank for a new <code>transients_&lt;date&gt;_&lt;time&gt;</code> folder inside the source folder; a chosen output folder gets a new <code>transients_&lt;date&gt;_&lt;time&gt;</code> folder inside it.</html>");
         outputNote.setFont(outputNote.getFont().deriveFont(Font.ITALIC));
         addRow(form, row++, "", outputNote);
 
@@ -436,48 +436,54 @@ final class FixedCameraTransientsDialog extends JDialog {
             checkLabel.setForeground(new Color(0xB00020));
             return;
         }
-        if (!confirmMemory(config)) return;
+        if (!confirmMemory(config, check)) return;
         rememberState();
         saveSirilPathIfChanged();
-        File resolvedOutput;
-        File createdDir = null;
-        boolean again = false;
-        if (config.outputFolder == null) {
-            try {
-                resolvedOutput = RunDirectories.create(config.sourceFolder.toPath(), "transients_").toFile();
-                createdDir = resolvedOutput;
-            } catch (IOException failure) {
-                JOptionPane.showMessageDialog(this, "Could not create the output folder: " + failure.getMessage(),
+        File outputParent = config.outputFolder != null ? config.outputFolder : config.sourceFolder;
+        if (config.outputFolder != null) {
+            if (!outputParent.exists() && !outputParent.mkdirs()) {
+                JOptionPane.showMessageDialog(this, "Could not create the output folder: " + outputParent,
                         "Fixed-camera transients", JOptionPane.ERROR_MESSAGE);
                 return;
             }
-        } else {
-            resolvedOutput = config.outputFolder;
-            File existing = new File(resolvedOutput, "transients.json");
-            if (existing.isFile() && TransientsService.isComplete(existing)) {
-                int choice = JOptionPane.showConfirmDialog(this,
-                        "The output folder already holds a complete report.\nRerun into it and replace it?",
-                        "Output folder exists", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
-                if (choice != JOptionPane.YES_OPTION) return;
-                again = true;
+            if (!outputParent.isDirectory()) {
+                JOptionPane.showMessageDialog(this, "The output folder is not a folder: " + outputParent,
+                        "Fixed-camera transients", JOptionPane.ERROR_MESSAGE);
+                return;
             }
         }
-        File chosenParent = config.outputFolder == null ? null : config.outputFolder.getAbsoluteFile().getParentFile();
-        TransientRequest request = config.toRequest(resolvedOutput, again);
+        File createdDir;
+        try {
+            createdDir = RunDirectories.create(outputParent.toPath(), "transients_").toFile();
+        } catch (IOException failure) {
+            JOptionPane.showMessageDialog(this, "Could not create the output folder: " + failure.getMessage(),
+                    "Fixed-camera transients", JOptionPane.ERROR_MESSAGE);
+            return;
+        }
+        TransientRequest request = config.toRequest(createdDir);
         dispose();
-        startJob(config, request, resolvedOutput, createdDir, chosenParent);
+        startJob(config, request, createdDir, outputParent);
+    }
+
+    /** Measured heap need at 1920x1280, scaled by the first frame's pixel count. */
+    static long neededBytes(boolean sensitivity, int width, int height) {
+        long base = sensitivity ? NEEDED_SENSITIVITY_BYTES : NEEDED_THRESHOLD_ONLY_BYTES;
+        if (width <= 0 || height <= 0) return base;
+        double scale = ((double) width * height) / (1920.0 * 1280.0);
+        return (long) Math.ceil(base * scale);
     }
 
     /** Checks free heap before Run and offers Try anyway when it is below the measured need. */
-    private boolean confirmMemory(FixedCameraTransientsConfig config) {
+    private boolean confirmMemory(FixedCameraTransientsConfig config, FixedCameraTransientsConfig.Check check) {
         Runtime runtime = Runtime.getRuntime();
         long free = runtime.maxMemory() - (runtime.totalMemory() - runtime.freeMemory());
-        long needed = config.measureSensitivity ? NEEDED_SENSITIVITY_BYTES : NEEDED_THRESHOLD_ONLY_BYTES;
+        long needed = neededBytes(config.measureSensitivity, check.frameWidth, check.frameHeight);
         if (free >= needed) return true;
         int choice = JOptionPane.showConfirmDialog(this,
-                String.format(Locale.ROOT, "<html>Fixed-camera analysis needs about %.2f GB of free heap%s, but only about %.2f GB is free.<br>"
+                String.format(Locale.ROOT, "<html>Fixed-camera analysis of %dx%d frames needs about %.2f GB of free heap%s, but only about %.2f GB is free.<br>"
                                 + "Close an open session, blink or other job, or start SpacePixels with more memory.<br><br>Try anyway?</html>",
-                        needed / 1e9, config.measureSensitivity ? " with sensitivity measurement" : "", free / 1e9),
+                        check.frameWidth, check.frameHeight, needed / 1e9,
+                        config.measureSensitivity ? " with sensitivity measurement" : "", free / 1e9),
                 "Not enough memory", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
         return choice == JOptionPane.YES_OPTION;
     }
@@ -493,8 +499,8 @@ final class FixedCameraTransientsDialog extends JDialog {
         storage.submit("Application defaults", () -> { applicationSettings.save(snapshot); return null; });
     }
 
-    private void startJob(FixedCameraTransientsConfig config, TransientRequest request, File outputDir,
-                          File createdDir, File chosenParent) {
+    private void startJob(FixedCameraTransientsConfig config, TransientRequest request, File createdDir,
+                          File chosenParent) {
         Job<TransientRunResult> job = (JobContext context) -> {
             AtomicInteger last = new AtomicInteger(0);
             java.util.function.Consumer<String> progress = line -> {
@@ -526,16 +532,16 @@ final class FixedCameraTransientsDialog extends JDialog {
                         JOptionPane.DEFAULT_OPTION, JOptionPane.INFORMATION_MESSAGE, null, options, options[0]);
                 if (choice == 0) openReport(r.reportFile, mainPanel);
             } else if (outcome instanceof JobOutcome.Cancelled<?>) {
-                FixedCameraOutputCleanup.cleanup(config.sourceFolder, chosenParent, createdDir, outputDir);
+                FixedCameraOutputCleanup.removeCreatedFolder(config.sourceFolder, chosenParent, createdDir);
                 JOptionPane.showMessageDialog(mainPanel, "Run cancelled. No report was written.",
                         "Fixed-camera analysis", JOptionPane.INFORMATION_MESSAGE);
                 reopen(config);
             } else if (outcome instanceof JobOutcome.Failed<?> failed) {
-                FixedCameraOutputCleanup.cleanup(config.sourceFolder, chosenParent, createdDir, outputDir);
+                FixedCameraOutputCleanup.removeCreatedFolder(config.sourceFolder, chosenParent, createdDir);
                 FailureDialog.show(mainPanel, "Fixed-camera analysis failed", failed.reason(), failed.cause());
                 reopen(config);
             } else if (outcome instanceof JobOutcome.Declined<?> declined) {
-                FixedCameraOutputCleanup.cleanup(config.sourceFolder, chosenParent, createdDir, outputDir);
+                FixedCameraOutputCleanup.removeCreatedFolder(config.sourceFolder, chosenParent, createdDir);
                 JOptionPane.showMessageDialog(mainPanel, declined.reason(), "Fixed-camera analysis",
                         JOptionPane.WARNING_MESSAGE);
                 reopen(config);
@@ -543,8 +549,7 @@ final class FixedCameraTransientsDialog extends JDialog {
         };
         JobCoordinator.Admission admission = mainPanel.startFixedCameraTransients(job, handler);
         if (!admission.admitted()) {
-            if (createdDir != null) FixedCameraOutputCleanup.removeCreatedFolder(config.sourceFolder,
-                    config.outputFolder == null ? null : config.outputFolder.getParentFile(), createdDir);
+            FixedCameraOutputCleanup.removeCreatedFolder(config.sourceFolder, chosenParent, createdDir);
             JOptionPane.showMessageDialog(mainPanel, admission.refusal(), "Fixed-camera analysis",
                     JOptionPane.WARNING_MESSAGE);
             open(mainPanel.getWindowFrame(), mainPanel, applicationSettings, storage);

@@ -52,14 +52,17 @@ public class FixedCameraTransientsConfigTest {
         FixedCameraTransientsConfig config = new FixedCameraTransientsConfig(source, output, exclude, "", settings,
                 true, AutoTuneProfile.HIGH, 2.5, false);
         assertTrue(config.check().errors.toString(), config.check().ok());
-        TransientRequest request = config.toRequest(output, true);
+        FixedCameraTransientsConfig.Check check = config.check();
+        assertEquals(32, check.frameWidth);
+        assertEquals(24, check.frameHeight);
+        TransientRequest request = config.toRequest(output);
         assertEquals(source, request.folder);
         assertEquals(output, request.outputFolder);
         assertEquals(exclude, request.excludeFile);
         assertEquals(AutoTuneProfile.HIGH, request.autoTuneLevel);
         assertEquals(2.5, request.autoTunePointTarget, 1e-9);
         assertFalse(request.measureSensitivity);
-        assertTrue(request.again);
+        assertFalse(request.again);
         assertTrue(request.overrideStreakSigma);
         assertFalse(request.overrideStreakTrackSigma);
         assertEquals(8.0, request.cameraSettings.streakSigma, 1e-9);
@@ -105,6 +108,17 @@ public class FixedCameraTransientsConfigTest {
     }
 
     @Test
+    public void preflightScalesWithFramePixels() {
+        long baseOff = FixedCameraTransientsDialog.neededBytes(false, 1920, 1280);
+        long baseOn = FixedCameraTransientsDialog.neededBytes(true, 1920, 1280);
+        assertEquals(996L * 1024 * 1024, baseOff);
+        assertEquals(1295L * 1024 * 1024, baseOn);
+        long large = FixedCameraTransientsDialog.neededBytes(true, 6000, 4000);
+        double scale = (6000.0 * 4000.0) / (1920.0 * 1280.0);
+        assertEquals(baseOn * scale, large, baseOn * scale * 1e-9 + 1);
+    }
+
+    @Test
     public void createdTimestampFolderIsRemovedOnlyUnderTheGuard() throws Exception {
         File source = temporary.newFolder("cleanup_source");
         File created = new File(source, "transients_20261220_120000");
@@ -113,30 +127,32 @@ public class FixedCameraTransientsConfigTest {
         assertTrue(FixedCameraOutputCleanup.removeCreatedFolder(source, null, created));
         assertFalse(created.exists());
 
-        // Wrong name: not recursively removed; only the written files go.
+        // Chosen output parent: a created timestamp child there is removed too.
+        File chosen = temporary.newFolder("chosen_output");
+        File insideChosen = new File(chosen, "transients_20261220_120001");
+        assertTrue(insideChosen.mkdir());
+        assertTrue(FixedCameraOutputCleanup.removeCreatedFolder(source, chosen, insideChosen));
+        assertFalse(insideChosen.exists());
+
+        // Wrong name: kept intact, nothing removed.
         File other = new File(source, "custom_output");
         assertTrue(other.mkdir());
         writeText(new File(other, "keep.txt"), "x");
         writeText(new File(other, "transients.json"), "{}");
-        writeText(new File(other, "transient_report.html"), "x");
         File cache = new File(other, "raw_cache");
         assertTrue(cache.mkdir());
-        writeText(new File(cache, "frame.mono16"), "x");
         assertFalse(FixedCameraOutputCleanup.removeCreatedFolder(source, null, other));
-        FixedCameraOutputCleanup.cleanup(source, null, other, other);
         assertTrue(new File(other, "keep.txt").isFile());
-        assertFalse(new File(other, "transients.json").exists());
-        assertFalse(new File(other, "transient_report.html").exists());
-        assertFalse(cache.exists());
+        assertTrue(new File(other, "transients.json").isFile());
+        assertTrue(cache.isDirectory());
 
-        // Timestamp name but not a direct child of source or chosen parent: keep the folder.
+        // Timestamp name but not a direct child of source or chosen parent: kept intact.
         File outside = new File(temporary.getRoot(), "elsewhere");
         assertTrue(outside.mkdir());
-        File outsideRun = new File(outside, "transients_20261220_120001");
+        File outsideRun = new File(outside, "transients_20261220_120002");
         assertTrue(outsideRun.mkdir());
         writeText(new File(outsideRun, "keep.txt"), "x");
         assertFalse(FixedCameraOutputCleanup.removeCreatedFolder(source, null, outsideRun));
-        assertTrue(outsideRun.isDirectory());
         assertTrue(new File(outsideRun, "keep.txt").isFile());
     }
 }

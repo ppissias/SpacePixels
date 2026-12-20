@@ -28,7 +28,7 @@ import java.util.TreeSet;
  * time summary, and the files that were skipped as unsupported or unreadable.
  */
 public final class TransientInventory {
-    private static final Set<String> IMAGE_EXTENSIONS = Set.of("jpg", "jpeg", "png", "bmp", "gif", "tif", "tiff");
+    static final Set<String> IMAGE_EXTENSIONS = Set.of("jpg", "jpeg", "png", "bmp", "gif", "tif", "tiff");
 
     /** Folder that was inventoried. */
     public final File folder;

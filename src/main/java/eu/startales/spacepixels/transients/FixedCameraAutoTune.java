@@ -413,9 +413,8 @@ final class FixedCameraAutoTune {
         boolean sensitivityMeasured = false;
         if (request.measureSensitivity) {
             if (!accepted.isEmpty()) {
-                measureInjection(inventory, screening, settings, chosen, request, accepted, injected, recovered,
-                        mergedWithReal, wrongKind, missed, notes, progress);
-                sensitivityMeasured = true;
+                sensitivityMeasured = measureInjection(inventory, screening, settings, chosen, request, accepted,
+                        injected, recovered, mergedWithReal, wrongKind, missed, notes, progress);
             } else {
                 notes.add("Sensitivity not measured: no clean sample blocks.");
             }
@@ -660,7 +659,7 @@ final class FixedCameraAutoTune {
      * isolated time slots until {@link #INJECTIONS_PER_KIND_LEVEL} objects per kind and brightness
      * are placed, then classifies each by segment containment and event category.
      */
-    private static void measureInjection(TransientInventory inventory, CameraScreeningResult screening,
+    private static boolean measureInjection(TransientInventory inventory, CameraScreeningResult screening,
                                          CameraSettings settings, Map<String, Double> chosen, TransientRequest request,
                                          List<AcceptedBlock> accepted, Map<String, Map<String, Integer>> injected,
                                          Map<String, Map<String, Integer>> recovered,
@@ -695,10 +694,37 @@ final class FixedCameraAutoTune {
         Collections.shuffle(cases, new Random(INJECTION_SEED));
         if (accepted.isEmpty()) {
             notes.add("No clean sample blocks for the injection sensitivity test.");
-            return;
+            return false;
+        }
+        List<AcceptedBlock> use = new ArrayList<>(accepted);
+        int width = 0, height = 0, frames = 0;
+        for (AcceptedBlock ab : accepted) {
+            frames += ab.block.frameCount;
+            if (width == 0 && !inventory.frames.isEmpty()) {
+                TransientFrameInfo info = inventory.frames.get(ab.block.startFrame);
+                width = info.width;
+                height = info.height;
+            }
+        }
+        long fullEstimate = injectionHeapBytes(frames, width, height);
+        Runtime runtime = Runtime.getRuntime();
+        long freeHeap = runtime.maxMemory() - (runtime.totalMemory() - runtime.freeMemory());
+        long reserve = Math.max(64L * 1024L * 1024L, (long) (freeHeap * 0.15));
+        while (!use.isEmpty() && injectionHeapBytes(frames, width, height) > freeHeap - reserve) {
+            AcceptedBlock removed = use.remove(use.size() - 1);
+            frames -= removed.block.frameCount;
+        }
+        if (use.isEmpty()) {
+            notes.add("Sensitivity not measured: needs about " + gb(fullEstimate) + ", " + gb(freeHeap) + " free.");
+            return false;
+        }
+        if (use.size() < accepted.size()) {
+            notes.add("Sensitivity measured with " + use.size() + " of " + accepted.size()
+                    + " clean blocks to fit the available heap (needs about "
+                    + gb(injectionHeapBytes(frames, width, height)) + ", " + gb(freeHeap) + " free).");
         }
         List<BlockInjector> injectors = new ArrayList<>();
-        for (AcceptedBlock ab : accepted) injectors.add(new BlockInjector(ab, inventory));
+        for (AcceptedBlock ab : use) injectors.add(new BlockInjector(ab, inventory));
         CancellationToken token = CancellationScope.current();
         int threads = Math.min(3, injectors.size());
         ExecutorService pool = Executors.newFixedThreadPool(threads, r -> {
@@ -780,6 +806,18 @@ final class FixedCameraAutoTune {
             notes.add("Injection placed " + totalInjected + " of " + cases.size()
                     + " synthetic objects (no clear site or too few sampled frames).");
         }
+        return true;
+    }
+
+    /** Estimated live heap for the sensitivity blocks: original frames plus half as many injected copies. */
+    static long injectionHeapBytes(int frames, int width, int height) {
+        if (frames <= 0 || width <= 0 || height <= 0) return 0L;
+        long frameBytes = (long) width * height * 2L;
+        return (frames + frames / 2L) * frameBytes;
+    }
+
+    private static String gb(long bytes) {
+        return String.format(Locale.ROOT, "%.2f GB", bytes / 1e9);
     }
 
     private static PassResult runBlockPass(BlockInjector bi, List<InjectionCase> cases, int pass,
@@ -1344,9 +1382,8 @@ final class FixedCameraAutoTune {
         boolean sensitivityMeasured = false;
         if (request.measureSensitivity) {
             if (!accepted.isEmpty()) {
-                measureInjection(inventory, screening, requested, chosen, request, accepted, injected, recovered,
-                        mergedWithReal, wrongKind, missed, notes, progress);
-                sensitivityMeasured = true;
+                sensitivityMeasured = measureInjection(inventory, screening, requested, chosen, request, accepted,
+                        injected, recovered, mergedWithReal, wrongKind, missed, notes, progress);
             } else {
                 notes.add("Sensitivity not measured: no clean sample blocks.");
             }
@@ -1422,9 +1459,8 @@ final class FixedCameraAutoTune {
         Map<String, Map<String, Integer>> missed = emptyInjectionMap();
         boolean sensitivityMeasured = false;
         if (!accepted.isEmpty()) {
-            measureInjection(inventory, screening, requested, chosen, request, accepted, injected, recovered,
-                    mergedWithReal, wrongKind, missed, notes, progress);
-            sensitivityMeasured = true;
+            sensitivityMeasured = measureInjection(inventory, screening, requested, chosen, request, accepted,
+                    injected, recovered, mergedWithReal, wrongKind, missed, notes, progress);
         } else {
             notes.add("Sensitivity not measured: no clean sample blocks.");
         }
