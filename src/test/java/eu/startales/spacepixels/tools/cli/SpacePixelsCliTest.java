@@ -1341,10 +1341,89 @@ public class SpacePixelsCliTest {
 
     @Test public void everyCommandAndOptionIsDocumented() throws Exception {
         String manual = Files.readString(Path.of("CLI.md"), StandardCharsets.UTF_8);
-        for (String command : new String[]{"init", "inventory", "prepare", "solve", "detect", "objects", "identify", "offsets", "itf", "link", "object", "orbit", "coverage", "recover", "stamps", "export", "board", "exclude", "quality", "tune", "profile", "sky", "sources", "transients"}) {
+        for (String command : new String[]{"init", "inventory", "prepare", "solve", "detect", "objects", "identify", "offsets", "itf", "link", "object", "orbit", "coverage", "recover", "stamps", "export", "board", "exclude", "quality", "tune", "profile", "sky", "sources", "transients", "evidence", "context"}) {
             assertTrue("CLI.md has no section for " + command, manual.contains("### `" + command + "`"));
             var options = java.util.regex.Pattern.compile("--[a-z-]+").matcher(Help.text(command));
             while (options.find()) assertTrue(command + " option " + options.group() + " is not in CLI.md", manual.contains(options.group()));
         }
+    }
+
+    /** The For agents section says what every command changes, so an agent's settings can tell reading from writing. */
+    @Test public void forAgentsSaysWhatEveryCommandChanges() throws Exception {
+        String manual = Files.readString(Path.of("CLI.md"), StandardCharsets.UTF_8);
+        int from = manual.indexOf("\n## For agents");
+        assertTrue("CLI.md has no For agents section", from >= 0);
+        String section = manual.substring(from, manual.indexOf("\n## ", from + 1));
+        String help = Files.readString(Path.of("src/main/java/eu/startales/spacepixels/tools/cli/Help.java"), StandardCharsets.UTF_8);
+        var commands = java.util.regex.Pattern.compile("case \"([a-z]+)\": return").matcher(help);
+        int checked = 0;
+        while (commands.find()) {
+            String command = commands.group(1);
+            if (command.equals("help")) continue;
+            assertTrue("For agents does not say what " + command + " changes",
+                    java.util.regex.Pattern.compile("(?m)^\\|[^\\n]*`" + command + "`[^\\n]*\\|").matcher(section).find());
+            checked++;
+        }
+        assertTrue("checked " + checked, checked > 25);
+    }
+
+    /**
+     * context describes the workspace's only session as JSON, and --text prints the prompt alone; it writes nothing.
+     * With several sessions and none named it lists them, and --report then needs the session.
+     */
+    @Test public void contextDescribesASessionOrTheWorkspace() throws Exception {
+        File root = workspace();
+        assertEquals(0, run("init", root.getPath(), "--site", "W84", "--latitude", "-30.1693", "--longitude", "-70.8063").exitCode());
+        File workspaceFile = new File(root, Workspace.FILE_NAME);
+        String before = Files.readString(workspaceFile.toPath());
+        Run one = run("context", "--workspace", root.getPath());
+        assertEquals(one.log, 0, one.exitCode);
+        assertEquals("prepared", one.json.get("session").getAsString());
+        assertEquals("W84", one.json.get("site").getAsString());
+        assertTrue(one.json.get("prompt").getAsString().contains("session \"prepared\""));
+        assertFalse(one.json.toString(), one.json.toString().contains("30.1693"));
+
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        int code = SpacePixelsCli.execute(new String[]{"context", "prepared", "--text", "--workspace", root.getPath()},
+                new PrintStream(out, true, StandardCharsets.UTF_8), new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8), unused -> null);
+        assertEquals(0, code);
+        String text = out.toString(StandardCharsets.UTF_8);
+        assertTrue(text, text.startsWith("I would like to discuss an astronomy dataset with you."));
+        assertTrue(text, text.endsWith("My question:\n"));
+
+        Path other = Files.createDirectories(root.toPath().resolve("other_visit"));
+        Path later = SyntheticDatasetFactory.createMono16FitsSequence(temporary.newFolder("later").toPath(), "frames", 8);
+        try (var frames = Files.list(root.toPath().resolve("prepared"))) {
+            Files.copy(frames.sorted().findFirst().orElseThrow(), other.resolve("a_first.fit"));
+        }
+        try (var frames = Files.list(later)) {
+            Files.copy(frames.sorted().toList().getLast(), other.resolve("b_later.fit"));
+        }
+        Run all = run("context", "--workspace", root.getPath());
+        assertEquals(all.log, 0, all.exitCode);
+        assertTrue(all.json.get("session").isJsonNull());
+        String listing = all.json.get("prompt").getAsString();
+        assertTrue(listing, listing.contains("  - prepared: frames in the session's folder, no report"));
+        assertTrue(listing, listing.contains("  - other_visit: not prepared"));
+        assertFalse(listing, listing.contains("  - raw:"));
+        Run noSession = run("context", "--report", root.getPath(), "--workspace", root.getPath());
+        assertEquals(CliException.INVALID_INPUT, noSession.exitCode());
+        Run two = run("context", "prepared", "other_visit", "--workspace", root.getPath());
+        assertEquals(CliException.INVALID_INPUT, two.exitCode());
+        assertEquals(before, Files.readString(workspaceFile.toPath()));
+    }
+
+    /** context --folder needs no workspace and cannot be combined with one; a failure prints JSON even with --text. */
+    @Test public void contextOnAFolderNeedsNoWorkspace() throws Exception {
+        File frames = SyntheticDatasetFactory.createMono16FitsSequence(temporary.newFolder("alone").toPath(), "frames", 4).toFile();
+        Run run = run("context", "--folder", frames.getPath());
+        assertEquals(run.log, 0, run.exitCode);
+        assertTrue(run.json.get("workspace").isJsonNull());
+        assertEquals(frames.getPath(), run.json.get("frames").getAsString());
+        assertTrue(run.json.get("prompt").getAsString().contains("No command-line workspace yet."));
+        assertEquals(CliException.INVALID_INPUT, run("context", "--folder", frames.getPath(), "--workspace", frames.getPath()).exitCode());
+        Run missing = run("context", "--folder", new File(frames, "nothing").getPath(), "--text");
+        assertEquals(CliException.INVALID_INPUT, missing.exitCode());
+        assertTrue(missing.json.get("problem").getAsString().contains("No folder"));
     }
 }

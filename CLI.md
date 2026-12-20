@@ -5,11 +5,11 @@
 Each command does one step for every session (or the sessions you name), with the same services the window and the [Java API](API.md) use: the import and **Align with Siril**, plate solving, the Gaia catalogue and plate correction, the known asteroids and comets, the data-quality masks and detection. Every command:
 
 - asks no questions: every choice the window would ask about is an option or a documented default;
-- prints one JSON document to standard output (UTF-8), and its progress to standard error;
+- prints one JSON document to standard output (UTF-8), and its progress to standard error (`help` and `context --text` print text);
 - skips work that is already done, so an interrupted run can simply be started again;
 - ends with an exit code (below).
 
-The command line is new in 2026.12-01 ([feature request F04](FEATURE-REQUESTS.md#f04-command-line-for-asteroid-searches-by-ai-agents)).
+The command line is new in 2026.12-01 ([feature request F04](FEATURE-REQUESTS.md#f04-command-line-for-asteroid-searches-by-ai-agents)). An AI agent the user starts on a session with [`context`](#context) finds what it needs to know in [For agents](#for-agents).
 
 ### Arguments from a file
 
@@ -612,6 +612,55 @@ The command's stdout document adds `status` (`complete`, `screen-only` or `skipp
 - `eventFrames`: every frame with an event, with `frame`, `file`, `time`, `timeSource`, `width`, `height` and `events`. Each event has `id` (E1…), `kind`, `category` (`single-frame-streak`, `multi-frame-track`, `aircraft-trail` or `point-flash`), `poorConditions` (boolean; true when the event touches a flagged poor-condition frame), `frameCount`, `matches` (signs it fits, not a forced label), `frames` (indices; a track or merged trail appears on each of its frames), `primaryFrame`, `file`, `time`, `timeSource`, `x`, `y`, `start`/`end` (`x`,`y`), `lengthPx`, `angleRadians`, `angleDegrees`, `peakSnr`, `dottedSpacingPx`, `sourceCount`, `starShaped`, `reason`, `colour` (`red`,`green`,`blue` at the brightest point, or null) and `images` (`before`, `event`, `after`, `frameView`, `frameThumbnail`).
 
 The report presents the general information first (including the detection kinds, thresholds, minimum streak length, Auto-Tune level and poor-condition share), then screening (segments, conditions timeline with poor-condition event counts, pole and star paths, masks, excluded areas), the main event counts (single-frame streaks as meteor candidates, multi-frame tracks as satellites, aircraft trails and point flashes), the separate Poor conditions counts, a Suggested exclusions section (persistent null-event places as unapplied boxes, with a caution), the Auto-Tune section (or fixed-threshold sensitivity section: chosen thresholds, verification null rates, profiles when Auto-Tune ran, injected sensitivity or "Sensitivity not measured", sampled clean blocks and notes) when Auto-Tune or sensitivity ran, and the General information states whether sensitivity was measured, and a map of all events (poor-condition events drawn in amber dashes and labelled `poor`), then separate sections and cards for main single-frame streaks (meteor candidates), multi-frame tracks (satellites), aircraft trails and point flashes, followed by the poor-condition events in their own section, each card with before/event/after cut-outs, what it matches and why, time, frame, position, length, direction, brightness, colour, a whole-frame thumbnail and links to the full-size viewable copy and the original file.
+
+### `context`
+
+```
+spacepixels-cli context [<session>] [--folder <dir>] [--report <detections folder>] [--text] [--workspace <folder>]
+```
+
+Writes the prompt that starts the user's own AI agent on a session: the same text as **Agent ▾ → Copy prompt for an agent…** in the window ([manual](MANUAL.md#command-line)). The user pastes it into the agent and types a question under it. It points to files rather than copying them, since the agent reads them itself:
+
+- this SpacePixels: its version, the full path of this command line, and the installation's `docs` folder with what each document is for (when run from a build without one, the documents on GitHub at this version's tag);
+- the session: its frames, its workspace and session name (or how to make a workspace), the files saved with the frames, and the latest report (or the one named with `--report`) with its `report-data.json`, `detection_config.json` and `detection_report.html`;
+- a summary of that report: when and by which versions it was made, the frames kept and rejected, the findings per kind, the faint-mover searches, the transparency check, and the run's settings that differ from the defaults (at most 15);
+- how results come back: answers in the agent's own chat, a [board](#agent-boards) when pictures, blinks or the user's marks help, and the agent's own files in an `_agent` folder;
+- a closing "My question:".
+
+It sets the agent no rules: the user's own agent settings decide what it may do, and [For agents](#for-agents) gives the facts they need. The site is named by its observatory code only. In a workspace of several sessions with none named, the prompt lists each session with its prepared frames and latest report instead. `--folder` names a session's frames, or the folder holding its `prepared_` folder, without a workspace, as the window's session is; a workspace above the frames is named when they are one of its sessions. The result has `workspace`, `site`, `session`, `frames`, `report`, `commandLine` and `docs`, and the text in `prompt`. `--text` prints the prompt alone instead, ready to paste; a failure still prints the JSON document with its `problem`. `context` only reads.
+
+## For agents
+
+The user starts an agent on a session with [`context`](#context) or **Agent ▾ → Copy prompt for an agent…** in the window, and asks it questions. The agent may run this command line, its own tools and its own programs; the user's own agent settings decide what it may do without asking. This section gives the facts those settings need: a general-purpose agent cannot tell from a command's name that it changes what the window shows.
+
+**What each command changes.**
+
+| Command | What it changes |
+|---|---|
+| `inventory`, `link`, `orbit`, `coverage`, `offsets`, `quality`, `sky`, `sources`, `context` | Nothing: they only read. |
+| `objects` | Nothing. With `--measure-faint-movers`, it saves the measured sub-stacks beside the report (`mpc_measurements.json`), and later commands and the window use them. |
+| `board` | Listing a board changes nothing. Adding a panel writes the board file (`boards/<name>.board.json`, or the file named); `--remove` and `--title` change it. The user's marks are in the review file, which only the window writes. |
+| `exclude` | Listing changes nothing. `--frames`, `--board` and `--clear` change the session's `excluded_frames.json`, which the window and later runs use; `--include` and `--clear` take frames back. |
+| `profile` | `get`, and `defaults` without `--out`, change nothing. `set` writes `--out`, else `--file`, else the user's saved profile, which the window and later runs use. |
+| `tune` | Nothing. `--out` writes a profile file. |
+| `stamps` | Adds pictures to the prepared session's `stamps` folder. |
+| `detect` | Adds a report folder (`detections_<time>`) beside the frames; earlier reports stay. A `--folder` run that converts its frames writes the converted copy first. |
+| `prepare` | Adds the prepared frames (`prepared_<time>`) to the session; the original frames stay. |
+| `solve` | Saves the plate solution, the sky catalogue, the plate correction and the known-object predictions with the prepared frames. |
+| `identify`, `itf` | Save their results beside each report (`later_identifications.json`, `identification_checks.json`). `identify` also adds the objects it finds to the session's known-object predictions, and `identify --object` writes into the object's file. |
+| `object`, `recover` | `object <name>` alone lists the object. With detections, `--board`, `--measure` or `--clear` it writes the object's file (`objects/<name>.object.json`), and `--link-reports` writes the reports' `linked_nights.json`. `recover` writes the object's file only with `--save`. |
+| `export` | Writes `--out`, and saves a faint mover's sub-stack measurement beside its report as `objects --measure-faint-movers` does. `--test-mpc` sends the file to the MPC's test service and records the test in the object's file. |
+| `evidence` | Writes the pack into `--out`, and saves faint movers' sub-stack measurements as `export` does; `--test-mpc` works as for `export`. |
+| `init` | Writes `spacepixels_workspace.json`. |
+| `transients` | Writes its report into its output folder. |
+
+**What goes online.** `solve` asks the plate solver (the online Astrometry.net service by default, which receives one frame), the Gaia archive and JPL; `identify` asks JPL and IMCCE's SkyBoT; `itf` downloads the MPC's Isolated Tracklet File; `offsets` asks JPL Horizons; `init --site` looks the code up at JPL Horizons; `export --test-mpc` and `evidence --test-mpc` send observations to the MPC's test service. Known-object predictions are made for the workspace's site, so those requests carry its position.
+
+**The window.** It reads a report when it opens it, and does not follow changes made while it is open. Close a report in the **Asteroids & Comets** window before changing it from the command line: the window keeps the measurements it opened with and would write them back.
+
+**The agent's own files.** A folder named `_agent` in the workspace (or beside the session's frames) holds them well: a folder whose name starts with `_` is never taken for a session.
+
+**Showing results.** The agent answers in its own chat. To show pictures or blinks of frames, or to ask the user something they answer by looking (a mark of up to three words of the agent's choosing per panel, a comment, a clicked position), it writes a [board](#agent-boards); the user opens it from **Agent ▾ → Open board…**, and `board <name>` reads the marks back.
 
 ## Agent boards
 

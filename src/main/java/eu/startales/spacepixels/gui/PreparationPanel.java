@@ -46,7 +46,7 @@ import java.util.function.Consumer;
 final class PreparationPanel extends JPanel implements AutoCloseable {
     /** Published manual section for the fixed Siril recipe, opened from the integration box. */
     static final String SIRIL_PREPARATION_MANUAL_URL =
-            "https://github.com/ppissias/SpacePixels/blob/master/MANUAL.md#annex-preparing-data-with-siril";
+            eu.startales.spacepixels.util.ProjectDocs.spacePixels("MANUAL.md#annex-preparing-data-with-siril");
 
     /** Follow-up choices are captured with the recipe, never read from live controls after a job starts. */
     record Selection(PreparationRequest request, boolean importFrames) { }

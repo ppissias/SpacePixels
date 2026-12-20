@@ -11,7 +11,7 @@ import eu.startales.spacepixels.report.DetectionReportAstrometry;
 public final class SkyViewerHtmlBuilder {
 
     public static final String LOCAL_STELLARIUM_MANUAL_URL =
-            "https://github.com/ppissias/SpacePixels/blob/master/MANUAL.md#annex-local-stellarium-integration";
+            eu.startales.spacepixels.util.ProjectDocs.spacePixels("MANUAL.md#annex-local-stellarium-integration");
 
     private SkyViewerHtmlBuilder() {
     }

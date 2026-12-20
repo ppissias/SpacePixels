@@ -168,6 +168,15 @@ public final class Workspace {
         throw new CliException(CliException.NEEDS_OPTION, "No workspace here. Run 'init <folder>' first, or give --workspace <folder>.");
     }
 
+    /** The workspace whose file is in {@code start} or one of its parents, or null when there is none or it is unreadable. */
+    static Workspace near(File start) {
+        try {
+            return find(start);
+        } catch (CliException | IOException none) {
+            return null;
+        }
+    }
+
     private static Settings read(File file) throws IOException {
         try (Reader reader = Files.newBufferedReader(file.toPath(), StandardCharsets.UTF_8)) {
             Settings s = GSON.fromJson(reader, Settings.class);

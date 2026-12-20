@@ -321,6 +321,17 @@ final class Help {
                       100 px) filters to a region sorted nearest first; otherwise sorts brightest first and caps at
                       --limit (default 200; 0 for all). Adds sky coordinates and nearest Gaia star match when WCS and
                       sky_catalogue.json are present, plus peak ADU and saturation flags.""";
+            case "context": return """
+                    context [<session>] [--folder <dir>] [--report <detections folder>] [--text] [--workspace <folder>]
+                      Writes the prompt to paste into your own AI agent to discuss a session with it: where this
+                      SpacePixels' command line and documentation are, the session's frames, workspace and latest
+                      report (or the report named), and a summary of that report (frames kept and rejected, findings
+                      per kind, faint-mover searches, transparency, settings that differ from the defaults). It points
+                      to files rather than copying them. The site is named by its observatory code only. A workspace
+                      of several sessions without a session named gives the sessions with their latest reports.
+                      --folder names a session's frames (or the folder holding its prepared_ folder) without a
+                      workspace, as the window's session. The prompt is in the result's 'prompt'; --text prints the
+                      prompt alone instead of the JSON document. Reads only; writes nothing.""";
             default: break;
         }
         return """
@@ -355,9 +366,10 @@ final class Help {
                   sky                pixel <-> RA/Dec and nearby stars, variables, DSOs, asteroids and masks
                   sources            extract sources in a frame or median stack (with optional region filter)
                   transients         analyse a fixed-camera folder: streaks, tracks, dotted trails and point flashes
+                  context            a prompt to paste into your own AI agent to discuss a session with it
                   help <command>     the options of a command
 
                 Workspace commands find the workspace in the current folder or one above it, or use --workspace.
-                'detect', 'quality', 'tune', 'sky' and 'sources' accept --folder <dir> directly without a workspace; 'transients' takes the folder directly.""";
+                'detect', 'quality', 'tune', 'sky', 'sources' and 'context' accept --folder <dir> directly without a workspace; 'transients' takes the folder directly.""";
     }
 }

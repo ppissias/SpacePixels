@@ -1,0 +1,82 @@
+// The documentation the application ships in its docs folder (F61), text only, for the user's own AI agent and for
+// reading offline: MANUAL.md, CLI.md, API.md, RELEASE_NOTES.md and JTransient's ALGORITHM.md. Links between the shipped
+// documents stay relative. Every other relative link, the pictures included, points to GitHub at this version's tag,
+// as eu.startales.spacepixels.util.ProjectDocs links: SpacePixels at <version>, JTransient at spacepixels-<version>.
+// ALGORITHM.md is copied from the JTransient sibling checkout (../JTransient, or -PjtransientCheckout=<folder>), which
+// must be at the JTransient version this build uses, so the shipped description matches the shipped engine.
+
+def shippedDocuments = ['MANUAL.md', 'CLI.md', 'API.md', 'RELEASE_NOTES.md']
+def jtransientCheckout = file(providers.gradleProperty('jtransientCheckout').getOrElse('../JTransient'))
+def docsVersion = project.version.toString()
+def docsOutput = layout.buildDirectory.dir('distribution-docs')
+
+def distributionDocs = tasks.register('distributionDocs') {
+    group = 'distribution'
+    description = "Writes the application's docs folder: the user documentation and JTransient's ALGORITHM.md, with links to GitHub at this version's tag."
+    def runtimeClasspath = configurations.runtimeClasspath
+    inputs.files(shippedDocuments.collect { file(it) })
+    inputs.property('version', docsVersion)
+    inputs.property('jtransientCheckout', jtransientCheckout.absolutePath)
+    outputs.dir(docsOutput)
+    outputs.upToDateWhen { false } // the checkout's ALGORITHM.md and version are read at execution
+    doLast {
+        File algorithm = new File(jtransientCheckout, 'ALGORITHM.md')
+        File jtransientBuild = new File(jtransientCheckout, 'build.gradle')
+        if (!algorithm.isFile() || !jtransientBuild.isFile()) {
+            throw new GradleException("The docs folder ships JTransient's ALGORITHM.md from the JTransient checkout, which was not found at "
+                    + "${jtransientCheckout}. Check out JTransient beside SpacePixels, or give -PjtransientCheckout=<folder>.")
+        }
+        def declared = (jtransientBuild.getText('UTF-8') =~ /(?m)^version\s*=\s*['"]([^'"]+)['"]/)
+        String checkoutVersion = declared.find() ? declared.group(1) : null
+        String usedVersion = runtimeClasspath.resolvedConfiguration.resolvedArtifacts
+                .find { it.moduleVersion.id.group == 'io.github.ppissias.jtransient' }?.moduleVersion?.id?.version
+        if (checkoutVersion == null || checkoutVersion != usedVersion) {
+            throw new GradleException("The JTransient checkout at ${jtransientCheckout} is version ${checkoutVersion}, but this build uses "
+                    + "JTransient ${usedVersion}: its ALGORITHM.md would describe another engine. Check out JTransient at ${usedVersion} "
+                    + "(its tag spacepixels-${docsVersion} for a release), or give -PjtransientCheckout=<folder> of such a checkout.")
+        }
+        boolean released = !docsVersion.isBlank() && docsVersion != 'unspecified'
+        String spacePixelsRef = released ? docsVersion : 'master'
+        String jTransientRef = released ? "spacepixels-${docsVersion}" : 'master'
+        def github = { String repository, String ref, String path ->
+            boolean picture = path ==~ /(?i).*\.(png|jpe?g|gif|svg|mp4|webm)$/
+            "https://github.com/ppissias/${repository}/${picture ? 'raw' : 'blob'}/${ref}/${path}"
+        }
+        // A relative link of a SpacePixels document (fromJTransient false) or of ALGORITHM.md (true), as shipped.
+        def relink = { String target, boolean fromJTransient ->
+            if (target ==~ /^([a-zA-Z][a-zA-Z0-9+.-]*:|#|\/).*/) return target
+            int hash = target.indexOf('#')
+            String path = hash < 0 ? target : target.substring(0, hash)
+            String anchor = hash < 0 ? '' : target.substring(hash)
+            if (path.isEmpty()) return target
+            path = path.replaceFirst(/^\.\//, '')
+            String repository = fromJTransient ? 'JTransient' : 'SpacePixels'
+            if (path.startsWith('../JTransient/')) { repository = 'JTransient'; path = path.substring('../JTransient/'.length()) }
+            else if (path.startsWith('../SpacePixels/')) { repository = 'SpacePixels'; path = path.substring('../SpacePixels/'.length()) }
+            if (repository == 'SpacePixels' && shippedDocuments.contains(path)) return path + anchor
+            if (repository == 'JTransient' && path == 'ALGORITHM.md') return path + anchor
+            github(repository, repository == 'JTransient' ? jTransientRef : spacePixelsRef, path) + anchor
+        }
+        def rewrite = { String text, boolean fromJTransient ->
+            text.replaceAll(/\]\(([^)\s]+)\)/) { all, target -> "](${relink(target, fromJTransient)})" }
+                .replaceAll(/(src|href)="([^"]+)"/) { all, attribute, target -> "${attribute}=\"${relink(target, fromJTransient)}\"" }
+        }
+        File out = docsOutput.get().asFile
+        project.delete(out)
+        out.mkdirs()
+        shippedDocuments.each { name ->
+            new File(out, name).setText(rewrite(file(name).getText('UTF-8'), false), 'UTF-8')
+        }
+        new File(out, 'ALGORITHM.md').setText(rewrite(algorithm.getText('UTF-8'), true), 'UTF-8')
+    }
+}
+
+distributions {
+    main {
+        contents {
+            into('docs') {
+                from(distributionDocs)
+            }
+        }
+    }
+}

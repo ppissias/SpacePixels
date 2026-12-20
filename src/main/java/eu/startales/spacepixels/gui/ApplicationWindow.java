@@ -61,8 +61,8 @@ public class ApplicationWindow {
     }
 
     private static final String RELEASES_PAGE_URL = "https://github.com/ppissias/SpacePixels/releases";
-    static final String MANUAL_URL = "https://github.com/ppissias/SpacePixels/blob/master/MANUAL.md";
-    static final String CLI_BOARDS_URL = "https://github.com/ppissias/SpacePixels/blob/master/CLI.md#agent-boards";
+    static final String MANUAL_URL = eu.startales.spacepixels.util.ProjectDocs.spacePixels("MANUAL.md");
+    static final String CLI_BOARDS_URL = eu.startales.spacepixels.util.ProjectDocs.spacePixels("CLI.md#agent-boards");
     private static final String LATEST_RELEASE_API_URL = "https://api.github.com/repos/ppissias/SpacePixels/releases/latest";
     private static final int RELEASE_CHECK_TIMEOUT_MS = 4000;
 
@@ -888,8 +888,8 @@ public class ApplicationWindow {
     }
 
     /**
-     * The Agent menu beside Help: open a board an AI agent wrote for review (F38), the recent boards, and how agents
-     * write them. No session needs to be open.
+     * The Agent menu beside Help: the prompt that starts the user's own AI agent on the open session (F61), a board an
+     * agent wrote for review (F38), the recent boards, and how agents write them. No session needs to be open.
      */
     private JButton agentMenuButton() {
         JButton agent = new JButton("Agent ▾");
@@ -898,10 +898,12 @@ public class ApplicationWindow {
         agent.setForeground(UiStyle.linkColor());
         agent.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         agent.setBorder(BorderFactory.createEmptyBorder(0, 10, 0, 10));
-        agent.setToolTipText("Boards an AI agent prepared for you to review, through the SpacePixels command line.");
+        agent.setToolTipText("Work with your own AI agent: a prompt that starts it on this session, and the boards it prepares for you to review.");
         agent.getAccessibleContext().setAccessibleName("Agent menu");
         agent.addActionListener(event -> {
             JPopupMenu menu = new JPopupMenu();
+            menu.add(helpItem("Copy prompt for an agent…", "The text to paste into your own AI agent to discuss this session:"
+                    + " where the command line, the documentation and the session's files are.", this::openAgentPrompt));
             menu.add(helpItem("Open board…", "Open a board (.board.json) to review the agent's pictures and blinks and mark them.",
                     this::chooseBoard));
             List<File> recent = BoardWindow.recentBoards();
@@ -918,6 +920,14 @@ public class ApplicationWindow {
             menu.show(agent, agent.getWidth() - menu.getPreferredSize().width, agent.getHeight());
         });
         return agent;
+    }
+
+    /** Opens the prompt for an agent on the open session and its last report, or on no session. */
+    private void openAgentPrompt() {
+        ProcessingSession session = sessions.current();
+        File lastReport = session == null ? null : session.getLastReport();
+        AgentPromptDialog.open(frmIpodImage, session == null ? null : session.getFolder(),
+                lastReport == null ? null : lastReport.getAbsoluteFile().getParentFile());
     }
 
     /** Asks for a board file, starting in the folder of the latest board, and opens it. */

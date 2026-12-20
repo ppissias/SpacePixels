@@ -468,10 +468,11 @@ apply from: 'gradle/api-artifact.gradle'
 apply from: 'gradle/api-consumer.gradle'
 apply from: 'gradle/windows-installer.gradle'
 apply from: 'gradle/release-check.gradle'
+apply from: 'gradle/distribution-docs.gradle'
 
 tasks.register('verifyApplicationDistribution') {
     group = 'verification'
-    description = 'Checks that application archives ship NOTICE.txt and only the required runtime jars.'
+    description = 'Checks that application archives ship NOTICE.txt, the docs folder and only the required runtime jars.'
     dependsOn tasks.named('installDist'), tasks.named('distZip'), tasks.named('distTar'), tasks.named('prepareWindowsInput')
     def installDir = tasks.named('installDist').map { it.destinationDir }
     def zipFile = tasks.named('distZip').flatMap { it.archiveFile }
@@ -530,8 +531,20 @@ tasks.register('verifyApplicationDistribution') {
             match
         }
 
+        def documents = ['MANUAL.md', 'CLI.md', 'API.md', 'RELEASE_NOTES.md', 'ALGORITHM.md'].collect { 'docs/' + it }
+        def assertDocuments = { Collection<String> paths, String where ->
+            def missing = documents.findAll { document -> !paths.any { it == document || it.endsWith('/' + document) } }
+            if (missing) throw new GradleException("${where} is missing ${missing}")
+        }
+        def filesUnder = { File folder ->
+            def paths = []
+            folder.eachFileRecurse(groovy.io.FileType.FILES) { paths << folder.toPath().relativize(it.toPath()).toString().replace('\\', '/') }
+            paths
+        }
+
         File installed = installDir.get()
         assertJars(new File(installed, 'lib').listFiles().collect { it.name }, 'installDist')
+        assertDocuments(filesUnder(installed), 'installDist')
         assertTexts(new File(installed, 'LICENSE').getText('UTF-8'),
                 new File(installed, 'NOTICE.txt').getText('UTF-8'), 'installDist')
 
@@ -543,12 +556,14 @@ tasks.register('verifyApplicationDistribution') {
                 lib >= 0 && !path.substring(lib + 5).contains('/') && path.toLowerCase(java.util.Locale.ROOT).endsWith('.jar')
             }.collect { it.substring(it.lastIndexOf('/') + 1) }
             assertJars(jars, archive.name)
+            assertDocuments(archivePaths(archive, tar), archive.name)
             assertTexts(archiveText(archive, 'LICENSE', tar), archiveText(archive, 'NOTICE.txt', tar), archive.name)
         }
 
         File input = windowsInput.get().asFile
         assertJars(input.listFiles().findAll { it.isFile() && it.name.endsWith('.jar') }.collect { it.name }, 'windows input')
         assertTexts(new File(input, 'LICENSE').getText('UTF-8'), new File(input, 'NOTICE.txt').getText('UTF-8'), 'windows input')
+        assertDocuments(filesUnder(input), 'windows input')
     }
 }
 

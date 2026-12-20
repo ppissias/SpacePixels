@@ -213,6 +213,8 @@ public final class ProcessingSession implements AutoCloseable {
     public SkyCatalogueModel getSkyCatalogue() { return skyCatalogue; }
     public AutoTuneState getAutoTune() { return autoTune; }
     public File getLastReport() { return lastReport; }
+    /** The folder of the session's frames, where its reports and saved files are; null for a session without frames. */
+    public File getFolder() { return folder; }
     /** Latest completed QC; null until one succeeds. Consumers compare captured settings before using its verdict. */
     public QualityControlSnapshot getQualityControl() { return qualityControl; }
 

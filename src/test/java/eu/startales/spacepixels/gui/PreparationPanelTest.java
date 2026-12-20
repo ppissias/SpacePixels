@@ -119,8 +119,8 @@ public class PreparationPanelTest {
                 assertTrue(all(panel).stream().filter(JLabel.class::isInstance).map(JLabel.class::cast)
                         .anyMatch(label -> label.getText() != null && label.getText().contains("Siril installation folder")
                                 && label.getText().contains("siril-cli.exe")));
-                assertEquals("https://github.com/ppissias/SpacePixels/blob/master/MANUAL.md#annex-preparing-data-with-siril",
-                        PreparationPanel.SIRIL_PREPARATION_MANUAL_URL);
+                assertTrue(PreparationPanel.SIRIL_PREPARATION_MANUAL_URL, PreparationPanel.SIRIL_PREPARATION_MANUAL_URL.matches(
+                        "https://github\\.com/ppissias/SpacePixels/blob/[^/]+/MANUAL\\.md#annex-preparing-data-with-siril"));
                 JLabel manual = all(panel).stream().filter(JLabel.class::isInstance).map(JLabel.class::cast)
                         .filter(label -> "How SpacePixels uses Siril".equals(label.getText())).findFirst().orElseThrow();
                 JButton getSiril = button(panel, "Get Siril");

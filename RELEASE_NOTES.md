@@ -6,6 +6,7 @@
 - [Unreleased](#unreleased)
   - [Fixed-camera and all-sky transients](#fixed-camera-and-all-sky-transients)
   - [Window and command line](#window-and-command-line)
+  - [Asking your own AI agent](#asking-your-own-ai-agent)
   - [Library versions](#library-versions)
 - [2026.12-02](#202612-02)
   - [Evidence packs](#evidence-packs)
@@ -101,6 +102,13 @@ Adds a separate fixed-camera (tripod/all-sky) transients mode for sequences from
 
 - **Fixed-camera window.** **Fixed camera ▾ → Analyse frames…** opens a dialog for a source folder, optional output folder, Auto-Tune level, sensitivity switch, exclusions file, Siril path and **More settings** (kind switches, sigmas, minimum streak length, point-flash target, reset). Each GUI run creates a new `transients_<date>_<time>` folder inside the source folder or a chosen output folder, nothing is overwritten, and a free-heap preflight scales the measured peak by the first frame's pixel count. Runs use the normal progress window and Cancel, lock SpacePixels until they end, and on success offer to open the report; on cancel or failure only the timestamped folder the run created is removed. Settings are remembered and **Fixed camera ▾ → Open last report** reopens the latest report.
 - **Command line.** `spacepixels-cli transients` adds `--auto-tune`, `--no-sensitivity`, `--siril`, `--exclude`, `--screen-only`, `--clock-offset`, `--again`, `--keep-raw-cache` and per-kind switches and sigma options; output, report sections and `transients.json` fields are documented in CLI.md.
+
+### Asking your own AI agent
+
+- **Copy prompt for an agent.** **Agent ▾ → Copy prompt for an agent…** shows a prompt to paste into your own AI agent before asking it about the open session, and copies it. It points the agent to the command line, this version's documentation, the session's frames and latest report, and summarises the report: frames kept and rejected, findings of each kind, the faint-mover searches and the settings that differ from the defaults. It holds folder paths and names the site by its observatory code only. `spacepixels-cli context` writes the same prompt for a session of a workspace, or for a folder (`--folder`), as JSON or as text alone (`--text`).
+- **For agents.** A new CLI.md section says which commands only read and which change the session, the workspace or your settings, which go online, and how an agent shows results on a board.
+- **Documentation with the application.** The installer (`app/docs`) and the archives (`docs`) now include the manual, CLI.md, API.md, the release notes and JTransient's ALGORITHM.md as Markdown; links to the pictures and to other files point to GitHub at the release's tag.
+- **Links to the documentation.** The window's links to the manual open it at the installed version's tag on GitHub instead of the latest development version.
 
 ### Library versions
 

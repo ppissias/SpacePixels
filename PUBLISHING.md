@@ -29,9 +29,11 @@ Run `releaseCheck` before packaging. From the repository root:
 .\gradlew.bat distZip distTar
 ```
 
-The application archives are written to `build/distributions/`. They include launchers, application and dependency JARs, configuration examples, the license and `NOTICE.txt`, but no Java runtime. Users need Java 21 or newer. GitHub's automatically generated **Source code** downloads are not these application archives.
+The application archives are written to `build/distributions/`. They include launchers, application and dependency JARs, configuration examples, the license and `NOTICE.txt`, and the `docs` folder (below), but no Java runtime. Users need Java 21 or newer. GitHub's automatically generated **Source code** downloads are not these application archives.
 
 Before publishing a release, upload the intended application archives and, for a Windows installer release, the separately built EXE. Check their actual names under GitHub **Assets**, keep the installation guidance in README/MANUAL and the website consistent with the published packages, and verify that the website links to the correct branch or release tag. A successful local package build does not publish a release or establish installer lifecycle acceptance.
+
+The `docs` folder (`app/docs` in the Windows installer) holds MANUAL.md, CLI.md, API.md, RELEASE_NOTES.md and JTransient's ALGORITHM.md as text (`distributionDocs`, in `gradle/distribution-docs.gradle`). Links between them stay relative; every other link, the pictures included, points to GitHub at the version's tags (`<version>` here, `spacepixels-<version>` in JTransient), so push the tags before the packages are used. ALGORITHM.md comes from the JTransient checkout beside SpacePixels, which must be at the JTransient version the build uses: check out its `spacepixels-<version>` tag, or give `-PjtransientCheckout=<folder>` of a checkout at that version. The build stops when the checkout is missing or at another version.
 
 ## Windows installer
 
