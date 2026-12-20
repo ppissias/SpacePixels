@@ -247,6 +247,8 @@ final class AcknowledgementsDialog extends JDialog {
                         "<b>Gemini</b> by Google (<a href='https://gemini.google.com/'>Gemini</a>).")
                 + logoCard("grok.png", 72, 20,
                         "<b>Grok</b> by xAI (<a href='https://x.ai/grok'>Grok</a>).")
+                + logoCard("deepseek.png", 40, 40,
+                        "<b>DeepSeek</b> by DeepSeek (<a href='https://www.deepseek.com/'>DeepSeek</a>).")
                 + "<p class='muted'>Logos are trademarks of their respective owners.</p>";
     }
 

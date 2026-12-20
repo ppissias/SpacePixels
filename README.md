@@ -578,6 +578,7 @@ Since 2026, the development of SpacePixels and its libraries has been supported 
 - <img src="src/main/resources/eu/startales/spacepixels/gui/logos/openai.png" alt="OpenAI logo" width="20" height="20" /> **Codex** by OpenAI ([Codex](https://openai.com/codex/))
 - <img src="src/main/resources/eu/startales/spacepixels/gui/logos/gemini.png" alt="Gemini logo" width="20" height="20" /> **Gemini** by Google ([Gemini](https://gemini.google.com/))
 - <img src="src/main/resources/eu/startales/spacepixels/gui/logos/grok.png" alt="Grok logo" width="72" height="20" /> **Grok** by xAI ([Grok](https://x.ai/grok))
+- <img src="src/main/resources/eu/startales/spacepixels/gui/logos/deepseek.png" alt="DeepSeek logo" width="20" height="20" /> **DeepSeek** by DeepSeek ([DeepSeek](https://www.deepseek.com/))
 
 Logos are trademarks of their respective owners.
 
