@@ -1,0 +1,152 @@
+/*
+ * SpacePixels
+ *
+ * Copyright (c)2020-2026, Petros Pissias.
+ * See the LICENSE file included in this distribution.
+ *
+ */
+package eu.startales.spacepixels.gui;
+
+import eu.startales.spacepixels.transients.TransientExcludedAreas;
+import eu.startales.spacepixels.transients.TransientInventory;
+import eu.startales.spacepixels.transients.TransientRequest;
+import io.github.ppissias.jtransient.engine.AutoTuneProfile;
+import io.github.ppissias.jtransient.fixedcamera.CameraSettings;
+
+import java.io.File;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+
+/** State of the fixed-camera dialog, its validation and the TransientRequest it builds. */
+final class FixedCameraTransientsConfig {
+    private static final Set<String> RAW_EXTENSIONS = Set.of("cr2", "cr3", "nef", "nrw", "arw", "dng", "orf",
+            "rw2", "pef", "raf", "srw");
+    static final AutoTuneProfile DEFAULT_LEVEL = AutoTuneProfile.MEDIUM;
+
+    static final class Check {
+        final List<String> errors = new ArrayList<>();
+        final List<String> warnings = new ArrayList<>();
+        boolean rawFilesPresent;
+        boolean rawWillSkip;
+        int rawFileCount;
+        int frameWidth;
+        int frameHeight;
+
+        boolean ok() {
+            return errors.isEmpty();
+        }
+    }
+
+    final File sourceFolder;
+    final File outputFolder;
+    final File excludeFile;
+    final String sirilPath;
+    final CameraSettings settings;
+    final boolean autoTuneEnabled;
+    final AutoTuneProfile autoTuneLevel;
+    final Double autoTunePointTarget;
+    final boolean measureSensitivity;
+
+    FixedCameraTransientsConfig(File sourceFolder, File outputFolder, File excludeFile, String sirilPath,
+                                CameraSettings settings, boolean autoTuneEnabled, AutoTuneProfile autoTuneLevel,
+                                Double autoTunePointTarget, boolean measureSensitivity) {
+        this.sourceFolder = sourceFolder;
+        this.outputFolder = outputFolder;
+        this.excludeFile = excludeFile;
+        this.sirilPath = sirilPath == null ? "" : sirilPath.trim();
+        this.settings = settings == null ? new CameraSettings() : settings.copy();
+        this.autoTuneEnabled = autoTuneEnabled;
+        this.autoTuneLevel = autoTuneEnabled ? (autoTuneLevel == null ? DEFAULT_LEVEL : autoTuneLevel) : null;
+        this.autoTunePointTarget = autoTunePointTarget;
+        this.measureSensitivity = measureSensitivity;
+    }
+
+    /** Whether the folder holds files with camera RAW extensions. */
+    static int rawFileCount(File folder) {
+        if (folder == null || !folder.isDirectory()) return 0;
+        File[] files = folder.listFiles();
+        if (files == null) return 0;
+        int count = 0;
+        for (File f : files) {
+            if (!f.isFile()) continue;
+            String name = f.getName();
+            int dot = name.lastIndexOf('.');
+            if (dot >= 0 && RAW_EXTENSIONS.contains(name.substring(dot + 1).toLowerCase(Locale.ROOT))) count++;
+        }
+        return count;
+    }
+
+    Check check() {
+        Check out = new Check();
+        if (sourceFolder == null || !sourceFolder.isDirectory()) {
+            out.errors.add("Choose an existing source folder.");
+            return out;
+        }
+        out.rawFileCount = rawFileCount(sourceFolder);
+        out.rawFilesPresent = out.rawFileCount > 0;
+        boolean sirilSet = !sirilPath.isEmpty();
+        if (sirilSet && !new File(sirilPath).isFile()) {
+            out.errors.add("The Siril path does not exist: " + sirilPath);
+        }
+        if (out.rawFilesPresent && !sirilSet) out.rawWillSkip = true;
+        TransientInventory inventory = null;
+        try {
+            inventory = TransientInventory.scan(sourceFolder);
+            if (!inventory.frames.isEmpty()) {
+                out.frameWidth = inventory.frames.get(0).width;
+                out.frameHeight = inventory.frames.get(0).height;
+            }
+        } catch (IOException | IllegalArgumentException failure) {
+            if (!out.rawFilesPresent || !sirilSet) {
+                out.errors.add("The source folder has no readable image frames"
+                        + (out.rawFilesPresent ? " and camera RAW files need Siril to be configured." : "."));
+            }
+        }
+        if (out.rawFilesPresent) {
+            if (!sirilSet) {
+                out.warnings.add(out.frameWidth > 0
+                        ? out.rawFileCount + " camera RAW file(s) will be skipped: set the Siril path to decode them."
+                        : out.rawFileCount + " camera RAW file(s) found; set the Siril path to decode them.");
+            } else {
+                out.warnings.add(out.rawFileCount + " camera RAW file(s) will be decoded with Siril.");
+            }
+        }
+        if (outputFolder != null) {
+            if (outputFolder.exists() && !outputFolder.isDirectory()) {
+                out.errors.add("The output folder is a file: " + outputFolder);
+            }
+        }
+        if (excludeFile != null) {
+            if (!excludeFile.isFile()) {
+                out.errors.add("Exclusions file not found: " + excludeFile);
+            } else {
+                try {
+                    TransientExcludedAreas areas = TransientExcludedAreas.read(excludeFile);
+                    if (areas.width > 0 && areas.height > 0 && out.frameWidth > 0 && out.frameHeight > 0
+                            && (areas.width != out.frameWidth || areas.height != out.frameHeight)) {
+                        out.errors.add("Excluded areas are for " + areas.width + "x" + areas.height
+                                + " frames, not " + out.frameWidth + "x" + out.frameHeight + ".");
+                    }
+                } catch (IOException | IllegalArgumentException bad) {
+                    out.errors.add(bad.getMessage() == null ? "Invalid exclusions file." : bad.getMessage());
+                }
+            }
+        }
+        return out;
+    }
+
+    /** Builds the service request for the resolved output folder. */
+    TransientRequest toRequest(File resolvedOutputFolder, boolean again) {
+        CameraSettings d = new CameraSettings();
+        boolean overrideStreak = autoTuneEnabled && settings.streakSigma != d.streakSigma;
+        boolean overrideTrack = autoTuneEnabled && settings.streakTrackSigma != d.streakTrackSigma;
+        boolean overrideDotted = autoTuneEnabled && settings.dottedTrailSigma != d.dottedTrailSigma;
+        boolean overridePoint = autoTuneEnabled && settings.pointFlashSigma != d.pointFlashSigma;
+        return new TransientRequest(sourceFolder, resolvedOutputFolder, excludeFile, false, null, again, settings,
+                autoTuneLevel, autoTunePointTarget, overrideStreak, overrideTrack, overrideDotted, overridePoint,
+                sirilPath.isEmpty() ? null : sirilPath, false, measureSensitivity);
+    }
+}

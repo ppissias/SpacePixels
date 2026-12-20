@@ -49,6 +49,7 @@ final class TransientSteps {
      * @param overridePointFlashSigma true when the point-flash sigma option was given
      * @param sirilExecutablePath Siril CLI for camera RAW files or null
      * @param keepRawCache true to keep the RAW mono cache
+     * @param measureSensitivity true to measure injected sensitivity
      * @param document command result document to fill
      * @param log progress stream
      * @return exit code
@@ -58,13 +59,14 @@ final class TransientSteps {
                    boolean again, CameraSettings settings, AutoTuneProfile autoTuneLevel,
                    Double autoTunePointTarget, boolean overrideStreakSigma, boolean overrideStreakTrackSigma,
                    boolean overrideDottedTrailSigma, boolean overridePointFlashSigma,
-                   String sirilExecutablePath, boolean keepRawCache, Map<String, Object> document, PrintStream log) throws Exception {
+                   String sirilExecutablePath, boolean keepRawCache, boolean measureSensitivity,
+                   Map<String, Object> document, PrintStream log) throws Exception {
         TransientRunResult result;
         try {
             TransientRequest request = new TransientRequest(folder, output, exclude, screenOnly, clockOffsetSeconds,
                     again, settings, autoTuneLevel, autoTunePointTarget, overrideStreakSigma,
                     overrideStreakTrackSigma, overrideDottedTrailSigma, overridePointFlashSigma,
-                    sirilExecutablePath, keepRawCache);
+                    sirilExecutablePath, keepRawCache, measureSensitivity);
             result = TransientsService.run(request, log::println);
         } catch (IllegalArgumentException invalid) {
             throw new CliException(CliException.INVALID_INPUT, invalid.getMessage());
@@ -108,8 +110,9 @@ final class TransientSteps {
             }
             if (result.autoTune != null) {
                 Map<String, Object> tune = new LinkedHashMap<>();
-                tune.put("level", result.autoTune.level.name());
-                tune.put("pointTargetPerHour", result.autoTune.pointTargetPerHour);
+                tune.put("level", result.autoTune.level == null ? null : result.autoTune.level.name());
+                tune.put("sensitivityMeasured", result.autoTune.sensitivityMeasured);
+                tune.put("pointTargetPerHour", result.autoTune.level == null ? null : result.autoTune.pointTargetPerHour);
                 tune.put("chosenThresholds", new LinkedHashMap<>(result.autoTune.chosenSigmas));
                 tune.put("measuredNullRates", new LinkedHashMap<>(result.autoTune.measuredNullRates));
                 tune.put("sampledHours", result.autoTune.sampledHours);

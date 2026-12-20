@@ -57,8 +57,10 @@ public final class TransientAutoTuneResult {
         }
     }
 
-    /** Requested profile level, or null when Auto-Tune was off. */
+    /** Requested profile level, or null when sensitivity is measured at fixed thresholds with Auto-Tune off. */
     public final AutoTuneProfile level;
+    /** True when injected sensitivity was measured; false when it was switched off. */
+    public final boolean sensitivityMeasured;
     /** Effective null target for point flashes in events per hour. */
     public final double pointTargetPerHour;
     /** Total frames in the night. */
@@ -135,6 +137,7 @@ public final class TransientAutoTuneResult {
      * @param injectionMergedWithReal found but merged with a real object counts
      * @param injectionWrongKind found as the wrong event kind counts
      * @param injectionMissed missed counts
+     * @param sensitivityMeasured true when injected sensitivity was measured
      * @param notes notes
      */
     public TransientAutoTuneResult(AutoTuneProfile level, double pointTargetPerHour, int totalFrames,
@@ -149,8 +152,10 @@ public final class TransientAutoTuneResult {
                                    Map<String, Map<String, Integer>> injectionRecovered,
                                    Map<String, Map<String, Integer>> injectionMergedWithReal,
                                    Map<String, Map<String, Integer>> injectionWrongKind,
-                                   Map<String, Map<String, Integer>> injectionMissed, List<String> notes) {
+                                   Map<String, Map<String, Integer>> injectionMissed,
+                                   boolean sensitivityMeasured, List<String> notes) {
         this.level = level;
+        this.sensitivityMeasured = sensitivityMeasured;
         this.pointTargetPerHour = pointTargetPerHour;
         this.totalFrames = totalFrames;
         this.poorConditionFrames = poorConditionFrames;

@@ -660,11 +660,12 @@ final class TransientReportWriter {
         return n;
     }
 
-    /** Builds the JSON object for an Auto-Tune result. */
+    /** Builds the JSON object for an Auto-Tune / sensitivity result. */
     private static Map<String, Object> autoTuneJson(TransientAutoTuneResult t) {
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("level", t.level.name());
-        out.put("pointTargetPerHour", round4(t.pointTargetPerHour));
+        out.put("level", t.level == null ? null : t.level.name());
+        out.put("sensitivityMeasured", t.sensitivityMeasured);
+        out.put("pointTargetPerHour", t.level == null ? null : round4(t.pointTargetPerHour));
         out.put("totalFrames", t.totalFrames);
         out.put("poorConditionFrames", t.poorConditionFrames);
         out.put("poorConditionSharePercent", round(t.poorConditionShare * 100.0));
@@ -694,31 +695,37 @@ final class TransientReportWriter {
             profiles.put(level, pm);
         }
         out.put("profiles", profiles);
-        Map<String, Object> sensitivity = new LinkedHashMap<>();
-        for (String type : TransientAutoTuneResult.INJECTION_TYPES) {
-            Map<String, Object> sm = new LinkedHashMap<>();
-            sm.put("injected", new LinkedHashMap<>(t.injectionInjected.get(type)));
-            sm.put("recovered", new LinkedHashMap<>(t.injectionRecovered.get(type)));
-            Map<String, Double> fractions = new LinkedHashMap<>();
-            for (Map.Entry<String, Double> e : t.injectionRecoveredFraction.get(type).entrySet()) {
-                fractions.put(e.getKey(), round4(e.getValue()));
+        if (t.sensitivityMeasured) {
+            Map<String, Object> sensitivity = new LinkedHashMap<>();
+            for (String type : TransientAutoTuneResult.INJECTION_TYPES) {
+                Map<String, Object> sm = new LinkedHashMap<>();
+                sm.put("injected", new LinkedHashMap<>(t.injectionInjected.get(type)));
+                sm.put("recovered", new LinkedHashMap<>(t.injectionRecovered.get(type)));
+                Map<String, Double> fractions = new LinkedHashMap<>();
+                for (Map.Entry<String, Double> e : t.injectionRecoveredFraction.get(type).entrySet()) {
+                    fractions.put(e.getKey(), round4(e.getValue()));
+                }
+                sm.put("recoveredFraction", fractions);
+                Map<String, Object> ci = new LinkedHashMap<>();
+                for (double amp : TransientAutoTuneResult.AMPLITUDES) {
+                    String key = String.format(Locale.ROOT, "%.0f", amp);
+                    ci.put(key, List.of(round4(t.injectionCi90Low.get(type).get(key)),
+                            round4(t.injectionCi90High.get(type).get(key))));
+                }
+                sm.put("confidenceInterval90", ci);
+                sm.put("mergedWithReal", new LinkedHashMap<>(t.injectionMergedWithReal.get(type)));
+                sm.put("wrongKind", new LinkedHashMap<>(t.injectionWrongKind.get(type)));
+                sm.put("missed", new LinkedHashMap<>(t.injectionMissed.get(type)));
+                sensitivity.put(type, sm);
             }
-            sm.put("recoveredFraction", fractions);
-            Map<String, Object> ci = new LinkedHashMap<>();
-            for (double amp : TransientAutoTuneResult.AMPLITUDES) {
-                String key = String.format(Locale.ROOT, "%.0f", amp);
-                ci.put(key, List.of(round4(t.injectionCi90Low.get(type).get(key)),
-                        round4(t.injectionCi90High.get(type).get(key))));
-            }
-            sm.put("confidenceInterval90", ci);
-            sm.put("mergedWithReal", new LinkedHashMap<>(t.injectionMergedWithReal.get(type)));
-            sm.put("wrongKind", new LinkedHashMap<>(t.injectionWrongKind.get(type)));
-            sm.put("missed", new LinkedHashMap<>(t.injectionMissed.get(type)));
-            sensitivity.put(type, sm);
+            out.put("sensitivity", sensitivity);
+            out.put("recovery50Sigma", new LinkedHashMap<>(t.recovery50));
+            out.put("recovery90Sigma", new LinkedHashMap<>(t.recovery90));
+        } else {
+            out.put("sensitivity", null);
+            out.put("recovery50Sigma", null);
+            out.put("recovery90Sigma", null);
         }
-        out.put("sensitivity", sensitivity);
-        out.put("recovery50Sigma", new LinkedHashMap<>(t.recovery50));
-        out.put("recovery90Sigma", new LinkedHashMap<>(t.recovery90));
         out.put("notes", new ArrayList<>(t.notes));
         return out;
     }
@@ -746,86 +753,107 @@ final class TransientReportWriter {
         h.append("</table></section>\n");
     }
 
-    /** Appends the Auto-Tune section to the HTML report. */
+    /** Appends the Auto-Tune / sensitivity section to the HTML report. */
     private static void appendAutoTuneHtml(StringBuilder h, TransientRunResult r) {
         TransientAutoTuneResult t = r.autoTune;
         if (t == null) return;
-        h.append("<section class='panel'><h2>Auto-Tune</h2><p>")
-                .append(esc(t.level.displayName())).append(" profile; point-flash null target ")
-                .append(String.format(Locale.ROOT, "%.2f", t.pointTargetPerHour))
-                .append(" events/hour. Sampled ").append(t.sampledFrames).append(" clean frames (")
+        boolean tuned = t.level != null;
+        h.append("<section class='panel'><h2>").append(tuned ? "Auto-Tune" : "Sensitivity at fixed thresholds")
+                .append("</h2><p>");
+        if (tuned) {
+            h.append(esc(t.level.displayName())).append(" profile; point-flash null target ")
+                    .append(String.format(Locale.ROOT, "%.2f", t.pointTargetPerHour))
+                    .append(" events/hour. ");
+        } else {
+            h.append("Auto-Tune off; sensitivity is measured at the configured thresholds. ");
+        }
+        h.append("Sampled ").append(t.sampledFrames).append(" clean frames (")
                 .append(String.format(Locale.ROOT, "%.2f h", t.sampledHours)).append(") in ")
                 .append(t.blocks.size()).append(" block(s); poor-condition frames in the night: ")
                 .append(t.poorConditionFrames).append(" of ").append(t.totalFrames).append(" (")
                 .append(String.format(Locale.ROOT, "%.1f %%", t.poorConditionShare * 100.0))
                 .append("). Rejected dirty sample blocks: ").append(t.rejectedDirtyBlocks).append(".</p>");
-        h.append("<h3>Chosen thresholds and verification null rates</h3>")
-                .append("<table><tr><th>Kind</th><th>Target (/h)</th><th>Chosen (sigma)</th><th>Estimated null (/h)</th><th>Measured null (/h)</th><th>Measured null events</th></tr>");
-        for (String kind : TransientAutoTuneResult.KINDS) {
-            h.append("<tr><td>").append(kind).append("</td><td>")
-                    .append(String.format(Locale.ROOT, "%.2f", t.profileTargets.get(t.level.name()).get(kind)))
-                    .append("</td><td>").append(String.format(Locale.ROOT, "%.1f", t.chosenSigmas.get(kind)))
-                    .append("</td><td>").append(String.format(Locale.ROOT, "%.2f", t.estimatedNullRates.get(kind)))
-                    .append("</td><td>").append(String.format(Locale.ROOT, "%.2f", t.measuredNullRates.get(kind)))
-                    .append("</td><td>").append(t.measuredNullCounts.get(kind)).append("</td></tr>");
-        }
-        h.append("</table>");
-        h.append("<h3>Profiles (estimated null rates at chosen thresholds)</h3><table><tr><th>Level</th>");
-        for (String kind : TransientAutoTuneResult.KINDS) h.append("<th>").append(kind).append("</th>");
-        h.append("</tr>");
-        for (String level : t.profileSigmas.keySet()) {
-            h.append("<tr><td>").append(level).append("</td>");
+        if (tuned) {
+            h.append("<h3>Chosen thresholds and verification null rates</h3>")
+                    .append("<table><tr><th>Kind</th><th>Target (/h)</th><th>Chosen (sigma)</th><th>Estimated null (/h)</th><th>Measured null (/h)</th><th>Measured null events</th></tr>");
             for (String kind : TransientAutoTuneResult.KINDS) {
-                h.append("<td>").append(String.format(Locale.ROOT, "%.1f sigma (%.2f/h)",
-                        t.profileSigmas.get(level).get(kind), t.profileNullRates.get(level).get(kind)))
-                        .append("</td>");
+                h.append("<tr><td>").append(kind).append("</td><td>")
+                        .append(String.format(Locale.ROOT, "%.2f", t.profileTargets.get(t.level.name()).get(kind)))
+                        .append("</td><td>").append(String.format(Locale.ROOT, "%.1f", t.chosenSigmas.get(kind)))
+                        .append("</td><td>").append(String.format(Locale.ROOT, "%.2f", t.estimatedNullRates.get(kind)))
+                        .append("</td><td>").append(String.format(Locale.ROOT, "%.2f", t.measuredNullRates.get(kind)))
+                        .append("</td><td>").append(t.measuredNullCounts.get(kind)).append("</td></tr>");
             }
+            h.append("</table>");
+            h.append("<h3>Profiles (estimated null rates at chosen thresholds)</h3><table><tr><th>Level</th>");
+            for (String kind : TransientAutoTuneResult.KINDS) h.append("<th>").append(kind).append("</th>");
             h.append("</tr>");
+            for (String level : t.profileSigmas.keySet()) {
+                h.append("<tr><td>").append(level).append("</td>");
+                for (String kind : TransientAutoTuneResult.KINDS) {
+                    h.append("<td>").append(String.format(Locale.ROOT, "%.1f sigma (%.2f/h)",
+                            t.profileSigmas.get(level).get(kind), t.profileNullRates.get(level).get(kind)))
+                            .append("</td>");
+                }
+                h.append("</tr>");
+            }
+            h.append("</table>");
+        } else {
+            h.append("<h3>Configured thresholds</h3><table><tr><th>Kind</th><th>Chosen (sigma)</th></tr>");
+            for (String kind : TransientAutoTuneResult.KINDS) {
+                h.append("<tr><td>").append(kind).append("</td><td>")
+                        .append(String.format(Locale.ROOT, "%.1f", t.chosenSigmas.get(kind)))
+                        .append("</td></tr>");
+            }
+            h.append("</table>");
         }
-        h.append("</table>");
-        h.append("<h3>Injected sensitivity (recovered / injected; fraction and 90 % binomial interval)</h3><table><tr><th>Type</th>");
-        for (double amp : TransientAutoTuneResult.AMPLITUDES) {
-            h.append("<th>").append(String.format(Locale.ROOT, "%.0f sigma", amp)).append("</th>");
-        }
-        h.append("</tr>");
-        for (String type : TransientAutoTuneResult.INJECTION_TYPES) {
-            h.append("<tr><td>").append(type).append("</td>");
+        if (!t.sensitivityMeasured) {
+            h.append("<p class='note'>Sensitivity not measured (switched off).</p>");
+        } else {
+            h.append("<h3>Injected sensitivity (recovered / injected; fraction and 90 % binomial interval)</h3><table><tr><th>Type</th>");
             for (double amp : TransientAutoTuneResult.AMPLITUDES) {
-                String key = String.format(Locale.ROOT, "%.0f", amp);
-                int inj = t.injectionInjected.get(type).getOrDefault(key, 0);
-                int rec = t.injectionRecovered.get(type).getOrDefault(key, 0);
-                double frac = t.injectionRecoveredFraction.get(type).getOrDefault(key, 0.0);
-                double lo = t.injectionCi90Low.get(type).getOrDefault(key, 0.0);
-                double hi = t.injectionCi90High.get(type).getOrDefault(key, 1.0);
-                h.append("<td>").append(rec).append(" / ").append(inj).append("<br>")
-                        .append(String.format(Locale.ROOT, "%.1f %% (%.1f-%.1f %%)",
-                                frac * 100.0, lo * 100.0, hi * 100.0)).append("</td>");
+                h.append("<th>").append(String.format(Locale.ROOT, "%.0f sigma", amp)).append("</th>");
             }
             h.append("</tr>");
-        }
-        h.append("</table>");
-        h.append("<h3>Injection failures (merged with a real object / wrong kind / missed)</h3><table><tr><th>Type</th>");
-        for (double amp : TransientAutoTuneResult.AMPLITUDES) {
-            h.append("<th>").append(String.format(Locale.ROOT, "%.0f sigma", amp)).append("</th>");
-        }
-        h.append("</tr>");
-        for (String type : TransientAutoTuneResult.INJECTION_TYPES) {
-            h.append("<tr><td>").append(type).append("</td>");
+            for (String type : TransientAutoTuneResult.INJECTION_TYPES) {
+                h.append("<tr><td>").append(type).append("</td>");
+                for (double amp : TransientAutoTuneResult.AMPLITUDES) {
+                    String key = String.format(Locale.ROOT, "%.0f", amp);
+                    int inj = t.injectionInjected.get(type).getOrDefault(key, 0);
+                    int rec = t.injectionRecovered.get(type).getOrDefault(key, 0);
+                    double frac = t.injectionRecoveredFraction.get(type).getOrDefault(key, 0.0);
+                    double lo = t.injectionCi90Low.get(type).getOrDefault(key, 0.0);
+                    double hi = t.injectionCi90High.get(type).getOrDefault(key, 1.0);
+                    h.append("<td>").append(rec).append(" / ").append(inj).append("<br>")
+                            .append(String.format(Locale.ROOT, "%.1f %% (%.1f-%.1f %%)",
+                                    frac * 100.0, lo * 100.0, hi * 100.0)).append("</td>");
+                }
+                h.append("</tr>");
+            }
+            h.append("</table>");
+            h.append("<h3>Injection failures (merged with a real object / wrong kind / missed)</h3><table><tr><th>Type</th>");
             for (double amp : TransientAutoTuneResult.AMPLITUDES) {
-                String key = String.format(Locale.ROOT, "%.0f", amp);
-                h.append("<td>").append(t.injectionMergedWithReal.get(type).getOrDefault(key, 0)).append(" / ")
-                        .append(t.injectionWrongKind.get(type).getOrDefault(key, 0)).append(" / ")
-                        .append(t.injectionMissed.get(type).getOrDefault(key, 0)).append("</td>");
+                h.append("<th>").append(String.format(Locale.ROOT, "%.0f sigma", amp)).append("</th>");
             }
             h.append("</tr>");
+            for (String type : TransientAutoTuneResult.INJECTION_TYPES) {
+                h.append("<tr><td>").append(type).append("</td>");
+                for (double amp : TransientAutoTuneResult.AMPLITUDES) {
+                    String key = String.format(Locale.ROOT, "%.0f", amp);
+                    h.append("<td>").append(t.injectionMergedWithReal.get(type).getOrDefault(key, 0)).append(" / ")
+                            .append(t.injectionWrongKind.get(type).getOrDefault(key, 0)).append(" / ")
+                            .append(t.injectionMissed.get(type).getOrDefault(key, 0)).append("</td>");
+                }
+                h.append("</tr>");
+            }
+            h.append("</table>");
+            h.append("<p class='note'>Recovery brightness (50% / 90%): ");
+            for (String type : TransientAutoTuneResult.INJECTION_TYPES) {
+                h.append(esc(type)).append(" ").append(String.format(Locale.ROOT, "%.1f / %.1f sigma; ",
+                        t.recovery50.get(type), t.recovery90.get(type)));
+            }
+            h.append("</p>");
         }
-        h.append("</table>");
-        h.append("<p class='note'>Recovery brightness (50% / 90%): ");
-        for (String type : TransientAutoTuneResult.INJECTION_TYPES) {
-            h.append(esc(type)).append(" ").append(String.format(Locale.ROOT, "%.1f / %.1f sigma; ",
-                    t.recovery50.get(type), t.recovery90.get(type)));
-        }
-        h.append("</p>");
         if (!t.blocks.isEmpty()) {
             h.append("<h3>Sampled clean blocks</h3><table><tr><th>Start frame</th><th>End frame</th><th>Frames</th><th>Hours</th></tr>");
             for (TransientAutoTuneResult.Block b : t.blocks) {
@@ -905,7 +933,7 @@ final class TransientReportWriter {
         row(h, "Point flashes", kindSetting(r.settings.pointFlashesEnabled, r.settings.pointFlashSigma));
         row(h, "Minimum streak length", String.format(Locale.ROOT, "%.1f px (streaks and streak tracks)",
                 r.settings.minStreakLengthPx));
-        if (r.autoTune != null) {
+        if (r.autoTune != null && r.autoTune.level != null) {
             row(h, "Auto-Tune", r.autoTune.level.displayName() + "; point target "
                     + String.format(Locale.ROOT, "%.2f/h", r.autoTune.pointTargetPerHour) + "; sampled "
                     + r.autoTune.sampledFrames + " clean frames ("
@@ -913,6 +941,9 @@ final class TransientReportWriter {
         } else {
             row(h, "Auto-Tune", "off");
         }
+        row(h, "Detection sensitivity", r.autoTune != null && r.autoTune.sensitivityMeasured
+                ? "measured on " + r.autoTune.sampledFrames + " clean frames"
+                : "Sensitivity not measured (switched off)");
         row(h, "Poor conditions", String.format(Locale.ROOT, "%d of %d frames (%.1f %%) carry a screening flag",
                 countPoorFrames(r), inv.frames.size(), inv.frames.isEmpty() ? 0.0
                         : 100.0 * countPoorFrames(r) / inv.frames.size()));

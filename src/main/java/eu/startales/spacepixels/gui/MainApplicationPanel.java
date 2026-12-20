@@ -13,6 +13,7 @@ import eu.startales.spacepixels.fits.BayerMosaic;
 import eu.startales.spacepixels.fits.BlinkSequence;
 import eu.startales.spacepixels.session.ProcessingSession;
 import eu.startales.spacepixels.session.SkyCatalogueModel;
+import eu.startales.spacepixels.transients.TransientRunResult;
 import eu.startales.spacepixels.solarsystem.SolarSystemObjects;
 import eu.startales.spacepixels.detection.DetectionOverlays;
 import eu.startales.spacepixels.detection.QualityControlSnapshot;
@@ -361,7 +362,7 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
 
             @Override
             public void jobProgress(JobHandle handle, int percent, String message) {
-                if (!sessions.isCurrent(handle.session())) return;
+                if (handle.session() != null && !sessions.isCurrent(handle.session())) return;
                 if (JobTexts.of(handle.kind()).initializing() == null) {
                     statusLabel.setText(message);
                 } else if (progressDialog.isVisible()) {
@@ -371,7 +372,7 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
 
             @Override
             public void jobDetails(JobHandle handle, String text) {
-                if (sessions.isCurrent(handle.session())) progressDialog.appendDetails(text);
+                if (handle.session() == null || sessions.isCurrent(handle.session())) progressDialog.appendDetails(text);
             }
 
             @Override
@@ -380,7 +381,7 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
                 progressDialog.endPreview();
                 setProgressBarIdle();
                 enableControlsProcessingFinished();
-                if (!sessions.isCurrent(handle.session())) return;
+                if (handle.session() != null && !sessions.isCurrent(handle.session())) return;
                 statusLabel.setText(outcome instanceof JobOutcome.Cancelled<?>
                         ? handle.kind().title() + " cancelled."
                         : JobTexts.of(handle.kind()).ended());
@@ -2144,6 +2145,17 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
         return uiLocked;
     }
 
+    /** The main window frame, for dialogs opened from the trailing menu. */
+    JFrame getWindowFrame() {
+        return windowFrame;
+    }
+
+    /** Starts a fixed-camera analysis job through the same coordinator and progress dialog as other jobs. */
+    public JobCoordinator.Admission startFixedCameraTransients(Job<TransientRunResult> job,
+                                                               JobCoordinator.OutcomeHandler<TransientRunResult> handler) {
+        return jobs.start(JobKind.FIXED_CAMERA_TRANSIENTS, null, job, handler);
+    }
+
     /**
      * Starts a job of {@code owner}, the session it was built from, under the coordinator; nothing starts when that
      * session is no longer the current one. When it cannot start now, the status bar says why.
@@ -2713,6 +2725,7 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
                 case PLATE_SOLVE -> new JobTexts("Plate solving image...", "Plate solving selected image...", true, "Plate solve finished");
                 case AUTO_TUNE -> new JobTexts("Auto-Tuning mathematical sequence...", "Initializing Auto-Tuner...", false, "Auto-Tune finished");
                 case QUALITY_CONTROL -> new JobTexts("Checking all imported frames...", "Measuring registration and frame quality...", false, "Quality control finished");
+                case FIXED_CAMERA_TRANSIENTS -> new JobTexts("Analysing fixed-camera frames...", "Starting fixed-camera analysis...", false, "Fixed-camera analysis finished");
                 default -> new JobTexts("Object detection started...", "Initializing object detection...", false, "Object detection completed");
             };
         }

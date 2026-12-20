@@ -78,6 +78,8 @@ public final class TransientsService {
             }
             outputDir = RunDirectories.create(request.folder.toPath(), "transients_").toFile();
         }
+        boolean cleanRawCache = !request.keepRawCache;
+        try {
         TransientRawSupport.Decoder rawDecoder = null;
         try {
             rawDecoder = TransientRawSupport.decoder(request.sirilExecutablePath);
@@ -132,6 +134,7 @@ public final class TransientsService {
         TransientConditions.PersistentPlaces persistentSuggestions =
                 new TransientConditions.PersistentPlaces(new ArrayList<>());
         boolean autoTuneAfterDetection = !request.screenOnly && request.autoTuneLevel != null;
+        boolean sensitivityAfterDetection = !request.screenOnly && request.measureSensitivity;
         if (request.screenOnly && request.autoTuneLevel != null) {
             checkCancelled();
             progress(progress, "Auto-Tune (" + request.autoTuneLevel.displayName() + ")");
@@ -266,6 +269,11 @@ public final class TransientsService {
                         + ", dotted trails " + fmt(autoTune.chosenSigmas.get("DOTTED_TRAIL"))
                         + ", point flashes " + fmt(autoTune.chosenSigmas.get("POINT_FLASH")) + " sigma");
                 events = new ArrayList<>(FixedCameraAutoTune.filterEvents(broadReal, autoTune.chosenSigmas, settings));
+            } else if (sensitivityAfterDetection) {
+                checkCancelled();
+                progress(progress, "Sensitivity measurement at fixed thresholds (Auto-Tune off)");
+                autoTune = FixedCameraAutoTune.measureSensitivityFixed(inventory, screeningResult, settings,
+                        request, progress);
             }
             events.sort(Comparator.comparingInt((CameraEvent e) -> e.firstFrameIndex)
                     .thenComparingInt(e -> e.kind.ordinal())
@@ -298,6 +306,9 @@ public final class TransientsService {
         finalResult.suggestedPlaces = persistentSuggestions.places;
         finalResult.suggestedExclusionsFile = new File(outputDir, TransientReportWriter.SUGGESTED_EXCLUSIONS_FILE);
         return finalResult;
+        } finally {
+            if (cleanRawCache) TransientRawSupport.deleteTree(new File(outputDir, "raw_cache").toPath());
+        }
     }
 
     /**

@@ -26,7 +26,8 @@ public enum JobKind {
     AUTO_TUNE("Auto-Tune", true),
     BLINK("Blink", false),
     IMPORT("Import", true),
-    WRITE_WCS("Write WCS header", false);
+    WRITE_WCS("Write WCS header", false),
+    FIXED_CAMERA_TRANSIENTS("Fixed-camera transients", true);
 
     private final String title;
     private final boolean cancellable;

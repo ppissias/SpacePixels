@@ -31,7 +31,7 @@ public final class SpacePixelsCli {
     /** Version of the JSON output's layout. */
     static final int SCHEMA_VERSION = 1;
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().serializeNulls().create();
-    private static final Set<String> FLAGS = Set.of("html", "data-only", "again", "help", "keep-intermediates", "measure-faint-movers", "refresh", "all-pairs", "all-observations", "one-object", "check-schema", "no-magnitudes", "no-video", "no-pdf", "no-find-orb", "no-stack", "no-search", "include", "clear", "whole-ellipse", "link-reports", "all", "stack", "sub-stacks", "save", "screen-only", "keep-raw-cache");
+    private static final Set<String> FLAGS = Set.of("html", "data-only", "again", "help", "keep-intermediates", "measure-faint-movers", "refresh", "all-pairs", "all-observations", "one-object", "check-schema", "no-magnitudes", "no-video", "no-pdf", "no-find-orb", "no-stack", "no-search", "include", "clear", "whole-ellipse", "link-reports", "all", "stack", "sub-stacks", "save", "screen-only", "keep-raw-cache", "no-sensitivity");
 
     /** Not instantiated. */
     private SpacePixelsCli() { }
@@ -498,7 +498,7 @@ public final class SpacePixelsCli {
                         a.flag("again"), settings, autoTuneLevel, autoTunePointTarget,
                         a.option("streak-sigma") != null, a.option("streak-track-sigma") != null,
                         a.option("dotted-trail-sigma") != null, a.option("point-flash-sigma") != null,
-                        sirilPath, a.flag("keep-raw-cache"), document, log);
+                        sirilPath, a.flag("keep-raw-cache"), !a.flag("no-sensitivity"), document, log);
             }
             default:
                 throw new CliException(CliException.INVALID_INPUT, "Unknown command '" + a.command + "'. 'help' lists the commands.");

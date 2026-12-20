@@ -410,16 +410,24 @@ final class FixedCameraAutoTune {
         Map<String, Map<String, Integer>> mergedWithReal = emptyInjectionMap();
         Map<String, Map<String, Integer>> wrongKind = emptyInjectionMap();
         Map<String, Map<String, Integer>> missed = emptyInjectionMap();
-        if (!accepted.isEmpty()) {
-            measureInjection(inventory, screening, settings, chosen, request, accepted, injected, recovered,
-                    mergedWithReal, wrongKind, missed, notes, progress);
+        boolean sensitivityMeasured = false;
+        if (request.measureSensitivity) {
+            if (!accepted.isEmpty()) {
+                measureInjection(inventory, screening, settings, chosen, request, accepted, injected, recovered,
+                        mergedWithReal, wrongKind, missed, notes, progress);
+                sensitivityMeasured = true;
+            } else {
+                notes.add("Sensitivity not measured: no clean sample blocks.");
+            }
+        } else {
+            notes.add("Sensitivity not measured (disabled).");
         }
         Map<String, Double> estimated = profileNullRates.getOrDefault(level.name(), new LinkedHashMap<>());
         progress(progress, "Auto-Tune finished in " + String.format(Locale.ROOT, "%.1f",
                 (System.currentTimeMillis() - started) / 1000.0) + " s");
         return new TransientAutoTuneResult(level, pointTarget, total, poorFrames, sampledFrames, sampledHours,
                 rejected, blocks, chosen, nullRates, nullCounts, estimated, profileSigmas, profileNullRates,
-                profileTargets, injected, recovered, mergedWithReal, wrongKind, missed, notes);
+                profileTargets, injected, recovered, mergedWithReal, wrongKind, missed, sensitivityMeasured, notes);
     }
 
     private static double levelTarget(AutoTuneProfile profile) {
@@ -753,7 +761,7 @@ final class FixedCameraAutoTune {
                     break;
                 }
                 if (progress != null) {
-                    progress.accept("Auto-Tune sensitivity pass " + pass + ": "
+                    progress.accept("Sensitivity pass " + pass + ": "
                             + (cases.size() - pending.size()) + " of " + cases.size() + " injections placed");
                 }
             }
@@ -1333,11 +1341,17 @@ final class FixedCameraAutoTune {
         Map<String, Map<String, Integer>> mergedWithReal = emptyInjectionMap();
         Map<String, Map<String, Integer>> wrongKind = emptyInjectionMap();
         Map<String, Map<String, Integer>> missed = emptyInjectionMap();
-        if (!accepted.isEmpty()) {
-            measureInjection(inventory, screening, requested, chosen, request, accepted, injected, recovered,
-                    mergedWithReal, wrongKind, missed, notes, progress);
+        boolean sensitivityMeasured = false;
+        if (request.measureSensitivity) {
+            if (!accepted.isEmpty()) {
+                measureInjection(inventory, screening, requested, chosen, request, accepted, injected, recovered,
+                        mergedWithReal, wrongKind, missed, notes, progress);
+                sensitivityMeasured = true;
+            } else {
+                notes.add("Sensitivity not measured: no clean sample blocks.");
+            }
         } else {
-            notes.add("No clean sample blocks for the injection sensitivity test.");
+            notes.add("Sensitivity not measured (disabled).");
         }
         Map<String, Integer> nullCounts = new LinkedHashMap<>();
         Map<String, Double> nullRates = new LinkedHashMap<>();
@@ -1353,7 +1367,73 @@ final class FixedCameraAutoTune {
         return new TransientAutoTuneResult(level, pointTarget, total, poorCount, cleanCount, cleanHours,
                 0, sampleBlocks, chosen, nullRates, nullCounts,
                 estimated, profileSigmas, profileNullRates, profileTargets, injected, recovered,
-                mergedWithReal, wrongKind, missed, notes);
+                mergedWithReal, wrongKind, missed, sensitivityMeasured, notes);
+    }
+
+    /**
+     * Measures injected sensitivity at the configured fixed thresholds with Auto-Tune off. Clean sample
+     * blocks are selected the same way as for Auto-Tune, and the injection pass is the same code.
+     */
+    static TransientAutoTuneResult measureSensitivityFixed(TransientInventory inventory,
+                                                           CameraScreeningResult screening,
+                                                           CameraSettings requested, TransientRequest request,
+                                                           Consumer<String> progress) throws IOException {
+        int total = inventory.frames.size();
+        boolean[] clean = new boolean[total];
+        int cleanCount = 0, poorCount = 0;
+        for (int i = 0; i < total; i++) {
+            boolean poor = TransientConditions.isPoor(screening, i);
+            if (poor) poorCount++;
+            else { clean[i] = true; cleanCount++; }
+        }
+        double cadence = inventory.medianCadenceSeconds > 0 ? inventory.medianCadenceSeconds : 1.0;
+        double cleanHours = cleanCount * cadence / 3600.0;
+        List<String> notes = new ArrayList<>();
+        Map<String, Double> chosen = new LinkedHashMap<>();
+        for (String kind : TransientAutoTuneResult.KINDS) chosen.put(kind, currentSigma(requested, kind));
+        notes.add("Auto-Tune off; sensitivity measured at the configured thresholds ("
+                + String.format(Locale.ROOT, "%.1f/%.1f/%.1f/%.1f", chosen.get("STREAK"),
+                chosen.get("STREAK_TRACK"), chosen.get("DOTTED_TRAIL"), chosen.get("POINT_FLASH"))
+                + " sigma) on " + cleanCount + " clean frames (" + String.format(Locale.ROOT, "%.2f", cleanHours)
+                + " h).");
+        List<int[]> runs = cleanRunsSimple(inventory, screening);
+        int blockFrames = blockFrameCount(inventory, requested, total);
+        List<Candidate> pool = candidateBlocks(runs, blockFrames);
+        List<AcceptedBlock> accepted = new ArrayList<>();
+        double[] quantiles = {1.0 / 6.0, 0.5, 5.0 / 6.0};
+        while (accepted.size() < 3 && !pool.isEmpty()) {
+            Candidate pickC = null; int pickI = -1; double bestD = Double.MAX_VALUE;
+            double targetFrame = quantiles[Math.min(accepted.size(), quantiles.length - 1)] * Math.max(0, total - 1);
+            for (int i = 0; i < pool.size(); i++) {
+                Candidate c = pool.get(i);
+                if (overlaps(c, accepted)) continue;
+                double d = Math.abs(0.5 * (c.start + c.end) - targetFrame);
+                if (d < bestD) { bestD = d; pickI = i; pickC = c; }
+            }
+            if (pickC == null) break;
+            pool.remove(pickI);
+            Block b = makeBlock(inventory, pickC.start, pickC.end);
+            accepted.add(new AcceptedBlock(b, Collections.emptyList(), Collections.emptyList()));
+        }
+        Map<String, Map<String, Integer>> injected = emptyInjectionMap();
+        Map<String, Map<String, Integer>> recovered = emptyInjectionMap();
+        Map<String, Map<String, Integer>> mergedWithReal = emptyInjectionMap();
+        Map<String, Map<String, Integer>> wrongKind = emptyInjectionMap();
+        Map<String, Map<String, Integer>> missed = emptyInjectionMap();
+        boolean sensitivityMeasured = false;
+        if (!accepted.isEmpty()) {
+            measureInjection(inventory, screening, requested, chosen, request, accepted, injected, recovered,
+                    mergedWithReal, wrongKind, missed, notes, progress);
+            sensitivityMeasured = true;
+        } else {
+            notes.add("Sensitivity not measured: no clean sample blocks.");
+        }
+        List<Block> sampleBlocks = new ArrayList<>();
+        for (AcceptedBlock b : accepted) sampleBlocks.add(b.block);
+        return new TransientAutoTuneResult(null, 0.0, total, poorCount, cleanCount, cleanHours, 0, sampleBlocks,
+                chosen, new LinkedHashMap<>(), new LinkedHashMap<>(), new LinkedHashMap<>(),
+                new LinkedHashMap<>(), new LinkedHashMap<>(), new LinkedHashMap<>(),
+                injected, recovered, mergedWithReal, wrongKind, missed, sensitivityMeasured, notes);
     }
 
     private static List<int[]> cleanRunsSimple(TransientInventory inventory, CameraScreeningResult screening) {

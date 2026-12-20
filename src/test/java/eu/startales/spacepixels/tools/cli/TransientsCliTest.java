@@ -48,7 +48,7 @@ public class TransientsCliTest {
         File folder = temporary.newFolder("camera_frames");
         SyntheticFixedCameraFolder.write(folder, true);
         File out = temporary.newFolder("transients_out");
-        Run full = run("transients", folder.getPath(), "--output", out.getPath());
+        Run full = run("transients", folder.getPath(), "--output", out.getPath(), "--no-sensitivity");
         assertEquals(full.log + full.json, 0, full.exitCode);
         assertEquals("complete", full.json.get("status").getAsString());
         assertEquals(command("transients"), full.json.get("command").getAsString());
@@ -58,10 +58,10 @@ public class TransientsCliTest {
         assertTrue(json.isFile());
         assertTrue(full.json.has("events"));
         assertTrue(full.json.getAsJsonObject("counts").has("STREAK"));
-        Run skipped = run("transients", folder.getPath(), "--output", out.getPath());
+        Run skipped = run("transients", folder.getPath(), "--output", out.getPath(), "--no-sensitivity");
         assertEquals(skipped.log + skipped.json, 0, skipped.exitCode);
         assertEquals("skipped", skipped.json.get("status").getAsString());
-        Run again = run("transients", folder.getPath(), "--output", out.getPath(), "--again", "--clock-offset", "+02:00");
+        Run again = run("transients", folder.getPath(), "--output", out.getPath(), "--again", "--clock-offset", "+02:00", "--no-sensitivity");
         assertEquals(again.log + again.json, 0, again.exitCode);
         assertEquals("complete", again.json.get("status").getAsString());
         File reportFile = new File(again.json.get("reportFile").getAsString());
@@ -75,7 +75,7 @@ public class TransientsCliTest {
         File folder = temporary.newFolder("option_frames");
         SyntheticFixedCameraFolder.write(folder, true);
         File out = temporary.newFolder("option_out");
-        Run defaults = run("transients", folder.getPath(), "--output", out.getPath());
+        Run defaults = run("transients", folder.getPath(), "--output", out.getPath(), "--no-sensitivity");
         assertEquals(defaults.log + defaults.json, 0, defaults.exitCode);
         JsonObject saved = JsonParser.parseString(java.nio.file.Files.readString(
                 java.nio.file.Path.of(defaults.json.get("jsonFile").getAsString()),
@@ -89,7 +89,7 @@ public class TransientsCliTest {
         assertTrue(saved.getAsJsonObject("counts").get("STREAK").getAsInt() >= 1);
 
         Run points = run("transients", folder.getPath(), "--output", out.getPath(), "--again",
-                "--point-flashes", "on", "--point-flash-sigma", "15");
+                "--point-flashes", "on", "--point-flash-sigma", "15", "--no-sensitivity");
         assertEquals(points.log + points.json, 0, points.exitCode);
         assertTrue("point flashes option should add point events",
                 points.json.getAsJsonObject("counts").get("POINT_FLASH").getAsInt() >= 1);
@@ -99,13 +99,13 @@ public class TransientsCliTest {
         assertTrue(pointSaved.getAsJsonObject("settings").get("pointFlashesEnabled").getAsBoolean());
 
         Run noStreaks = run("transients", folder.getPath(), "--output", out.getPath(), "--again",
-                "--streaks", "off", "--streak-tracks", "off", "--dotted-trails", "off");
+                "--streaks", "off", "--streak-tracks", "off", "--dotted-trails", "off", "--no-sensitivity");
         assertEquals(noStreaks.log + noStreaks.json, 0, noStreaks.exitCode);
         assertEquals(0, noStreaks.json.getAsJsonObject("counts").get("STREAK").getAsInt());
         assertEquals(0, noStreaks.json.getAsJsonObject("counts").get("DOTTED_TRAIL").getAsInt());
 
         Run tooShort = run("transients", folder.getPath(), "--output", out.getPath(), "--again",
-                "--min-streak-length", "500");
+                "--min-streak-length", "500", "--no-sensitivity");
         assertEquals(tooShort.log + tooShort.json, 0, tooShort.exitCode);
         assertEquals(0, tooShort.json.getAsJsonObject("counts").get("STREAK").getAsInt());
     }
@@ -116,7 +116,7 @@ public class TransientsCliTest {
         SyntheticFixedCameraFolder.write(folder, true);
         File out = temporary.newFolder("tune_out");
         Run tuned = run("transients", folder.getPath(), "--output", out.getPath(), "--auto-tune", "medium",
-                "--auto-tune-point-target", "4.5");
+                "--auto-tune-point-target", "4.5", "--no-sensitivity");
         assertEquals(tuned.log + tuned.json, 0, tuned.exitCode);
         assertTrue(tuned.json.has("autoTune"));
         JsonObject tune = tuned.json.getAsJsonObject("autoTune");
@@ -131,16 +131,51 @@ public class TransientsCliTest {
         assertTrue(saved.has("poorConditions"));
 
         Run override = run("transients", folder.getPath(), "--output", out.getPath(), "--again",
-                "--auto-tune", "maximum", "--streak-sigma", "7.25");
+                "--auto-tune", "maximum", "--streak-sigma", "7.25", "--no-sensitivity");
         assertEquals(override.log + override.json, 0, override.exitCode);
         JsonObject savedOverride = JsonParser.parseString(java.nio.file.Files.readString(
                 java.nio.file.Path.of(override.json.get("jsonFile").getAsString()),
                 StandardCharsets.UTF_8)).getAsJsonObject();
         assertEquals(7.25, savedOverride.getAsJsonObject("settings").get("streakSigma").getAsDouble(), 1e-9);
 
-        Run off = run("transients", folder.getPath(), "--output", out.getPath(), "--again", "--auto-tune", "off");
+        Run off = run("transients", folder.getPath(), "--output", out.getPath(), "--again", "--auto-tune", "off", "--no-sensitivity");
         assertEquals(off.log + off.json, 0, off.exitCode);
         assertFalse(off.json.has("autoTune"));
+    }
+
+    /** Sensitivity is on by default with or without Auto-Tune; --no-sensitivity skips it and says so. */
+    @Test public void transientsSensitivityDefaultAndNoSensitivity() throws Exception {
+        File folder = temporary.newFolder("sensitivity_frames");
+        SyntheticFixedCameraFolder.write(folder, true);
+        File out = temporary.newFolder("sensitivity_out");
+        Run off = run("transients", folder.getPath(), "--output", out.getPath(), "--auto-tune", "medium",
+                "--no-sensitivity");
+        assertEquals(off.log + off.json, 0, off.exitCode);
+        JsonObject offTune = off.json.getAsJsonObject("autoTune");
+        assertEquals("MEDIUM", offTune.get("level").getAsString());
+        assertFalse(offTune.get("sensitivityMeasured").getAsBoolean());
+        JsonObject offSaved = JsonParser.parseString(java.nio.file.Files.readString(
+                java.nio.file.Path.of(off.json.get("jsonFile").getAsString()),
+                StandardCharsets.UTF_8)).getAsJsonObject();
+        assertFalse(offSaved.getAsJsonObject("autoTune").get("sensitivityMeasured").getAsBoolean());
+        assertTrue(offSaved.getAsJsonObject("autoTune").get("sensitivity").isJsonNull());
+        String offHtml = java.nio.file.Files.readString(java.nio.file.Path.of(off.json.get("reportFile").getAsString()),
+                StandardCharsets.UTF_8);
+        assertTrue(offHtml.contains("Sensitivity not measured"));
+
+        Run fixed = run("transients", folder.getPath(), "--output", out.getPath(), "--again");
+        assertEquals(fixed.log + fixed.json, 0, fixed.exitCode);
+        JsonObject fixedTune = fixed.json.getAsJsonObject("autoTune");
+        assertTrue(fixedTune.get("level").isJsonNull());
+        assertTrue(fixedTune.get("sensitivityMeasured").getAsBoolean());
+        JsonObject fixedSaved = JsonParser.parseString(java.nio.file.Files.readString(
+                java.nio.file.Path.of(fixed.json.get("jsonFile").getAsString()),
+                StandardCharsets.UTF_8)).getAsJsonObject();
+        JsonObject sensitivity = fixedSaved.getAsJsonObject("autoTune").getAsJsonObject("sensitivity");
+        assertEquals(50, sensitivity.getAsJsonObject("meteor").getAsJsonObject("injected").get("12").getAsInt());
+        String fixedHtml = java.nio.file.Files.readString(java.nio.file.Path.of(fixed.json.get("reportFile").getAsString()),
+                StandardCharsets.UTF_8);
+        assertTrue(fixedHtml.contains("Sensitivity at fixed thresholds"));
     }
 
     /** Screen-only and invalid input are reported with the CLI conventions. */

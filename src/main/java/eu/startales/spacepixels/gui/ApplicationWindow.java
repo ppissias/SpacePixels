@@ -851,6 +851,7 @@ public class ApplicationWindow {
         JPanel links = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
         links.setOpaque(false);
         links.add(updateNoticeLabel);
+        links.add(fixedCameraMenuButton());
         links.add(agentMenuButton());
         links.add(help);
         JPanel trailing = new JPanel(new GridBagLayout());
@@ -860,6 +861,30 @@ public class ApplicationWindow {
         right.anchor = GridBagConstraints.EAST;
         trailing.add(links, right);
         tabbedPane.putClientProperty("JTabbedPane.trailingComponent", trailing);
+    }
+
+    /** The Fixed camera menu: analyse a tripod sequence without a workspace or session, or reopen the latest report. */
+    private JButton fixedCameraMenuButton() {
+        JButton button = new JButton("Fixed camera \u25be");
+        button.setName("fixedCameraMenu");
+        button.putClientProperty("JButton.buttonType", "borderless");
+        button.setForeground(UiStyle.linkColor());
+        button.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        button.setBorder(BorderFactory.createEmptyBorder(0, 10, 0, 10));
+        button.setToolTipText("Fixed-camera (all-sky) transient analysis of a folder of tripod frames.");
+        button.getAccessibleContext().setAccessibleName("Fixed camera menu");
+        button.addActionListener(event -> {
+            JPopupMenu menu = new JPopupMenu();
+            menu.add(helpItem("Analyse frames\u2026", "Choose a fixed-camera source folder, a few settings and run; no session is needed.",
+                    () -> FixedCameraTransientsDialog.open(frmIpodImage, mainApplicationPanel, applicationSettings, storage)));
+            File last = FixedCameraTransientsDialog.latestReport();
+            if (last != null) {
+                menu.add(helpItem("Open last report", last.getPath(),
+                        () -> FixedCameraTransientsDialog.openReport(last, frmIpodImage)));
+            }
+            menu.show(button, button.getWidth() - menu.getPreferredSize().width, button.getHeight());
+        });
+        return button;
     }
 
     /**

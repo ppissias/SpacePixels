@@ -250,7 +250,7 @@ final class Help {
             case "transients": return """
                     transients <folder> [--output <dir>] [--exclude <excluded_areas.json>] [--screen-only]
                                [--clock-offset <+HH:MM|-HH:MM>] [--again] [--siril <siril-cli>]
-                               [--keep-raw-cache]
+                               [--keep-raw-cache] [--no-sensitivity]
                                [--auto-tune off|low|medium|high|maximum]
                                [--auto-tune-point-target <events/hour>]
                                [--streaks on|off] [--streak-sigma <sigma>]
@@ -277,10 +277,12 @@ final class Help {
                       --auto-tune (off by default) samples up to three clean blocks, measures the negated-residual
                       null rate, chooses per-kind thresholds for the level (low 0.25, medium 1.0, high 3.0,
                       maximum 10.0 null events per hour; point flashes follow the level or
-                      --auto-tune-point-target), verifies them, injects 50 meteors, satellite tracks and point
-                      flashes per brightness in separate time slots to measure sensitivity with 90 % binomial
-                      intervals and separate merged, wrong-kind and missed counts, and applies them unless that
-                      kind's sigma option was given.
+                      --auto-tune-point-target), verifies them, and applies them unless that kind's sigma option
+                      was given. Sensitivity measurement is on by default (with Auto-Tune off it uses fixed
+                      thresholds on selected clean blocks): 50 meteors, satellite tracks and point flashes per
+                      brightness in separate time slots, with 90 % binomial intervals and separate merged,
+                      wrong-kind and missed counts; --no-sensitivity skips it and the report says sensitivity
+                      not measured.
                       Events on screening-flagged poor-condition frames are reported separately from the main
                       counts. Supported inputs in this version are the Java image formats JPEG, PNG, BMP, GIF and
                       TIFF; FITS and XISF are not yet read by this command.""";
