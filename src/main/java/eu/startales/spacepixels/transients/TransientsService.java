@@ -356,7 +356,7 @@ public final class TransientsService {
                         + ", dotted trails " + fmt(autoTune.chosenSigmas.get("DOTTED_TRAIL"))
                         + ", point flashes " + fmt(autoTune.chosenSigmas.get("POINT_FLASH")) + " sigma");
                 events = new ArrayList<>(FixedCameraAutoTune.filterEvents(broadReal, autoTune.chosenSigmas, settings));
-                // The broad pass allows 1,000 events a frame; the requested limit applies to what is reported.
+                // The broad pass has no per-frame limit; the requested one applies to what is reported.
                 Set<Integer> overLimit = new HashSet<>();
                 int filtered = events.size();
                 events = new ArrayList<>(FixedCameraAutoTune.capFrames(events, settings.maxEventsPerFrame, overLimit));

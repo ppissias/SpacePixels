@@ -283,7 +283,9 @@ final class Help {
                       --dot-chance-test on (off by default) leaves out dotted trails, and dots joining a track,
                       that the frame's stray dots would make by chance.
                       A frame with more events than --max-events-per-frame (default 50) reports none of them and
-                      is listed as having too many events, with or without Auto-Tune.
+                      is listed as having too many events, with or without Auto-Tune: a safety net for broken
+                      frames. It counts the streaks, dotted trails and point flashes (when on) found in the frame
+                      above their thresholds, a streak track once in each frame it crosses.
                       --auto-tune (off by default) samples up to three clean blocks, measures the negated-residual
                       null rate, chooses per-kind thresholds for the level (low 0.25, medium 1.0, high 3.0,
                       maximum 10.0 null events per hour; point flashes follow the level or

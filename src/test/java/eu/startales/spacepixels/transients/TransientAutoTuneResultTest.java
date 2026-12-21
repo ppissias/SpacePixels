@@ -8,6 +8,7 @@
 package eu.startales.spacepixels.transients;
 
 import io.github.ppissias.jtransient.fixedcamera.CameraEvent;
+import io.github.ppissias.jtransient.fixedcamera.CameraSettings;
 import org.junit.Test;
 
 import java.util.HashSet;
@@ -51,6 +52,15 @@ public class TransientAutoTuneResultTest {
         assertEquals("Sensitivity not measured: all 3 clean blocks need about 0.90 GB; "
                         + "0.50 GB free, 0.40 GB kept in reserve.",
                 FixedCameraAutoTune.sensitivitySkippedNote(3, 904_396_800L, 500_000_000L, 402_653_184L));
+    }
+
+    /** The broad pass stops no frame: the requested limit applies only after filtering. */
+    @Test
+    public void broadPassHasNoFrameLimit() {
+        CameraSettings requested = new CameraSettings();
+        requested.maxEventsPerFrame = 20;
+        assertEquals(Integer.MAX_VALUE, FixedCameraAutoTune.broadSettings(requested).maxEventsPerFrame);
+        assertEquals("the requested settings are left alone", 20, requested.maxEventsPerFrame);
     }
 
     /**

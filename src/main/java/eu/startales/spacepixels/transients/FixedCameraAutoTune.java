@@ -1241,7 +1241,9 @@ final class FixedCameraAutoTune {
         s.streakTrackSigma = 6.0;
         s.dottedTrailSigma = 6.0;
         s.pointFlashSigma = 6.0;
-        s.maxEventsPerFrame = Math.max(s.maxEventsPerFrame, 1000);
+        // No per-frame stop here: the requested limit applies to the filtered events (capFrames), so a frame crowded
+        // with broad point flashes that the chosen thresholds drop keeps its other events.
+        s.maxEventsPerFrame = Integer.MAX_VALUE;
         return s;
     }
 

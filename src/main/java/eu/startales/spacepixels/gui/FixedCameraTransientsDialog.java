@@ -150,12 +150,19 @@ final class FixedCameraTransientsDialog extends JDialog {
             + " hundred stray dots, while a crowded patch can need 10 or more. A dot that joins no trail or track"
             + " is a point flash, reported only when point flashes are on. Off by default.";
     private static final String MAX_EVENTS_TIP =
-            "A frame with more events than this reports none of them and is listed as having too many events."
-            + " Default 50.";
+            "Safety net for broken frames: a frame with more events than this reports none of them. Counts the"
+            + " streaks, dotted trails and point flashes (when on) found in the frame. Default 50.";
     private static final String MAX_EVENTS_INFO =
-            "So many events in one frame usually come from the frame itself, such as clouds, dew or a light, rather"
-            + " than from that many real objects. SpacePixels then reports none of the frame's events and lists the"
-            + " frame as having too many events. The limit applies with Auto-Tune on too. Default 50 events a frame.";
+            "A safety net for frames that are broken rather than busy. SpacePixels counts the events found in each"
+            + " frame: every streak, dotted trail and point flash (point flashes only when they are on) above its"
+            + " threshold, with streaks at least the minimum streak length. A streak track counts once in every frame"
+            + " it crosses. Dots that only join a track, and detections below the thresholds, do not count. With"
+            + " Auto-Tune on, the count uses Auto-Tune's thresholds, so it is the number of events the report would"
+            + " show for that frame.<br><br>A frame with more events than this reports none of them and is listed as"
+            + " having too many events. So many events in one frame usually come from the frame itself, such as cloud,"
+            + " twilight, a passing light, a knocked tripod or, with point flashes on, stars flickering under haze."
+            + " Real frames rarely have more than a few events, but a satellite train or a meteor outburst can have"
+            + " 10 to 20, so keep the limit well above that. Default 50.";
     private static final String MIN_LENGTH_TIP = "Shortest single-frame streak or streak track reported, in pixels.";
     private static final String MIN_LENGTH_INFO =
             "Streaks and streak tracks shorter than this many pixels are not reported. Default 15 px.";
