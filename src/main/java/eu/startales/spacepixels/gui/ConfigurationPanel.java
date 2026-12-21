@@ -774,10 +774,10 @@ public class ConfigurationPanel extends JPanel {
             updateSavedState();
             if (saveVersion != expectedVersion) return;
             saveButton.setEnabled(true);
-            starDepthStatus.setForeground(failure == null ? UiStyle.helpColor() : warningColor());
+            starDepthStatus.setForeground(failure == null ? UiStyle.helpColor() : UiStyle.warningColor());
             starDepthStatus.setText(failure == null ? "✓ Saved · used by the next Fetch Sky Catalogue"
                     : "Cannot save: " + failure.getMessage());
-            solarDepthStatus.setForeground(failure == null ? UiStyle.helpColor() : warningColor());
+            solarDepthStatus.setForeground(failure == null ? UiStyle.helpColor() : UiStyle.warningColor());
             solarDepthStatus.setText(failure == null ? "✓ Saved · used by the next Fetch Asteroids and Comets"
                     : "Cannot save: " + failure.getMessage());
             footerMessageLabel.setText(failure == null ? "Saved application defaults."
@@ -890,10 +890,10 @@ public class ConfigurationPanel extends JPanel {
                 && altitudeTextField.getText().trim().equals(nullToEmpty(config().siteAltitude))
                 && siteNameField.getText().trim().equals(nullToEmpty(config().observingSite));
         if (!fieldsMatchConfig) {
-            footerStateLabel.setForeground(warningColor());
+            footerStateLabel.setForeground(UiStyle.warningColor());
             footerStateLabel.setText("● Fix the marked field; the last valid value stays in use");
         } else if (hasUnsavedDefaults()) {
-            footerStateLabel.setForeground(warningColor());
+            footerStateLabel.setForeground(UiStyle.warningColor());
             footerStateLabel.setText("● Unsaved application defaults (in use)");
         } else {
             footerStateLabel.setForeground(UiStyle.helpColor());
@@ -1311,7 +1311,7 @@ public class ConfigurationPanel extends JPanel {
     }
 
     private void showAstapStatus(boolean ok, String text) {
-        astapStatusLabel.setForeground(ok ? UiStyle.helpColor() : warningColor());
+        astapStatusLabel.setForeground(ok ? UiStyle.helpColor() : UiStyle.warningColor());
         boolean download = text.contains("Download");
         astapStatusLabel.setText(wrapStatus(text));
         astapStatusLabel.setToolTipText(download ? ASTAP_DOWNLOAD_URL : null);
@@ -1348,11 +1348,6 @@ public class ConfigurationPanel extends JPanel {
         return value == null ? "" : value.trim();
     }
 
-    private static Color warningColor() {
-        Color color = UIManager.getColor("Actions.Yellow");
-        return color != null ? color : new Color(0xE0A030);
-    }
-
     private static JLabel statusLabel() {
         WrappingHelpLabel label = new WrappingHelpLabel(" ", 330);
         label.setFont(UiStyle.bodyFont());
@@ -1361,7 +1356,7 @@ public class ConfigurationPanel extends JPanel {
 
     private static void showStatus(JLabel label, String problem, String note) {
         if (problem != null) {
-            label.setForeground(warningColor());
+            label.setForeground(UiStyle.warningColor());
             label.setText(problem);
         } else {
             label.setForeground(UiStyle.helpColor());
@@ -1555,14 +1550,14 @@ public class ConfigurationPanel extends JPanel {
                         gpuStatusLabel.setText(wrapStatus("✓ " + result.message() + " · " + result.device().openclVersion()
                                 + " · " + result.device().name() + " · driver " + result.device().driverVersion() + tested));
                     } else {
-                        gpuStatusLabel.setForeground(warningColor());
+                        gpuStatusLabel.setForeground(UiStyle.warningColor());
                         gpuStatusLabel.setText(wrapStatus(result.message()));
                     }
                     if (latestGpuProbe == null) probeGpuDevices();
                     fetchSettingsChanged.run();
                 } catch (CancellationException | InterruptedException ignored) {
                 } catch (ExecutionException e) {
-                    gpuStatusLabel.setForeground(warningColor());
+                    gpuStatusLabel.setForeground(UiStyle.warningColor());
                     gpuStatusLabel.setText(wrapStatus("GPU test failed: " + e.getCause().getMessage()));
                 }
             }
@@ -1588,7 +1583,7 @@ public class ConfigurationPanel extends JPanel {
                 ComputeOptionsMapper.from(cfg), latestGpuProbe, cpuWorkersForDiagnostics());
         OpenClDevice dev = resolved.activeDevice();
         if (dev == null) {
-            gpuStatusLabel.setForeground(warningColor());
+            gpuStatusLabel.setForeground(UiStyle.warningColor());
             gpuStatusLabel.setText(wrapStatus(resolved.statusLine()));
             return;
         }
@@ -1599,7 +1594,7 @@ public class ConfigurationPanel extends JPanel {
             sb.append(String.format(Locale.ROOT, " (%.1f× vs CPU)", resolved.cachedSpeedup()));
         }
         if (!resolved.usingGpu()) {
-            gpuStatusLabel.setForeground(warningColor());
+            gpuStatusLabel.setForeground(UiStyle.warningColor());
             gpuStatusLabel.setText(wrapStatus(resolved.statusLine() + " · " + sb));
         } else {
             gpuStatusLabel.setForeground(UiStyle.helpColor());

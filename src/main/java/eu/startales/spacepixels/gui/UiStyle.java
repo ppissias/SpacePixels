@@ -34,6 +34,18 @@ final class UiStyle {
         return color == null ? Color.LIGHT_GRAY : color;
     }
 
+    /** Text that warns, for example that files are left out. */
+    static Color warningColor() {
+        Color color = UIManager.getColor("Actions.Yellow");
+        return color != null ? color : new Color(0xE0A030);
+    }
+
+    /** Text that says what stops an action. */
+    static Color errorColor() {
+        Color color = UIManager.getColor("Actions.Red");
+        return color != null ? color : new Color(0xC62828);
+    }
+
     /** Readable link text for dark and light surfaces, with an optional appearance-file override. */
     static Color linkColor() {
         Color color = UIManager.getColor("SpacePixels.linkForeground");

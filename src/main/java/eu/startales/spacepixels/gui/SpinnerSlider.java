@@ -36,10 +36,23 @@ final class SpinnerSlider {
      */
     static JSlider create(JSpinner spinner, String title, Runnable changed) {
         SpinnerNumberModel model = (SpinnerNumberModel) spinner.getModel();
-        BigDecimal minimum = BigDecimal.valueOf(((Number) model.getMinimum()).doubleValue());
+        return create(spinner, title, ((Number) model.getMinimum()).doubleValue(),
+                ((Number) model.getMaximum()).doubleValue(), changed);
+    }
+
+    /**
+     * As {@link #create(JSpinner, String, Runnable)}, over only the values from {@code low} to {@code high}, for a
+     * number whose whole range would leave its usual values a few pixels. A value beyond them stays as it is, with the
+     * slider at its end.
+     */
+    static JSlider create(JSpinner spinner, String title, double low, double high, Runnable changed) {
+        SpinnerNumberModel model = (SpinnerNumberModel) spinner.getModel();
+        boolean whole = model.getValue() instanceof Integer;
+        BigDecimal minimum = BigDecimal.valueOf(low);
         BigDecimal step = BigDecimal.valueOf(model.getStepSize().doubleValue());
-        JSlider slider = new JSlider(0, notch(((Number) model.getMaximum()).doubleValue(), minimum, step),
-                notch(((Number) spinner.getValue()).doubleValue(), minimum, step));
+        int notches = notch(high, minimum, step);
+        JSlider slider = new JSlider(0, notches,
+                Math.max(0, Math.min(notches, notch(((Number) spinner.getValue()).doubleValue(), minimum, step))));
         slider.setPreferredSize(new Dimension(UiStyle.space(160), slider.getPreferredSize().height));
         slider.getAccessibleContext().setAccessibleName(title);
         // Set while one control moves the other, so that the slider does not round a typed value to its notch.
@@ -50,7 +63,9 @@ final class SpinnerSlider {
             }
             syncing[0] = true;
             try {
-                spinner.setValue(minimum.add(step.multiply(BigDecimal.valueOf(slider.getValue()))).doubleValue());
+                BigDecimal value = minimum.add(step.multiply(BigDecimal.valueOf(slider.getValue())));
+                if (whole) spinner.setValue(value.intValue());
+                else spinner.setValue(value.doubleValue());
             } finally {
                 syncing[0] = false;
             }

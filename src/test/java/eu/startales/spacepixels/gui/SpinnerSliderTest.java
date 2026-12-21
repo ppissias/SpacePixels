@@ -4,6 +4,7 @@ import org.junit.Test;
 
 import javax.swing.JSlider;
 import javax.swing.JSpinner;
+import javax.swing.SpinnerNumberModel;
 import javax.swing.SwingUtilities;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -12,6 +13,28 @@ import static org.junit.Assert.assertTrue;
 
 /** A setting's slider and number field move together, and typing moves the slider without committing the value. */
 public class SpinnerSliderTest {
+
+    /** A slider over the usual values leaves the others to the field, and keeps whole numbers whole. */
+    @Test public void sliderOverPartOfTheRangeLeavesValuesBeyondItAlone() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            JSpinner spinner = UiStyle.spinner(new SpinnerNumberModel(50, 1, 100_000, 1));
+            JSlider slider = SpinnerSlider.create(spinner, "Most events", 10, 200, () -> { });
+            assertEquals(190, slider.getMaximum());
+            assertEquals(40, slider.getValue());
+            slider.setValue(90);
+            assertEquals(100, spinner.getValue());
+            spinner.setValue(5000);
+            assertEquals(190, slider.getValue());
+            assertEquals(5000, spinner.getValue());
+            spinner.setValue(2);
+            assertEquals(0, slider.getValue());
+            assertEquals(2, spinner.getValue());
+
+            JSpinner beyond = UiStyle.spinner(new DecimalSpinnerModel(60.0, 0.5, 100.0, 0.5));
+            assertEquals(54, SpinnerSlider.create(beyond, "Threshold", 3, 30, () -> { }).getValue());
+            assertEquals(60.0, (Double) beyond.getValue(), 0.0);
+        });
+    }
 
     @Test public void sliderAndFieldMoveTogether() throws Exception {
         SwingUtilities.invokeAndWait(() -> {

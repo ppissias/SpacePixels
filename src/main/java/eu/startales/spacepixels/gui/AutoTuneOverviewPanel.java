@@ -851,7 +851,7 @@ public class AutoTuneOverviewPanel extends JPanel {
     }
 
     private void showProblem(String text) {
-        statusLabel.setForeground(warningColor());
+        statusLabel.setForeground(UiStyle.warningColor());
         statusLabel.setText("<html>" + text + "</html>");
     }
 
@@ -1014,7 +1014,7 @@ public class AutoTuneOverviewPanel extends JPanel {
             boolean overBudget = columnId == COL_NOISE && lastResult != null && lastResult.calibration != null
                     && !lastResult.calibration.withinBudget[profile.ordinal()];
             if (!isSelected) {
-                c.setForeground(overBudget ? warningColor() : table.getForeground());
+                c.setForeground(overBudget ? UiStyle.warningColor() : table.getForeground());
             }
             if (columnId == COL_PROFILE && isApplied(profile) && !isSelected) {
                 c.setForeground(DetectionConfigurationPanel.accentColor());
@@ -1075,11 +1075,6 @@ public class AutoTuneOverviewPanel extends JPanel {
 
     private static String formatCount(double value) {
         return String.format(Locale.US, "%,d", (long) value);
-    }
-
-    private static Color warningColor() {
-        Color color = UIManager.getColor("Actions.Yellow");
-        return color != null ? color : new Color(0xE0A030);
     }
 
     /**

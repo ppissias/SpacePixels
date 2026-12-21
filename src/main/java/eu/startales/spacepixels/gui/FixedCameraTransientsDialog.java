@@ -34,7 +34,9 @@ import javax.swing.event.DocumentListener;
 import java.awt.*;
 import java.io.File;
 import java.io.IOException;
+import java.util.LinkedHashMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.function.Function;
 import java.util.prefs.Preferences;
 
@@ -185,35 +187,43 @@ final class FixedCameraTransientsDialog extends JDialog {
     private final ApplicationSettings applicationSettings;
     private final ApplicationStorage storage;
 
-    private final JTextField sourceField = new JTextField(38);
-    private final JTextField outputField = new JTextField(38);
-    private final JTextField excludeField = new JTextField(38);
-    private final JTextField sirilField = new JTextField(38);
+    private final JTextField sourceField = new JTextField(36);
+    private final JTextField outputField = new JTextField(36);
+    private final JTextField excludeField = new JTextField(36);
+    private final JTextField sirilField = new JTextField(36);
     private final JCheckBox autoTuneBox = new JCheckBox("Auto-Tune levels");
     private final JComboBox<AutoTuneProfile> levelBox = new JComboBox<>();
     private final JCheckBox sensitivityBox = new JCheckBox("Measure detection sensitivity (+~10 min)");
     private final JCheckBox saveFramesBox = new JCheckBox("Save converted RAW frames for future runs");
-    private final JPanel savePanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 2, 0));
+    private final JLabel levelLabel = new JLabel("Level");
+    private final JPanel savePanel = new JPanel(new FlowLayout(FlowLayout.LEFT, UiStyle.space(2), 0));
     private final JLabel rawLabel = new JLabel(" ");
     private final JLabel checkLabel = new JLabel(" ");
-    private final JLabel customLabel = new JLabel(" ");
+    /** What differs from the defaults; a long list is cut off here and complete in the tooltip. */
+    private final JLabel customLabel = new JLabel(" ") {
+        @Override public Dimension getPreferredSize() {
+            Dimension size = super.getPreferredSize();
+            size.width = Math.min(size.width, UiStyle.space(420));
+            return size;
+        }
+    };
     private final JButton moreButton = new JButton("More settings \u25be");
-    private final JPanel morePanel = new JPanel(new GridBagLayout());
+    private final JPanel morePanel = new JPanel();
     private final JCheckBox streaksBox = new JCheckBox("Streaks");
     private final JCheckBox tracksBox = new JCheckBox("Streak tracks");
     private final JCheckBox dottedBox = new JCheckBox("Dotted trails");
     private final JCheckBox pointsBox = new JCheckBox("Point flashes");
-    private final JCheckBox chanceBox = new JCheckBox("Leave out dots that line up by chance");
-    private final JSpinner streakSigma = sigmaSpinner();
-    private final JSpinner trackSigma = sigmaSpinner();
-    private final JSpinner dottedSigma = sigmaSpinner();
-    private final JSpinner pointSigma = UiStyle.spinner(new SpinnerNumberModel(15.0, 0.5, 100.0, 0.5));
-    private final JSpinner minDots = UiStyle.spinner(new SpinnerNumberModel(3, TransientRequest.MIN_DOTS_LOWEST,
-            TransientRequest.MIN_DOTS_HIGHEST, 1));
-    private final JSpinner maxEvents = UiStyle.spinner(new SpinnerNumberModel(50, 1,
-            TransientRequest.MAX_EVENTS_HIGHEST, 1));
-    private final JSpinner minLength = UiStyle.spinner(new SpinnerNumberModel(15.0, 1.0, 10000.0, 1.0));
-    private final JSpinner pointTarget = UiStyle.spinner(new SpinnerNumberModel(0.0, 0.0, 1000.0, 0.25));
+    private final JCheckBox chanceBox = new JCheckBox("Chance test for dots");
+    private final JSpinner streakSigma = decimal(6.0, 0.5, 100.0, 0.5);
+    private final JSpinner trackSigma = decimal(6.0, 0.5, 100.0, 0.5);
+    private final JSpinner dottedSigma = decimal(6.0, 0.5, 100.0, 0.5);
+    private final JSpinner pointSigma = decimal(15.0, 0.5, 100.0, 0.5);
+    private final JSpinner minDots = whole(3, TransientRequest.MIN_DOTS_LOWEST, TransientRequest.MIN_DOTS_HIGHEST);
+    private final JSpinner maxEvents = whole(50, 1, TransientRequest.MAX_EVENTS_HIGHEST);
+    private final JSpinner minLength = decimal(15.0, 1.0, 10000.0, 1.0);
+    private final JSpinner pointTarget = decimal(0.0, 0.0, 1000.0, 0.25);
+    /** Every number with its slider and unit, by the name an error message gives it. */
+    private final Map<String, SettingsGroup.NumberRow> numbers = new LinkedHashMap<>();
     private final JButton runButton = new JButton("Run");
     private final JButton resetButton = new JButton("Reset to defaults");
     private final JCheckBox useLargestSetBox = new JCheckBox();
@@ -249,110 +259,11 @@ final class FixedCameraTransientsDialog extends JDialog {
         this.prefs = prefs;
         this.folderProbe = folderProbe;
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
-        JPanel form = new WidthTrackingPanel();
-        form.setLayout(new GridBagLayout());
-        form.setBorder(new EmptyBorder(16, 16, 16, 16));
-        int row = 0;
-        JButton infoSource = infoIcon("fixedCamera.info.source", "Source folder", SOURCE_TIP, SOURCE_INFO);
-        addRow(form, row++, "Source folder", infoSource,
-                browsePanel(sourceField, "Choose fixed-camera source folder", true, SOURCE_TIP));
-        JButton infoOutput = infoIcon("fixedCamera.info.output", "Output folder", OUTPUT_TIP, OUTPUT_INFO);
-        addRow(form, row++, "Output folder", infoOutput,
-                browsePanel(outputField, "Choose output folder", true, OUTPUT_TIP));
-        JLabel outputNote = new JLabel("<html>Leave blank for a new <code>transients_&lt;date&gt;_&lt;time&gt;</code> folder inside the source folder; a chosen output folder gets a new <code>transients_&lt;date&gt;_&lt;time&gt;</code> folder inside it.</html>");
-        outputNote.setFont(outputNote.getFont().deriveFont(Font.ITALIC));
-        outputNote.setToolTipText(OUTPUT_TIP);
-        addRow(form, row++, "", outputNote);
-
-        JPanel autoPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
-        autoTuneBox.setToolTipText(AUTOTUNE_TIP);
-        autoPanel.add(autoTuneBox);
-        autoPanel.add(Box.createHorizontalStrut(12));
-        levelBox.removeAllItems();
-        for (AutoTuneProfile p : new AutoTuneProfile[]{AutoTuneProfile.LOW, AutoTuneProfile.MEDIUM,
-                AutoTuneProfile.HIGH, AutoTuneProfile.MAXIMUM}) levelBox.addItem(p);
-        levelBox.setRenderer(new DefaultListCellRenderer() {
-            @Override public Component getListCellRendererComponent(JList<?> list, Object value, int index,
-                                                                    boolean selected, boolean focus) {
-                return super.getListCellRendererComponent(list,
-                        value instanceof AutoTuneProfile p ? p.displayName() : value, index, selected, focus);
-            }
-        });
-        JLabel levelLabel = new JLabel("Level ");
-        levelLabel.setToolTipText(LEVEL_TIP);
-        levelBox.setToolTipText(LEVEL_TIP);
-        autoPanel.add(levelLabel);
-        autoPanel.add(levelBox);
-        JButton infoAutoTune = infoIcon("fixedCamera.info.autoTune", "Auto-Tune", AUTOTUNE_TIP, AUTOTUNE_INFO);
-        addRow(form, row++, "Auto-Tune", infoAutoTune, autoPanel);
-
-        sensitivityBox.setToolTipText(SENSITIVITY_TIP);
-        JButton infoSensitivity = infoIcon("fixedCamera.info.sensitivity", "Measure detection sensitivity",
-                SENSITIVITY_TIP, SENSITIVITY_INFO);
-        JPanel sensitivityPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 2, 0));
-        sensitivityPanel.setOpaque(false);
-        sensitivityPanel.add(sensitivityBox);
-        sensitivityPanel.add(infoSensitivity);
-        addRow(form, row++, "", sensitivityPanel);
-        JButton infoExclude = infoIcon("fixedCamera.info.exclude", "Exclusions file", EXCLUDE_TIP, EXCLUDE_INFO);
-        addRow(form, row++, "Exclusions file", infoExclude, exclusionsPanel());
-        JLabel exNote = new JLabel("Optional. Draw areas on a frame, or choose a reviewed suggested_excluded_areas.json from an earlier run.");
-        exNote.setFont(exNote.getFont().deriveFont(Font.ITALIC));
-        exNote.setToolTipText(EXCLUDE_TIP);
-        addRow(form, row++, "", exNote);
-        JButton infoSiril = infoIcon("fixedCamera.info.siril", "Siril path", SIRIL_TIP, SIRIL_INFO);
-        addRow(form, row++, "Siril path", infoSiril,
-                browsePanel(sirilField, "Choose siril-cli executable", false, SIRIL_TIP));
-        rawLabel.setForeground(new Color(0xB35F00));
-        rawLabel.setToolTipText("Camera RAW files found in the source folder and whether Siril will decode them.");
-        addRow(form, row++, "", rawLabel);
-        saveFramesBox.setName("fixedCamera.saveConvertedFrames");
-        saveFramesBox.setToolTipText(SAVE_TIP);
-        savePanel.setOpaque(false);
-        savePanel.setVisible(false);
-        savePanel.add(saveFramesBox);
-        savePanel.add(infoIcon("fixedCamera.info.saveConvertedFrames", "Save converted RAW frames", SAVE_TIP,
-                SAVE_INFO));
-        addRow(form, row++, "", savePanel);
-
-        JPanel moreToggleRow = new JPanel(new BorderLayout());
-        moreButton.setToolTipText("Show or hide the detection kinds, thresholds, dots in a dotted trail, minimum streak"
-                + " length, point-flash target and most events in a frame.");
-        moreToggleRow.add(moreButton, BorderLayout.WEST);
-        moreToggleRow.add(customLabel, BorderLayout.CENTER);
-        addRow(form, row++, "", moreToggleRow);
-        moreButton.addActionListener(e -> {
-            boolean show = !morePanel.isVisible();
-            morePanel.setVisible(show);
-            moreButton.setText(show ? "Hide more settings \u25b4" : "More settings \u25be");
-            prefs.putBoolean("fixedCamera.moreOpen", show);
-            pack();
-        });
-        buildMorePanel();
-        addRow(form, row++, "", morePanel);
-        addRow(form, row++, "", checkLabel);
-        useLargestSetBox.setName("fixedCamera.useLargestSet");
-        useLargestSetBox.setToolTipText("Run on the largest set of frames only; the other frames stay in the folder and are skipped.");
-        largestSetPanel.setOpaque(false);
-        largestSetPanel.add(useLargestSetBox);
-        largestSetPanel.setVisible(false);
-        addRow(form, row++, "", largestSetPanel);
-
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT));
-        JButton cancel = new JButton("Cancel");
-        cancel.setToolTipText("Close without running.");
-        cancel.addActionListener(e -> { rememberState(); dispose(); });
-        runButton.setToolTipText("Start the analysis and write a new transients_<date>_<time> report folder.");
-        runButton.addActionListener(e -> run());
-        buttons.add(cancel);
-        buttons.add(runButton);
-        add(WindowSizing.form(form), BorderLayout.CENTER);
-        add(buttons, BorderLayout.SOUTH);
+        buildForm();
         getRootPane().setDefaultButton(runButton);
         getRootPane().registerKeyboardAction(e -> { rememberState(); dispose(); },
                 KeyStroke.getKeyStroke("ESCAPE"), JComponent.WHEN_IN_FOCUSED_WINDOW);
 
-        sourceField.setName("fixedCamera.source");
         checkLabel.setName("fixedCamera.check");
         customLabel.setName("fixedCamera.custom");
         runButton.setName("fixedCamera.run");
@@ -371,21 +282,23 @@ final class FixedCameraTransientsDialog extends JDialog {
             box.addActionListener(e -> settingsChanged());
         }
         useLargestSetBox.addActionListener(e -> settingsChanged());
-        for (JSpinner sp : new JSpinner[]{streakSigma, trackSigma, dottedSigma, pointSigma, minDots, maxEvents,
-                minLength, pointTarget}) {
-            sp.addChangeListener(e -> settingsChanged());
-        }
+        for (SettingsGroup.NumberRow number : numbers.values()) number.spinner().addChangeListener(e -> settingsChanged());
         resetButton.addActionListener(e -> {
             applySettings(defaults);
+            pointTarget.setValue(0.0);
+            for (SettingsGroup.NumberRow number : numbers.values()) {
+                // A value that was the default already does not replace a text that is not a number.
+                ((JSpinner.DefaultEditor) number.spinner().getEditor()).getTextField().setValue(number.spinner().getValue());
+            }
             settingsChanged();
         });
-        autoTuneBox.addActionListener(e -> levelBox.setEnabled(autoTuneBox.isSelected()));
         loadState();
         loading = false;
         startFolderCheck();
         updateCustomSummary();
+        updateEnabled();
         pack();
-        WindowSizing.install(this, 760, 560);
+        WindowSizing.install(this, 640, 420);
         setLocationRelativeTo(owner);
     }
 
@@ -429,44 +342,169 @@ final class FixedCameraTransientsDialog extends JDialog {
                 .put(PREF_LATEST_REPORT, reportFile.getAbsolutePath());
     }
 
-    private static JSpinner sigmaSpinner() {
-        return UiStyle.spinner(new SpinnerNumberModel(6.0, 0.5, 100.0, 0.5));
+    /** A number with decimals; text that is not a number in its range is marked instead of silently put back. */
+    private JSpinner decimal(double value, double minimum, double maximum, double step) {
+        JSpinner spinner = UiStyle.spinner(new DecimalSpinnerModel(value, minimum, maximum, step));
+        spinner.setEditor(new CheckedNumberEditor(spinner, step == Math.rint(step) ? "#0" : "#0.0", this::settingsChanged));
+        return spinner;
+    }
+
+    /** A whole number, checked as {@link #decimal} is. */
+    private JSpinner whole(int value, int minimum, int maximum) {
+        JSpinner spinner = UiStyle.spinner(new SpinnerNumberModel(value, minimum, maximum, 1));
+        spinner.setEditor(new CheckedNumberEditor(spinner, "#0", this::settingsChanged));
+        return spinner;
     }
 
     private static boolean hasText(JTextField field) {
         return !field.getText().trim().isEmpty();
     }
 
-    private JPanel browsePanel(JTextField field, String title, boolean directories, String tooltip) {
-        JPanel panel = new JPanel(new BorderLayout(8, 0));
+    /**
+     * The frames, camera RAW and Auto-Tune in a group each, the other settings in groups that More settings unfolds,
+     * and the result of the folder check beside the buttons, where it stays in view while the form scrolls.
+     */
+    private void buildForm() {
+        SettingsGroup frames = new SettingsGroup("Frames and report");
+        pathRow(frames, "Source folder", "source", sourceField, "Choose fixed-camera source folder", true, SOURCE_TIP, SOURCE_INFO);
+        pathRow(frames, "Output folder", "output", outputField, "Choose output folder", true, OUTPUT_TIP, OUTPUT_INFO);
+        outputField.putClientProperty("JTextField.placeholderText", "A new folder inside the source folder");
+        JButton draw = new JButton("Draw\u2026");
+        draw.setName("fixedCamera.drawExclusions");
+        draw.setToolTipText("Open a frame of the source folder and draw the areas to leave out on it.");
+        draw.addActionListener(e -> exclusionsDrawing().setVisible(true));
+        pathRow(frames, "Exclusions file", "exclude", excludeField, "Choose excluded areas JSON", false, EXCLUDE_TIP,
+                EXCLUDE_INFO, draw);
+        excludeField.putClientProperty("JTextField.placeholderText", "None: the whole frame is searched");
+
+        SettingsGroup raw = new SettingsGroup("Camera RAW");
+        pathRow(raw, "Siril path", "siril", sirilField, "Choose siril-cli executable", false, SIRIL_TIP, SIRIL_INFO);
+        sirilField.putClientProperty("JTextField.placeholderText", "Without Siril, camera RAW files are skipped");
+        rawLabel.setToolTipText("Camera RAW files found in the source folder and whether Siril will decode them.");
+        raw.wide(rawLabel);
+        saveFramesBox.setName("fixedCamera.saveConvertedFrames");
+        saveFramesBox.setToolTipText(SAVE_TIP);
+        savePanel.setVisible(false);
+        savePanel.add(saveFramesBox);
+        savePanel.add(infoIcon("fixedCamera.info.saveConvertedFrames", "Save converted RAW frames", SAVE_TIP, SAVE_INFO));
+        raw.wide(savePanel);
+
+        SettingsGroup tuning = new SettingsGroup("Auto-Tune and sensitivity");
+        tuning.wide(tuningRow());
+
+        moreButton.setToolTipText("Show or hide the detection kinds, thresholds, dots in a dotted trail, minimum streak"
+                + " length, point-flash target and most events in a frame.");
+        moreButton.addActionListener(e -> {
+            boolean show = !morePanel.isVisible();
+            showMore(show);
+            prefs.putBoolean("fixedCamera.moreOpen", show);
+            packOnScreen();
+        });
+        resetButton.setToolTipText("Put the detection kinds, thresholds, dots in a dotted trail, chance test, minimum"
+                + " streak length, point-flash target and most events in a frame back to their defaults.");
+        JPanel more = SettingsGroup.line(new BorderLayout(UiStyle.space(10), 0));
+        more.add(moreButton, BorderLayout.WEST);
+        more.add(customLabel, BorderLayout.CENTER);
+        more.add(resetButton, BorderLayout.EAST);
+        buildMorePanel();
+
+        JPanel form = new WidthTrackingPanel();
+        form.setLayout(new BoxLayout(form, BoxLayout.Y_AXIS));
+        form.setBorder(new EmptyBorder(UiStyle.space(12), UiStyle.space(12), UiStyle.space(8), UiStyle.space(12)));
+        for (JComponent part : new JComponent[]{frames, raw, tuning, more, morePanel}) {
+            if (form.getComponentCount() > 0) form.add(Box.createVerticalStrut(UiStyle.space(8)));
+            form.add(part);
+        }
+        add(WindowSizing.form(form), BorderLayout.CENTER);
+        add(bottomBar(), BorderLayout.SOUTH);
+    }
+
+    /** The folder check's result, with the choice it offers for a mixed folder, and the buttons. */
+    private JPanel bottomBar() {
+        useLargestSetBox.setName("fixedCamera.useLargestSet");
+        useLargestSetBox.setToolTipText("Run on the largest set of frames only; the other frames stay in the folder and are skipped.");
+        largestSetPanel.add(useLargestSetBox);
+        largestSetPanel.setVisible(false);
+        JPanel status = new JPanel();
+        status.setLayout(new BoxLayout(status, BoxLayout.Y_AXIS));
+        for (JComponent part : new JComponent[]{checkLabel, largestSetPanel}) {
+            part.setAlignmentX(LEFT_ALIGNMENT);
+            status.add(part);
+        }
+        JButton cancel = new JButton("Cancel");
+        cancel.setToolTipText("Close without running.");
+        cancel.addActionListener(e -> { rememberState(); dispose(); });
+        runButton.setToolTipText("Start the analysis and write a new transients_<date>_<time> report folder.");
+        runButton.addActionListener(e -> run());
+        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, UiStyle.space(8), 0));
+        buttons.add(cancel);
+        buttons.add(runButton);
+        JPanel atBottom = new JPanel(new BorderLayout());
+        atBottom.add(buttons, BorderLayout.SOUTH);
+        JPanel bar = new JPanel(new BorderLayout(UiStyle.space(12), 0));
+        bar.setBorder(new EmptyBorder(UiStyle.space(8), UiStyle.space(16), UiStyle.space(10), UiStyle.space(6)));
+        bar.add(status, BorderLayout.CENTER);
+        bar.add(atBottom, BorderLayout.EAST);
+        return bar;
+    }
+
+    /** Auto-Tune with its level, and the sensitivity check, on one line while it fits. */
+    private JPanel tuningRow() {
+        for (AutoTuneProfile p : new AutoTuneProfile[]{AutoTuneProfile.LOW, AutoTuneProfile.MEDIUM,
+                AutoTuneProfile.HIGH, AutoTuneProfile.MAXIMUM}) levelBox.addItem(p);
+        levelBox.setRenderer(new DefaultListCellRenderer() {
+            @Override public Component getListCellRendererComponent(JList<?> list, Object value, int index,
+                                                                    boolean selected, boolean focus) {
+                return super.getListCellRendererComponent(list,
+                        value instanceof AutoTuneProfile p ? p.displayName() : value, index, selected, focus);
+            }
+        });
+        UiStyle.inputWidth(levelBox, 100);
+        levelLabel.setLabelFor(levelBox);
+        levelLabel.setToolTipText(LEVEL_TIP);
+        levelBox.setToolTipText(LEVEL_TIP);
+        autoTuneBox.setToolTipText(AUTOTUNE_TIP);
+        sensitivityBox.setToolTipText(SENSITIVITY_TIP);
+        JPanel autoTune = new JPanel(new FlowLayout(FlowLayout.LEFT, UiStyle.space(4), 0));
+        autoTune.add(autoTuneBox);
+        autoTune.add(infoIcon("fixedCamera.info.autoTune", "Auto-Tune", AUTOTUNE_TIP, AUTOTUNE_INFO));
+        autoTune.add(Box.createHorizontalStrut(UiStyle.space(6)));
+        autoTune.add(levelLabel);
+        autoTune.add(levelBox);
+        JPanel sensitivity = new JPanel(new FlowLayout(FlowLayout.LEFT, UiStyle.space(4), 0));
+        sensitivity.add(sensitivityBox);
+        sensitivity.add(infoIcon("fixedCamera.info.sensitivity", "Measure detection sensitivity", SENSITIVITY_TIP,
+                SENSITIVITY_INFO));
+        JPanel row = new WidthFollowingPanel();
+        row.setLayout(new WrapLayout(FlowLayout.LEFT, 0, 0));
+        row.add(autoTune);
+        row.add(Box.createHorizontalStrut(UiStyle.space(28)));
+        row.add(sensitivity);
+        return row;
+    }
+
+    /** A file or folder row with its explanation, Browse and any further buttons. */
+    private void pathRow(SettingsGroup group, String title, String name, JTextField field, String chooserTitle,
+                         boolean directories, String tooltip, String detailHtml, JButton... further) {
         JButton browse = new JButton("Browse\u2026");
         browse.setToolTipText(tooltip);
-        field.setToolTipText(tooltip);
-        panel.setToolTipText(tooltip);
         browse.addActionListener(event -> {
             File start = hasText(field) ? new File(field.getText().trim()) : null;
             JFileChooser chooser = WindowSizing.fileChooser(start);
-            chooser.setDialogTitle(title);
+            chooser.setDialogTitle(chooserTitle);
             if (directories) chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
             if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
                 field.setText(chooser.getSelectedFile().getAbsolutePath());
             }
         });
-        panel.add(field, BorderLayout.CENTER);
-        panel.add(browse, BorderLayout.EAST);
-        return panel;
-    }
-
-    /** The exclusions file with its Browse button, and Draw for marking areas on a frame. */
-    private JPanel exclusionsPanel() {
-        JPanel panel = new JPanel(new BorderLayout(8, 0));
-        panel.add(browsePanel(excludeField, "Choose excluded areas JSON", false, EXCLUDE_TIP), BorderLayout.CENTER);
-        JButton draw = new JButton("Draw\u2026");
-        draw.setName("fixedCamera.drawExclusions");
-        draw.setToolTipText("Open a frame of the source folder and draw the areas to leave out on it.");
-        draw.addActionListener(e -> exclusionsDrawing().setVisible(true));
-        panel.add(draw, BorderLayout.EAST);
-        return panel;
+        JLabel label = new JLabel(title);
+        label.setToolTipText(tooltip);
+        field.setToolTipText(tooltip);
+        field.setName("fixedCamera." + name);
+        JButton[] buttons = new JButton[further.length + 1];
+        buttons[0] = browse;
+        System.arraycopy(further, 0, buttons, 1, further.length);
+        group.path(label, infoIcon("fixedCamera.info." + name, title, tooltip, detailHtml), field, buttons);
     }
 
     /** The window that draws excluded areas on the source folder's frames and puts their file in the field. */
@@ -482,64 +520,99 @@ final class FixedCameraTransientsDialog extends JDialog {
                 });
     }
 
+    /** One group per kind of event, two abreast, with each kind's own settings. */
     private void buildMorePanel() {
-        int row = 0;
-        JLabel moreNote = new JLabel("When Auto-Tune is on, an edited sigma overrides Auto-Tune for that kind.");
-        moreNote.setToolTipText("Edit a kind's sigma to keep your own threshold for that kind while Auto-Tune sets the others.");
-        addRow(morePanel, row++, "", moreNote);
-        JButton infoStreaks = infoIcon("fixedCamera.info.streaks", "Streaks", STREAKS_TIP, STREAKS_INFO);
-        streaksBox.setToolTipText(STREAKS_TIP);
-        setTip(streakSigma, "Threshold for streaks, in units of the frame's sky noise." + SIGMA_TIP_SUFFIX);
-        addRow(morePanel, row++, "Streaks", infoStreaks, kindRow(streaksBox, streakSigma));
-        JButton infoTracks = infoIcon("fixedCamera.info.tracks", "Streak tracks", TRACKS_TIP, TRACKS_INFO);
-        tracksBox.setToolTipText(TRACKS_TIP);
-        setTip(trackSigma, "Threshold for streak tracks, in units of the frame's sky noise." + SIGMA_TIP_SUFFIX);
-        addRow(morePanel, row++, "Streak tracks", infoTracks, kindRow(tracksBox, trackSigma));
-        JButton infoDotted = infoIcon("fixedCamera.info.dotted", "Dotted trails", DOTTED_TIP, DOTTED_INFO);
-        dottedBox.setToolTipText(DOTTED_TIP);
-        setTip(dottedSigma, "Threshold for dotted trails, in units of the frame's sky noise." + SIGMA_TIP_SUFFIX);
-        addRow(morePanel, row++, "Dotted trails", infoDotted, kindRow(dottedBox, dottedSigma));
-        JButton infoMinDots = infoIcon("fixedCamera.info.minDots", "Dots in a dotted trail", MIN_DOTS_TIP,
-                MIN_DOTS_INFO);
-        minDots.setName("fixedCamera.minDots");
-        setTip(minDots, MIN_DOTS_TIP);
-        addRow(morePanel, row++, "Dots in a dotted trail", infoMinDots, minDots);
-        JButton infoChance = infoIcon("fixedCamera.info.chanceTest", "Chance test for dots", CHANCE_TIP, CHANCE_INFO);
+        String sigma = "Threshold in units of the frame's sky noise." + SIGMA_TIP_SUFFIX;
+        SettingsGroup lines = new SettingsGroup("Streaks and tracks");
+        kindRow(lines, streaksBox, "streaks", STREAKS_TIP, STREAKS_INFO, streakSigma, sigma);
+        kindRow(lines, tracksBox, "tracks", TRACKS_TIP, TRACKS_INFO, trackSigma, sigma);
+        numberRow(lines, "Minimum streak length", "minLength", MIN_LENGTH_TIP, MIN_LENGTH_INFO, minLength, "px", 1, 100);
+        lines.finish();
+
+        SettingsGroup dotted = new SettingsGroup("Dotted trails");
+        kindRow(dotted, dottedBox, "dotted", DOTTED_TIP, DOTTED_INFO, dottedSigma, sigma);
+        numberRow(dotted, "Dots in a dotted trail", "minDots", MIN_DOTS_TIP, MIN_DOTS_INFO, minDots, "dots", 3, 20);
         chanceBox.setName("fixedCamera.chanceTest");
         chanceBox.setToolTipText(CHANCE_TIP);
-        addRow(morePanel, row++, "Chance test for dots", infoChance, chanceBox);
-        JButton infoPoints = infoIcon("fixedCamera.info.points", "Point flashes", POINTS_TIP, POINTS_INFO);
-        pointsBox.setToolTipText(POINTS_TIP);
-        setTip(pointSigma, "Threshold for point flashes, in units of the frame's sky noise." + SIGMA_TIP_SUFFIX);
-        addRow(morePanel, row++, "Point flashes", infoPoints, kindRow(pointsBox, pointSigma));
-        JButton infoMinLength = infoIcon("fixedCamera.info.minLength", "Minimum streak length",
-                MIN_LENGTH_TIP, MIN_LENGTH_INFO);
-        setTip(minLength, MIN_LENGTH_TIP);
-        addRow(morePanel, row++, "Minimum streak length (px)", infoMinLength, minLength);
-        JButton infoPointTarget = infoIcon("fixedCamera.info.pointTarget", "Point-flash null target",
-                POINT_TARGET_TIP, POINT_TARGET_INFO);
-        setTip(pointTarget, POINT_TARGET_TIP);
-        addRow(morePanel, row++, "Point-flash null target (/h, 0 = level)", infoPointTarget, pointTarget);
-        JButton infoMaxEvents = infoIcon("fixedCamera.info.maxEvents", "Most events in a frame", MAX_EVENTS_TIP,
-                MAX_EVENTS_INFO);
-        maxEvents.setName("fixedCamera.maxEvents");
-        setTip(maxEvents, MAX_EVENTS_TIP);
-        addRow(morePanel, row++, "Most events in a frame", infoMaxEvents, maxEvents);
-        JPanel resetRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
-        resetButton.setToolTipText("Put the detection kinds, sigma thresholds, dots in a dotted trail, chance test,"
-                + " minimum streak length and most events in a frame back to their defaults.");
-        resetRow.add(resetButton);
-        addRow(morePanel, row++, "", resetRow);
+        JPanel chance = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        chance.add(chanceBox);
+        chance.add(infoIcon("fixedCamera.info.chanceTest", "Chance test for dots", CHANCE_TIP, CHANCE_INFO));
+        dotted.wide(chance);
+        dotted.finish();
+
+        SettingsGroup points = new SettingsGroup("Point flashes");
+        kindRow(points, pointsBox, "points", POINTS_TIP, POINTS_INFO, pointSigma, sigma);
+        numberRow(points, "Auto-Tune target (0 = level)", "pointTarget", POINT_TARGET_TIP, POINT_TARGET_INFO,
+                pointTarget, "per hour", 0, 10);
+        points.finish();
+
+        SettingsGroup broken = new SettingsGroup("Broken frames");
+        numberRow(broken, "Most events in a frame", "maxEvents", MAX_EVENTS_TIP, MAX_EVENTS_INFO, maxEvents, "events",
+                1, 200);
+        broken.finish();
+
+        morePanel.setLayout(new BoxLayout(morePanel, BoxLayout.Y_AXIS));
+        morePanel.setAlignmentX(LEFT_ALIGNMENT);
+        JLabel note = new JLabel("While Auto-Tune is on, it chooses the thresholds (\u03c3); one you change here is kept.");
+        note.setForeground(UiStyle.helpColor());
+        note.setAlignmentX(LEFT_ALIGNMENT);
+        morePanel.add(note);
+        morePanel.add(Box.createVerticalStrut(UiStyle.space(8)));
+        morePanel.add(SettingsGroup.inPairs(lines, dotted, points, broken));
     }
 
-    private static JPanel kindRow(JCheckBox box, JSpinner sigma) {
-        JPanel p = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
-        p.add(box);
-        JLabel sigmaLabel = new JLabel("\u03c3");
-        sigmaLabel.setToolTipText("Detection threshold in units of the frame's sky noise (sigma).");
-        p.add(sigmaLabel);
-        p.add(sigma);
-        return p;
+    /** A kind of event: the box that switches it on, and its threshold. */
+    private void kindRow(SettingsGroup group, JCheckBox box, String name, String tip, String info, JSpinner sigma,
+                         String sigmaTip) {
+        box.setToolTipText(tip);
+        addNumber(group, box, box.getText() + " threshold", name, name + "Sigma", tip, info, sigma, sigmaTip, "\u03c3",
+                3, 30);
+    }
+
+    private void numberRow(SettingsGroup group, String title, String name, String tip, String info, JSpinner spinner,
+                           String unit, double low, double high) {
+        JLabel label = new JLabel(title);
+        label.setToolTipText(tip);
+        addNumber(group, label, title, name, name, tip, info, spinner, tip, unit, low, high);
+    }
+
+    /** Adds a number with a slider over its usual values, from low to high; the field takes the others too. */
+    private void addNumber(SettingsGroup group, JComponent rowName, String title, String infoName, String name,
+                           String tip, String info, JSpinner spinner, String numberTip, String unit, double low,
+                           double high) {
+        JSlider slider = SpinnerSlider.create(spinner, title, low, high, () -> { });
+        slider.setToolTipText(numberTip);
+        setTip(spinner, numberTip);
+        spinner.setName("fixedCamera." + name);
+        slider.setName("fixedCamera." + name + ".slider");
+        spinner.getAccessibleContext().setAccessibleName(title);
+        JButton icon = infoIcon("fixedCamera.info." + infoName, title, tip, info);
+        numbers.put(title, group.number(rowName, icon, spinner, unit, slider));
+    }
+
+    private void showMore(boolean show) {
+        morePanel.setVisible(show);
+        moreButton.setText(show ? "Hide more settings \u25b4" : "More settings \u25be");
+    }
+
+    /** Fits the window to its content again, keeping a width the user gave it, and keeps it on the screen. */
+    private void packOnScreen() {
+        int width = getWidth();
+        Dimension before = getSize();
+        // The minimum was measured for the content before the change and would keep the window too high.
+        Dimension minimum = getMinimumSize();
+        setMinimumSize(null);
+        pack();
+        sizeOnScreen(Math.max(width, getWidth()), getHeight());
+        // A new size measures the minimum again; the same size does not.
+        if (getSize().equals(before)) setMinimumSize(minimum);
+    }
+
+    private void sizeOnScreen(int width, int height) {
+        Rectangle usable = WindowSizing.usableBounds(this);
+        setSize(Math.min(width, usable.width), Math.min(height, usable.height));
+        setLocation(Math.max(usable.x, Math.min(getX(), usable.x + usable.width - getWidth())),
+                Math.max(usable.y, Math.min(getY(), usable.y + usable.height - getHeight())));
     }
 
     /** Creates a small ⓘ link: hover shows a short tooltip and click opens the full explanation in a popup. */
@@ -570,31 +643,6 @@ final class FixedCameraTransientsDialog extends JDialog {
         }
     }
 
-    private static void addRow(JPanel panel, int row, String title, JComponent control) {
-        addRow(panel, row, title, null, control);
-    }
-
-    private static void addRow(JPanel panel, int row, String title, JButton info, JComponent control) {
-        GridBagConstraints c = new GridBagConstraints();
-        c.gridx = 0; c.gridy = row; c.anchor = GridBagConstraints.NORTHWEST;
-        c.insets = new Insets(5, 0, 5, 12);
-        JLabel label = new JLabel(title);
-        if (control instanceof JPanel p && p.getComponentCount() > 0) label.setLabelFor(p.getComponent(0));
-        else label.setLabelFor(control);
-        label.setToolTipText(info != null ? info.getToolTipText() : control.getToolTipText());
-        if (info != null) {
-            JPanel labelCell = new JPanel(new FlowLayout(FlowLayout.LEFT, 2, 0));
-            labelCell.setOpaque(false);
-            labelCell.add(label);
-            labelCell.add(info);
-            panel.add(labelCell, c);
-        } else {
-            panel.add(label, c);
-        }
-        c.gridx = 1; c.weightx = 1; c.fill = GridBagConstraints.HORIZONTAL;
-        panel.add(control, c);
-    }
-
     private void loadState() {
         sourceField.setText(prefs.get("fixedCamera.source", ""));
         outputField.setText(prefs.get("fixedCamera.output", ""));
@@ -607,7 +655,6 @@ final class FixedCameraTransientsDialog extends JDialog {
         for (AutoTuneProfile p : new AutoTuneProfile[]{AutoTuneProfile.LOW, AutoTuneProfile.MEDIUM,
                 AutoTuneProfile.HIGH, AutoTuneProfile.MAXIMUM}) if (p.name().equals(savedLevel)) level = p;
         levelBox.setSelectedItem(level);
-        levelBox.setEnabled(autoTuneBox.isSelected());
         sensitivityBox.setSelected(prefs.getBoolean("fixedCamera.sensitivity", true));
         saveFramesBox.setSelected(prefs.getBoolean("fixedCamera.saveConvertedFrames", false));
         CameraSettings saved = new CameraSettings();
@@ -627,9 +674,7 @@ final class FixedCameraTransientsDialog extends JDialog {
         saved.dotChanceTest = prefs.getBoolean("fixedCamera.chanceTest", saved.dotChanceTest);
         applySettings(saved);
         pointTarget.setValue(prefsDouble("fixedCamera.pointTarget", 0.0));
-        boolean more = prefs.getBoolean("fixedCamera.moreOpen", false);
-        morePanel.setVisible(more);
-        moreButton.setText(more ? "Hide more settings \u25b4" : "More settings \u25be");
+        showMore(prefs.getBoolean("fixedCamera.moreOpen", false));
     }
 
     private double prefsDouble(String key, double fallback) {
@@ -727,8 +772,33 @@ final class FixedCameraTransientsDialog extends JDialog {
     private void settingsChanged() {
         if (loading) return;
         updateCustomSummary();
+        updateEnabled();
         if (awaitingFolderCheck || lastFacts == null) return;
         applyCheck(currentConfig().check(lastFacts));
+    }
+
+    /** Switches off what the choices make unused, so that it is plain which settings the next run takes. */
+    private void updateEnabled() {
+        boolean autoTune = autoTuneBox.isSelected(), tracks = tracksBox.isSelected(), dotted = dottedBox.isSelected();
+        levelLabel.setEnabled(autoTune);
+        levelBox.setEnabled(autoTune);
+        Map<JSpinner, Boolean> used = Map.of(streakSigma, streaksBox.isSelected(), trackSigma, tracks,
+                dottedSigma, dotted, pointSigma, pointsBox.isSelected(), minLength, streaksBox.isSelected() || tracks,
+                minDots, dotted, pointTarget, autoTune && pointsBox.isSelected(), maxEvents, true);
+        for (SettingsGroup.NumberRow number : numbers.values()) number.setEnabled(used.get(number.spinner()));
+        chanceBox.setEnabled(dotted || tracks);
+        resetButton.setEnabled(!customLabel.getText().isBlank() || numberProblem() != null);
+    }
+
+    /** Names the first number in use whose text is not a value, or returns null; the field is marked too. */
+    private String numberProblem() {
+        for (Map.Entry<String, SettingsGroup.NumberRow> number : numbers.entrySet()) {
+            JSpinner spinner = number.getValue().spinner();
+            if (spinner.isEnabled() && spinner.getEditor() instanceof CheckedNumberEditor editor && !editor.isTextValid()) {
+                return number.getKey() + ": " + editor.expected() + ".";
+            }
+        }
+        return null;
     }
 
     /** Shows the waiting state while the folder check runs off the event thread. */
@@ -737,6 +807,7 @@ final class FixedCameraTransientsDialog extends JDialog {
         rawLabel.setVisible(false);
         showLargestSetChoice(false);
         checkLabel.setText("Checking frames\u2026");
+        checkLabel.setForeground(UiStyle.helpColor());
         runButton.setEnabled(false);
     }
 
@@ -745,7 +816,7 @@ final class FixedCameraTransientsDialog extends JDialog {
         boolean changed = largestSetPanel.isVisible() != show;
         largestSetPanel.setVisible(show);
         if (!changed) return;
-        if (isDisplayable()) pack();
+        if (isDisplayable()) packOnScreen();
         else if (largestSetPanel.getParent() != null) largestSetPanel.getParent().revalidate();
     }
 
@@ -795,7 +866,8 @@ final class FixedCameraTransientsDialog extends JDialog {
 
     private void applyCheck(FixedCameraTransientsConfig.Check check) {
         if (check.rawFilesPresent) {
-            rawLabel.setText(UiStyle.htmlWrappedTo(480, esc(check.rawMessage)));
+            rawLabel.setText(UiStyle.htmlWrappedTo(620, esc(check.rawMessage)));
+            rawLabel.setForeground(check.rawWillSkip ? UiStyle.warningColor() : UiStyle.helpColor());
             rawLabel.setVisible(true);
         } else {
             rawLabel.setText(" ");
@@ -821,19 +893,31 @@ final class FixedCameraTransientsDialog extends JDialog {
             useLargestSetBox.setSelected(false);
         }
         showLargestSetChoice(mixed);
-        String error = check.errors.isEmpty() ? null : check.errors.get(0);
+        String error = check.errors.isEmpty() ? numberProblem() : check.errors.get(0);
         String warning = null;
         for (String w : check.warnings) if (!w.equals(check.rawMessage)) { warning = w; break; }
         if (error != null) {
-            checkLabel.setText(UiStyle.htmlWrappedTo(480, "<b>" + esc(error) + "</b>"));
-            checkLabel.setForeground(new Color(0xB00020));
+            showError(error);
         } else if (warning != null) {
             checkLabel.setText(UiStyle.htmlWrappedTo(480, esc(warning)));
-            checkLabel.setForeground(new Color(0xB35F00));
+            checkLabel.setForeground(UiStyle.warningColor());
         } else {
             checkLabel.setText(" ");
         }
         runButton.setEnabled(error == null);
+        growToContent();
+    }
+
+    /** Makes room for lines the folder check added, such as those for camera RAW; never makes the window smaller. */
+    private void growToContent() {
+        if (!isDisplayable()) return;
+        int needed = getPreferredSize().height;
+        if (needed > getHeight()) sizeOnScreen(getWidth(), needed);
+    }
+
+    private void showError(String error) {
+        checkLabel.setText(UiStyle.htmlWrappedTo(480, "<b>" + esc(error) + "</b>"));
+        checkLabel.setForeground(UiStyle.errorColor());
     }
 
     private void updateCustomSummary() {
@@ -853,7 +937,7 @@ final class FixedCameraTransientsDialog extends JDialog {
         if (s.maxEventsPerFrame != defaults.maxEventsPerFrame) sb.append("at most ").append(s.maxEventsPerFrame).append(" events a frame; ");
         if (((Number) pointTarget.getValue()).doubleValue() > 0) sb.append("point target ").append(((Number) pointTarget.getValue()).doubleValue()).append("/h; ");
         customLabel.setText(sb.length() == 0 ? " " : "Custom: " + sb.toString().replaceAll("; $", ""));
-        customLabel.setFont(customLabel.getFont().deriveFont(Font.ITALIC));
+        customLabel.setToolTipText(sb.length() == 0 ? null : customLabel.getText());
     }
 
     private static String trimNumber(double v) {
@@ -869,9 +953,9 @@ final class FixedCameraTransientsDialog extends JDialog {
         if (awaitingFolderCheck) return;
         FixedCameraTransientsConfig config = currentConfig();
         FixedCameraTransientsConfig.Check check = config.check(lastFacts);
-        if (!check.ok()) {
-            checkLabel.setText(UiStyle.htmlWrappedTo(480, "<b>" + esc(check.errors.get(0)) + "</b>"));
-            checkLabel.setForeground(new Color(0xB00020));
+        String error = check.ok() ? numberProblem() : check.errors.get(0);
+        if (error != null) {
+            showError(error);
             return;
         }
         if (!confirmMemory(config, check)) return;
@@ -1004,7 +1088,6 @@ final class FixedCameraTransientsDialog extends JDialog {
             dialog.excludeField.setText(config.excludeFile == null ? "" : config.excludeFile.getAbsolutePath());
             dialog.sirilField.setText(config.sirilPath);
             dialog.autoTuneBox.setSelected(config.autoTuneEnabled);
-            dialog.levelBox.setEnabled(config.autoTuneEnabled);
             if (config.autoTuneLevel != null) dialog.levelBox.setSelectedItem(config.autoTuneLevel);
             dialog.sensitivityBox.setSelected(config.measureSensitivity);
             dialog.applySettings(config.settings);
@@ -1014,6 +1097,7 @@ final class FixedCameraTransientsDialog extends JDialog {
             dialog.loading = false;
             dialog.startFolderCheck();
             dialog.updateCustomSummary();
+            dialog.updateEnabled();
             dialog.setVisible(true);
         });
     }

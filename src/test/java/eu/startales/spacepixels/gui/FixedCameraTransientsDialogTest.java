@@ -217,6 +217,137 @@ public class FixedCameraTransientsDialogTest {
         }
     }
 
+    /** Opens the window with every setting shown and its folder check finished. */
+    private FixedCameraTransientsDialog openWithAllSettings(FixedCameraTransientsDialog[] ref, Preferences prefs)
+            throws Exception {
+        prefs.putBoolean("fixedCamera.moreOpen", true);
+        SwingUtilities.invokeAndWait(() -> ref[0] = new FixedCameraTransientsDialog(null, null, null, null,
+                prefs, new ControlledProbe()));
+        waitUntil("the folder check", () -> runEnabled(ref[0]));
+        return ref[0];
+    }
+
+    private File frames(String name) throws Exception {
+        File folder = temporary.newFolder(name);
+        writeJpeg(new File(folder, "frame_1.jpg"), 32, 24);
+        return folder;
+    }
+
+    private static final List<String> NUMBERS = List.of("streaksSigma", "tracksSigma", "minLength", "dottedSigma",
+            "minDots", "pointsSigma", "pointTarget", "maxEvents");
+
+    private static JSpinner number(FixedCameraTransientsDialog dialog, String name) {
+        JSpinner spinner = (JSpinner) findByName(dialog.getContentPane(), "fixedCamera." + name);
+        assertNotNull(name, spinner);
+        return spinner;
+    }
+
+    @Test
+    public void numbersKeepTheStandardWidthAndGroupsStopGrowingInAWideWindow() throws Exception {
+        Preferences prefs = testPreferences(frames("wide_frames"));
+        FixedCameraTransientsDialog[] ref = new FixedCameraTransientsDialog[1];
+        try {
+            FixedCameraTransientsDialog dialog = openWithAllSettings(ref, prefs);
+            for (int width : new int[]{UiStyle.space(700), UiStyle.space(1700)}) {
+                onEdt(() -> {
+                    dialog.setSize(width, dialog.getHeight());
+                    dialog.validate();
+                    for (String name : NUMBERS) {
+                        JSpinner spinner = number(dialog, name);
+                        assertEquals(name, UiStyle.space(UiStyle.NUMBER_INPUT_WIDTH), spinner.getWidth());
+                        Component slider = findByName(dialog.getContentPane(), "fixedCamera." + name + ".slider");
+                        assertNotNull(name, slider);
+                        assertTrue(name + ": the slider is under the number", slider.getY() >= spinner.getY() + spinner.getHeight());
+                        assertTrue(name, slider.getWidth() < UiStyle.space(240));
+                    }
+                    Component source = findByName(dialog.getContentPane(), "fixedCamera.source");
+                    assertTrue("a path field has a sensible width: " + source.getWidth(),
+                            source.getWidth() > UiStyle.space(280) && source.getWidth() < UiStyle.space(700));
+                    return null;
+                });
+            }
+        } finally {
+            close(ref, prefs);
+        }
+    }
+
+    @Test
+    public void settingsThatDoNotApplyAreSwitchedOff() throws Exception {
+        Preferences prefs = testPreferences(frames("switch_frames"));
+        FixedCameraTransientsDialog[] ref = new FixedCameraTransientsDialog[1];
+        try {
+            FixedCameraTransientsDialog dialog = openWithAllSettings(ref, prefs);
+            onEdt(() -> {
+                assertTrue(number(dialog, "minDots").isEnabled());
+                assertFalse("point flashes are off at first", number(dialog, "pointsSigma").isEnabled());
+                assertFalse(number(dialog, "pointTarget").isEnabled());
+                findCheckBox(dialog.getContentPane(), "Point flashes").doClick();
+                assertTrue(number(dialog, "pointsSigma").isEnabled());
+                assertTrue(findByName(dialog.getContentPane(), "fixedCamera.pointsSigma.slider").isEnabled());
+                assertTrue(number(dialog, "pointTarget").isEnabled());
+                findCheckBox(dialog.getContentPane(), "Auto-Tune levels").doClick();
+                assertFalse("the target is Auto-Tune's", number(dialog, "pointTarget").isEnabled());
+                findCheckBox(dialog.getContentPane(), "Dotted trails").doClick();
+                assertFalse(number(dialog, "minDots").isEnabled());
+                Component chance = findByName(dialog.getContentPane(), "fixedCamera.chanceTest");
+                assertTrue("the chance test also serves tracks", chance.isEnabled());
+                findCheckBox(dialog.getContentPane(), "Streak tracks").doClick();
+                assertFalse(chance.isEnabled());
+                assertTrue("streaks still use the length", number(dialog, "minLength").isEnabled());
+                return null;
+            });
+        } finally {
+            close(ref, prefs);
+        }
+    }
+
+    @Test
+    public void aTextThatIsNoNumberStopsTheRunAndResetPutsEverythingBack() throws Exception {
+        Preferences prefs = testPreferences(frames("number_frames"));
+        FixedCameraTransientsDialog[] ref = new FixedCameraTransientsDialog[1];
+        try {
+            FixedCameraTransientsDialog dialog = openWithAllSettings(ref, prefs);
+            JButton reset = onEdt(() -> findButton(dialog.getContentPane(), "Reset to defaults"));
+            assertFalse("nothing to reset", onEdt(reset::isEnabled));
+            onEdt(() -> {
+                JTextField text = ((JSpinner.DefaultEditor) number(dialog, "maxEvents").getEditor()).getTextField();
+                text.setText("many");
+                assertFalse(runEnabled(dialog));
+                assertTrue(checkText(dialog), checkText(dialog).contains("Most events in a frame: enter a whole number"));
+                assertTrue("a wrong text can be reset", reset.isEnabled());
+                reset.doClick();
+                assertEquals("50", text.getText());
+                assertTrue(checkText(dialog), runEnabled(dialog));
+                text.setText("80");
+                assertTrue(checkText(dialog), runEnabled(dialog));
+                return null;
+            });
+            onEdt(() -> {
+                number(dialog, "maxEvents").commitEdit();
+                number(dialog, "pointTarget").setValue(2.5);
+                assertTrue(reset.isEnabled());
+                reset.doClick();
+                assertEquals(50, number(dialog, "maxEvents").getValue());
+                assertEquals(0.0, (Double) number(dialog, "pointTarget").getValue(), 0.0);
+                assertFalse(reset.isEnabled());
+                return null;
+            });
+        } finally {
+            close(ref, prefs);
+        }
+    }
+
+    private static JButton findButton(Container root, String text) {
+        for (Component child : root.getComponents()) {
+            if (child instanceof JButton button && text.equals(button.getText())) return button;
+            if (child instanceof Container container) {
+                JButton found = findButton(container, text);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
     @Test
     public void drawnAreasGoIntoTheFieldAndAreCheckedAgain() throws Exception {
         File folder = temporary.newFolder("drawing_frames");
