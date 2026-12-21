@@ -1002,12 +1002,17 @@ final class FixedCameraTransientsDialog extends JDialog {
         long needed = neededBytes(config.measureSensitivity, check.frameWidth, check.frameHeight);
         if (free >= needed) return true;
         int choice = JOptionPane.showConfirmDialog(this,
-                String.format(Locale.ROOT, "<html>Fixed-camera analysis of %dx%d frames needs about %.2f GB of free heap%s, but only about %.2f GB is free.<br>"
-                                + "Close an open session, blink or other job, or start SpacePixels with more memory.<br><br>Try anyway?</html>",
-                        check.frameWidth, check.frameHeight, needed / 1e9,
-                        config.measureSensitivity ? " with sensitivity measurement" : "", free / 1e9),
+                memoryQuestion(check.frameWidth, check.frameHeight, needed, config.measureSensitivity, free),
                 "Not enough memory", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
         return choice == JOptionPane.YES_OPTION;
+    }
+
+    /** The question for too little free heap; it leaves the frame size out when no header gave one. */
+    static String memoryQuestion(int width, int height, long needed, boolean sensitivity, long free) {
+        String frames = width > 0 && height > 0 ? " of " + width + "x" + height + " frames" : "";
+        return String.format(Locale.ROOT, "<html>Fixed-camera analysis%s needs about %.2f GB of free heap%s, but only about %.2f GB is free.<br>"
+                        + "Close an open session, blink or other job, or start SpacePixels with more memory.<br><br>Try anyway?</html>",
+                frames, needed / 1e9, sensitivity ? " with sensitivity measurement" : "", free / 1e9);
     }
 
     private void saveSirilPathIfChanged() {

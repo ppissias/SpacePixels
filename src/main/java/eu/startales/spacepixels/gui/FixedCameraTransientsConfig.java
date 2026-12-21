@@ -41,6 +41,9 @@ final class FixedCameraTransientsConfig {
         Set<String> savedRawNames = Set.of();
         /** The newest folder of saved frames, or null. */
         String savedFolderName;
+        /** Size of the saved frames; 0 when there are none. */
+        int savedWidth;
+        int savedHeight;
         int frameWidth;
         int frameHeight;
         /** Frame sets sorted largest first; empty when no header size can be read. */
@@ -194,6 +197,8 @@ final class FixedCameraTransientsConfig {
             TransientFrameProbe.SavedFrames saved = TransientFrameProbe.savedFrames(sourceFolder);
             out.savedRawNames = saved.rawNames();
             out.savedFolderName = saved.folderName();
+            out.savedWidth = saved.width();
+            out.savedHeight = saved.height();
         }
         if (out.sirilConfigured && !new File(siril).isFile()) {
             out.errors.add("The Siril path does not exist: " + siril);
@@ -216,6 +221,11 @@ final class FixedCameraTransientsConfig {
                 out.noReadableError = "The source folder has no readable image frames"
                         + (out.rawFilesPresent ? " and camera RAW files need Siril to be configured." : ".");
             }
+        }
+        if (out.frameWidth <= 0) {
+            // No header has a size: frames converted earlier have theirs on record.
+            out.frameWidth = out.savedWidth;
+            out.frameHeight = out.savedHeight;
         }
         if (excludeFile != null) {
             if (!excludeFile.isFile()) {

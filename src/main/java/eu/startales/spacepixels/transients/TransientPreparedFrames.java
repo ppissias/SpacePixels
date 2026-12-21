@@ -134,6 +134,12 @@ final class TransientPreparedFrames {
         return frames.size();
     }
 
+    /** {width, height} of the first saved frame that matched, or null when none did. */
+    int[] frameSize() {
+        for (Saved frame : frames.values()) return new int[]{frame.width(), frame.height()};
+        return null;
+    }
+
     /** The names of the RAW files that have a matching saved frame. */
     Set<String> rawNames() {
         return Set.copyOf(frames.keySet());

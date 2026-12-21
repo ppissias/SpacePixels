@@ -49,8 +49,10 @@ public final class TransientFrameProbe {
      *
      * @param rawNames the names of the RAW files with a saved frame
      * @param folderName the newest folder they come from, or null when there are none
+     * @param width width in pixels of the first saved frame, or 0 when there are none
+     * @param height height in pixels of the first saved frame, or 0 when there are none
      */
-    public record SavedFrames(Set<String> rawNames, String folderName) {
+    public record SavedFrames(Set<String> rawNames, String folderName, int width, int height) {
     }
 
     /**
@@ -61,7 +63,9 @@ public final class TransientFrameProbe {
      */
     public static SavedFrames savedFrames(File folder) {
         TransientPreparedFrames saved = TransientPreparedFrames.find(folder);
-        return new SavedFrames(saved.rawNames(), saved.folder() == null ? null : saved.folder().getName());
+        int[] size = saved.frameSize();
+        return new SavedFrames(saved.rawNames(), saved.folder() == null ? null : saved.folder().getName(),
+                size == null ? 0 : size[0], size == null ? 0 : size[1]);
     }
 
     /**

@@ -329,6 +329,31 @@ public class FixedCameraTransientsConfigTest {
                 "converted by an earlier fixed-camera run; choose the folder with the RAW files"));
     }
 
+    /** RAW files whose header gives no size take it from the frames converted earlier. */
+    @Test
+    public void savedFramesGiveTheSizeThatTheRawHeaderDoesNot() throws Exception {
+        File source = temporary.newFolder("raw_without_size");
+        File raw = SavedFramesFixture.writeRaw(source, "IMG_0001.CR2", 1_700_000_000_000L);
+        FixedCameraTransientsConfig config = new FixedCameraTransientsConfig(source, null, null, "",
+                new CameraSettings(), true, AutoTuneProfile.MEDIUM, null, true);
+        assertEquals("unknown before", 0, config.check().frameWidth);
+
+        SavedFramesFixture.save(source, new File[]{raw}, new short[][][]{SavedFramesFixture.flat(32, 24, 100)});
+        FixedCameraTransientsConfig.Check check = config.check();
+        assertTrue(check.errors.toString(), check.ok());
+        assertEquals(32, check.frameWidth);
+        assertEquals(24, check.frameHeight);
+    }
+
+    @Test
+    public void memoryQuestionLeavesOutASizeThatIsNotKnown() {
+        String known = FixedCameraTransientsDialog.memoryQuestion(1920, 1280, 1_400_000_000L, true, 500_000_000L);
+        assertTrue(known, known.contains("Fixed-camera analysis of 1920x1280 frames needs about 1.40 GB of free heap"
+                + " with sensitivity measurement, but only about 0.50 GB is free."));
+        String unknown = FixedCameraTransientsDialog.memoryQuestion(0, 0, 1_000_000_000L, false, 500_000_000L);
+        assertTrue(unknown, unknown.contains("Fixed-camera analysis needs about 1.00 GB of free heap, but only"));
+    }
+
     @Test
     public void preflightScalesWithFramePixels() {
         long baseOff = FixedCameraTransientsDialog.neededBytes(false, 1920, 1280);
