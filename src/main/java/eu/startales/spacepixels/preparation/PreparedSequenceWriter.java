@@ -3,6 +3,7 @@ package eu.startales.spacepixels.preparation;
 import eu.startales.spacepixels.fits.FitsFileInformation;
 import eu.startales.spacepixels.fits.FitsInput;
 import eu.startales.spacepixels.fits.FitsPixelConverter;
+import eu.startales.spacepixels.fits.FitsPreparation;
 import eu.startales.spacepixels.fits.ImageScaling;
 import eu.startales.spacepixels.fits.ObservingSite;
 import eu.startales.spacepixels.util.StagedFile;
@@ -130,7 +131,7 @@ public final class PreparedSequenceWriter {
             remove.forEach(outputHeader::deleteKey);
             eu.startales.spacepixels.fits.PlateSolveHints.write(outputHeader, solveHints);
             scaling.record(outputHeader, image.pixels().floatingPoint());
-            outputHeader.addValue("SPORIGIN", frame.original().getFileName().toString(), "Original exposure filename");
+            FitsPreparation.recordOriginalName(outputHeader, frame.original().getFileName().toString());
             Path output = folder.resolve(String.format(java.util.Locale.ROOT, "frame_%06d.fit", i + 1));
             try (Fits fits = FitsPixelConverter.createFitsFromData(pixels, outputHeader)) {
                 // Append SpacePixels' preparation HISTORY lines after the copied source header cards.

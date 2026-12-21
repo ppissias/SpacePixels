@@ -22,7 +22,7 @@ public final class FitsPreparation {
             Header header = hdu.getHeader();
             plan.record(header, pixels.floatingPoint());
             if (!header.containsKey("SPORIGIN")) {
-                header.addValue("SPORIGIN", inputFile.getName(), "Original exposure filename");
+                recordOriginalName(header, inputFile.getName());
             }
             short[][] mono = FitsPixelConverter.to16BitMonochrome(pixels, plan, () -> false);
             if (colorOutput != null) write(colorOutput, FitsPixelConverter.to16BitColor(pixels, plan, () -> false), header, 0);
@@ -41,6 +41,15 @@ public final class FitsPreparation {
         try (Fits output = FitsPixelConverter.createFitsFromData(pixels, header, addedOffset)) {
             StagedFile.write(file, staged -> output.write(staged.toFile()));
         }
+    }
+
+    /**
+     * Records the file name of the original exposure in {@code SPORIGIN}, replacing an earlier one. FITS headers hold
+     * printable ASCII only and the FITS library refuses anything else, so any other character, such as an accented or
+     * Greek letter, becomes {@code _}; the file itself keeps its name.
+     */
+    public static void recordOriginalName(Header header, String fileName) {
+        header.addValue("SPORIGIN", fileName.replaceAll("[^\\x20-\\x7E]", "_"), "Original exposure filename");
     }
 
     /** Derives a prepared .fit filename by stripping the image/compression suffix and appending the requested suffix. */

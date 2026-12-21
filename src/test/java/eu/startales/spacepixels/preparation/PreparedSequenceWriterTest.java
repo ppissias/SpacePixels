@@ -48,6 +48,20 @@ public class PreparedSequenceWriterTest {
         }
     }
 
+    /** Source names with letters that a FITS header cannot hold no longer stop the run at its last step. */
+    @Test public void sourceNamesWithOtherLettersAreWritten() throws Exception {
+        List<PreparedSequenceWriter.Frame> frames = new ArrayList<>();
+        for (int i = 1; i <= 3; i++) {
+            Path input = temporary.newFile("\u03a0\u03b5\u03c1_" + i + ".fit").toPath();
+            try (Fits fits = new Fits()) { fits.addHDU(Fits.makeHDU(new short[][]{{1, 2}, {3, 4}})); fits.write(input.toFile()); }
+            frames.add(new PreparedSequenceWriter.Frame(input, input, input));
+        }
+        var result = PreparedSequenceWriter.write(frames, temporary.getRoot().toPath().resolve("letters"), () -> false, ignored -> { });
+        try (Fits fits = new Fits(result.files().get(1).toFile())) {
+            assertEquals("____2.fit", FitsInput.getImageHDU(fits).getHeader().getStringValue("SPORIGIN"));
+        }
+    }
+
     /** All frames share one transform, so relative flux variation survives conversion and negative values do not clip. */
     @Test public void sharesOneLinearTransformAndRestoresExactSourceMetadata() throws Exception {
         List<PreparedSequenceWriter.Frame> frames = new ArrayList<>();

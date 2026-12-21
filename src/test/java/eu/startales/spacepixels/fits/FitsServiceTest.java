@@ -149,6 +149,17 @@ public class FitsServiceTest {
         }
     }
 
+    /** FITS headers hold ASCII only, so frames with other letters in their file names convert under a name with {@code _}. */
+    @Test
+    public void framesWithOtherLettersInTheirNamesConvert() throws Exception {
+        File input = folder.newFolder("letters");
+        write(input, "Stra\u00dfe \u03a0\u03b5\u03c1_1.fit", new float[][]{{0.1f, 0.2f}, {0.3f, 4}}, false);
+        File converted = prepare(input, new Interaction());
+        try (Fits fits = new Fits(new File(converted, "frame_000001.fit"))) {
+            assertEquals("Stra_e ____1.fit", FitsInput.getImageHDU(fits).getHeader().getStringValue("SPORIGIN"));
+        }
+    }
+
     /** Floating-point frames in ADU (sky of hundreds) convert like integer frames: no outlier question, values kept. */
     @Test
     public void floatingPointFramesInAduConvertWithoutAnOutlierQuestion() throws Exception {

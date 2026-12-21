@@ -7,6 +7,7 @@
   - [Fixed-camera and all-sky transients](#fixed-camera-and-all-sky-transients)
   - [Window and command line](#window-and-command-line)
   - [Asking your own AI agent](#asking-your-own-ai-agent)
+  - [Import and preparation fix](#import-and-preparation-fix)
   - [Library versions](#library-versions)
 - [2026.12-02](#202612-02)
   - [Evidence packs](#evidence-packs)
@@ -114,6 +115,10 @@ Adds a separate fixed-camera (tripod/all-sky) transients mode for sequences from
 - **For agents.** A new CLI.md section says which commands only read and which change the session, the workspace or your settings, which go online, and how an agent shows results on a board.
 - **Documentation with the application.** The installer (`app/docs`) and the archives (`docs`) now include the manual, CLI.md, API.md, the release notes and JTransient's ALGORITHM.md as Markdown; links to the pictures and to other files point to GitHub at the release's tag.
 - **Links to the documentation.** The window's links to the manual open it at the installed version's tag on GitHub instead of the latest development version.
+
+### Import and preparation fix
+
+- **File names with letters outside English.** Frames whose names hold such letters (Greek or accented ones, for example) failed with *Invalid FITS value* when SpacePixels converted them on import (since 2026.12-02) or prepared them (since 2026.10-04): the original name is kept in the header as `SPORIGIN`, and a FITS header cannot hold such letters. They are now recorded as `_` in that keyword; the files keep their names.
 
 ### Library versions
 

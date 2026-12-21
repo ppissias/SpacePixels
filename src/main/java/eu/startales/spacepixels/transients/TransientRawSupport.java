@@ -12,6 +12,7 @@ import eu.startales.spacepixels.detection.RunPreviewSink;
 import eu.startales.spacepixels.fits.BayerMosaic;
 import eu.startales.spacepixels.fits.FitsInput;
 import eu.startales.spacepixels.fits.FitsPixelConverter;
+import eu.startales.spacepixels.fits.FitsPreparation;
 import eu.startales.spacepixels.preparation.PreparationProcess;
 import eu.startales.spacepixels.preparation.SirilInstallation;
 import eu.startales.spacepixels.preparation.SirilPreparationRecipe;
@@ -381,7 +382,7 @@ final class TransientRawSupport {
                 if (info.exposureMillis > 0) {
                     header.addValue("EXPTIME", info.exposureMillis / 1000.0, "exposure in seconds");
                 }
-                header.addValue("SPORIGIN", headerText(info.file.getName()), "Original exposure filename");
+                FitsPreparation.recordOriginalName(header, info.file.getName());
             }
             header.insertHistory("SpacePixels fixed-camera frame: half size, monochrome,");
             header.insertHistory("the mean of each 2x2 block of the camera's raw colour mosaic.");
@@ -391,11 +392,6 @@ final class TransientRawSupport {
         } catch (FitsException failure) {
             throw new IOException("Cannot write " + file.getName() + ": " + failure.getMessage(), failure);
         }
-    }
-
-    /** A file name as a FITS header value, which holds printable ASCII only: any other character becomes {@code _}. */
-    private static String headerText(String name) {
-        return name.replaceAll("[^\\x20-\\x7E]", "_");
     }
 
     /**
