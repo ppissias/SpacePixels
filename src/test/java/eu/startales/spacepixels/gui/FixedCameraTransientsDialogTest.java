@@ -16,6 +16,7 @@ import javax.imageio.ImageIO;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComponent;
+import javax.swing.JFormattedTextField;
 import javax.swing.JLabel;
 import javax.swing.JSpinner;
 import javax.swing.JTextField;
@@ -330,6 +331,32 @@ public class FixedCameraTransientsDialogTest {
                 assertEquals(50, number(dialog, "maxEvents").getValue());
                 assertEquals(0.0, (Double) number(dialog, "pointTarget").getValue(), 0.0);
                 assertFalse(reset.isEnabled());
+                return null;
+            });
+        } finally {
+            close(ref, prefs);
+        }
+    }
+
+    /** Pressing Run takes the focus from the field just typed into, whose number is then committed. */
+    @Test
+    public void runKeepsItsClickWhenTheNumberJustTypedIsCommitted() throws Exception {
+        Preferences prefs = testPreferences(frames("click_frames"));
+        FixedCameraTransientsDialog[] ref = new FixedCameraTransientsDialog[1];
+        try {
+            FixedCameraTransientsDialog dialog = openWithAllSettings(ref, prefs);
+            onEdt(() -> {
+                JFormattedTextField text = ((JSpinner.DefaultEditor) number(dialog, "maxEvents").getEditor()).getTextField();
+                text.setText("30");
+                JButton run = (JButton) findByName(dialog.getContentPane(), "fixedCamera.run");
+                run.getModel().setArmed(true);
+                run.getModel().setPressed(true);
+                text.commitEdit();
+                text.setValue(text.getValue());
+                assertEquals(30, number(dialog, "maxEvents").getValue());
+                assertTrue("the press survives", run.getModel().isPressed() && run.getModel().isArmed());
+                run.getModel().setArmed(false);
+                run.getModel().setPressed(false);
                 return null;
             });
         } finally {

@@ -6,6 +6,8 @@ import org.junit.Test;
 
 import javax.swing.*;
 import java.text.ParseException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -68,6 +70,29 @@ public class CheckedNumberEditorTest {
         CheckedNumberEditor decimal = editor(new SpinnerNumberModel(3.0, 1.0, 20.0, 0.1), "#0.0", () -> { });
         decimal.getSpinner().commitEdit();
         assertEquals(Double.valueOf(3.0), decimal.getSpinner().getValue());
+    }
+
+    /** Losing the focus writes the value again; a button that follows the text must not go off meanwhile. */
+    @Test
+    public void writingTheValueAgainNeverReportsAnEmptyField() throws Exception {
+        CheckedNumberEditor[] editor = new CheckedNumberEditor[1];
+        List<String> reported = new ArrayList<>();
+        editor[0] = editor(new SpinnerNumberModel(5.0, 1.0, 20.0, 0.1), "#0.0",
+                () -> reported.add(editor[0].getTextField().getText()));
+        JFormattedTextField field = editor[0].getTextField();
+
+        assertEquals("nothing is reported while the editor is made", List.of(), reported);
+        field.setText("7");
+        reported.clear();
+        field.commitEdit();
+        assertEquals("the committed text, once", List.of("7.0"), reported);
+        assertEquals(7.0, (Double) editor[0].getSpinner().getValue(), 0.0);
+
+        reported.clear();
+        field.setValue(field.getValue());
+        assertEquals("the same text is no change", List.of(), reported);
+        editor[0].getSpinner().setValue(9.0);
+        assertEquals("a value set elsewhere is reported", List.of("9.0"), reported);
     }
 
     @Test

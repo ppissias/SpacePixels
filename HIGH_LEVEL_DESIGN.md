@@ -166,7 +166,7 @@ Main classes:
 - `DecimalSpinnerModel` (the model of every decimal spinner: its arrows step in decimal, so 19.2 up by 0.1 is 19.3)
 - `AutoTuneOverviewPanel`
 - `SettingsNavigator`, `SettingRow`
-- `CheckedNumberEditor` (the editor of every number setting: only text that is one complete number within the setting's range becomes its value; other text stays in the field, outlined. It shows every decimal of its value, so committing the shown text never rounds it)
+- `CheckedNumberEditor` (the editor of every number setting: only text that is one complete number within the setting's range becomes its value; other text stays in the field, outlined. It shows every decimal of its value, so committing the shown text never rounds it. Its text listener is not told of the moment in which Swing empties the field to write the value again, so a button that is off for invalid text keeps its click when the field loses the focus)
 - `WrapLayout`
 - `WindowPlacement`
 - `StarMaskExplorerFrame`

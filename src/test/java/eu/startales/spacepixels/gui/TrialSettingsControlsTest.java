@@ -86,6 +86,29 @@ public class TrialSettingsControlsTest {
     }
 
     /** Delayed refresh waits for the application job to unlock and cannot run after the viewer closes. */
+    /** Pressing the button takes the focus from the field just typed into, whose number is then committed. */
+    @Test public void saveKeepsItsClickWhenTheNumberJustTypedIsCommitted() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            TrialSettingsControls controls = controls(config(), new AtomicReference<>());
+            JComponent form = controls.form();
+            try {
+                JSpinner detection = spinner(form, "Detection Sigma");
+                field(detection).setText("6");
+                ButtonModel save = button(form, "Save to settings").getModel();
+                assertTrue(save.isEnabled());
+                save.setArmed(true);
+                save.setPressed(true);
+                field(detection).commitEdit();
+                assertEquals(6.0, ((Number) detection.getValue()).doubleValue(), 0);
+                assertTrue("the press survives", save.isPressed() && save.isArmed());
+            } catch (java.text.ParseException failure) {
+                throw new AssertionError(failure);
+            } finally {
+                controls.stop();
+            }
+        });
+    }
+
     @Test public void delayedRefreshPausesForAJobAndStopsOnClose() throws Exception {
         AtomicInteger refreshes = new AtomicInteger();
         CountDownLatch refreshed = new CountDownLatch(1);

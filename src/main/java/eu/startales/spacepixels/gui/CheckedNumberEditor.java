@@ -30,15 +30,23 @@ final class CheckedNumberEditor extends JSpinner.NumberEditor {
     private static final int ALL_DECIMALS = 340;
 
     private final JSpinner spinner;
+    private final Runnable textChanged;
+    /** Swing is writing the value into the field: it empties the field first, which is no text of the user's. */
+    private boolean writingValue;
+    /** Changes are reported once the editor is complete, not while it is being made. */
+    private boolean complete;
 
     /**
      * {@code pattern} sets the decimals shown at least; any further decimals of the value are shown too, so the shown
      * text, when committed again, never rounds the value (4.25 set while the pattern shows one decimal stays 4.25).
-     * {@code textChanged} runs after every change of the text, typed or set.
+     * {@code textChanged} runs after every change of the text, typed or set, and never while Swing has emptied the field
+     * to write the value again, as it does when the field loses the focus. A button that is off for invalid text would
+     * otherwise go off and on between the press and the release of the mouse, and lose the click.
      */
     CheckedNumberEditor(JSpinner spinner, String pattern, Runnable textChanged) {
         super(spinner, pattern);
         this.spinner = spinner;
+        this.textChanged = textChanged;
         getFormat().setMaximumFractionDigits(ALL_DECIMALS);
         JFormattedTextField field = getTextField();
         field.setFormatterFactory(new DefaultFormatterFactory(new WholeTextFormatter((SpinnerNumberModel) spinner.getModel(), getFormat())));
@@ -60,10 +68,10 @@ final class CheckedNumberEditor extends JSpinner.NumberEditor {
             }
 
             private void changed() {
-                showOutline();
-                textChanged.run();
+                if (!writingValue) textChanged();
             }
         });
+        complete = true;
         showOutline();
     }
 
@@ -89,18 +97,36 @@ final class CheckedNumberEditor extends JSpinner.NumberEditor {
                 + getFormat().format(model.getMinimum()) + " and " + getFormat().format(model.getMaximum());
     }
 
+    private void textChanged() {
+        showOutline();
+        textChanged.run();
+    }
+
     private void showOutline() {
         spinner.putClientProperty("JComponent.outline", isTextValid() ? null : "error");
     }
 
     /** Reads the whole text as one number of the spinner's type and range, or refuses it. */
-    private static final class WholeTextFormatter extends NumberFormatter {
+    private final class WholeTextFormatter extends NumberFormatter {
         private final SpinnerNumberModel model;
 
         WholeTextFormatter(SpinnerNumberModel model, NumberFormat format) {
             super(format);
             this.model = model;
             setValueClass(model.getValue().getClass());
+        }
+
+        /** Writes the value into the field, and reports the new text once it is complete. */
+        @Override
+        public void install(JFormattedTextField field) {
+            String before = field == null ? null : field.getText();
+            writingValue = true;
+            try {
+                super.install(field);
+            } finally {
+                writingValue = false;
+            }
+            if (complete && field != null && !field.getText().equals(before)) textChanged();
         }
 
         @Override
