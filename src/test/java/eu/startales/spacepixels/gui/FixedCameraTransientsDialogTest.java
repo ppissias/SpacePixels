@@ -16,6 +16,7 @@ import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
+import javax.swing.JSpinner;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import java.awt.Component;
@@ -311,8 +312,8 @@ public class FixedCameraTransientsDialogTest {
             for (String info : List.of("fixedCamera.info.source", "fixedCamera.info.output",
                     "fixedCamera.info.autoTune", "fixedCamera.info.sensitivity", "fixedCamera.info.exclude",
                     "fixedCamera.info.siril", "fixedCamera.info.streaks", "fixedCamera.info.tracks",
-                    "fixedCamera.info.dotted", "fixedCamera.info.points", "fixedCamera.info.minLength",
-                    "fixedCamera.info.pointTarget")) {
+                    "fixedCamera.info.dotted", "fixedCamera.info.minDots", "fixedCamera.info.points",
+                    "fixedCamera.info.minLength", "fixedCamera.info.pointTarget", "fixedCamera.info.maxEvents")) {
                 Component component = onEdt(() -> findByName(dialog.getContentPane(), info));
                 assertNotNull(info, component);
                 JButton button = (JButton) component;
@@ -333,6 +334,68 @@ public class FixedCameraTransientsDialogTest {
         } finally {
             close(ref, prefs);
         }
+    }
+
+    /** Opens a dialog on the test preferences and waits for its folder check. */
+    private static FixedCameraTransientsDialog openChecked(FixedCameraTransientsDialog[] ref, Preferences prefs)
+            throws Exception {
+        SwingUtilities.invokeAndWait(() -> ref[0] = new FixedCameraTransientsDialog(null, null, null, null,
+                prefs, new ControlledProbe()));
+        FixedCameraTransientsDialog dialog = ref[0];
+        waitUntil("folder check completes", () -> runEnabled(dialog));
+        return dialog;
+    }
+
+    private static int spinnerValue(FixedCameraTransientsDialog dialog, String name) throws Exception {
+        return onEdt(() -> ((Number) ((JSpinner) findByName(dialog.getContentPane(), name)).getValue()).intValue());
+    }
+
+    /** The dots in a dotted trail and the most events in a frame are named in the summary and remembered. */
+    @Test
+    public void dotsAndEventLimitAreSummarisedAndRemembered() throws Exception {
+        File folder = temporary.newFolder("limit_frames");
+        writeJpeg(new File(folder, "frame_1.jpg"), 32, 24);
+        Preferences prefs = testPreferences(folder);
+        FixedCameraTransientsDialog[] ref = new FixedCameraTransientsDialog[1];
+        try {
+            FixedCameraTransientsDialog dialog = openChecked(ref, prefs);
+            assertEquals(3, spinnerValue(dialog, "fixedCamera.minDots"));
+            assertEquals(50, spinnerValue(dialog, "fixedCamera.maxEvents"));
+            String summary = onEdt(() -> {
+                ((JSpinner) findByName(dialog.getContentPane(), "fixedCamera.minDots")).setValue(8);
+                ((JSpinner) findByName(dialog.getContentPane(), "fixedCamera.maxEvents")).setValue(20);
+                return ((JLabel) findByName(dialog.getContentPane(), "fixedCamera.custom")).getText();
+            });
+            assertTrue(summary, summary.contains("dotted 8 dots"));
+            assertTrue(summary, summary.contains("at most 20 events a frame"));
+            onEdt(() -> {
+                for (JButton button : buttons(dialog.getRootPane())) if ("Cancel".equals(button.getText())) button.doClick();
+                return null;
+            });
+
+            FixedCameraTransientsDialog reopened = openChecked(ref, prefs);
+            assertEquals(8, spinnerValue(reopened, "fixedCamera.minDots"));
+            assertEquals(20, spinnerValue(reopened, "fixedCamera.maxEvents"));
+            SwingUtilities.invokeAndWait(() -> reopened.dispose());
+
+            // A remembered value out of range is clamped, and an unreadable one falls back to the default.
+            prefs.put("fixedCamera.minDots", "1");
+            prefs.put("fixedCamera.maxEvents", "lots");
+            FixedCameraTransientsDialog repaired = openChecked(ref, prefs);
+            assertEquals(3, spinnerValue(repaired, "fixedCamera.minDots"));
+            assertEquals(50, spinnerValue(repaired, "fixedCamera.maxEvents"));
+        } finally {
+            close(ref, prefs);
+        }
+    }
+
+    private static List<JButton> buttons(Container root) {
+        List<JButton> found = new java.util.ArrayList<>();
+        for (Component child : root.getComponents()) {
+            if (child instanceof JButton button) found.add(button);
+            if (child instanceof Container container) found.addAll(buttons(container));
+        }
+        return found;
     }
 
     @Test

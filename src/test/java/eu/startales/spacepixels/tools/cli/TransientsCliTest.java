@@ -126,6 +126,15 @@ public class TransientsCliTest {
                 "--min-streak-length", "500", "--no-sensitivity");
         assertEquals(tooShort.log + tooShort.json, 0, tooShort.exitCode);
         assertEquals(0, tooShort.json.getAsJsonObject("counts").get("STREAK").getAsInt());
+
+        Run limits = run("transients", folder.getPath(), "--output", out.getPath(), "--again",
+                "--dotted-trail-min-dots", "7", "--max-events-per-frame", "20", "--no-sensitivity");
+        assertEquals(limits.log + limits.json, 0, limits.exitCode);
+        JsonObject limitsSaved = JsonParser.parseString(java.nio.file.Files.readString(
+                java.nio.file.Path.of(limits.json.get("jsonFile").getAsString()),
+                StandardCharsets.UTF_8)).getAsJsonObject().getAsJsonObject("settings");
+        assertEquals(7, limitsSaved.get("dottedTrailMinDots").getAsInt());
+        assertEquals(20, limitsSaved.get("maxEventsPerFrame").getAsInt());
     }
 
     /** Auto-Tune options choose thresholds, report profiles and accept explicit threshold overrides. */
@@ -220,6 +229,9 @@ public class TransientsCliTest {
         assertEquals(CliException.INVALID_INPUT, run("transients", folder.getPath(), "--streaks", "maybe").exitCode);
         assertEquals(CliException.INVALID_INPUT, run("transients", folder.getPath(), "--streak-sigma", "0").exitCode);
         assertEquals(CliException.INVALID_INPUT, run("transients", folder.getPath(), "--min-streak-length", "-1").exitCode);
+        assertEquals(CliException.INVALID_INPUT, run("transients", folder.getPath(), "--dotted-trail-min-dots", "2").exitCode);
+        assertEquals(CliException.INVALID_INPUT, run("transients", folder.getPath(), "--dotted-trail-min-dots", "5.5").exitCode);
+        assertEquals(CliException.INVALID_INPUT, run("transients", folder.getPath(), "--max-events-per-frame", "0").exitCode);
         assertEquals(CliException.INVALID_INPUT, run("transients", folder.getPath(), "--auto-tune", "max").exitCode);
         assertEquals(CliException.INVALID_INPUT, run("transients", folder.getPath(), "--auto-tune-point-target", "-1").exitCode);
     }

@@ -129,6 +129,22 @@ final class FixedCameraTransientsDialog extends JDialog {
     private static final String POINTS_INFO =
             "Point flashes are compact bright spots in one frame with no streak or track. They are off by default because"
             + " noise hits and hot pixels often have this shape; when switched on they use 15 sigma by default.";
+    private static final String MIN_DOTS_TIP =
+            "Fewest dots in a line that make a dotted trail. More dots leave fewer chance lines through stray dots."
+            + " Default 3.";
+    private static final String MIN_DOTS_INFO =
+            "A dotted trail is a line of evenly spaced dots or dashes, such as an aircraft's strobe flashes. This is the"
+            + " fewest dots a line needs to count as one, whether the dots are found as one line or joined from dots"
+            + " up to 55 px apart.<br><br>On frames with many stray dots, for example under thin cloud or haze, a few"
+            + " dots line up by chance; asking for more dots removes most of those lines, and also aircraft trails with"
+            + " fewer dots. Default 3.";
+    private static final String MAX_EVENTS_TIP =
+            "A frame with more events than this reports none of them and is listed as having too many events."
+            + " Default 50.";
+    private static final String MAX_EVENTS_INFO =
+            "So many events in one frame usually come from the frame itself, such as clouds, dew or a light, rather"
+            + " than from that many real objects. SpacePixels then reports none of the frame's events and lists the"
+            + " frame as having too many events. The limit applies with Auto-Tune on too. Default 50 events a frame.";
     private static final String MIN_LENGTH_TIP = "Shortest single-frame streak or streak track reported, in pixels.";
     private static final String MIN_LENGTH_INFO =
             "Streaks and streak tracks shorter than this many pixels are not reported. Default 15 px.";
@@ -167,6 +183,10 @@ final class FixedCameraTransientsDialog extends JDialog {
     private final JSpinner trackSigma = sigmaSpinner();
     private final JSpinner dottedSigma = sigmaSpinner();
     private final JSpinner pointSigma = UiStyle.spinner(new SpinnerNumberModel(15.0, 0.5, 100.0, 0.5));
+    private final JSpinner minDots = UiStyle.spinner(new SpinnerNumberModel(3, TransientRequest.MIN_DOTS_LOWEST,
+            TransientRequest.MIN_DOTS_HIGHEST, 1));
+    private final JSpinner maxEvents = UiStyle.spinner(new SpinnerNumberModel(50, 1,
+            TransientRequest.MAX_EVENTS_HIGHEST, 1));
     private final JSpinner minLength = UiStyle.spinner(new SpinnerNumberModel(15.0, 1.0, 10000.0, 1.0));
     private final JSpinner pointTarget = UiStyle.spinner(new SpinnerNumberModel(0.0, 0.0, 1000.0, 0.25));
     private final JButton runButton = new JButton("Run");
@@ -272,7 +292,8 @@ final class FixedCameraTransientsDialog extends JDialog {
         addRow(form, row++, "", savePanel);
 
         JPanel moreToggleRow = new JPanel(new BorderLayout());
-        moreButton.setToolTipText("Show or hide the detection kinds, thresholds, minimum streak length and point-flash target.");
+        moreButton.setToolTipText("Show or hide the detection kinds, thresholds, dots in a dotted trail, minimum streak"
+                + " length, point-flash target and most events in a frame.");
         moreToggleRow.add(moreButton, BorderLayout.WEST);
         moreToggleRow.add(customLabel, BorderLayout.CENTER);
         addRow(form, row++, "", moreToggleRow);
@@ -309,6 +330,7 @@ final class FixedCameraTransientsDialog extends JDialog {
 
         sourceField.setName("fixedCamera.source");
         checkLabel.setName("fixedCamera.check");
+        customLabel.setName("fixedCamera.custom");
         runButton.setName("fixedCamera.run");
         checkTimer = new Timer(300, e -> startFolderCheck());
         checkTimer.setRepeats(false);
@@ -325,7 +347,8 @@ final class FixedCameraTransientsDialog extends JDialog {
             box.addActionListener(e -> settingsChanged());
         }
         useLargestSetBox.addActionListener(e -> settingsChanged());
-        for (JSpinner sp : new JSpinner[]{streakSigma, trackSigma, dottedSigma, pointSigma, minLength, pointTarget}) {
+        for (JSpinner sp : new JSpinner[]{streakSigma, trackSigma, dottedSigma, pointSigma, minDots, maxEvents,
+                minLength, pointTarget}) {
             sp.addChangeListener(e -> settingsChanged());
         }
         resetButton.addActionListener(e -> {
@@ -427,6 +450,11 @@ final class FixedCameraTransientsDialog extends JDialog {
         dottedBox.setToolTipText(DOTTED_TIP);
         setTip(dottedSigma, "Threshold for dotted trails, in units of the frame's sky noise." + SIGMA_TIP_SUFFIX);
         addRow(morePanel, row++, "Dotted trails", infoDotted, kindRow(dottedBox, dottedSigma));
+        JButton infoMinDots = infoIcon("fixedCamera.info.minDots", "Dots in a dotted trail", MIN_DOTS_TIP,
+                MIN_DOTS_INFO);
+        minDots.setName("fixedCamera.minDots");
+        setTip(minDots, MIN_DOTS_TIP);
+        addRow(morePanel, row++, "Dots in a dotted trail", infoMinDots, minDots);
         JButton infoPoints = infoIcon("fixedCamera.info.points", "Point flashes", POINTS_TIP, POINTS_INFO);
         pointsBox.setToolTipText(POINTS_TIP);
         setTip(pointSigma, "Threshold for point flashes, in units of the frame's sky noise." + SIGMA_TIP_SUFFIX);
@@ -439,8 +467,14 @@ final class FixedCameraTransientsDialog extends JDialog {
                 POINT_TARGET_TIP, POINT_TARGET_INFO);
         setTip(pointTarget, POINT_TARGET_TIP);
         addRow(morePanel, row++, "Point-flash null target (/h, 0 = level)", infoPointTarget, pointTarget);
+        JButton infoMaxEvents = infoIcon("fixedCamera.info.maxEvents", "Most events in a frame", MAX_EVENTS_TIP,
+                MAX_EVENTS_INFO);
+        maxEvents.setName("fixedCamera.maxEvents");
+        setTip(maxEvents, MAX_EVENTS_TIP);
+        addRow(morePanel, row++, "Most events in a frame", infoMaxEvents, maxEvents);
         JPanel resetRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
-        resetButton.setToolTipText("Put the detection kinds, sigma thresholds and minimum streak length back to their defaults.");
+        resetButton.setToolTipText("Put the detection kinds, sigma thresholds, dots in a dotted trail, minimum streak"
+                + " length and most events in a frame back to their defaults.");
         resetRow.add(resetButton);
         addRow(morePanel, row++, "", resetRow);
     }
@@ -533,6 +567,10 @@ final class FixedCameraTransientsDialog extends JDialog {
         saved.dottedTrailSigma = prefsDouble("fixedCamera.dottedSigma", saved.dottedTrailSigma);
         saved.pointFlashSigma = prefsDouble("fixedCamera.pointSigma", saved.pointFlashSigma);
         saved.minStreakLengthPx = prefsDouble("fixedCamera.minLength", saved.minStreakLengthPx);
+        saved.dottedTrailMinDots = prefsInt("fixedCamera.minDots", saved.dottedTrailMinDots,
+                TransientRequest.MIN_DOTS_LOWEST, TransientRequest.MIN_DOTS_HIGHEST);
+        saved.maxEventsPerFrame = prefsInt("fixedCamera.maxEvents", saved.maxEventsPerFrame, 1,
+                TransientRequest.MAX_EVENTS_HIGHEST);
         applySettings(saved);
         pointTarget.setValue(prefsDouble("fixedCamera.pointTarget", 0.0));
         boolean more = prefs.getBoolean("fixedCamera.moreOpen", false);
@@ -543,6 +581,14 @@ final class FixedCameraTransientsDialog extends JDialog {
     private double prefsDouble(String key, double fallback) {
         try { return Double.parseDouble(prefs.get(key, Double.toString(fallback)).trim()); }
         catch (RuntimeException ignored) { return fallback; }
+    }
+
+    /** Reads a remembered whole number, falling back when it is missing or unreadable and clamping it to the range. */
+    private int prefsInt(String key, int fallback, int lowest, int highest) {
+        int value;
+        try { value = Integer.parseInt(prefs.get(key, Integer.toString(fallback)).trim()); }
+        catch (RuntimeException ignored) { value = fallback; }
+        return Math.max(lowest, Math.min(highest, value));
     }
 
     private void rememberState() {
@@ -563,6 +609,8 @@ final class FixedCameraTransientsDialog extends JDialog {
         prefs.put("fixedCamera.dottedSigma", String.valueOf(((Number) dottedSigma.getValue()).doubleValue()));
         prefs.put("fixedCamera.pointSigma", String.valueOf(((Number) pointSigma.getValue()).doubleValue()));
         prefs.put("fixedCamera.minLength", String.valueOf(((Number) minLength.getValue()).doubleValue()));
+        prefs.putInt("fixedCamera.minDots", ((Number) minDots.getValue()).intValue());
+        prefs.putInt("fixedCamera.maxEvents", ((Number) maxEvents.getValue()).intValue());
         prefs.put("fixedCamera.pointTarget", String.valueOf(((Number) pointTarget.getValue()).doubleValue()));
         prefs.putBoolean("fixedCamera.moreOpen", morePanel.isVisible());
         try { prefs.flush(); } catch (Exception ignored) { }
@@ -578,6 +626,8 @@ final class FixedCameraTransientsDialog extends JDialog {
         dottedSigma.setValue(s.dottedTrailSigma);
         pointSigma.setValue(s.pointFlashSigma);
         minLength.setValue(s.minStreakLengthPx);
+        minDots.setValue(s.dottedTrailMinDots);
+        maxEvents.setValue(s.maxEventsPerFrame);
     }
 
     private CameraSettings currentSettings() {
@@ -591,6 +641,8 @@ final class FixedCameraTransientsDialog extends JDialog {
         s.dottedTrailSigma = ((Number) dottedSigma.getValue()).doubleValue();
         s.pointFlashSigma = ((Number) pointSigma.getValue()).doubleValue();
         s.minStreakLengthPx = ((Number) minLength.getValue()).doubleValue();
+        s.dottedTrailMinDots = ((Number) minDots.getValue()).intValue();
+        s.maxEventsPerFrame = ((Number) maxEvents.getValue()).intValue();
         return s;
     }
 
@@ -738,7 +790,9 @@ final class FixedCameraTransientsDialog extends JDialog {
         else if (s.dottedTrailSigma != defaults.dottedTrailSigma) sb.append("dotted ").append(trimNumber(s.dottedTrailSigma)).append("\u03c3; ");
         if (s.pointFlashesEnabled != defaults.pointFlashesEnabled) sb.append(s.pointFlashesEnabled ? "points on; " : "points off; ");
         else if (s.pointFlashSigma != defaults.pointFlashSigma) sb.append("points ").append(trimNumber(s.pointFlashSigma)).append("\u03c3; ");
+        if (s.dottedTrailMinDots != defaults.dottedTrailMinDots) sb.append("dotted ").append(s.dottedTrailMinDots).append(" dots; ");
         if (s.minStreakLengthPx != defaults.minStreakLengthPx) sb.append("min length ").append(trimNumber(s.minStreakLengthPx)).append(" px; ");
+        if (s.maxEventsPerFrame != defaults.maxEventsPerFrame) sb.append("at most ").append(s.maxEventsPerFrame).append(" events a frame; ");
         if (((Number) pointTarget.getValue()).doubleValue() > 0) sb.append("point target ").append(((Number) pointTarget.getValue()).doubleValue()).append("/h; ");
         customLabel.setText(sb.length() == 0 ? " " : "Custom: " + sb.toString().replaceAll("; $", ""));
         customLabel.setFont(customLabel.getFont().deriveFont(Font.ITALIC));

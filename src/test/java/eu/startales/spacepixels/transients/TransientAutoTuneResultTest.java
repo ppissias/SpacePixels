@@ -7,12 +7,19 @@
  */
 package eu.startales.spacepixels.transients;
 
+import io.github.ppissias.jtransient.fixedcamera.CameraEvent;
 import org.junit.Test;
 
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertSame;
 
 /**
- * Unit tests for the Auto-Tune recovery confidence interval.
+ * Unit tests for Auto-Tune's helpers: the recovery confidence interval, the sensitivity heap notes and the per-frame
+ * event limit.
  */
 public class TransientAutoTuneResultTest {
     /** Exact Clopper-Pearson 90 % interval matches reference values. */
@@ -44,5 +51,32 @@ public class TransientAutoTuneResultTest {
         assertEquals("Sensitivity not measured: all 3 clean blocks need about 0.90 GB; "
                         + "0.50 GB free, 0.40 GB kept in reserve.",
                 FixedCameraAutoTune.sensitivitySkippedNote(3, 904_396_800L, 500_000_000L, 402_653_184L));
+    }
+
+    /**
+     * A frame with more filtered events than the limit reports none, as in detection without Auto-Tune; a track is
+     * kept while it reaches a frame under the limit.
+     */
+    @Test
+    public void perFrameLimitDropsTheFramesOverIt() {
+        CameraEvent a5 = streak(5, 10), b5 = streak(5, 20);
+        CameraEvent t56 = track(new int[]{5, 6}, 30), s6 = streak(6, 40), t57 = track(new int[]{5, 7}, 50);
+        CameraEvent a7 = streak(7, 60), b7 = streak(7, 70), c7 = streak(7, 80);
+        List<CameraEvent> events = List.of(a5, b5, t56, s6, t57, a7, b7, c7);
+        Set<Integer> capped = new HashSet<>();
+        assertEquals(List.of(t56, s6), FixedCameraAutoTune.capFrames(events, 2, capped));
+        assertEquals(Set.of(5, 7), capped);
+
+        Set<Integer> none = new HashSet<>();
+        assertSame(events, FixedCameraAutoTune.capFrames(events, 4, none));
+        assertEquals(Set.of(), none);
+    }
+
+    private static CameraEvent streak(int frame, double y) {
+        return CameraEvent.streak(frame, frame * 30_000L, 20, y, 60, y, 40, y, 10, 1, "");
+    }
+
+    private static CameraEvent track(int[] frames, double y) {
+        return CameraEvent.streakTrack(frames, frames[0] * 30_000L, 20, y, 60, y, 40, y, 10, "");
     }
 }

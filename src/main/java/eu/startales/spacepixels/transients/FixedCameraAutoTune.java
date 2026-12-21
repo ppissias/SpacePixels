@@ -29,6 +29,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -1249,6 +1250,38 @@ final class FixedCameraAutoTune {
         List<CameraEvent> out = new ArrayList<>();
         for (CameraEvent e : broad) if (filterEvent(e, chosen, requested)) out.add(e);
         return out;
+    }
+
+    /**
+     * Applies the per-frame event limit to the filtered events, as detection without Auto-Tune does: a frame with more
+     * than {@code maxPerFrame} of them reports none and is added to {@code capped}. An event counts in every frame it
+     * covers; a multi-frame event is kept while it covers a frame under the limit, as detection keeps the rest of a
+     * track that crosses a capped frame.
+     *
+     * @param events filtered events
+     * @param maxPerFrame the requested limit per frame
+     * @param capped receives the frames over the limit
+     * @return the events kept, in their order
+     */
+    static List<CameraEvent> capFrames(List<CameraEvent> events, int maxPerFrame, Set<Integer> capped) {
+        Map<Integer, Integer> perFrame = new HashMap<>();
+        for (CameraEvent e : events) for (int frame : e.frameIndices) perFrame.merge(frame, 1, Integer::sum);
+        Set<Integer> over = new HashSet<>();
+        for (Map.Entry<Integer, Integer> entry : perFrame.entrySet()) {
+            if (entry.getValue() > maxPerFrame) over.add(entry.getKey());
+        }
+        if (over.isEmpty()) return events;
+        capped.addAll(over);
+        List<CameraEvent> kept = new ArrayList<>();
+        for (CameraEvent e : events) {
+            for (int frame : e.frameIndices) {
+                if (!over.contains(frame)) {
+                    kept.add(e);
+                    break;
+                }
+            }
+        }
+        return kept;
     }
 
     /** Returns whether one broad event passes the effective threshold, kind switch and minimum length. */

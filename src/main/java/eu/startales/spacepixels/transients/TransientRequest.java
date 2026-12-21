@@ -18,6 +18,13 @@ import java.util.Set;
  * detection settings come from the captured camera settings snapshot.
  */
 public final class TransientRequest {
+    /** Fewest dots the window and command line let a dotted trail need: two spacings to compare. */
+    public static final int MIN_DOTS_LOWEST = 3;
+    /** Most dots the window and command line let a dotted trail need. */
+    public static final int MIN_DOTS_HIGHEST = 100;
+    /** Highest per-frame event limit the window and command line accept. */
+    public static final int MAX_EVENTS_HIGHEST = 100_000;
+
     /** Folder holding the fixed-camera frames. */
     public final File folder;
     /** Output folder, or null to create a new {@code transients_<timestamp>} folder inside the input folder. */

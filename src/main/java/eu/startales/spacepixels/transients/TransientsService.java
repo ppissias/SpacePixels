@@ -356,6 +356,16 @@ public final class TransientsService {
                         + ", dotted trails " + fmt(autoTune.chosenSigmas.get("DOTTED_TRAIL"))
                         + ", point flashes " + fmt(autoTune.chosenSigmas.get("POINT_FLASH")) + " sigma");
                 events = new ArrayList<>(FixedCameraAutoTune.filterEvents(broadReal, autoTune.chosenSigmas, settings));
+                // The broad pass allows 1,000 events a frame; the requested limit applies to what is reported.
+                Set<Integer> overLimit = new HashSet<>();
+                int filtered = events.size();
+                events = new ArrayList<>(FixedCameraAutoTune.capFrames(events, settings.maxEventsPerFrame, overLimit));
+                capped.addAll(overLimit);
+                if (!overLimit.isEmpty()) {
+                    progress(progress, overLimit.size() + " frame" + (overLimit.size() == 1 ? " has" : "s have")
+                            + " more than " + settings.maxEventsPerFrame + " events and report none ("
+                            + (filtered - events.size()) + " events left out)");
+                }
             } else if (sensitivityAfterDetection) {
                 checkCancelled();
                 progress(progress, "Sensitivity measurement at fixed thresholds (Auto-Tune off)");

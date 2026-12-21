@@ -3,6 +3,7 @@ package eu.startales.spacepixels.tools.cli;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import eu.startales.spacepixels.platesolve.PlateSolveService;
+import eu.startales.spacepixels.transients.TransientRequest;
 import eu.startales.spacepixels.util.BuildInfo;
 import eu.startales.spacepixels.util.DebugOutput;
 import io.github.ppissias.jtransient.engine.AutoTuneProfile;
@@ -496,6 +497,12 @@ public final class SpacePixelsCli {
                         settings.pointFlashSigma);
                 settings.minStreakLengthPx = TransientSteps.minLength("--min-streak-length",
                         a.option("min-streak-length"), settings.minStreakLengthPx);
+                settings.dottedTrailMinDots = TransientSteps.wholeNumber("--dotted-trail-min-dots",
+                        a.option("dotted-trail-min-dots"), settings.dottedTrailMinDots,
+                        TransientRequest.MIN_DOTS_LOWEST, TransientRequest.MIN_DOTS_HIGHEST);
+                settings.maxEventsPerFrame = TransientSteps.wholeNumber("--max-events-per-frame",
+                        a.option("max-events-per-frame"), settings.maxEventsPerFrame, 1,
+                        TransientRequest.MAX_EVENTS_HIGHEST);
                 AutoTuneProfile autoTuneLevel = transientsAutoTune(a.option("auto-tune"));
                 Double autoTunePointTarget = TransientSteps.nonNegative("--auto-tune-point-target",
                         a.option("auto-tune-point-target"));

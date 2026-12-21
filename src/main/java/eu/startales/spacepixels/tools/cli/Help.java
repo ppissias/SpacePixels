@@ -256,8 +256,9 @@ final class Help {
                                [--streaks on|off] [--streak-sigma <sigma>]
                                [--streak-tracks on|off] [--streak-track-sigma <sigma>]
                                [--dotted-trails on|off] [--dotted-trail-sigma <sigma>]
+                               [--dotted-trail-min-dots <n>]
                                [--point-flashes on|off] [--point-flash-sigma <sigma>]
-                               [--min-streak-length <px>]
+                               [--min-streak-length <px>] [--max-events-per-frame <n>]
                       Analyses one folder of fixed-camera (tripod) frames in camera coordinates: a screening pass
                       learns sky conditions, segments, foreground and hot-pixel masks, star shape and the star motion
                       model; a detection pass finds single-frame streaks, cross-frame streak tracks, dotted trails
@@ -278,6 +279,9 @@ final class Help {
                       Detection options: --streaks, --streak-tracks and --dotted-trails are on at 6 sigma by default;
                       --point-flashes is off by default and uses 15 sigma when on; each kind has its own threshold
                       option; --min-streak-length defaults to 15 px for streaks and streak tracks.
+                      --dotted-trail-min-dots (3 to 100, default 3) is the fewest dots in a dotted trail.
+                      A frame with more events than --max-events-per-frame (default 50) reports none of them and
+                      is listed as having too many events, with or without Auto-Tune.
                       --auto-tune (off by default) samples up to three clean blocks, measures the negated-residual
                       null rate, chooses per-kind thresholds for the level (low 0.25, medium 1.0, high 3.0,
                       maximum 10.0 null events per hour; point flashes follow the level or

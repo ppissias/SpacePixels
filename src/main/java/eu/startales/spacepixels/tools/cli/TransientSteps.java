@@ -207,6 +207,32 @@ final class TransientSteps {
         return parsed;
     }
 
+    /**
+     * Parses a whole number in a range, such as the dots a dotted trail needs.
+     *
+     * @param option option name including dashes
+     * @param value option text, or null
+     * @param otherwise value when not given
+     * @param lowest smallest allowed value
+     * @param highest largest allowed value
+     * @return parsed value
+     * @throws CliException when the text is not a whole number in the range
+     */
+    static int wholeNumber(String option, String value, int otherwise, int lowest, int highest) {
+        if (value == null) return otherwise;
+        int parsed;
+        try {
+            parsed = Integer.parseInt(value.trim());
+        } catch (NumberFormatException notANumber) {
+            throw new CliException(CliException.INVALID_INPUT, option + " must be a whole number, not '" + value + "'.");
+        }
+        if (parsed < lowest || parsed > highest) {
+            throw new CliException(CliException.INVALID_INPUT, option + " must be from " + lowest + " to " + highest
+                    + ", not '" + value + "'.");
+        }
+        return parsed;
+    }
+
     /** Parses a finite number option. */
     private static double number(String option, String value, double otherwise) {
         if (value == null) return otherwise;
