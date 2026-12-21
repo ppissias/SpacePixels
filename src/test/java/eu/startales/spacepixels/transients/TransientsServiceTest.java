@@ -159,6 +159,10 @@ public class TransientsServiceTest {
         assertTrue("report general information should list kind settings",
                 html.contains("Point flashes") && html.contains("off; threshold 15.0 sigma"));
         assertTrue(html.contains("Minimum streak length") && html.contains("15.0 px (streaks and streak tracks)"));
+        assertTrue(html.contains("Dots in a dotted trail") && html.contains("at least 3"));
+        assertTrue(html.contains("Chance test for dots"));
+        assertTrue(html.contains("Most events in a frame") && html.contains("50 (a frame with more reports none)"));
+        assertFalse("the chance test is off by default", settings.get("dotChanceTest").getAsBoolean());
 
         CameraSettings changed = new CameraSettings();
         changed.pointFlashesEnabled = true;

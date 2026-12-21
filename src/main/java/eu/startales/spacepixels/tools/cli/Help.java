@@ -256,7 +256,7 @@ final class Help {
                                [--streaks on|off] [--streak-sigma <sigma>]
                                [--streak-tracks on|off] [--streak-track-sigma <sigma>]
                                [--dotted-trails on|off] [--dotted-trail-sigma <sigma>]
-                               [--dotted-trail-min-dots <n>]
+                               [--dotted-trail-min-dots <n>] [--dot-chance-test on|off]
                                [--point-flashes on|off] [--point-flash-sigma <sigma>]
                                [--min-streak-length <px>] [--max-events-per-frame <n>]
                       Analyses one folder of fixed-camera (tripod) frames in camera coordinates: a screening pass
@@ -280,6 +280,8 @@ final class Help {
                       --point-flashes is off by default and uses 15 sigma when on; each kind has its own threshold
                       option; --min-streak-length defaults to 15 px for streaks and streak tracks.
                       --dotted-trail-min-dots (3 to 100, default 3) is the fewest dots in a dotted trail.
+                      --dot-chance-test on (off by default) leaves out dotted trails, and dots joining a track,
+                      that the frame's stray dots would make by chance.
                       A frame with more events than --max-events-per-frame (default 50) reports none of them and
                       is listed as having too many events, with or without Auto-Tune.
                       --auto-tune (off by default) samples up to three clean blocks, measures the negated-residual

@@ -138,6 +138,17 @@ final class FixedCameraTransientsDialog extends JDialog {
             + " up to 55 px apart.<br><br>On frames with many stray dots, for example under thin cloud or haze, a few"
             + " dots line up by chance; asking for more dots removes most of those lines, and also aircraft trails with"
             + " fewer dots. Default 3.";
+    private static final String CHANCE_TIP =
+            "Leave out dotted trails, and dots joining a track, that the frame's stray dots would make by chance."
+            + " Off by default.";
+    private static final String CHANCE_INFO =
+            "On frames with many stray dots, for example under thin cloud or haze, some dots line up by chance or fall"
+            + " where a track expects its next dot. With the chance test on, SpacePixels counts the stray dots around"
+            + " each dotted trail, and around each dot joining a track, and keeps it only when that many dots scattered"
+            + " at random would make one like it less than once in a hundred frames.<br><br>The more stray dots"
+            + " around, the more dots a trail needs: a regular line of 4 or 5 dots is enough on a frame with a few"
+            + " hundred stray dots, while a crowded patch can need 10 or more. A dot that joins no trail or track"
+            + " is a point flash, reported only when point flashes are on. Off by default.";
     private static final String MAX_EVENTS_TIP =
             "A frame with more events than this reports none of them and is listed as having too many events."
             + " Default 50.";
@@ -179,6 +190,7 @@ final class FixedCameraTransientsDialog extends JDialog {
     private final JCheckBox tracksBox = new JCheckBox("Streak tracks");
     private final JCheckBox dottedBox = new JCheckBox("Dotted trails");
     private final JCheckBox pointsBox = new JCheckBox("Point flashes");
+    private final JCheckBox chanceBox = new JCheckBox("Leave out dots that line up by chance");
     private final JSpinner streakSigma = sigmaSpinner();
     private final JSpinner trackSigma = sigmaSpinner();
     private final JSpinner dottedSigma = sigmaSpinner();
@@ -343,7 +355,7 @@ final class FixedCameraTransientsDialog extends JDialog {
         excludeField.getDocument().addDocumentListener(changed);
         sirilField.getDocument().addDocumentListener(changed);
         for (JCheckBox box : new JCheckBox[]{autoTuneBox, sensitivityBox, saveFramesBox, streaksBox, tracksBox,
-                dottedBox, pointsBox}) {
+                dottedBox, pointsBox, chanceBox}) {
             box.addActionListener(e -> settingsChanged());
         }
         useLargestSetBox.addActionListener(e -> settingsChanged());
@@ -455,6 +467,10 @@ final class FixedCameraTransientsDialog extends JDialog {
         minDots.setName("fixedCamera.minDots");
         setTip(minDots, MIN_DOTS_TIP);
         addRow(morePanel, row++, "Dots in a dotted trail", infoMinDots, minDots);
+        JButton infoChance = infoIcon("fixedCamera.info.chanceTest", "Chance test for dots", CHANCE_TIP, CHANCE_INFO);
+        chanceBox.setName("fixedCamera.chanceTest");
+        chanceBox.setToolTipText(CHANCE_TIP);
+        addRow(morePanel, row++, "Chance test for dots", infoChance, chanceBox);
         JButton infoPoints = infoIcon("fixedCamera.info.points", "Point flashes", POINTS_TIP, POINTS_INFO);
         pointsBox.setToolTipText(POINTS_TIP);
         setTip(pointSigma, "Threshold for point flashes, in units of the frame's sky noise." + SIGMA_TIP_SUFFIX);
@@ -473,8 +489,8 @@ final class FixedCameraTransientsDialog extends JDialog {
         setTip(maxEvents, MAX_EVENTS_TIP);
         addRow(morePanel, row++, "Most events in a frame", infoMaxEvents, maxEvents);
         JPanel resetRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
-        resetButton.setToolTipText("Put the detection kinds, sigma thresholds, dots in a dotted trail, minimum streak"
-                + " length and most events in a frame back to their defaults.");
+        resetButton.setToolTipText("Put the detection kinds, sigma thresholds, dots in a dotted trail, chance test,"
+                + " minimum streak length and most events in a frame back to their defaults.");
         resetRow.add(resetButton);
         addRow(morePanel, row++, "", resetRow);
     }
@@ -571,6 +587,7 @@ final class FixedCameraTransientsDialog extends JDialog {
                 TransientRequest.MIN_DOTS_LOWEST, TransientRequest.MIN_DOTS_HIGHEST);
         saved.maxEventsPerFrame = prefsInt("fixedCamera.maxEvents", saved.maxEventsPerFrame, 1,
                 TransientRequest.MAX_EVENTS_HIGHEST);
+        saved.dotChanceTest = prefs.getBoolean("fixedCamera.chanceTest", saved.dotChanceTest);
         applySettings(saved);
         pointTarget.setValue(prefsDouble("fixedCamera.pointTarget", 0.0));
         boolean more = prefs.getBoolean("fixedCamera.moreOpen", false);
@@ -611,6 +628,7 @@ final class FixedCameraTransientsDialog extends JDialog {
         prefs.put("fixedCamera.minLength", String.valueOf(((Number) minLength.getValue()).doubleValue()));
         prefs.putInt("fixedCamera.minDots", ((Number) minDots.getValue()).intValue());
         prefs.putInt("fixedCamera.maxEvents", ((Number) maxEvents.getValue()).intValue());
+        prefs.putBoolean("fixedCamera.chanceTest", chanceBox.isSelected());
         prefs.put("fixedCamera.pointTarget", String.valueOf(((Number) pointTarget.getValue()).doubleValue()));
         prefs.putBoolean("fixedCamera.moreOpen", morePanel.isVisible());
         try { prefs.flush(); } catch (Exception ignored) { }
@@ -628,6 +646,7 @@ final class FixedCameraTransientsDialog extends JDialog {
         minLength.setValue(s.minStreakLengthPx);
         minDots.setValue(s.dottedTrailMinDots);
         maxEvents.setValue(s.maxEventsPerFrame);
+        chanceBox.setSelected(s.dotChanceTest);
     }
 
     private CameraSettings currentSettings() {
@@ -643,6 +662,7 @@ final class FixedCameraTransientsDialog extends JDialog {
         s.minStreakLengthPx = ((Number) minLength.getValue()).doubleValue();
         s.dottedTrailMinDots = ((Number) minDots.getValue()).intValue();
         s.maxEventsPerFrame = ((Number) maxEvents.getValue()).intValue();
+        s.dotChanceTest = chanceBox.isSelected();
         return s;
     }
 
@@ -791,6 +811,7 @@ final class FixedCameraTransientsDialog extends JDialog {
         if (s.pointFlashesEnabled != defaults.pointFlashesEnabled) sb.append(s.pointFlashesEnabled ? "points on; " : "points off; ");
         else if (s.pointFlashSigma != defaults.pointFlashSigma) sb.append("points ").append(trimNumber(s.pointFlashSigma)).append("\u03c3; ");
         if (s.dottedTrailMinDots != defaults.dottedTrailMinDots) sb.append("dotted ").append(s.dottedTrailMinDots).append(" dots; ");
+        if (s.dotChanceTest != defaults.dotChanceTest) sb.append(s.dotChanceTest ? "chance test on; " : "chance test off; ");
         if (s.minStreakLengthPx != defaults.minStreakLengthPx) sb.append("min length ").append(trimNumber(s.minStreakLengthPx)).append(" px; ");
         if (s.maxEventsPerFrame != defaults.maxEventsPerFrame) sb.append("at most ").append(s.maxEventsPerFrame).append(" events a frame; ");
         if (((Number) pointTarget.getValue()).doubleValue() > 0) sb.append("point target ").append(((Number) pointTarget.getValue()).doubleValue()).append("/h; ");

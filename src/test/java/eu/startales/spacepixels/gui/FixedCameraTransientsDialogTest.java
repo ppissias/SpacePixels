@@ -350,7 +350,10 @@ public class FixedCameraTransientsDialogTest {
         return onEdt(() -> ((Number) ((JSpinner) findByName(dialog.getContentPane(), name)).getValue()).intValue());
     }
 
-    /** The dots in a dotted trail and the most events in a frame are named in the summary and remembered. */
+    /**
+     * The dots in a dotted trail, the chance test and the most events in a frame are named in the summary and
+     * remembered.
+     */
     @Test
     public void dotsAndEventLimitAreSummarisedAndRemembered() throws Exception {
         File folder = temporary.newFolder("limit_frames");
@@ -361,13 +364,16 @@ public class FixedCameraTransientsDialogTest {
             FixedCameraTransientsDialog dialog = openChecked(ref, prefs);
             assertEquals(3, spinnerValue(dialog, "fixedCamera.minDots"));
             assertEquals(50, spinnerValue(dialog, "fixedCamera.maxEvents"));
+            assertFalse(onEdt(() -> chanceBox(dialog).isSelected()));
             String summary = onEdt(() -> {
                 ((JSpinner) findByName(dialog.getContentPane(), "fixedCamera.minDots")).setValue(8);
                 ((JSpinner) findByName(dialog.getContentPane(), "fixedCamera.maxEvents")).setValue(20);
+                chanceBox(dialog).doClick();
                 return ((JLabel) findByName(dialog.getContentPane(), "fixedCamera.custom")).getText();
             });
             assertTrue(summary, summary.contains("dotted 8 dots"));
             assertTrue(summary, summary.contains("at most 20 events a frame"));
+            assertTrue(summary, summary.contains("chance test on"));
             onEdt(() -> {
                 for (JButton button : buttons(dialog.getRootPane())) if ("Cancel".equals(button.getText())) button.doClick();
                 return null;
@@ -376,6 +382,7 @@ public class FixedCameraTransientsDialogTest {
             FixedCameraTransientsDialog reopened = openChecked(ref, prefs);
             assertEquals(8, spinnerValue(reopened, "fixedCamera.minDots"));
             assertEquals(20, spinnerValue(reopened, "fixedCamera.maxEvents"));
+            assertTrue(onEdt(() -> chanceBox(reopened).isSelected()));
             SwingUtilities.invokeAndWait(() -> reopened.dispose());
 
             // A remembered value out of range is clamped, and an unreadable one falls back to the default.
@@ -387,6 +394,10 @@ public class FixedCameraTransientsDialogTest {
         } finally {
             close(ref, prefs);
         }
+    }
+
+    private static JCheckBox chanceBox(FixedCameraTransientsDialog dialog) {
+        return (JCheckBox) findByName(dialog.getContentPane(), "fixedCamera.chanceTest");
     }
 
     private static List<JButton> buttons(Container root) {

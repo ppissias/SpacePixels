@@ -503,6 +503,8 @@ public final class SpacePixelsCli {
                 settings.maxEventsPerFrame = TransientSteps.wholeNumber("--max-events-per-frame",
                         a.option("max-events-per-frame"), settings.maxEventsPerFrame, 1,
                         TransientRequest.MAX_EVENTS_HIGHEST);
+                settings.dotChanceTest = TransientSteps.onOff("--dot-chance-test", a.option("dot-chance-test"),
+                        settings.dotChanceTest);
                 AutoTuneProfile autoTuneLevel = transientsAutoTune(a.option("auto-tune"));
                 Double autoTunePointTarget = TransientSteps.nonNegative("--auto-tune-point-target",
                         a.option("auto-tune-point-target"));

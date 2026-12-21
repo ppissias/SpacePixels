@@ -406,6 +406,7 @@ final class TransientReportWriter {
         settings.put("streakElongation", r.settings.streakElongation);
         settings.put("dottedTrailMinDots", r.settings.dottedTrailMinDots);
         settings.put("dottedSpacingTolerance", r.settings.dottedSpacingTolerance);
+        settings.put("dotChanceTest", r.settings.dotChanceTest);
         settings.put("foregroundDilationPx", r.settings.foregroundDilationPx);
         settings.put("maxEventsPerFrame", r.settings.maxEventsPerFrame);
         root.put("settings", settings);
@@ -947,6 +948,10 @@ final class TransientReportWriter {
         row(h, "Point flashes", kindSetting(r.settings.pointFlashesEnabled, r.settings.pointFlashSigma));
         row(h, "Minimum streak length", String.format(Locale.ROOT, "%.1f px (streaks and streak tracks)",
                 r.settings.minStreakLengthPx));
+        row(h, "Dots in a dotted trail", "at least " + r.settings.dottedTrailMinDots);
+        row(h, "Chance test for dots", r.settings.dotChanceTest
+                ? "on (dotted trails and dots joining a track must be unlikely by chance)" : "off");
+        row(h, "Most events in a frame", r.settings.maxEventsPerFrame + " (a frame with more reports none)");
         if (r.autoTune != null && r.autoTune.level != null) {
             row(h, "Auto-Tune", r.autoTune.level.displayName() + "; point target "
                     + String.format(Locale.ROOT, "%.2f/h", r.autoTune.pointTargetPerHour) + "; sampled "
