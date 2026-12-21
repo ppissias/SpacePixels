@@ -67,7 +67,7 @@ public class TransientsCliTest {
         assertEquals("complete", again.json.get("status").getAsString());
         File reportFile = new File(again.json.get("reportFile").getAsString());
         String html = java.nio.file.Files.readString(reportFile.toPath(), StandardCharsets.UTF_8);
-        assertTrue(html.contains("2026-01-01T20:00:00"));
+        assertTrue(html.contains("2026-01-01 20:00:00 UTC"));
         assertTrue(html.contains("+7200 s east of UTC"));
     }
 

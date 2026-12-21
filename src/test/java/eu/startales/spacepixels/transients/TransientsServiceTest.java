@@ -118,6 +118,8 @@ public class TransientsServiceTest {
         assertTrue(html.contains("Original file"));
         assertTrue(html.contains("E1"));
         assertTrue(html.contains("transient_report.css"));
+        assertPicturesAreFree(out, root);
+        assertReportLayout(out, html, root);
         JsonObject frames = root.getAsJsonObject("frames");
         assertEquals(SyntheticFixedCameraFolder.FRAME_COUNT, frames.get("count").getAsInt());
         assertEquals(SyntheticFixedCameraFolder.WIDTH, frames.get("width").getAsInt());
@@ -131,6 +133,73 @@ public class TransientsServiceTest {
         assertFalse(seg.get("motion").isJsonNull());
         assertTrue(seg.get("hotPixels").isJsonArray());
         assertTrue(seg.getAsJsonObject("starShape").get("samples").getAsInt() > 0);
+    }
+
+    /** Nothing is drawn on the cut-outs and full frames: they are grey, while every outline has a colour. */
+    private static void assertPicturesAreFree(File out, JsonObject root) throws Exception {
+        int checked = 0;
+        for (var frame : root.getAsJsonArray("eventFrames")) {
+            for (var event : frame.getAsJsonObject().getAsJsonArray("events")) {
+                JsonObject images = event.getAsJsonObject().getAsJsonObject("images");
+                for (String name : List.of("before", "event", "after", "frameView", "frameThumbnail")) {
+                    if (images.get(name).isJsonNull()) continue;
+                    java.awt.image.BufferedImage image = javax.imageio.ImageIO.read(new File(out, images.get(name).getAsString()));
+                    for (int y = 0; y < image.getHeight(); y++) {
+                        for (int x = 0; x < image.getWidth(); x++) {
+                            int rgb = image.getRGB(x, y), r = rgb >> 16 & 255, g = rgb >> 8 & 255, b = rgb & 255;
+                            if (Math.max(r, Math.max(g, b)) - Math.min(r, Math.min(g, b)) > 6) {
+                                throw new AssertionError(images.get(name) + " has a mark at " + x + ", " + y);
+                            }
+                        }
+                    }
+                    checked++;
+                }
+                JsonObject cutout = images.getAsJsonObject("cutout");
+                java.awt.image.BufferedImage picture = javax.imageio.ImageIO.read(new File(out, images.get("event").getAsString()));
+                assertEquals(cutout.get("width").getAsInt(), picture.getWidth());
+                assertEquals(cutout.get("height").getAsInt(), picture.getHeight());
+            }
+        }
+        assertTrue("pictures checked: " + checked, checked >= 12);
+    }
+
+    /** Results come before the folded details, every table scrolls, and every event has its outlines and frame page. */
+    private static void assertReportLayout(File out, String html, JsonObject root) throws Exception {
+        assertEquals("every table is in a box that scrolls", html.split("<table", -1).length,
+                html.split("<div class='scroll-box compact-table-box'><table><thead>", -1).length);
+        int previous = -1;
+        for (String section : List.of("class='report-toolbar'", "id='overview'", "id='map'", "id='streaks'", "id='flashes'",
+                "<details class='report-group' id='screening'", "<details class='report-group' id='suggested-exclusions'",
+                "<details class='report-group' id='run'")) {
+            int at = html.indexOf(section);
+            assertTrue(section + " at " + at, at > previous);
+            previous = at;
+        }
+        for (String control : List.of("report-previous", "report-finding-select", "report-next", "report-outlines",
+                "report-theme", "report-text-size")) {
+            assertEquals(control, 2, html.split("id='" + control + "'", -1).length);
+        }
+        String framePage = Files.readString(new File(out, "frame_view.html").toPath(), StandardCharsets.UTF_8);
+        String data = framePage.substring(framePage.indexOf('[', framePage.indexOf("id='frame-data'")));
+        var frames = com.google.gson.JsonParser.parseString(data.substring(0, data.indexOf("</script>"))).getAsJsonArray();
+        for (var frame : root.getAsJsonArray("eventFrames")) {
+            JsonObject shown = null;
+            for (var f : frames) if (f.getAsJsonObject().get("frame").equals(frame.getAsJsonObject().get("frame"))) shown = f.getAsJsonObject();
+            assertNotNull(shown);
+            assertTrue(new File(out, shown.get("view").getAsString()).isFile());
+            for (var event : frame.getAsJsonObject().getAsJsonArray("events")) {
+                String id = event.getAsJsonObject().get("id").getAsString();
+                assertTrue(id, shown.getAsJsonArray("events").toString().contains("\"id\":\"" + id + "\""));
+                assertTrue(id, html.contains("id='outline-" + id.toLowerCase(java.util.Locale.ROOT) + "'"));
+                assertTrue(id, html.contains("href='frame_view.html#frame=" + event.getAsJsonObject().getAsJsonObject("images").get("frame").getAsInt()
+                        + "&amp;event=" + id + "'"));
+            }
+        }
+        String style = Files.readString(new File(out, "transient_report.css").toPath(), StandardCharsets.UTF_8);
+        assertTrue("the detection report's styles come first", style.indexOf("--sp-page:") < style.indexOf(".scroll-box.compact-table-box")
+                && style.indexOf(".scroll-box.compact-table-box") < style.indexOf(".marked:hover .marks"));
+        String script = Files.readString(new File(out, "transient_report.js").toPath(), StandardCharsets.UTF_8);
+        assertTrue(script.contains("report-toolbar.js") && script.contains("spacepixels.transients.outlines"));
     }
 
     /** Default detection kinds and thresholds apply, appear in the report and JSON, and options change events. */
@@ -429,9 +498,10 @@ public class TransientsServiceTest {
         assertTrue("main STREAK count should exclude the poor-condition meteor",
                 count(root, "STREAK") < poor.getAsJsonObject("counts").get("STREAK").getAsInt() + 1);
         String html = Files.readString(result.reportFile.toPath(), StandardCharsets.UTF_8);
-        assertTrue(html.contains("<h2>Poor conditions</h2>"));
-        assertTrue(html.contains("Poor-condition events"));
-        assertTrue(html.contains("not included in these main counts"));
+        assertTrue("poor-condition events are folded in their own group",
+                html.contains("<details class='report-group' id='poor-conditions'><summary>Poor-condition events ("));
+        assertTrue(html.contains("are not in the main counts"));
+        assertTrue(html.contains(" · poor conditions</div>"));
     }
 
     /** A folder mixing frame sizes is refused after decoding, before screening or detection. */

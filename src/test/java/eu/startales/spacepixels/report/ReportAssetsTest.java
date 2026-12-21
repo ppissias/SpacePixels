@@ -32,12 +32,12 @@ public class ReportAssetsTest {
         String script = ReportAssets.reportScript();
         int previous = -1;
         for (String part : new String[]{"session-pictures.js", "unclassified-inspector.js", "catalogue-comparison.js",
-                "report-lookups.js", "report-interactions.js", "faint-mover-review.js"}) {
+                "report-lookups.js", "report-toolbar.js", "report-interactions.js", "faint-mover-review.js"}) {
             int at = script.indexOf("/* " + part + " */\ntry {");
             assertTrue(part, at > previous);
             previous = at;
         }
-        assertEquals("every part guards the others", 6, script.split("console\\.error\\('SpacePixels report: ", -1).length - 1);
+        assertEquals("every part guards the others", 7, script.split("console\\.error\\('SpacePixels report: ", -1).length - 1);
         assertFalse("the lookup addresses are filled in", script.contains("__SPACEPIXELS_"));
     }
 

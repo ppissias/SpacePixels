@@ -1,0 +1,72 @@
+
+/* The fixed-camera report's own rules, after the detection report's styles. The outline colours are the same in both
+   themes, as they are drawn over the pictures, which stay dark. */
+:root {
+  --tr-streak: #ff5533;
+  --tr-track: #ffcc33;
+  --tr-trail: #5adcff;
+  --tr-flash: #78ff78;
+  --tr-poor: #ff8c00;
+  --tr-excluded: #ff6b6b;
+  --tr-suggested: #ffb428;
+}
+h3 { color: var(--sp-text-strong); font-size: 1rem; margin: 22px 0 6px; }
+.panel > h3:first-child { margin-top: 0; }
+.nothing-found { color: var(--sp-text-muted); font-size: 0.8125rem; }
+.compact-table-box .wrap { white-space: normal; min-width: 260px; max-width: 900px; line-height: 1.45; }
+.swatch { display: inline-block; width: 0.75em; height: 0.75em; margin-right: 6px; border-radius: 3px; border: 1px solid var(--sp-border-strong); vertical-align: -0.05em; }
+
+/* An outline lies beside its event, never on it, and keeps its width at every size of the picture. */
+.streak { --tr-outline: var(--tr-streak); }
+.track { --tr-outline: var(--tr-track); }
+.trail { --tr-outline: var(--tr-trail); }
+.flash { --tr-outline: var(--tr-flash); }
+.poor { --tr-outline: var(--tr-poor); }
+.excluded { --tr-outline: var(--tr-excluded); }
+.suggested { --tr-outline: var(--tr-suggested); }
+.swatch.streak, .swatch.track, .swatch.trail, .swatch.flash, .swatch.poor, .swatch.excluded, .swatch.suggested { background: var(--tr-outline); }
+.outline { stroke: var(--tr-outline); fill: none; }
+.outline rect { stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
+.outline.poor { stroke-dasharray: 6 4; }
+.outline.excluded rect, .outline.suggested rect { fill: var(--tr-outline); fill-opacity: 0.14; }
+.outline.suggested { stroke-dasharray: 5 3; }
+.outline text { fill: var(--tr-outline); stroke: rgba(0,0,0,0.8); stroke-width: 0.22em; stroke-dasharray: none; paint-order: stroke; text-anchor: middle; font-family: 'Segoe UI', Tahoma, sans-serif; font-weight: 600; }
+.outline.other { opacity: 0.65; }
+svg.sp-layer a rect { pointer-events: all; }
+svg.sp-layer a:hover rect { stroke-width: 3px; }
+
+/* A picture with outlines, drawn only while the mouse is on it, while it has the keyboard focus, or always when chosen. */
+.marked { position: relative; display: block; line-height: 0; border: 1px solid var(--sp-border-strong); border-radius: 4px; overflow: hidden; background: var(--sp-image-well); }
+.marked img { display: block; width: 100%; height: auto; border: 0; border-radius: 0; }
+.marks { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity 0.12s ease; pointer-events: none; }
+.marked:hover .marks, .marked:focus-visible .marks, .marked.show .marks, :root[data-outlines='on'] .marks { opacity: 1; }
+a.marked:hover, a.marked:focus-visible { border-color: var(--sp-accent); outline: none; }
+
+/* An event's card: what was measured in a few lines, then its pictures side by side. */
+.event-card { border-left-color: var(--tr-outline); margin-bottom: 22px; }
+.event-card small { color: var(--sp-text-muted); }
+.event-pictures { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; }
+.event-pictures figure { margin: 0; min-width: 0; }
+.event-pictures .cutout { flex: 1 1 200px; max-width: 320px; }
+.event-pictures .whole-frame { flex: 1.5 1 300px; max-width: 520px; }
+.event-pictures figcaption, .screening-pictures figcaption { color: var(--sp-text-soft); font-size: 0.75rem; text-align: center; margin-top: 6px; line-height: 1.5; }
+.event-frame .marked { border-color: var(--sp-warning); }
+.event-frame figcaption { color: var(--sp-warning); }
+.event-card .compact-table-box { max-height: 170px; }
+.missing { min-height: 150px; display: flex; align-items: center; justify-content: center; border: 1px dashed var(--sp-border-strong); border-radius: 4px; color: var(--sp-text-muted); font-size: 0.8125rem; }
+.screening-pictures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr)); gap: 6px 20px; }
+.screening-pictures figure { margin: 0; }
+.screening-pictures img { display: block; width: 100%; height: auto; box-sizing: border-box; }
+
+/* The page of a whole frame: the toolbar above, the picture in the rest of the window. */
+body.frame-page { display: flex; flex-direction: column; height: 100vh; padding: 0; box-sizing: border-box; }
+.frame-page .report-toolbar { position: static; margin: 0; padding: 8px 16px; }
+.frame-page .report-toolbar .report-controls { margin: 0; padding: 0; border: 0; }
+#frame-events { max-height: 74px; overflow: auto; margin-top: 8px; }
+#frame-events:empty { display: none; }
+.event-chip { border-left: 4px solid var(--tr-outline); }
+.event-chip.focused { background: var(--sp-toggle-on); color: var(--sp-text-strong); }
+.frame-stage { flex: 1; min-height: 0; overflow: auto; text-align: center; background: var(--sp-image-well); }
+#frame-holder { display: inline-block; vertical-align: top; border: 0; border-radius: 0; text-align: left; cursor: zoom-in; }
+#frame-holder.zoomed { cursor: zoom-out; }
+#frame-holder.pixels img { image-rendering: pixelated; }

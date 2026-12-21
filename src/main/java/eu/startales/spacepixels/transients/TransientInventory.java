@@ -261,6 +261,11 @@ public final class TransientInventory {
         return new TransientInventory(folder, frames, skipped, formatList, rawDecoderText);
     }
 
+    /** One of the frames on its own, for example to decode it alone; the frame record is shared, not copied. */
+    TransientInventory only(int index) {
+        return new TransientInventory(folder, List.of(frames.get(index)), List.of(), formats, rawDecoder);
+    }
+
     /** The same frames with another camera RAW decoder description. */
     TransientInventory withRawDecoder(String description) {
         return new TransientInventory(folder, new ArrayList<>(frames), new ArrayList<>(skippedFiles), formats,

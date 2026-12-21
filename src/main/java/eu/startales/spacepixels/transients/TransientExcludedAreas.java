@@ -7,10 +7,12 @@
  */
 package eu.startales.spacepixels.transients;
 
+import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import eu.startales.spacepixels.util.StagedFile;
 
 import java.io.File;
 import java.io.IOException;
@@ -75,6 +77,35 @@ public final class TransientExcludedAreas {
             }
         }
         return new TransientExcludedAreas(width, height, rectangles);
+    }
+
+    /**
+     * Writes rectangles in the format {@link #read} takes, replacing an earlier file only when complete.
+     *
+     * @param file the file to write
+     * @param width the frames' width in pixels
+     * @param height the frames' height in pixels
+     * @param rectangles the areas as {x, y, width, height}; they may overlap
+     * @throws IOException when the file cannot be written
+     */
+    public static void write(File file, int width, int height, List<int[]> rectangles) throws IOException {
+        JsonObject root = new JsonObject();
+        root.addProperty("width", width);
+        root.addProperty("height", height);
+        JsonArray areas = new JsonArray();
+        for (int[] r : rectangles) {
+            JsonObject area = new JsonObject();
+            area.addProperty("x", r[0]);
+            area.addProperty("y", r[1]);
+            area.addProperty("width", r[2]);
+            area.addProperty("height", r[3]);
+            areas.add(area);
+        }
+        root.add("areas", areas);
+        try (StagedFile staged = new StagedFile(file)) {
+            staged.writeString(new GsonBuilder().setPrettyPrinting().create().toJson(root));
+            staged.publish();
+        }
     }
 
     /** Returns the rectangles as an int[][] for the engine settings. */

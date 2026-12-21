@@ -81,11 +81,14 @@ final class FixedCameraTransientsDialog extends JDialog {
             + " events. When memory is tight, fewer clean blocks are used or sensitivity is skipped and the report says"
             + " so.";
     private static final String EXCLUDE_TIP =
-            "Optional JSON file of rectangles to ignore during detection, such as a reviewed"
+            "Optional file of rectangles to ignore during detection. Draw them on a frame, or choose a reviewed"
             + " suggested_excluded_areas.json from an earlier run.";
     private static final String EXCLUDE_INFO =
-            "An excluded-areas JSON file holds rectangles {x, y, width, height} for the frame size; the report's"
-            + " suggested_excluded_areas.json uses this format. Excluded areas are not searched for events."
+            "Excluded areas are not searched for events. <b>Draw\u2026</b> shows a frame of the source folder, on which"
+            + " you drag rectangles over trees, roofs or lamps; they may overlap. They are saved as "
+            + FixedCameraExclusionsDialog.FILE_NAME + " in the source folder, and drawing again goes on from them."
+            + "<br><br>The file holds rectangles {x, y, width, height} for the frame size; the report's"
+            + " suggested_excluded_areas.json uses the same format and can be opened and changed the same way."
             + "<br><br>Suggested areas mark places where false alarms repeat; review them first, because a persistent"
             + " cloud bank or another real sky change can also repeat in one place, and excluding it can hide its cloud"
             + " flag and night null-rate flag.<br><br>If the file's frame size differs from the frames, the run is"
@@ -292,9 +295,8 @@ final class FixedCameraTransientsDialog extends JDialog {
         sensitivityPanel.add(infoSensitivity);
         addRow(form, row++, "", sensitivityPanel);
         JButton infoExclude = infoIcon("fixedCamera.info.exclude", "Exclusions file", EXCLUDE_TIP, EXCLUDE_INFO);
-        addRow(form, row++, "Exclusions file", infoExclude,
-                browsePanel(excludeField, "Choose excluded areas JSON", false, EXCLUDE_TIP));
-        JLabel exNote = new JLabel("Optional. You may choose a suggested_excluded_areas.json from an earlier run after reviewing it.");
+        addRow(form, row++, "Exclusions file", infoExclude, exclusionsPanel());
+        JLabel exNote = new JLabel("Optional. Draw areas on a frame, or choose a reviewed suggested_excluded_areas.json from an earlier run.");
         exNote.setFont(exNote.getFont().deriveFont(Font.ITALIC));
         exNote.setToolTipText(EXCLUDE_TIP);
         addRow(form, row++, "", exNote);
@@ -453,6 +455,31 @@ final class FixedCameraTransientsDialog extends JDialog {
         panel.add(field, BorderLayout.CENTER);
         panel.add(browse, BorderLayout.EAST);
         return panel;
+    }
+
+    /** The exclusions file with its Browse button, and Draw for marking areas on a frame. */
+    private JPanel exclusionsPanel() {
+        JPanel panel = new JPanel(new BorderLayout(8, 0));
+        panel.add(browsePanel(excludeField, "Choose excluded areas JSON", false, EXCLUDE_TIP), BorderLayout.CENTER);
+        JButton draw = new JButton("Draw\u2026");
+        draw.setName("fixedCamera.drawExclusions");
+        draw.setToolTipText("Open a frame of the source folder and draw the areas to leave out on it.");
+        draw.addActionListener(e -> exclusionsDrawing().setVisible(true));
+        panel.add(draw, BorderLayout.EAST);
+        return panel;
+    }
+
+    /** The window that draws excluded areas on the source folder's frames and puts their file in the field. */
+    FixedCameraExclusionsDialog exclusionsDrawing() {
+        FixedCameraTransientsConfig config = currentConfig();
+        File source = config.sourceFolder != null && config.sourceFolder.isDirectory() ? config.sourceFolder : null;
+        return new FixedCameraExclusionsDialog(this, source, config.excludeFile, config.sirilPath,
+                file -> {
+                    String path = file == null ? "" : file.getAbsolutePath();
+                    // The same file may hold other areas now, which the folder check has to read again.
+                    if (path.equals(excludeField.getText())) fieldsChanged();
+                    else excludeField.setText(path);
+                });
     }
 
     private void buildMorePanel() {

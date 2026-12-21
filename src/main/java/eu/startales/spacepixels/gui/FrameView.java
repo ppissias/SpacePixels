@@ -844,6 +844,7 @@ final class FrameView extends JComponent implements javax.accessibility.Accessib
             g2.fillRect(0, 0, getWidth(), getHeight());
             if (picture != null) {
                 drawPicture(g2);
+                drawExcludedAreas(g2);
                 drawZoomLabel(g2);
                 return;
             }

@@ -23,9 +23,12 @@ tasks.register('verifyApiPublication') {
                 if (taskName == 'jar') {
                     for (String resource : ['spacepixels-build.properties',
                             'eu/startales/spacepixels/report/report-lookups.js',
+                            'eu/startales/spacepixels/report/report-toolbar.js',
                             'eu/startales/spacepixels/report/report-interactions.js',
                             'eu/startales/spacepixels/report/catalogue-comparison.js',
-                            'eu/startales/spacepixels/report/catalogue-source-notes.json']) {
+                            'eu/startales/spacepixels/report/catalogue-source-notes.json',
+                            'eu/startales/spacepixels/transients/transient-report.css',
+                            'eu/startales/spacepixels/transients/transient-report.js']) {
                         if (!names.contains(resource)) throw new GradleException("Missing API resource: ${resource}")
                     }
                     Properties versions = new Properties()

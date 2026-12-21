@@ -7,6 +7,7 @@
  */
 package eu.startales.spacepixels.gui;
 
+import eu.startales.spacepixels.transients.TransientExcludedAreas;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -139,6 +140,7 @@ public class FixedCameraTransientsDialogTest {
     private static final class ControlledProbe
             implements Function<FixedCameraTransientsConfig, FixedCameraTransientsConfig.FolderFacts> {
         final AtomicInteger calls = new AtomicInteger();
+        volatile File lastExcludeFile;
         final Map<String, CountDownLatch> started = new ConcurrentHashMap<>();
         final Map<String, CountDownLatch> release = new ConcurrentHashMap<>();
 
@@ -158,6 +160,7 @@ public class FixedCameraTransientsDialogTest {
 
         @Override
         public FixedCameraTransientsConfig.FolderFacts apply(FixedCameraTransientsConfig config) {
+            lastExcludeFile = config.excludeFile;
             calls.incrementAndGet();
             String key = config.sourceFolder == null ? "" : config.sourceFolder.getAbsolutePath();
             CountDownLatch waiting = release.get(key);
@@ -210,6 +213,42 @@ public class FixedCameraTransientsDialogTest {
             assertTrue(onEdt(() -> runEnabled(dialog)));
             assertFalse(onEdt(() -> checkText(dialog)).contains("Checking frames"));
         } finally {
+            close(ref, prefs);
+        }
+    }
+
+    @Test
+    public void drawnAreasGoIntoTheFieldAndAreCheckedAgain() throws Exception {
+        File folder = temporary.newFolder("drawing_frames");
+        writeJpeg(new File(folder, "frame_1.jpg"), 32, 24);
+        Preferences prefs = testPreferences(folder);
+        ControlledProbe probe = new ControlledProbe();
+        FixedCameraTransientsDialog[] ref = new FixedCameraTransientsDialog[1];
+        FixedCameraExclusionsDialog[] drawing = new FixedCameraExclusionsDialog[1];
+        try {
+            SwingUtilities.invokeAndWait(() -> ref[0] = new FixedCameraTransientsDialog(null, null, null, null,
+                    prefs, probe));
+            FixedCameraTransientsDialog dialog = ref[0];
+            assertNotNull(onEdt(() -> findByName(dialog.getContentPane(), "fixedCamera.drawExclusions")));
+            waitUntil("first check", () -> runEnabled(dialog));
+
+            File drawn = new File(folder, FixedCameraExclusionsDialog.FILE_NAME);
+            // The second time the path stays the same, but the file may hold other areas.
+            for (int check = 2; check <= 3; check++) {
+                TransientExcludedAreas.write(drawn, 32, 24, List.of(new int[]{0, 0, 8, 8 + check}));
+                drawing[0] = onEdt(dialog::exclusionsDrawing);
+                waitUntil("the frame", () -> drawing[0].areas().areas().size() == 1);
+                onEdt(() -> {
+                    drawing[0].saveAndUse();
+                    return null;
+                });
+                assertFalse("Run waits for the new check", onEdt(() -> runEnabled(dialog)));
+                int expected = check;
+                waitUntil("check " + check, () -> probe.calls.get() == expected && runEnabled(dialog));
+            }
+            assertEquals(drawn, probe.lastExcludeFile);
+        } finally {
+            if (drawing[0] != null) SwingUtilities.invokeAndWait(drawing[0]::dispose);
             close(ref, prefs);
         }
     }

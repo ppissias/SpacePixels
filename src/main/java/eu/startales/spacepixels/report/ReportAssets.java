@@ -37,7 +37,8 @@ final class ReportAssets {
     /** The scripts in the order they run: the lookups use the catalogue comparison, the faint-mover review the animations. */
     private static final String[] REPORT_SCRIPTS_BEFORE_LOOKUPS = {"session-pictures.js", "unclassified-inspector.js",
             "catalogue-comparison.js"};
-    private static final String[] REPORT_SCRIPTS_AFTER_LOOKUPS = {"report-interactions.js", "faint-mover-review.js"};
+    private static final String[] REPORT_SCRIPTS_AFTER_LOOKUPS = {"report-toolbar.js", "report-interactions.js",
+            "faint-mover-review.js"};
 
     private ReportAssets() {
     }
@@ -60,6 +61,20 @@ final class ReportAssets {
         return style.toString();
     }
 
+    /** The styles other report pages share with this one: the colour roles, the report's sheet and its picture layers. */
+    static String sharedStyle() {
+        return resource("report-theme.css") + resource("report.css") + resource("session-pictures.css");
+    }
+
+    /** The scripts other report pages share with this one: the toolbar, the picture layers and opening folded sections. */
+    static String sharedScript() {
+        StringBuilder script = new StringBuilder();
+        for (String name : new String[]{"report-toolbar.js", "session-pictures.js"}) {
+            appendScript(script, name, resource(name));
+        }
+        return script.toString();
+    }
+
     /** All the report's scripts. A failure in one stops only that one, as when each had its own script element. */
     static String reportScript() {
         StringBuilder script = new StringBuilder();
@@ -69,7 +84,7 @@ final class ReportAssets {
         return script.toString();
     }
 
-    private static void appendScript(StringBuilder script, String name, String code) {
+    static void appendScript(StringBuilder script, String name, String code) {
         script.append("/* ").append(name).append(" */\ntry {\n").append(code)
                 .append("\n} catch (failure) { console.error('SpacePixels report: ").append(name).append("', failure); }\n");
     }

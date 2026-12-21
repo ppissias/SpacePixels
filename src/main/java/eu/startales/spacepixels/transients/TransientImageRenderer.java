@@ -19,7 +19,6 @@ import java.awt.BasicStroke;
 import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
-import java.awt.Shape;
 import java.awt.geom.Ellipse2D;
 import java.awt.geom.Line2D;
 import java.awt.image.BufferedImage;
@@ -132,34 +131,24 @@ final class TransientImageRenderer {
         };
     }
 
-    /** Draws one event outline on a graphics context in image pixel coordinates. */
-    static void drawEvent(Graphics2D g, CameraEvent event, double offsetX, double offsetY, String label) {
-        drawEvent(g, event, offsetX, offsetY, label, false);
-    }
-
-    /** Draws one event outline; poor-condition events use an amber dashed style. */
-    static void drawEvent(Graphics2D g, CameraEvent event, double offsetX, double offsetY, String label,
+    /**
+     * Draws an outline around an event, at the margin's distance so that the event stays free. Poor-condition events
+     * use an amber dashed style.
+     */
+    static void drawEvent(Graphics2D g, CameraEvent event, double offsetX, double offsetY, double margin, String label,
                           boolean poor) {
         Color color = poor ? new Color(255, 140, 0) : eventColor(event.kind);
         g.setColor(color);
         if (poor) g.setStroke(new BasicStroke(2.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 1f,
                 new float[]{7f, 4f}, 0f));
-        else g.setStroke(new BasicStroke(2.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-        double x1 = event.x1 - offsetX, y1 = event.y1 - offsetY;
-        double x2 = event.x2 - offsetX, y2 = event.y2 - offsetY;
-        double cx = event.x - offsetX, cy = event.y - offsetY;
-        if (event.length >= 2.0 && !event.kind.equals(CameraEventKind.POINT_FLASH)) {
-            g.draw(new Line2D.Double(x1, y1, x2, y2));
-            double r = 4.0;
-            g.draw(new Ellipse2D.Double(x1 - r, y1 - r, 2 * r, 2 * r));
-            g.draw(new Ellipse2D.Double(x2 - r, y2 - r, 2 * r, 2 * r));
-        }
-        double r = event.kind.equals(CameraEventKind.POINT_FLASH) ? 7.0 : 4.5;
-        g.draw(new Ellipse2D.Double(cx - r, cy - r, 2 * r, 2 * r));
+        else g.setStroke(new BasicStroke(1.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        EventOutline outline = EventOutline.of(event);
+        g.draw(outline.shape(margin, offsetX, offsetY));
         if (label != null && !label.isEmpty()) {
             g.setStroke(new BasicStroke(1.0f));
-            int tx = (int) Math.round(cx + r + 4);
-            int ty = (int) Math.round(cy - r - 3);
+            double[] at = outline.label(margin);
+            int tx = (int) Math.round(at[0] - offsetX - 3.5 * label.length());
+            int ty = (int) Math.max(13, Math.round(at[1] - offsetY));
             g.setColor(new Color(0, 0, 0, 190));
             g.fillRect(tx - 2, ty - 12, 7 * label.length() + 4, 14);
             g.setColor(color);
@@ -167,24 +156,14 @@ final class TransientImageRenderer {
         }
     }
 
-    /** Renders a frame with all supplied events outlined. */
-    static BufferedImage renderWithEvents(short[][] gray, double black, double white,
-                                          List<CameraEvent> events, List<String> labels, boolean showLabels) {
-        return renderWithEvents(gray, black, white, events, labels, showLabels, null);
-    }
-
-    /** Renders a frame with all supplied events outlined; poor flags draw those events in amber dashes. */
-    static BufferedImage renderWithEvents(short[][] gray, double black, double white,
-                                          List<CameraEvent> events, List<String> labels, boolean showLabels,
-                                          List<Boolean> poor) {
+    /** Renders a frame with all the events outlined and labelled; those in poor conditions in amber dashes. */
+    static BufferedImage renderWithEvents(short[][] gray, double black, double white, List<TransientEventView> views,
+                                          double margin) {
         BufferedImage image = renderGray(gray, black, white);
-        if (events == null || events.isEmpty()) return image;
         Graphics2D g = image.createGraphics();
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-        for (int i = 0; i < events.size(); i++) {
-            boolean isPoor = poor != null && i < poor.size() && poor.get(i);
-            drawEvent(g, events.get(i), 0, 0,
-                    showLabels && labels != null && i < labels.size() ? labels.get(i) : null, isPoor);
+        for (TransientEventView v : views) {
+            drawEvent(g, v.event, 0, 0, margin, v.poor ? v.id + " poor" : v.id, v.poor);
         }
         g.dispose();
         return image;
@@ -211,9 +190,8 @@ final class TransientImageRenderer {
         return new int[]{x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0)};
     }
 
-    /** Renders a crop of a grayscale frame, optionally outlining one event at frame coordinates. */
-    static BufferedImage renderCrop(short[][] gray, int[] rect, double black, double white,
-                                    CameraEvent overlay, String label) {
+    /** Renders a crop of a grayscale frame, without marks. */
+    static BufferedImage renderCrop(short[][] gray, int[] rect, double black, double white) {
         int x0 = rect[0], y0 = rect[1], cw = rect[2], ch = rect[3];
         int h = gray.length, w = gray[0].length;
         int[] lut = new int[65536];
@@ -236,15 +214,17 @@ final class TransientImageRenderer {
             }
             image.setRGB(0, yy, cw, 1, row, 0, cw);
         }
-        if (overlay != null) {
-            Graphics2D g = image.createGraphics();
-            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            Shape clip = g.getClip();
-            g.setClip(0, 0, cw, ch);
-            drawEvent(g, overlay, x0, y0, label);
-            g.setClip(clip);
-            g.dispose();
-        }
+        return image;
+    }
+
+    /** A copy of a crop with its event outlined, for the progress window's live view. */
+    static BufferedImage withOutline(BufferedImage crop, int[] rect, TransientEventView view) {
+        BufferedImage image = new BufferedImage(crop.getWidth(), crop.getHeight(), BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = image.createGraphics();
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g.drawImage(crop, 0, 0, null);
+        drawEvent(g, view.event, rect[0], rect[1], EventOutline.margin(rect[2], 300), null, view.poor);
+        g.dispose();
         return image;
     }
 
