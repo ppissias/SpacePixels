@@ -17,6 +17,7 @@ import eu.startales.spacepixels.mpc.RecoveryEphemeris;
 import eu.startales.spacepixels.mpc.TargetedSearch;
 import eu.startales.spacepixels.platesolve.PlateSolutionCorrection;
 import eu.startales.spacepixels.solarsystem.SolarSystemObjects;
+import eu.startales.spacepixels.testsupport.ItfFixture;
 import eu.startales.spacepixels.testsupport.SyntheticDatasetFactory;
 import eu.startales.spacepixels.util.SkyMath;
 import nom.tam.fits.Fits;
@@ -177,6 +178,8 @@ public class F54FollowUpConsistencyTest {
             assertEquals(2, expUnchecked.json.getAsJsonArray("placesLeftOut").size());
             assertTrue(expUnchecked.json.getAsJsonArray("placesLeftOut").toString().contains("has not been checked"));
 
+            ObjectSteps.ItfArchive noTracklets = (refresh, log) -> ItfFixture.archive(new File(root, "itf.txt.gz").toPath());
+
             // 5) identifyObject with incomplete response (knownProblems non-empty): stays blocked.
             ObjectSteps.KnownVisitFetcher incompleteFetcher = (q, around, r, progress) -> {
                 var sso = new SolarSystemObjects();
@@ -185,7 +188,7 @@ public class F54FollowUpConsistencyTest {
                 sso.bodies = List.of();
                 return sso;
             };
-            var resIncomplete = ObjectSteps.identifyObject(workspace, "cand", incompleteFetcher, Instant.parse("2026-04-11T00:00:00Z"),
+            var resIncomplete = ObjectSteps.identifyObject(workspace, "cand", incompleteFetcher, noTracklets, Instant.parse("2026-04-11T00:00:00Z"), true,
                     new PrintStream(new ByteArrayOutputStream()));
             assertEquals(0, resIncomplete.exitCode());
             assertFalse(LinkedObjects.read(workspace, "cand").visits.getFirst().knownObjectsChecked);
@@ -202,7 +205,7 @@ public class F54FollowUpConsistencyTest {
                 sso.bodies = List.of(bodyAlongOrbit("2099 ZZ9", MAIN_BELT_ORBIT, site, t2.minusSeconds(3600), t2.plusSeconds(3600)));
                 return sso;
             };
-            ObjectSteps.identifyObject(workspace, "cand", agreeingFetcher, Instant.parse("2026-04-11T00:05:00Z"),
+            ObjectSteps.identifyObject(workspace, "cand", agreeingFetcher, noTracklets, Instant.parse("2026-04-11T00:05:00Z"), true,
                     new PrintStream(new ByteArrayOutputStream()));
             CliRun expAgreeing = cli("export", "--object", "cand", "--out", psv.getPath(), "--workspace", root.getPath());
             assertEquals(0, expAgreeing.exitCode);
@@ -216,7 +219,7 @@ public class F54FollowUpConsistencyTest {
                 sso.bodies = List.of();
                 return sso;
             };
-            var resClean = ObjectSteps.identifyObject(workspace, "cand", cleanFetcher, Instant.parse("2026-04-11T00:10:00Z"),
+            var resClean = ObjectSteps.identifyObject(workspace, "cand", cleanFetcher, noTracklets, Instant.parse("2026-04-11T00:10:00Z"), true,
                     new PrintStream(new ByteArrayOutputStream()));
             assertEquals(0, resClean.exitCode());
             assertTrue(LinkedObjects.read(workspace, "cand").visits.getFirst().knownObjectsChecked);
@@ -225,9 +228,38 @@ public class F54FollowUpConsistencyTest {
             assertEquals(expClean.log + expClean.json, 0, expClean.exitCode);
             assertEquals("no places left out after clean identify --object", 0,
                     expClean.json.getAsJsonArray("placesLeftOut").size());
+            assertFalse("the visit's ITF check was made with it", expClean.json.get("problems").toString().contains("night2"));
+
             assertEquals(2, expClean.json.getAsJsonArray("objects").get(0).getAsJsonObject().get("places").getAsInt());
             String psvText = Files.readString(psv.toPath(), StandardCharsets.UTF_8);
             assertTrue("ADES PSV contains recovered night2 observations", psvText.contains("2026-04-10"));
+
+            // A visit without an ITF check still goes in, with a warning; one with a matching tracklet stays out.
+            var visitChecks = LinkedObjects.read(workspace, "cand");
+            var clean = visitChecks.visits.getFirst().itf;
+            visitChecks.visits.getFirst().itf = null;
+            LinkedObjects.write(workspace, visitChecks);
+            CliRun expNoItf = cli("export", "--object", "cand", "--out", psv.getPath(), "--workspace", root.getPath());
+            assertEquals(0, expNoItf.json.getAsJsonArray("placesLeftOut").size());
+            assertTrue(expNoItf.json.toString(), expNoItf.json.get("problems").toString()
+                    .contains("night2: the find has not been checked against the MPC's Isolated Tracklet File"));
+            var there = visitChecks.visits.getFirst();
+            ObjectSteps.ItfArchive oneTracklet = (refresh, log) -> ItfFixture.archive(new File(root, "match.txt.gz").toPath(),
+                    ItfFixture.tracklet("Trk0001", t2.plusSeconds(195), there.raDegrees, there.decDegrees,
+                            there.raRateArcsecPerHour, there.decRateArcsecPerHour));
+            var matched = ObjectSteps.itfObject(workspace, "cand", oneTracklet, false, false, Instant.parse("2026-04-11T00:20:00Z"),
+                    new PrintStream(new ByteArrayOutputStream()));
+            assertTrue(matched.toString(), matched.toString().contains("W84 Trk0001") && matched.toString().contains("status=checked"));
+            assertTrue("known objects stay checked", LinkedObjects.read(workspace, "cand").visits.getFirst().knownObjectsChecked);
+            CliRun expMatch = cli("export", "--object", "cand", "--out", psv.getPath(), "--workspace", root.getPath());
+            assertEquals(2, expMatch.json.getAsJsonArray("placesLeftOut").size());
+            assertTrue(expMatch.json.getAsJsonArray("placesLeftOut").toString().contains("Isolated Tracklet File matches the find (W84 Trk0001"));
+            var existing = ObjectSteps.itfObject(workspace, "cand", noTracklets, false, false, Instant.now(), new PrintStream(new ByteArrayOutputStream()));
+            assertTrue("checked already", existing.toString().contains("status=existing") && existing.toString().contains("Trk0001"));
+            var forced = ObjectSteps.itfObject(workspace, "cand", noTracklets, false, true, Instant.now(), new PrintStream(new ByteArrayOutputStream()));
+            assertFalse("--again looks it up again", forced.toString().contains("Trk0001"));
+            visitChecks.visits.getFirst().itf = clean;
+            LinkedObjects.write(workspace, visitChecks);
 
             // 8) A stack over frames whose own positions go in, and a second position of one time, stay out.
             LinkedObjects.Place single1 = makeRecoveredPlace("night2", "frame_01.fit", t2.plusSeconds(15), MAIN_BELT_ORBIT, site, 9.5);
@@ -264,6 +296,89 @@ public class F54FollowUpConsistencyTest {
         } finally {
             System.setProperty("user.home", oldHome);
         }
+    }
+
+    /**
+     * A visit measured at one place has no motion of its own: it takes the object's orbit's there, so that a known
+     * object and a tracklet that move with the find are found. An older file, which holds 0″/h and a check that was
+     * clean for that reason, is corrected and checked again. Without an orbit the motion stays unknown and the place
+     * alone is compared. A failing ITF download leaves the known-object check standing.
+     */
+    @Test public void visitsWithoutAMotionTakeTheirOrbits() throws Exception {
+        File root = temporary.newFolder("ws_motion");
+        ObservingSite site = new ObservingSite(-30.17, -70.81, 2207, ObservingSite.FROM_HEADER);
+        Instant t1 = Instant.parse("2026-04-08T01:00:00Z"), t2 = Instant.parse("2026-04-10T01:00:00Z"), at = t2.plusSeconds(15);
+        var dir1 = RecoveryEphemeris.direction(MAIN_BELT_ORBIT, t1, site);
+        var dir2 = RecoveryEphemeris.direction(MAIN_BELT_ORBIT, t2, site);
+        Path s1 = writeSolvedSession(root.toPath().resolve("night1"), t1, 5, 180, dir1.ra(), dir1.dec(), site);
+        Path s2 = writeSolvedSession(root.toPath().resolve("night2"), t2, 4, 180, dir2.ra(), dir2.dec(), site);
+        writeIdentityGaiaCorrection(s1);
+        writeIdentityGaiaCorrection(s2);
+        File report = writeTrackReport(s1, "detections_1", MAIN_BELT_ORBIT, site);
+        assertEquals(0, cli("init", root.getPath(), "--site", "W84",
+                "--latitude", "-30.17", "--longitude", "-70.81", "--altitude", "2207").exitCode);
+        Workspace workspace = Workspace.find(root);
+        PrintStream quiet = new PrintStream(new ByteArrayOutputStream());
+        LinkedObjects.Place place = makeRecoveredPlace("night2", "frame_01.fit", at, MAIN_BELT_ORBIT, site, 9.5);
+        LinkedObjects.Visit measured = LinkedObjects.buildVisit("night2", LinkedObjects.MEASURED, "measure", TargetedSearch.FOUND,
+                List.of(place), null, root);
+        assertNull("one place shows no motion", measured.raRateArcsecPerHour);
+        assertFalse(measured.skyPlace().motionKnown());
+        LinkedObjects.Visit truth = makeVisit("night2", LinkedObjects.MEASURED, "measure", TargetedSearch.FOUND, 1, at, MAIN_BELT_ORBIT, site);
+
+        // As an older file holds it: 0"/h, and known objects checked with that.
+        var obj = LinkedObjects.read(workspace, "cand");
+        obj.detections = new ArrayList<>(List.of("night1/" + report.getName() + "#T1"));
+        obj.places = new ArrayList<>(List.of(place));
+        measured.raRateArcsecPerHour = 0.0;
+        measured.decRateArcsecPerHour = 0.0;
+        measured.knownObjectsChecked = true;
+        obj.visits = new ArrayList<>(List.of(measured));
+        LinkedObjects.write(workspace, obj);
+
+        ObjectSteps.KnownVisitFetcher alike = (q, around, r, progress) -> {
+            var sso = new SolarSystemObjects();
+            sso.source = "JPL Horizons API 1.2";
+            sso.bodies = List.of(bodyAlongOrbit("2099 ZZ9", MAIN_BELT_ORBIT, site, t2.minusSeconds(3600), t2.plusSeconds(3600)));
+            return sso;
+        };
+        ObjectSteps.ItfArchive oneTracklet = (refresh, log) -> ItfFixture.archive(new File(root, "itf.txt.gz").toPath(),
+                ItfFixture.tracklet("Trk0002", at.plusSeconds(3600), truth.raDegrees + truth.raRateArcsecPerHour / 3600 / Math.cos(Math.toRadians(truth.decDegrees)),
+                        truth.decDegrees + truth.decRateArcsecPerHour / 3600, truth.raRateArcsecPerHour, truth.decRateArcsecPerHour));
+        var result = ObjectSteps.identifyObject(workspace, "cand", alike, oneTracklet, Instant.parse("2026-04-11T00:00:00Z"), false, quiet);
+        assertEquals(0, result.exitCode());
+        LinkedObjects.Visit now = LinkedObjects.read(workspace, "cand").visits.getFirst();
+        assertEquals(LinkedObjects.ORBIT_MOTION, now.motionFrom);
+        double speed = Math.hypot(truth.raRateArcsecPerHour, truth.decRateArcsecPerHour);
+        assertTrue("a main-belt object moves: " + speed, speed > 10);
+        assertEquals(truth.raRateArcsecPerHour, now.raRateArcsecPerHour, 0.1 * speed);
+        assertEquals(truth.decRateArcsecPerHour, now.decRateArcsecPerHour, 0.1 * speed);
+        assertEquals("2026-04-11T00:00:00Z", now.knownCheckedUtc);
+        assertTrue(now.agreeingKnown.toString(), now.agreeingKnown.toString().contains("2099 ZZ9"));
+        assertEquals(1, now.itf.matches().size());
+        assertTrue(result.document().toString(), result.document().toString().contains("W84 Trk0002"));
+
+        // Checked with its motion, it is not checked again.
+        ObjectSteps.ItfArchive offline = (refresh, log) -> { throw new java.io.IOException("offline"); };
+        assertEquals(0, ObjectSteps.identifyObject(workspace, "cand", alike, offline, Instant.now(), false, quiet).exitCode());
+        // Asked again without the ITF: the known objects count, the earlier ITF check stands, and the command says so.
+        var noItf = ObjectSteps.identifyObject(workspace, "cand", alike, offline, Instant.parse("2026-04-12T00:00:00Z"), true, quiet);
+        assertEquals(CliException.PARTIAL, noItf.exitCode());
+        assertTrue(noItf.document().get("itfProblem").toString().contains("offline"));
+        assertEquals("2026-04-12T00:00:00Z", LinkedObjects.read(workspace, "cand").visits.getFirst().knownCheckedUtc);
+
+        // No orbit: the find's place alone is compared, and what lies there may be the find.
+        obj.detections = new ArrayList<>(List.of("night1/detections_gone#T1"));
+        measured.forgetChecks();
+        LinkedObjects.write(workspace, obj);
+        ObjectSteps.identifyObject(workspace, "cand", alike, oneTracklet, Instant.now(), false, quiet);
+        LinkedObjects.Visit unknown = LinkedObjects.read(workspace, "cand").visits.getFirst();
+        assertNull(unknown.motionFrom);
+        assertNull(unknown.raRateArcsecPerHour);
+        assertTrue(unknown.agreeingKnown.toString(), unknown.agreeingKnown.toString().contains("2099 ZZ9, 0″ (the find's motion is not known)"));
+        unknown.clearSubStacks = 2;
+        assertTrue(unknown.exportBlock(), unknown.exportBlock().contains("a known object lies near the find"));
+        assertEquals("the tracklet's own motion takes it to the find", 1, unknown.itf.matches().size());
     }
 
     /**

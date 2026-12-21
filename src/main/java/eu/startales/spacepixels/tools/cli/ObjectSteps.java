@@ -7,6 +7,7 @@ import eu.startales.spacepixels.fits.FitsImportService;
 import eu.startales.spacepixels.fits.WcsSolutionResolver;
 import eu.startales.spacepixels.mpc.FaintMoverSubStacks;
 import eu.startales.spacepixels.mpc.IdentificationChecks;
+import eu.startales.spacepixels.mpc.ItfPlaceCheck;
 import eu.startales.spacepixels.mpc.KnownObjectIdentification;
 import eu.startales.spacepixels.mpc.LaterIdentifications;
 import eu.startales.spacepixels.mpc.MpcItfCatalog;
@@ -207,8 +208,10 @@ final class ObjectSteps {
      * {@code link} and {@code export} read; the objects found are added to the session's predictions.
      */
     /**
-     * The known-object check of a recovery kept in the Follow-up planner, as its Search a session tab asks it: the known
-     * objects within 1′ of the find, recorded in the recovery report, which the export reads.
+     * The checks of a recovery kept in the Follow-up planner, as its Search a session tab makes them: the known objects
+     * within 1′ of the find, and the tracklets of its night in the MPC's Isolated Tracklet File, recorded in the
+     * recovery report, which the export reads. When only the second could not be made the entry says so and carries
+     * the exit code {@link CliException#PARTIAL}.
      */
     private static Map<String, Object> identifyRecovery(WorkspaceSession session, Workspace workspace, String report,
                                                         Map<String, Object> entry, PrintStream log) {
@@ -224,9 +227,13 @@ final class ObjectSteps {
                     eu.startales.spacepixels.mpc.RecoveryReport.linkedNames(folder), text -> log.println("  " + text));
             entry.put("knownObjectsChecked", info.knownObjectsChecked());
             entry.put("known", eu.startales.spacepixels.mpc.RecoveryReport.knownWords(info));
-            String block = info.exportBlock();
-            entry.put("exportable", block == null);
-            if (block != null) entry.put("notExportedBecause", block);
+            try {
+                info = RecoveryReport.checkItf(folder, CACHED_ITF.file(false, log), Instant.now(), lines -> { });
+            } catch (java.io.IOException failed) {
+                entry.put("itfProblem", "The Isolated Tracklet File check could not be made: " + failed.getMessage());
+                entry.put("exitCode", CliException.PARTIAL);
+            }
+            describe(entry, info);
             return entry;
         } catch (java.io.IOException failed) {
             return SessionSteps.fail(entry, CliException.EXTERNAL, failed.getMessage());
@@ -235,6 +242,30 @@ final class ObjectSteps {
             return SessionSteps.fail(entry, CliException.EXTERNAL, "The known-object check was interrupted.");
         }
     }
+
+    /** A recovery's check against the Isolated Tracklet File, and whether it can be exported, as listed. */
+    private static void describe(Map<String, Object> entry, RecoveryReport.Info info) {
+        entry.put("itf", ItfPlaceCheck.words(info.itf()));
+        String block = info.exportBlock();
+        entry.put("exportable", block == null);
+        if (block != null) entry.put("notExportedBecause", block);
+    }
+
+    /** Gives the copy of the MPC's Isolated Tracklet File to search, a newer one when asked; tests give their own. */
+    @FunctionalInterface
+    interface ItfArchive {
+        Path file(boolean refresh, PrintStream log) throws java.io.IOException, InterruptedException;
+    }
+
+    /** SpacePixels' cached copy of the Isolated Tracklet File, downloaded when there is none or a newer one is asked for. */
+    static final ItfArchive CACHED_ITF = (refresh, log) -> {
+        Path home = Path.of(System.getProperty("user.home"));
+        if (!MpcItfCatalog.cacheStatus(home).exists() || refresh) {
+            log.println("Downloading the MPC Isolated Tracklet File...");
+            MpcItfCatalog.download(home, refresh, (done, total) -> { });
+        }
+        return MpcItfCatalog.cacheFile(home);
+    };
 
     /** Seam for fetching known objects near a recovered visit, defaulting to {@link SolarSystemClient#fetchNear}. */
     @FunctionalInterface
@@ -257,23 +288,21 @@ final class ObjectSteps {
 
     /**
      * Checks known asteroids and comets within {@value NearbyKnown#RADIUS_ARCSEC}″ (no magnitude limit) for every
-     * confirmed recovered visit recorded in {@code objects/<name>.object.json}, skipping visits that already have a
-     * completed, problem-free check unless {@code again} is true.
+     * confirmed recovered visit recorded in {@code objects/<name>.object.json}, and the tracklets of its night in the
+     * MPC's Isolated Tracklet File, skipping what already has a completed, problem-free check unless {@code again} is
+     * true. A visit without a measured motion is given its orbit's first ({@link LinkedObjects#recordOrbitMotions}).
      */
     static ObjectIdentifyResult identifyObject(Workspace workspace, String name, boolean again, PrintStream log) throws Exception {
         return identifyObject(workspace, name,
                 (query, around, radius, progress) -> new SolarSystemClient().fetchNear(query, around, radius, progress),
-                Instant.now(), again, log);
+                CACHED_ITF, Instant.now(), again, log);
     }
 
-    /** Package-private overload with injectable fetcher and timestamp for deterministic tests (always checks). */
-    static ObjectIdentifyResult identifyObject(Workspace workspace, String name, KnownVisitFetcher fetcher,
-                                               Instant now, PrintStream log) throws Exception {
-        return identifyObject(workspace, name, fetcher, now, true, log);
-    }
-
-    /** Package-private overload with injectable fetcher, timestamp and {@code again} flag. */
-    static ObjectIdentifyResult identifyObject(Workspace workspace, String name, KnownVisitFetcher fetcher,
+    /**
+     * As {@link #identifyObject(Workspace, String, boolean, PrintStream)}, with the known objects, the Isolated Tracklet
+     * File and the time given, for tests.
+     */
+    static ObjectIdentifyResult identifyObject(Workspace workspace, String name, KnownVisitFetcher fetcher, ItfArchive archive,
                                                Instant now, boolean again, PrintStream log) throws Exception {
         File objectFile = LinkedObjects.file(workspace, name);
         if (!objectFile.isFile()) {
@@ -283,7 +312,7 @@ final class ObjectSteps {
         List<String> objectNames = objectKnownNames(workspace, object);
         List<Map<String, Object>> visitOut = new ArrayList<>();
         int attempted = 0, failed = 0;
-        boolean changed = false;
+        boolean changed = LinkedObjects.recordOrbitMotions(workspace, object, log);
         for (LinkedObjects.Visit v : object.visits) {
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("session", v.session);
@@ -356,17 +385,14 @@ final class ObjectSteps {
             }
             visitOut.add(row);
         }
-        // Evaluate exportability after all visits of the object have updated known-object status, accounting for
-        // confirmed same-night split-filter visits (e.g. a single g frame and a single r frame on the same night).
-        for (int i = 0; i < object.visits.size(); i++) {
-            LinkedObjects.Visit v = object.visits.get(i);
-            Map<String, Object> row = visitOut.get(i);
-            if (!"checked".equals(row.get("status")) && !"existing".equals(row.get("status"))) continue;
-            int nightClear = sameNightClearSubStacks(v, object.visits);
-            String block = v.exportBlock(v.clearSubStacks, nightClear);
-            row.put("exportable", block == null);
-            if (block != null) row.put("notExportedBecause", block);
+        // The visits' nights in the Isolated Tracklet File, all in one scan; without it the known objects still count.
+        String itfProblem = null;
+        try {
+            if (!checkItf(object, archive, false, again, now, log).isEmpty()) changed = true;
+        } catch (java.io.IOException unavailable) {
+            itfProblem = "The Isolated Tracklet File check could not be made: " + unavailable.getMessage();
         }
+        describeExport(object, visitOut);
         if (changed) LinkedObjects.write(workspace, object);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("object", name);
@@ -375,8 +401,115 @@ final class ObjectSteps {
         if (object.visits.isEmpty() && !object.places.isEmpty()) {
             result.put("note", "Legacy board places have no recorded visit evidence; re-import them with 'object ... --board ... --panel ...' before running 'identify --object'.");
         }
-        int code = failed == 0 ? CliException.OK : failed == attempted ? CliException.EXTERNAL : CliException.PARTIAL;
+        if (itfProblem != null) result.put("itfProblem", itfProblem);
+        int code = failed == 0 ? itfProblem == null ? CliException.OK : CliException.PARTIAL
+                : failed == attempted ? CliException.EXTERNAL : CliException.PARTIAL;
         return new ObjectIdentifyResult(result, code);
+    }
+
+    /**
+     * Looks the object's confirmed visits up in the MPC's Isolated Tracklet File, in one scan, and keeps the answer with
+     * each; those already checked are left unless {@code again}. The file is only fetched when there is a visit to
+     * check. Gives the visits checked.
+     */
+    private static Set<LinkedObjects.Visit> checkItf(LinkedObjects.ObjectFile object, ItfArchive archive, boolean refresh, boolean again,
+                                                     Instant now, PrintStream log) throws java.io.IOException, InterruptedException {
+        Map<String, LinkedObjects.Visit> byId = new LinkedHashMap<>();
+        List<MpcItfCatalog.FindingQuery> queries = new ArrayList<>();
+        for (int i = 0; i < object.visits.size(); i++) {
+            LinkedObjects.Visit v = object.visits.get(i);
+            NearbyKnown.Place place = v.skyPlace();
+            if (!TargetedSearch.FOUND.equals(v.verdict) || place == null || (v.itf != null && !again)) continue;
+            byId.put("visit" + i, v);
+            queries.add(ItfPlaceCheck.query("visit" + i, place, v.timeMillis));
+        }
+        if (queries.isEmpty()) return Set.of();
+        Path file = archive.file(refresh, log);
+        log.println(object.name + ": scanning the MPC Isolated Tracklet File for " + queries.size() + " recovered visit"
+                + (queries.size() == 1 ? "" : "s"));
+        ItfPlaceCheck.run(file, queries, now, null).forEach((id, check) -> byId.get(id).itf = check);
+        return Set.copyOf(byId.values());
+    }
+
+    /**
+     * Adds to each checked visit's row its Isolated Tracklet File check and whether it can be exported, once all visits
+     * have their checks: confirmed visits of one night count together (e.g. a single g frame and a single r frame).
+     */
+    private static void describeExport(LinkedObjects.ObjectFile object, List<Map<String, Object>> rows) {
+        for (int i = 0; i < object.visits.size(); i++) {
+            LinkedObjects.Visit v = object.visits.get(i);
+            Map<String, Object> row = rows.get(i);
+            if (TargetedSearch.FOUND.equals(v.verdict)) {
+                if (v.motionFrom != null) row.put("motionFrom", v.motionFrom);
+                if (v.itf != null) row.put("itfCheckedUtc", v.itf.checkedUtc);
+                row.put("itf", ItfPlaceCheck.words(v.itf));
+            }
+            if (!"checked".equals(row.get("status")) && !"existing".equals(row.get("status"))) continue;
+            int nightClear = sameNightClearSubStacks(v, object.visits);
+            String block = v.exportBlock(v.clearSubStacks, nightClear);
+            row.put("exportable", block == null);
+            if (block != null) row.put("notExportedBecause", block);
+        }
+    }
+
+    /**
+     * Makes only the Isolated Tracklet File check of a linked object's confirmed recovered visits ({@code itf --object}),
+     * as {@link #identifyObject} makes it with the known-object check: those not checked yet, or all of them when
+     * {@code again} or when a newer copy is fetched ({@code refresh}).
+     */
+    static Map<String, Object> itfObject(Workspace workspace, String name, ItfArchive archive, boolean refresh, boolean again,
+                                         Instant now, PrintStream log) throws Exception {
+        File objectFile = LinkedObjects.file(workspace, name);
+        if (!objectFile.isFile()) {
+            throw new CliException(CliException.INVALID_INPUT, "No object " + name + " (" + objectFile + "): make it with 'object'.");
+        }
+        LinkedObjects.ObjectFile object = LinkedObjects.read(workspace, name);
+        boolean changed = LinkedObjects.recordOrbitMotions(workspace, object, log);
+        Set<LinkedObjects.Visit> checked = checkItf(object, archive, refresh, again || refresh, now, log);
+        if (changed || !checked.isEmpty()) LinkedObjects.write(workspace, object);
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (LinkedObjects.Visit v : object.visits) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("session", v.session);
+            if (v.from != null) row.put("from", v.from);
+            row.put("verdict", v.verdict);
+            row.put("status", checked.contains(v) ? "checked" : v.itf != null ? "existing" : "skipped");
+            if (v.itf == null) {
+                row.put("reason", TargetedSearch.FOUND.equals(v.verdict) ? "the visit has no sky position to check"
+                        : "not a confirmed recovery verdict");
+            }
+            rows.add(row);
+        }
+        describeExport(object, rows);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("object", name);
+        result.put("file", objectFile.getPath());
+        result.put("visits", rows);
+        return result;
+    }
+
+    /**
+     * Makes only the Isolated Tracklet File check of a recovery kept in the Follow-up planner
+     * ({@code itf --report recovery_<time>}), for the sessions that hold that report, and records it there.
+     */
+    static Map<String, Object> itfRecovery(List<WorkspaceSession> sessions, String report, ItfArchive archive, boolean refresh,
+                                           Instant now, PrintStream log) throws Exception {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        Path file = null;
+        for (WorkspaceSession session : sessions) {
+            File folder = session.prepared() == null ? null : new File(session.prepared(), report);
+            if (folder == null || session.duplicateOf() != null || RecoveryReport.load(folder) == null) continue;
+            if (file == null) file = archive.file(refresh, log);
+            log.println(session.name() + ": scanning the MPC Isolated Tracklet File for the recovery in " + report);
+            var info = RecoveryReport.checkItf(folder, file, now, null);
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("session", session.name());
+            row.put("report", report);
+            describe(row, info);
+            rows.add(row);
+        }
+        if (rows.isEmpty()) throw new CliException(CliException.INVALID_INPUT, "No recovery report " + report + " in the sessions.");
+        return new LinkedHashMap<>(Map.of("recoveries", rows));
     }
 
     /** Total clear sub-stacks across confirmed, clean visits on the same observing night as {@code target}. */
@@ -717,17 +850,15 @@ final class ObjectSteps {
     /**
      * Matches every object of the chosen sessions' reports in the MPC Isolated Tracklet File in one scan: same-night
      * tracklets and tracklets of nearby nights ({@value MpcItfCatalog#DEFAULT_NEARBY_DAYS} days), as **Check MPC ITF…**
-     * does. Uses the cached copy SpacePixels keeps, downloading it when missing or when {@code refresh}.
+     * does. Uses the cached copy SpacePixels keeps, downloading it when missing or when {@code refresh}. A recovery
+     * report is checked by {@link #itfRecovery}.
      */
     static Map<String, Object> itf(Workspace workspace, List<WorkspaceSession> sessions, String report, boolean refresh,
                                    PrintStream log) throws Exception {
-        Path home = Path.of(System.getProperty("user.home"));
-        var status = MpcItfCatalog.cacheStatus(home);
-        if (!status.exists() || refresh) {
-            log.println("Downloading the MPC Isolated Tracklet File...");
-            MpcItfCatalog.download(home, refresh, (done, total) -> { });
+        if (report != null && report.startsWith(RecoveryReport.PREFIX)) {
+            return itfRecovery(sessions, report, CACHED_ITF, refresh, Instant.now(), log);
         }
-        return itfFromArchive(workspace, sessions, report, MpcItfCatalog.cacheFile(home), log);
+        return itfFromArchive(workspace, sessions, report, CACHED_ITF.file(refresh, log), log);
     }
 
     /** Scans {@code itfArchive} for the chosen sessions' reports and persists structured ITF evidence per report. */

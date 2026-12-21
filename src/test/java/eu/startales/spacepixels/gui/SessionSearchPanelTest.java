@@ -120,6 +120,8 @@ public class SessionSearchPanelTest {
         assertEquals("a report folder leads to its session's frames", session.getCanonicalFile(),
                 SessionSearchPanel.preparedFolder(report).getCanonicalFile());
 
+        var itf = eu.startales.spacepixels.testsupport.ItfFixture.archive(temporary.newFile("itf.txt.gz").toPath());
+        var itfDeclined = new java.util.concurrent.atomic.AtomicBoolean(true);
         var handed = new AtomicReference<File>();
         var asked = new AtomicReference<File>();
         var linkComplete = new AtomicReference<BiConsumer<SessionSearchPanel.LinkOutcome, String>>();
@@ -137,6 +139,10 @@ public class SessionSearchPanelTest {
                 checkingKnown.countDown();
                 finishKnownCheck.await();
                 throw new java.io.IOException("JPL did not answer.");
+            }
+
+            @Override public SessionSearchPanel.ItfCheck itfCheck() {
+                return itfDeclined.get() ? null : (folder, progress) -> RecoveryReport.checkItf(folder, itf, java.time.Instant.now(), null);
             }
         });
         try {
@@ -184,7 +190,15 @@ public class SessionSearchPanelTest {
             assertNotNull(handed.get());
             assertEquals("the known objects are asked about next", handed.get(), asked.get());
             assertTrue(tab.verdictText(), tab.verdictText().contains("were not checked: JPL did not answer."));
+            assertTrue("declined", tab.verdictText().contains("(ITF) has not been checked"));
             assertTrue("can be asked again", tab.checkKnownButton().isVisible() && tab.checkKnownButton().isEnabled());
+            // Both checks run from the one button, and neither waits for the other's success.
+            itfDeclined.set(false);
+            SwingUtilities.invokeAndWait(() -> tab.checkKnownButton().doClick());
+            tab.awaitWork();
+            assertTrue(tab.verdictText(), tab.verdictText().contains("were not checked: JPL did not answer."));
+            assertTrue(tab.verdictText(), tab.verdictText().contains("No tracklet of that night"));
+            assertNotNull(RecoveryReport.load(handed.get()).itf());
             assertEquals(session.getCanonicalFile(), handed.get().getParentFile().getCanonicalFile());
             assertTrue(handed.get().getName().startsWith(RecoveryReport.PREFIX));
             var info = RecoveryReport.load(handed.get());

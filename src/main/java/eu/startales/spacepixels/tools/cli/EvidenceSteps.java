@@ -296,7 +296,7 @@ final class EvidenceSteps {
 
     /**
      * The known-object and Isolated Tracklet File checks of an object's nights, from its detections' reports
-     * ({@code identify}, {@code itf}) and its object file's visits ({@code identify --object}).
+     * ({@code identify}, {@code itf}) and its object file's visits ({@code identify --object}, {@code itf --object}).
      */
     static List<String> knownObjectChecks(Workspace workspace, String name, EvidencePack.ObjectEvidence o) throws Exception {
         var target = LinkedObjects.target(workspace, List.of(), name);
@@ -312,7 +312,7 @@ final class EvidenceSteps {
         }
         List<EvidenceAssembly.FoundCheck> found = new ArrayList<>();
         for (LinkedObjects.Visit v : objectFile.visits) {
-            found.add(new EvidenceAssembly.FoundCheck(v.session, v.knownObjectsChecked, v.knownCheckedUtc, v.agreeingKnown, v.knownProblems));
+            found.add(new EvidenceAssembly.FoundCheck(v.session, v.knownObjectsChecked, v.knownCheckedUtc, v.agreeingKnown, v.knownProblems, v.itf));
         }
         return EvidenceAssembly.knownObjectChecks(name, o, detected, found);
     }

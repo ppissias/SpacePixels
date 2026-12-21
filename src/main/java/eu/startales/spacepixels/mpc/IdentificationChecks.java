@@ -667,7 +667,11 @@ public final class IdentificationChecks {
      * {@code label} names the object.
      */
     public static List<String> problems(File reportFolder, String label, String id) {
-        Checks checks = load(reportFolder);
+        return problems(load(reportFolder), label, id);
+    }
+
+    /** As {@link #problems(File, String, String)}, for a report's checks already read. */
+    public static List<String> problems(Checks checks, String label, String id) {
         var out = new ArrayList<String>();
         if (checks.identify == null || !checks.identify.covers(id)) {
             out.add(label + ": identify has not been run on it (Identify all in the window), so a faint known object "

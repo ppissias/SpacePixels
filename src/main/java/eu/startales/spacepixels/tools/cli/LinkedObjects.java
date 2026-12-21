@@ -11,6 +11,8 @@ import eu.startales.spacepixels.fits.FitsImportService;
 import eu.startales.spacepixels.fits.ObservingSite;
 import eu.startales.spacepixels.fits.WcsSolutionResolver;
 import eu.startales.spacepixels.mpc.AstrometricReduction;
+import eu.startales.spacepixels.mpc.FindOrb;
+import eu.startales.spacepixels.mpc.ItfPlaceCheck;
 import eu.startales.spacepixels.mpc.MpcObservation;
 import eu.startales.spacepixels.mpc.NearbyKnown;
 import eu.startales.spacepixels.mpc.NightLinks;
@@ -58,6 +60,8 @@ final class LinkedObjects {
     static final double WHOLE_PIXEL_SIGMA = Math.sqrt(1 / 12.0);
     /** A recovered night is measured in up to this many sub-stacks of consecutive frames along the path. */
     static final int SUB_STACKS = 3;
+    /** {@link Visit#motionFrom} of a visit whose motion is the object's orbit's. */
+    static final String ORBIT_MOTION = "orbit";
     private static final Pattern NAME = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,63}");
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
 
@@ -100,7 +104,7 @@ final class LinkedObjects {
     /**
      * Session-level recovery evidence for places imported from a board panel, carrying the same export-eligibility
      * state as a {@link RecoveryReport}: recovery verdict, clear sub-stack count, sky position and motion for the
-     * 1′ known-object check ({@code identify --object}), and the recorded known-object check outcome.
+     * 1′ known-object check and the Isolated Tracklet File check ({@code identify --object}), and what they found.
      */
     static final class Visit {
         String session;
@@ -114,7 +118,12 @@ final class LinkedObjects {
         List<String> itself = new ArrayList<>();
         List<String> knownProblems = new ArrayList<>();
         Long timeMillis;
+        /** The place, and the motion there; no rates when it is not known. Files from before {@code motionFrom} hold 0. */
         Double raDegrees, decDegrees, raRateArcsecPerHour, decRateArcsecPerHour;
+        /** {@value #ORBIT_MOTION} when the motion is the object's orbit's; null when measured on the visit's own places. */
+        String motionFrom;
+        /** The check against the MPC's Isolated Tracklet File; null when it was not made. */
+        ItfPlaceCheck itf;
         Double latitudeDegrees, longitudeDegrees, altitudeMeters;
         String siteSource;
 
@@ -132,13 +141,30 @@ final class LinkedObjects {
                     siteSource == null || siteSource.isBlank() ? "Board recovery" : siteSource);
         }
 
-        /** The sky place and motion at mid-visit for {@link NearbyKnown}, or null when absent. */
+        /** Whether the visit has a motion: older files hold 0″/h for one that was not measured. */
+        boolean hasMotion() {
+            return raRateArcsecPerHour != null && decRateArcsecPerHour != null
+                    && Double.isFinite(raRateArcsecPerHour) && Double.isFinite(decRateArcsecPerHour)
+                    && (raRateArcsecPerHour != 0 || decRateArcsecPerHour != 0);
+        }
+
+        /** Forgets what the known-object and Isolated Tracklet File checks found, so that they are made again. */
+        void forgetChecks() {
+            knownObjectsChecked = false;
+            knownCheckedUtc = null;
+            agreeingKnown = new ArrayList<>();
+            itself = new ArrayList<>();
+            knownProblems = new ArrayList<>();
+            itf = null;
+        }
+
+        /** The sky place and motion (NaN when not known) at mid-visit for {@link NearbyKnown}, or null when absent. */
         NearbyKnown.Place skyPlace() {
             if (raDegrees == null || decDegrees == null || timeMillis == null
                     || !Double.isFinite(raDegrees) || !Double.isFinite(decDegrees)) return null;
-            double raRate = raRateArcsecPerHour != null && Double.isFinite(raRateArcsecPerHour) ? raRateArcsecPerHour : 0.0;
-            double decRate = decRateArcsecPerHour != null && Double.isFinite(decRateArcsecPerHour) ? decRateArcsecPerHour : 0.0;
-            return new NearbyKnown.Place(raDegrees, decDegrees, raRate, decRate);
+            boolean known = hasMotion();
+            return new NearbyKnown.Place(raDegrees, decDegrees, known ? raRateArcsecPerHour : Double.NaN,
+                    known ? decRateArcsecPerHour : Double.NaN);
         }
 
         /** Why this visit cannot be exported to the MPC, or null when it can. */
@@ -163,15 +189,24 @@ final class LinkedObjects {
             int effective = own >= 1 && checked && (agreeingKnown == null || agreeingKnown.isEmpty())
                     && eu.startales.spacepixels.mpc.TargetedSearch.FOUND.equals(verdict)
                     ? Math.max(own, nightClearPlaces) : own;
-            return RecoveryReport.exportBlock(verdict, effective, checked, agreeingKnown, knownProblems);
+            if (own >= 1 && effective < RecoveryReport.EXPORT_SUB_STACKS) {
+                // Another visit of the night may make up for too few places once the checks pass: name those first.
+                String check = RecoveryReport.exportBlock(verdict, RecoveryReport.EXPORT_SUB_STACKS, checked, agreeingKnown, knownProblems, itf);
+                if (check != null) return check;
+            }
+            return RecoveryReport.exportBlock(verdict, effective, checked, agreeingKnown, knownProblems, itf);
         }
 
-        /** Whether this visit itself is confirmed and has passed its known-object check with no agreeing unrelated object. */
+        /**
+         * Whether this visit itself is confirmed and has passed its known-object check with no agreeing unrelated
+         * object, and no tracklet of its night in the Isolated Tracklet File matches it.
+         */
         boolean confirmedAndClean() {
             return eu.startales.spacepixels.mpc.TargetedSearch.FOUND.equals(verdict)
                     && knownObjectsChecked
                     && (knownProblems == null || knownProblems.isEmpty())
-                    && (agreeingKnown == null || agreeingKnown.isEmpty());
+                    && (agreeingKnown == null || agreeingKnown.isEmpty())
+                    && (itf == null || itf.matches().isEmpty());
         }
     }
 
@@ -269,12 +304,75 @@ final class LinkedObjects {
         if (name == null) return new LinkSteps.Target(List.copyOf(keys), List.of(), null);
         File file = file(workspace, name);
         if (!file.isFile()) throw new CliException(CliException.INVALID_INPUT, "No object " + name + " (" + file + "): make it with 'object'.");
-        ObjectFile object = read(workspace, name);
+        return target(read(workspace, name), keys);
+    }
+
+    /** An object's detections, with further keys, and places, as an orbit is fitted to them. */
+    private static LinkSteps.Target target(ObjectFile object, List<String> keys) {
         var all = new LinkedHashSet<>(object.detections);
         all.addAll(keys);
         var places = new ArrayList<OrbitDetermination.SitedObservation>();
         for (Place p : object.places) places.add(new OrbitDetermination.SitedObservation(p.observation(), p.site()));
-        return new LinkSteps.Target(List.copyOf(all), places, name);
+        return new LinkSteps.Target(List.copyOf(all), places, object.name);
+    }
+
+    /**
+     * Gives each visit without a measured motion, which a single place does not show ({@code object --measure}, one
+     * click), the object's motion there from the orbit through all its nights, marked {@value #ORBIT_MOTION}. Checks
+     * made of a visit before it had its motion are forgotten, so that {@code identify --object} makes them again: they
+     * compared a motion of 0″/h, as older object files hold it, and could not find a known object or a tracklet that
+     * moves. Without an orbit that passes through the place the motion stays unknown, and the checks compare the
+     * position only. The object is not written. Gives whether it changed.
+     */
+    static boolean recordOrbitMotions(Workspace workspace, ObjectFile object, PrintStream log) {
+        List<Visit> without = object.visits.stream().filter(v -> !v.hasMotion() && v.skyPlace() != null).toList();
+        if (without.isEmpty()) return false;
+        boolean changed = false;
+        for (Visit v : without) {
+            if (v.raRateArcsecPerHour == null && v.decRateArcsecPerHour == null) continue;
+            v.raRateArcsecPerHour = null;
+            v.decRateArcsecPerHour = null;
+            v.forgetChecks();
+            changed = true;
+        }
+        FindOrb.Orbit orbit;
+        try {
+            orbit = OrbitDetermination.fitSited(LinkSteps.observations(workspace, target(object, List.of()), log)).orbit();
+        } catch (Exception noOrbit) {
+            log.println(object.name + ": no orbit for the motion in " + String.join(", ", without.stream().map(v -> v.session).toList())
+                    + " (" + noOrbit.getMessage() + "); the checks compare the position only");
+            return changed;
+        }
+        for (Visit v : without) {
+            double[] rates = orbitMotion(orbit, v);
+            if (rates == null) {
+                log.println(object.name + ": the orbit does not pass through the place in " + v.session + "; the checks compare the position only");
+                continue;
+            }
+            v.raRateArcsecPerHour = rates[0];
+            v.decRateArcsecPerHour = rates[1];
+            v.motionFrom = ORBIT_MOTION;
+            v.forgetChecks();
+            changed = true;
+            log.println(String.format(java.util.Locale.ROOT, "%s: motion in %s from the orbit, %.1f\"/h", object.name, v.session,
+                    Math.hypot(rates[0], rates[1])));
+        }
+        return changed;
+    }
+
+    /** The orbit's motion at a visit's place, ″/h (RA scaled by cos Dec), over the hour around it; null when the orbit passes elsewhere. */
+    private static double[] orbitMotion(FindOrb.Orbit orbit, Visit v) {
+        Instant at = Instant.ofEpochMilli(v.timeMillis);
+        ObservingSite site = v.savedSite();
+        var here = RecoveryEphemeris.direction(orbit, at, site);
+        var before = RecoveryEphemeris.direction(orbit, at.minusSeconds(1800), site);
+        var after = RecoveryEphemeris.direction(orbit, at.plusSeconds(1800), site);
+        if (here == null || before == null || after == null
+                || SkyMath.separationArcsec(here.ra(), here.dec(), v.raDegrees, v.decDegrees) > NearbyKnown.RADIUS_ARCSEC) return null;
+        double dRa = after.ra() - before.ra();
+        if (dRa > 180) dRa -= 360;
+        if (dRa < -180) dRa += 360;
+        return new double[]{dRa * Math.cos(Math.toRadians(here.dec())) * 3600, (after.dec() - before.dec()) * 3600};
     }
 
     /**
@@ -320,6 +418,7 @@ final class LinkedObjects {
             object.places.sort(Comparator.comparing((Place p) -> p.time));
             object.visits.sort(Comparator.comparing((Visit v) -> v.timeMillis == null ? Long.MAX_VALUE : v.timeMillis)
                     .thenComparing(v -> v.session == null ? "" : v.session));
+            recordOrbitMotions(workspace, object, log);
             write(workspace, object);
         } else if (!file(workspace, name).isFile()) {
             throw new CliException(CliException.INVALID_INPUT, "No object " + name + ": name its detections, or a board with --board and --panel.");
@@ -432,6 +531,9 @@ final class LinkedObjects {
         if (v.knownCheckedUtc != null) m.put("knownCheckedUtc", v.knownCheckedUtc);
         if (v.knownProblems != null && !v.knownProblems.isEmpty()) m.put("knownProblems", v.knownProblems);
         m.put("known", RecoveryReport.knownWords(checked, v.agreeingKnown, v.itself, v.knownProblems));
+        if (v.motionFrom != null) m.put("motionFrom", v.motionFrom);
+        if (v.itf != null) m.put("itfCheckedUtc", v.itf.checkedUtc);
+        m.put("itf", ItfPlaceCheck.words(v.itf));
         String block = v.exportBlock();
         m.put("exportable", block == null);
         if (block != null) m.put("notExportedBecause", block);
@@ -592,7 +694,8 @@ final class LinkedObjects {
      * the windowed centroid of a board click ({@link BoardFrames#measureAt}), requiring a clear centroid at
      * signal-to-noise {@value RecoveryReport#EXPORT_SNR} or more within two star widths. Each becomes a place and a
      * confirmed ({@value TargetedSearch#FOUND}) recovery visit, replacing places and visits measured at a coordinate
-     * in that session; {@code identify --object} then checks the known objects. No board or orbit prediction is used.
+     * in that session; {@code identify --object} then checks the known objects and the Isolated Tracklet File, with the
+     * motion the object's orbit has there ({@link #recordOrbitMotions}). The place itself uses no board or orbit prediction.
      */
     private static void fromMeasure(Workspace workspace, ObjectFile object, List<String> specs, List<String> skipped,
                                     PrintStream log) throws Exception {
@@ -693,6 +796,7 @@ final class LinkedObjects {
         object.places.sort(Comparator.comparing((Place p) -> p.time));
         object.visits.sort(Comparator.comparing((Visit v) -> v.timeMillis == null ? Long.MAX_VALUE : v.timeMillis)
                 .thenComparing(v -> v.session == null ? "" : v.session));
+        recordOrbitMotions(workspace, object, log);
         write(workspace, object);
         log.println(name + ": saved " + saved.size() + " recovered place" + (saved.size() == 1 ? "" : "s") + " in " + session);
         return saved.size();
@@ -733,7 +837,7 @@ final class LinkedObjects {
         return v;
     }
 
-    /** Computes mid-visit sky place and motion rate from the recovered path frames through the session's WCS. */
+    /** Computes mid-visit sky place and motion rate (none when the path's ends give none) from the recovered path frames through the session's WCS. */
     private static boolean populateSkyFromPath(Visit v, String session, List<Board.StackFrame> path, File base) {
         if (path == null || path.isEmpty()) return false;
         try {
@@ -750,7 +854,7 @@ final class LinkedObjects {
             long firstMs = frameMidpointMillis(files, folder, first.frame);
             long lastMs = frameMidpointMillis(files, folder, last.frame);
             if (midMs <= 0) return false;
-            double raRate = 0, decRate = 0;
+            Double raRate = null, decRate = null;
             double hours = (lastMs - firstMs) / 3_600_000.0;
             var a = wcs.pixelToSky(first.x, first.y);
             var b = wcs.pixelToSky(last.x, last.y);
@@ -783,7 +887,7 @@ final class LinkedObjects {
         return 0L;
     }
 
-    /** Fallback mid-visit sky place and motion rate computed directly from the visit's reduced places. */
+    /** Fallback mid-visit sky place and motion rate (none for a single place) computed directly from the visit's reduced places. */
     private static void populateSkyFromPlaces(Visit v, List<Place> places) {
         if (places == null || places.isEmpty()) return;
         List<Place> ordered = places.stream().filter(p -> p.time != null)
@@ -793,7 +897,8 @@ final class LinkedObjects {
         long firstMs = Instant.parse(first.time).toEpochMilli();
         long midMs = Instant.parse(mid.time).toEpochMilli();
         long lastMs = Instant.parse(last.time).toEpochMilli();
-        double raRate = 0, decRate = 0;
+        // A single place shows no motion: the object's orbit gives it (recordOrbitMotions).
+        Double raRate = null, decRate = null;
         double hours = (lastMs - firstMs) / 3_600_000.0;
         if (hours > 0) {
             double dRa = last.raDegrees - first.raDegrees;

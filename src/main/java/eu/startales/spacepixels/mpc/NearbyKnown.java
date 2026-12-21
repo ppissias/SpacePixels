@@ -22,8 +22,16 @@ public final class NearbyKnown {
     /** Rate tolerance: an absolute floor in arcseconds per hour and a fraction of the known object's speed. */
     public static final double MIN_RATE_TOLERANCE = 5, RATE_FRACTION = 0.25;
 
-    /** A finding's place and motion at one time: degrees, and arcseconds per hour (RA scaled by cos Dec). */
-    public record Place(double ra, double dec, double raRateArcsecPerHour, double decRateArcsecPerHour) { }
+    /**
+     * A finding's place and motion at one time: degrees, and arcseconds per hour (RA scaled by cos Dec); NaN rates when
+     * its motion is not known.
+     */
+    public record Place(double ra, double dec, double raRateArcsecPerHour, double decRateArcsecPerHour) {
+        /** Whether the motion is known, so that it can be compared. */
+        public boolean motionKnown() {
+            return Double.isFinite(raRateArcsecPerHour) && Double.isFinite(decRateArcsecPerHour);
+        }
+    }
 
     /**
      * A known object near the finding: its name and magnitude, its distance, its rate difference, whether the motion
@@ -34,6 +42,11 @@ public final class NearbyKnown {
                         String nearerFinding, Double nearerOffsetArcsec) {
         Match withNearer(String finding, double offset) {
             return new Match(name, magnitude, offsetArcsec, rateDifferenceArcsecPerHour, motionAgrees, finding, offset);
+        }
+
+        /** Whether the motions could be compared: false when the finding's is not known, and it may then be this object. */
+        public boolean motionCompared() {
+            return Double.isFinite(rateDifferenceArcsecPerHour);
         }
     }
 
@@ -101,7 +114,10 @@ public final class NearbyKnown {
         return known;
     }
 
-    /** The known objects within {@value #RADIUS_ARCSEC}″ of the place, nearest first. */
+    /**
+     * The known objects within {@value #RADIUS_ARCSEC}″ of the place, nearest first. Where the place's motion is not
+     * known their rate difference is NaN ({@link Match#motionCompared}).
+     */
     public static List<Match> near(Place place, List<SolarSystemClient.Known> known) {
         var matches = new ArrayList<Match>();
         if (place == null) return matches;

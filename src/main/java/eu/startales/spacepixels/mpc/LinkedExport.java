@@ -9,6 +9,7 @@ package eu.startales.spacepixels.mpc;
 
 import eu.startales.spacepixels.fits.ObservingSite;
 
+import java.io.File;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
@@ -48,7 +49,7 @@ public final class LinkedExport {
         }
 
         /** Whether this night goes into a file with others: not marked submitted, and exportable. */
-        boolean sendable() {
+        public boolean sendable() {
             return !submitted() && exportBlock() == null;
         }
 
@@ -94,6 +95,32 @@ public final class LinkedExport {
 
     private static boolean known(ReportedObjects.ReportedObject object) {
         return ReportedObjects.KNOWN.equals(object.status()) && object.names().size() == 1;
+    }
+
+    /**
+     * Whether the object goes to the MPC as a new one: Known on none of its nights, and without a designation from the
+     * MPC. Its nights should then have been checked against the known objects and the Isolated Tracklet File.
+     */
+    public static boolean goesAsNew(Night own, List<Night> others) {
+        return designation(own, others) == null && !ReportedObjects.KNOWN.equals(own.object().status())
+                && others.stream().noneMatch(n -> ReportedObjects.KNOWN.equals(n.object().status()));
+    }
+
+    /**
+     * What an export should say about the checks of a night of an object that goes to the MPC as a new one
+     * ({@link #goesAsNew}), for the window and the command line: a detected night that Identify all or the ITF check has
+     * not covered ({@link IdentificationChecks#problems}), or a night found along the orbit without an ITF check
+     * ({@link ItfPlaceCheck#exportWarning}; without a known-object check it is not exported at all). {@code label}
+     * names the night's object; {@code read} keeps the reports' checks read so far.
+     */
+    public static List<String> checkWarnings(String label, Night night, Map<File, IdentificationChecks.Checks> read) {
+        File folder = night.night().report().folder();
+        if (!folder.getName().startsWith(RecoveryReport.PREFIX)) {
+            return IdentificationChecks.problems(read.computeIfAbsent(folder, IdentificationChecks::load), label, night.object().id());
+        }
+        RecoveryReport.Info recovery = RecoveryReport.load(folder);
+        String warning = recovery == null ? null : ItfPlaceCheck.exportWarning(label, recovery.itf());
+        return warning == null ? List.of() : List.of(warning);
     }
 
     /** Why the other nights cannot share one observatory code with {@code site}; null when they can. */

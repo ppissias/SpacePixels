@@ -229,7 +229,27 @@ public class EvidenceAssemblyTest {
         String itf = lines.get(1);
         assertTrue(itf, itf.contains("itf.txt.gz; radius 30″ same-night, ±15 d nearby, no magnitude limit"));
         assertTrue(itf, itf.contains("checked 11 Dec 2026, snapshot 2026-12-11 19:27 UTC"));
-        assertTrue(itf, itf.contains("no tracklet on its detected nights matches it"));
+        assertTrue(itf, itf.contains("no tracklet on its nights matches it; not checked on 2024-11-03."));
+
+        // The night found along the orbit counts like the detected one once it is checked.
+        var check = new ItfPlaceCheck();
+        check.checkedUtc = "2026-12-18T10:00:00Z";
+        check.snapshotUtc = "2026-12-18T09:00:00Z";
+        check.nearbyDays = 15;
+        itf = itfLine(report, obj, check);
+        assertTrue(itf, itf.contains("checked 11 Dec 2026 – 18 Dec 2026, snapshot 2026-12-18 09:00 UTC"));
+        assertTrue(itf, itf.endsWith("no tracklet on its nights matches it."));
+        var match = new IdentificationChecks.ItfMatchRecord();
+        match.tracklet = new IdentificationChecks.ItfTrackletRecord();
+        match.tracklet.trackletId = "Trk0004";
+        check.sameNight.add(match);
+        itf = itfLine(report, obj, check);
+        assertTrue(itf, itf.contains("matching tracklets Trk0004 on 2024-11-03."));
+    }
+
+    private static String itfLine(File report, EvidencePack.ObjectEvidence object, ItfPlaceCheck check) {
+        return EvidenceAssembly.knownObjectChecks("A11", object, List.of(new EvidenceAssembly.DetectedCheck("sess1", report, "FM1")),
+                List.of(new EvidenceAssembly.FoundCheck("sess2", true, "2026-12-11T20:13:18Z", List.of(), List.of(), check))).get(1);
     }
 
     /** Detection settings are collected once per detected session, skipping recovery reports. */

@@ -89,11 +89,14 @@ final class Help {
                       objects found to the session's predictions. Run it again later: newly designated objects are found.
                       Each run is recorded beside the report, so export can tell an object that was never checked.
                       With --report recovery_<time> (a night kept in the Follow-up planner), checks the known objects
-                      within 1' of the find instead, as its Search a session tab does, for the export.
+                      within 1' of the find instead, and the MPC Isolated Tracklet File for its night, as its Search a
+                      session tab does, for the export.
                       With --object <name> (a linked object in objects/<name>.object.json), checks the known objects
-                      within 1' (no magnitude limit) of each confirmed recovered visit and records the results in the
-                      object file for export, skipping visits that already have a completed clean check unless --again
-                      is given.""";
+                      within 1' (no magnitude limit) of each confirmed recovered visit, and the MPC Isolated Tracklet
+                      File for its night, and records the results in the object file for export, skipping visits that
+                      already have a completed clean check unless --again is given. A visit measured at a single place
+                      is compared with the motion of the object's orbit there. The tracklet file is downloaded when
+                      SpacePixels has no copy.""";
             case "offsets": return """
                     offsets [<session>...] [--report <detections folder>] [--sub-stacks] [--workspace <folder>]
                       How far the positions SpacePixels measures for known asteroids lie from JPL Horizons (O - C): for
@@ -104,11 +107,16 @@ final class Help {
                       --sub-stacks also measures each known track, and a known faint mover without saved sub-stacks,
                       in 3 sub-stacks along its motion (this reads the frames, one at a time). Writes nothing.""";
             case "itf": return """
-                    itf [<session>...] [--report <detections folder>] [--refresh] [--workspace <folder>]
+                    itf [<session>...] [--report <detections or recovery folder>] [--object <name>] [--again] [--refresh]
+                        [--workspace <folder>]
                       Looks up every object of the sessions' reports in the MPC Isolated Tracklet File, in one scan:
                       tracklets of the same night and of nights up to 15 days away, with offset, rate and direction
                       differences. Uses SpacePixels' cached copy, downloading it when missing or with --refresh.
-                      The check is recorded beside each report, as identify is.""";
+                      The check is recorded beside each report, as identify is.
+                      With --report recovery_<time> or --object <name>, looks up the recovered night or the linked
+                      object's confirmed recovered visits instead, as identify does with its known-object check, and
+                      records the results there; --object skips visits already checked unless --again or --refresh.
+                      A tracklet of the same night that matches keeps the visit out of 'export'.""";
             case "link": return """
                     link [<session>...] [--max-days <d>] [--max-rms <arcsec>] [--control <session>] [--all-pairs]
                          [--workspace <folder>]
@@ -185,8 +193,9 @@ final class Help {
                       object's nights go into one tracklet under the earliest night's ID, as the MPC asks.
                       --object: a linked object (see 'object'), its nights as one object, with its recovered visits that
                       have a confirmed recovery verdict, at least two clear sub-stack centroids of signal-to-noise 5 or
-                      more from the same site, and a completed known-object check ('identify --object <name>') with no
-                      agreeing unrelated known object; the others are listed as left out. Several objects
+                      more from the same site, a completed known-object check ('identify --object <name>') with no
+                      agreeing unrelated known object, and no matching tracklet of that night in the MPC Isolated
+                      Tracklet File; the others are listed as left out. Several objects
                       (--object A,B,C) go into one file, each its own tracklet.
                       Each observation gets its Gaia G magnitude, measured on the frames it came from and calibrated on
                       the Gaia stars of those frames (fainter ones to G 20 are fetched when the saved catalogue has too

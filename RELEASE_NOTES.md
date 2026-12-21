@@ -7,6 +7,7 @@
   - [Fixed-camera and all-sky transients](#fixed-camera-and-all-sky-transients)
   - [Window and command line](#window-and-command-line)
   - [Asking your own AI agent](#asking-your-own-ai-agent)
+  - [Checks before reporting to the MPC](#checks-before-reporting-to-the-mpc)
   - [Import and preparation fix](#import-and-preparation-fix)
   - [Library versions](#library-versions)
 - [2026.12-02](#202612-02)
@@ -115,6 +116,13 @@ Adds a separate fixed-camera (tripod/all-sky) transients mode for sequences from
 - **For agents.** A new CLI.md section says which commands only read and which change the session, the workspace or your settings, which go online, and how an agent shows results on a board.
 - **Documentation with the application.** The installer (`app/docs`) and the archives (`docs`) now include the manual, CLI.md, API.md, the release notes and JTransient's ALGORITHM.md as Markdown; links to the pictures and to other files point to GitHub at the release's tag.
 - **Links to the documentation.** The window's links to the manual open it at the installed version's tag on GitHub instead of the latest development version.
+
+### Checks before reporting to the MPC
+
+- **Recovered nights are checked against the MPC's Isolated Tracklet File.** Until now only detected objects were. After **Keep as a recovered night…**, and with **Check known objects and ITF** (formerly **Check known objects**), a find along an orbit is also looked up among the tracklets others have reported; `identify --object` and `identify --report recovery_<time>` do the same, and `itf --object` and `itf --report recovery_<time>` make only this check. A matching tracklet of the same night keeps the night out of the MPC file. A night that was not checked is exported with a warning. The evidence pack's ITF line now covers every night and names those not checked. [Searching a later session](MANUAL.md#searching-a-later-session) · [identify](CLI.md#identify)
+- **Known objects are found near a place measured once.** A visit measured at one place (`object --measure`, or one click on a board) was recorded as not moving, so its known-object check could not recognise a known object at the same place. It now has the motion of the object's orbit there, and `identify --object` corrects older object files and checks those visits again. Run it before you export an object with such visits.
+- **The window says what was not checked.** The notes above the MPC file in **Asteroids & Comets** name an object that goes to the MPC as a new one but that **Identify all…** or **Check MPC ITF…** has not covered, on this night and every linked night, as `export` already did.
+- **Linked nights.** The table has an **MPC ITF** column, and a recovered night can be checked from there later.
 
 ### Import and preparation fix
 

@@ -11,6 +11,7 @@ import eu.startales.spacepixels.mpc.GaiaMagnitudes;
 import eu.startales.spacepixels.mpc.ExportMagnitudes;
 import eu.startales.spacepixels.mpc.FaintMoverSubStacks;
 import eu.startales.spacepixels.mpc.IdentificationChecks;
+import eu.startales.spacepixels.mpc.ItfPlaceCheck;
 import eu.startales.spacepixels.mpc.LinkedExport;
 import eu.startales.spacepixels.mpc.MpcContextFile;
 import eu.startales.spacepixels.mpc.MpcExport;
@@ -213,12 +214,11 @@ final class StampSteps {
             }
         }
         // An object going to the MPC as a new one should have been checked against the known objects and the ITF.
+        Map<File, IdentificationChecks.Checks> checksRead = new HashMap<>();
         for (int i = 0; i < nights.size(); i++) {
             var night = nights.get(i);
-            List<LinkedExport.Night> scope = oneObject ? nights : List.of(night);
-            boolean named = scope.stream().anyMatch(n -> ReportedObjects.KNOWN.equals(n.object().status()))
-                    || LinkedExport.designation(night, scope.stream().filter(n -> n != night).toList()) != null;
-            if (!named) problems.addAll(IdentificationChecks.problems(night.night().report().folder(), keys.get(i), night.object().id()));
+            List<LinkedExport.Night> others = oneObject ? nights.stream().filter(n -> n != night).toList() : List.of();
+            if (LinkedExport.goesAsNew(night, others)) problems.addAll(LinkedExport.checkWarnings(keys.get(i), night, checksRead));
         }
         Map<String, LinkedObjects.Visit> visitByKey = new LinkedHashMap<>();
         Map<String, LinkedObjects.Visit> visitBySession = new LinkedHashMap<>();
@@ -279,6 +279,8 @@ final class StampSteps {
         for (var night : nights) for (MpcObservation o : night.chosen()) times.add(o.midpointMillis() / 1000);
         var ordered = new ArrayList<>(places);
         ordered.sort(java.util.Comparator.comparing((LinkedObjects.Place p) -> p.stack));
+        // The visits whose places go in, for the warning when one was not checked against the ITF.
+        var visitsIn = new java.util.LinkedHashSet<LinkedObjects.Visit>();
         for (LinkedObjects.Place p : ordered) {
             String why = reasons.get(p);
             MpcObservation observation = why == null ? p.observation() : null;
@@ -297,8 +299,16 @@ final class StampSteps {
                 continue;
             }
             extra.add(observation);
+            LinkedObjects.Visit visit = visitByKey.get(LinkedObjects.visitKey(p.session, p.from));
+            visitsIn.add(visit == null ? visitBySession.get(p.session) : visit);
             sessionOf.put(observation, p.session);
             sources.put(observation, new EvidenceAssembly.ObservationSource(p.snr, p.stack ? null : 1, List.of()));
+        }
+        if (LinkedExport.goesAsNew(nights.getFirst(), nights.subList(1, nights.size()))) {
+            for (LinkedObjects.Visit v : visitsIn) {
+                String warning = ItfPlaceCheck.exportWarning(v.session, v.itf);
+                if (warning != null) problems.add(warning);
+            }
         }
         List<LinkedExport.Tracklet> exported = new ArrayList<>();
         if (oneObject) {

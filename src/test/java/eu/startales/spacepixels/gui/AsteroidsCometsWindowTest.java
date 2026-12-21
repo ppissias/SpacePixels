@@ -213,6 +213,16 @@ public class AsteroidsCometsWindowTest {
             waitFor("the missing submitter", () -> onEdt(psv::getText).isEmpty());
             assertFalse(onEdt(() -> button(window, "Test with the MPC…").isEnabled()));
             onEdt(() -> { submitter.setText("A. Tester"); return null; });
+            // An object that goes to the MPC as a new one is named while no check has covered it; a Known one is not.
+            waitFor("the file again", () -> onEdt(psv::getText).contains("649341 |"));
+            assertFalse(onEdt(problems::getText), onEdt(problems::getText).contains("has not been run on it"));
+            onEdt(() -> { objects.setValueAt(true, 1, 0); return null; });
+            waitFor("both objects in the file", () -> onEdt(problems::getText).startsWith("Ready: 2 objects"));
+            String unchecked = onEdt(problems::getText);
+            assertTrue(unchecked, unchecked.contains("FM1: identify has not been run on it"));
+            assertTrue(unchecked, unchecked.contains("FM1: itf has not been run on it"));
+            assertFalse(unchecked, unchecked.contains("T1: "));
+            onEdt(() -> { objects.setValueAt(false, 1, 0); return null; });
 
             // The e-mail detail is kept with the other details, never in the file.
             JTextField email = onEdt(() -> emailField(window));

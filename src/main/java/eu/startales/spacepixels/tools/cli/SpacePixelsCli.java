@@ -262,6 +262,16 @@ public final class SpacePixelsCli {
             case "itf": {
                 document.put("workspace", workspace.root().getPath());
                 document.put("site", workspace.siteLabel());
+                String objectName = a.option("object");
+                if (objectName != null) {
+                    if (!a.positional.isEmpty() || a.option("report") != null) {
+                        throw new CliException(CliException.INVALID_INPUT,
+                                "itf --object checks a linked object's recovered visits: do not combine it with session names or --report.");
+                    }
+                    document.putAll(ObjectSteps.itfObject(workspace, objectName, ObjectSteps.CACHED_ITF, a.flag("refresh"),
+                            a.flag("again"), java.time.Instant.now(), log));
+                    return CliException.OK;
+                }
                 document.putAll(ObjectSteps.itf(workspace, workspace.sessions(a.positional), a.option("report"), a.flag("refresh"), log));
                 return CliException.OK;
             }

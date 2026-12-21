@@ -179,6 +179,43 @@ public class RecoveryReportTest {
         assertFalse(RecoveryReport.sameName("(1) Ceres", "(2) Pallas"));
     }
 
+    /**
+     * The ITF check is kept with the find: none is a warning, a matching tracklet of that night keeps the night out of
+     * the export, and it survives a later known-object check.
+     */
+    @Test public void theItfCheckIsKeptWithTheFind() throws Exception {
+        var f = found();
+        File folder = RecoveryReport.write(f.session(), f.path(), "T7", f.result(), subStacks(f.result(), f.files(), 7, 6, 3), Instant.now());
+        var observer = new eu.startales.spacepixels.solarsystem.SolarSystemQuery.Observer("500", null, "test");
+        var check = RecoveryReport.knownCheck(folder, observer);
+        var none = new eu.startales.spacepixels.solarsystem.SolarSystemObjects();
+        none.source = "test";
+        var info = RecoveryReport.recordKnown(folder, check, none, List.of(), Instant.now());
+        assertNull(info.itf());
+        assertNull("not checked: exported with a warning", info.exportBlock());
+        assertTrue(ItfPlaceCheck.words(info.itf()).contains("has not been checked"));
+        var night = night(folder);
+        assertTrue(LinkedExport.goesAsNew(night, List.of()));
+        var warnings = LinkedExport.checkWarnings("T7 on 11 Apr", night, new java.util.HashMap<>());
+        assertEquals(1, warnings.size());
+        assertTrue(warnings.toString(), warnings.getFirst().startsWith("T7 on 11 Apr: the find has not been checked"));
+
+        var p = check.place();
+        Instant at = Instant.ofEpochMilli(check.timeMillis());
+        var empty = eu.startales.spacepixels.testsupport.ItfFixture.archive(temporary.newFile("none.gz").toPath());
+        info = RecoveryReport.checkItf(folder, empty, Instant.parse("2026-04-20T00:00:00Z"), null);
+        assertEquals("2026-04-20T00:00:00Z", info.itf().checkedUtc);
+        assertNull(info.exportBlock());
+        assertEquals(List.of(), LinkedExport.checkWarnings("T7", night, new java.util.HashMap<>()));
+
+        var one = eu.startales.spacepixels.testsupport.ItfFixture.archive(temporary.newFile("one.gz").toPath(),
+                eu.startales.spacepixels.testsupport.ItfFixture.tracklet("Trk0003", at, p.ra(), p.dec(), p.raRateArcsecPerHour(), p.decRateArcsecPerHour()));
+        RecoveryReport.checkItf(folder, one, Instant.now(), null);
+        info = RecoveryReport.recordKnown(folder, check, none, List.of(), Instant.now());
+        assertTrue(info.exportBlock(), info.exportBlock().contains("W84 Trk0003"));
+        assertTrue(ItfPlaceCheck.shortWords(info.itf()), ItfPlaceCheck.shortWords(info.itf()).startsWith("Match: W84 Trk0003 (ITF "));
+    }
+
     /** A known object {@code eastArcsec} east of the find at its time, moving at {@code direction} times the find's rates. */
     private static eu.startales.spacepixels.solarsystem.SolarSystemObjects.Body body(String name, RecoveryReport.KnownCheck check,
                                                                                     double eastArcsec, double northArcsec, double direction) {

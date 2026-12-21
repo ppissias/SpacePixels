@@ -15,7 +15,6 @@ A request is a proposal until the maintainer decides on it. A settled choice is 
 | [F38](#f38-agent-board-the-agent-shows-results-and-the-user-reviews-them) | Agent board: the agent shows results and the user reviews them | Steps 1–2 and Board drill-down into HTML report & standalone Asteroids & Comets implemented (2026-12-09); later steps deferred |
 | [F40](#f40-sessions-with-changing-transparency-and-seeing) | Sessions with changing transparency and seeing | Report & Asteroids & Comets frame evening-out implemented (2026-12-07); main-window blink, cloudy tracks, seeing-adaptive mask and main-window chip remain |
 | [F45](#f45-faster-and-more-resilient-solar-system-predictions) | Faster and more resilient solar-system predictions | Stage 1 and within-session Horizons reuse implemented (2026-12-03, 2026-12-05); stages 2–4 remain |
-| [F58](#f58-mpc-itf-check-for-recovered-and-added-nights) | MPC ITF check for recovered and added nights | Investigated and all decisions made (2026-12-18); ready to implement |
 | [F59](#f59-live-image-view-during-fixed-camera-transients-analysis) | Live image view during fixed-camera transients analysis | Proposed (2026-12-20); the first GUI version shows normal progress only |
 | [F60](#f60-fixed-camera-analysis-follow-ups) | Fixed-camera analysis: follow-ups | Open follow-ups recorded when F23 closed (2026-12-20) |
 
@@ -258,61 +257,6 @@ The saved Gaia star model (`SkyCatalogue.Star`) still contains source identity, 
 - Whether SkyBoT fallback is automatic (recorded in `problems` and `fetchSteps`) or opt-in policy, and whether a "SkyBoT first" fast mode is wanted.
 - Time and sky-separation thresholds for grouping sessions into one field search.
 - For Stage 4: MPC vs JPL elements, and the epoch gap beyond which local predictions defer to SkyBoT and JPL.
-
-## F58. MPC ITF check for recovered and added nights
-
-**Request (2026-12-18).** A final pre-submission check of a multi-night object showed that only the nights found by detection had been compared with the MPC's Isolated Tracklet File (ITF). The nights added by recovery, by a board click or by `object --measure` never were. On agreeing to the approach: "We should check also the asteroids and comets window and how the recovery is managed, there. considering our design principles I assume we would not have a different approach there, but lets check. We should also give the possibility to run this ITF check also for the recovered object. It is a fast check in any case."
-
-**Decision (made, 2026-12-18):** "a missing ITF check should be a warning to the user and mentioned in the evidence pack. I propose the motion recorded with the visit. I propose to run as one action, because it is a fast check."
-- A missing ITF check on an added night is a **warning**, not an export block, and the evidence pack names the night as not checked. A same-night match still blocks, as an agreeing known object does.
-- The query uses the **motion recorded with the visit**. See the second decision point below for visits whose recorded motion is zero.
-- The known-object check and the ITF check run as **one action**.
-
-**The gap.** An object's nights come from two places:
-- **Detected nights:** objects in a session's `detections_<time>` report. `itf` (and **Check MPC ITF** in Asteroids & Comets) checks them and records the result in the report's `identification_checks.json`.
-- **Added nights:** these are visits in `objects/<name>.object.json`, used only by the command line (`recover --save`, `object --board`, `object --measure`). They are also `recovery_<time>` reports, kept in the Follow-up planner's **Search a session** tab in the GUI and linked to the object's other nights. Both get a known-object check: `identify --object` and `identify --report recovery_<time>` from the command line, and **Check known objects** in the GUI, which runs by itself after **Keep**. Neither gets an ITF check, in the CLI or in the GUI.
-
-**Consequences.** An object could be reported as new while another observer's unlinked tracklet of the same night is already in the ITF. The MPC would probably link the two, but the report, credit and designation can become muddled. The risk is highest when an object is recovered in *another* program's or observer's frames, the usual archival case.
-
-**Investigation (2026-12-18).**
-1. **`itf --report recovery_<time>` is not supported.** `WorkspaceSession.reports()` lists only `detections_*` folders, so `itf` rejects a recovery report ("No report …").
-2. **What a recovery report holds.** `report-data.json` → `recovery.place` has the time, sky position and motion (`RecoveryReport.place`: first and last frames on the path, at least 3 frames). The known-object result sits beside it (`knownObjectsChecked`, `knownCheckedUtc`, `knownProblems`, `knownNearby`). An ITF result fits there in the same way.
-3. **What an object-file visit holds.** `LinkedObjects.Visit` has `timeMillis`, sky position, `raRateArcsecPerHour`/`decRateArcsecPerHour`, site and the known-object fields. `recover --save` and board visits with a path take the motion from the path's first and last frames (`populateSkyFromPath`). Otherwise it comes from the first and last places (`populateSkyFromPlaces`).
-4. **Zero recorded motion (a problem, and it already affects the known-object check).** A visit with a **single place** gets a motion of **0″/h**. This covers every `object --measure` visit (one frame per session) and a board visit with one click and no path. With zero motion:
-   - **ITF:** a real tracklet moving ~28″/h fails the same-night speed test (tolerance max(5″/h, 25 % of the speed), `MpcItfCatalog.matchFinding`), so the check would wrongly come back clean.
-   - **Known objects, already today:** a known asteroid at exactly the same place is classed as "motion differs", not "agrees" (`NearbyKnown.near`). So `identify --object` cannot block the export of a measured visit that is really a known object. It is only listed as "Nearby".
-5. **Export warnings differ between the CLI and the GUI (existing).** CLI `export` warns when a detected object going to the MPC as new has no identify or ITF check (`StampSteps` → `IdentificationChecks.problems`). The window's export (`refreshExport` / `exportNights`) does not call this, so the GUI never shows that warning. The export rule for added nights is already shared: `RecoveryReport.exportBlock` is used by object visits and recovery reports, and by the CLI and GUI exports through `LinkedExport`.
-6. **The evidence pack has one shared path.** The CLI (`EvidenceSteps`) and the GUI (`ReportEvidence`) both pass added nights to `EvidenceAssembly.knownObjectChecks` as `FoundCheck`, which carries no ITF fields. The "not checked on …" wording is therefore one change, in one place.
-7. **The ITF file.** The ~130 MB `itf.txt.gz` is cached under the user's home folder. The GUI asks before downloading or updating it, and `itf` downloads it when it is missing or with `--refresh`. Searching the cached file for one object's four added nights took well under a minute.
-
-**Proposed design (from the investigation).**
-1. **Shared core (`mpc`).** An ITF check of one recovered place: time, position and motion → `MpcItfCatalog.search` with the `itf` rules → a result with date, ITF snapshot and same-night matches (nearby nights kept for display). It is recorded in `recovery.itf…` fields of a recovery report and in new `itf…` fields of an object-file visit. Older files without the fields read as "not checked".
-2. **Export rule.** `RecoveryReport.exportBlock` gains: a same-night ITF match **blocks**. A missing or incomplete ITF check gives a **warning** in both exports, from one shared function used by CLI `export` and the window's export. That shared function also brings the existing detected-night warning (point 5) to the GUI.
-3. **One action.**
-   - **GUI:** **Check known objects** (after **Keep** and on the button) also runs the ITF check. If the ITF file is missing or old, it asks as **Check MPC ITF** does. Declining leaves the night "ITF not checked", which is a warning, not a block. The button could be renamed **Check known objects and ITF**.
-   - **Command line:** `identify --object <name>` and `identify --report recovery_<time>` also run the ITF check on the same visits, downloading the file when missing. `itf --object <name>` and `itf --report recovery_<time>` re-run only the ITF check (for example after `--refresh`), with `--again` as in `identify --object`.
-4. **Asteroids & Comets.** The linked-nights table shows each added night's ITF status (checked with snapshot, match, not checked).
-5. **Evidence pack.** `FoundCheck` gains the ITF result. The ITF line then covers every night of the pack, naming matches and "not checked on …", and drops "on its detected nights". `REPRODUCE.txt` needs no new command when `identify --object` runs both.
-6. **Documentation.** `CLI.md`, the manual's Follow-up planner and evidence sections, and `REPRODUCE.txt` wording.
-
-**Decision (made, 2026-12-18), on the investigation's points:** "I agree with all points."
-- **Zero recorded motion (point 4).** When a visit has a single place, `object --measure` and `object --board` record the **object's orbit motion** at that time (marked `motionFrom: "orbit"`) instead of 0. This keeps the rule "motion recorded with the visit" and fixes the known-object check too. Only when no orbit exists is the motion recorded as unknown: the ITF check then matches by position only (the 20″ rule `itf` already uses for tracklets without a rate), and the known-object check lists a nearby known object as a possible match instead of "motion differs". Existing object files with zero-motion single-place visits are corrected on the next `identify --object`, or need `--again`.
-- **Command line "one action".** `identify --object <name>` and `identify --report recovery_<time>` also run the ITF check for added nights, mirroring the GUI. `itf --object` and `itf --report recovery_<time>` re-run the ITF check alone.
-- **GUI export warning for detected nights (point 5).** The window's export also warns about a missing known-object or ITF check on detected nights. This is fixed together with the added-night warning, in the same shared function.
-
-**Verification.** Unit tests (extend `RecoveryReportTest`, `RecoveryCliTest`, `MpcItfCatalogTest`, `IdentificationChecksTest`, `EvidenceAssemblyTest`, `EvidenceStepsTest`, `SessionSearchPanelTest`):
-- recording into recovery reports and visits;
-- a zero-motion visit now matching a moving tracklet and a known object;
-- the warning/block rules in both exports;
-- the evidence wording.
-
-Then:
-- a CLI run on a linked object with recovered, clicked and measured visits;
-- a GUI check of **Keep** → known + ITF, the download prompt and the linked-nights table;
-- an evidence-pack rebuild whose ADES is byte-identical, with only the ITF wording changed.
-
-No detection regression is needed, because detection is not touched.
-
 
 ## F59. Live image view during fixed-camera transients analysis
 

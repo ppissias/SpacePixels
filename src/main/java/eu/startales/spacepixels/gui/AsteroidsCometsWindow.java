@@ -32,6 +32,7 @@ import eu.startales.spacepixels.mpc.AstrometricReduction;
 import eu.startales.spacepixels.mpc.FaintMoverReviewAssets;
 import eu.startales.spacepixels.mpc.FindOrb;
 import eu.startales.spacepixels.mpc.IdentificationChecks;
+import eu.startales.spacepixels.mpc.ItfPlaceCheck;
 import eu.startales.spacepixels.mpc.KnownObjectIdentification;
 import eu.startales.spacepixels.mpc.LightCurve;
 import eu.startales.spacepixels.mpc.LinkedExport;
@@ -144,7 +145,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
     private final JProgressBar identifyProgressBar = new JProgressBar();
     private JPanel objectsRootPanel;
     /** The running Identify all or MPC ITF check, while its button reads Cancel; null otherwise. EDT only. */
-    private SwingWorker<?, ?> identifyWorker, itfWorker;
+    private SwingWorker<?, ?> identifyWorker, itfWorker, recoveryCheckWorker;
     /** The running light-curve and sub-stack measurements, while their Cancel buttons are shown; null otherwise. EDT only. */
     private SwingWorker<?, ?> curveWorker, subStackWorker;
     /** Object IDs currently being measured by {@link #curveWorker} and {@link #subStackWorker}. EDT only. */
@@ -2883,6 +2884,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         Map<MpcObservation, List<MpcObservation>> measuredWith = new HashMap<>();
         Map<MpcObservation, String> sessionOf = new HashMap<>();
         Map<String, File> preparedOf = new HashMap<>();
+        Map<File, IdentificationChecks.Checks> checksRead = new HashMap<>();
         for (int i = 0; i < report.objects().size(); i++) {
             var object = report.objects().get(i);
             if (!Boolean.TRUE.equals(exported.get(object.id()))) continue;
@@ -2896,6 +2898,14 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                 sessionOf.put(o, session);
                 preparedOf.putIfAbsent(session, folder.getAbsoluteFile().getParentFile());
             });
+            if (LinkedExport.goesAsNew(nights.own(), nights.others())) {
+                notes.addAll(LinkedExport.checkWarnings(object.id(), nights.own(), checksRead));
+                if (!thisNightOnly.contains(object.id())) {
+                    for (LinkedExport.Night n : nights.others()) {
+                        if (n.sendable()) notes.addAll(LinkedExport.checkWarnings(object.id() + " on " + n.name(), n, checksRead));
+                    }
+                }
+            }
             var inFile = LinkedExport.tracklet(object.id(), nights.own(), nights.own().chosen(), nights.others(),
                     thisNightOnly.contains(object.id()));
             notes.addAll(inFile.notes());
@@ -4310,7 +4320,9 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                     knownBodiesFetched, nearbySnapshot);
             return null;
         }, problem -> {
-            if (problem != null) {
+            if (problem == null) {
+                refreshExport();
+            } else {
                 eu.startales.spacepixels.util.DebugOutput.println("The Identify all result was not saved beside the report: " + problem);
                 compareLabel.setHtml(escape("The Identify all result was not saved beside the report (" + problem
                         + "): it lasts until this window closes."));
@@ -4326,9 +4338,16 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         var problemsCopy = List.copyOf(problems);
         writeOnWorker(() -> {
             IdentificationChecks.recordItf(folder, "Check MPC ITF", checkedCopy, problemsCopy, inputs, searchResult, nearbyDays);
+            if (checkedCopy.contains(RecoveryReport.OBJECT_ID) && RecoveryReport.load(folder) != null) {
+                // A night found along an orbit keeps its check beside its known-object check, where the export reads it.
+                RecoveryReport.recordItf(folder, ItfPlaceCheck.of(searchResult.byFinding().get(RecoveryReport.OBJECT_ID),
+                        searchResult.snapshotTime(), Instant.now()));
+            }
             return null;
         }, problem -> {
-            if (problem != null) {
+            if (problem == null) {
+                refreshExport();
+            } else {
                 eu.startales.spacepixels.util.DebugOutput.println("The MPC ITF result was not saved beside the report: " + problem);
                 compareLabel.setHtml(escape("The MPC ITF result was not saved beside the report (" + problem
                         + "): it lasts until this window closes."));
@@ -4461,67 +4480,15 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         IdentificationChecks.CheckInputs capturedInputs = IdentificationChecks.CheckInputs.forItf(
                 report, header, startCorrection, files);
 
-        java.nio.file.Path home = java.nio.file.Path.of(System.getProperty("user.home"));
-        MpcItfCatalog.CacheStatus cache = MpcItfCatalog.cacheStatus(home);
-        boolean shouldDownload;
-        if (!cache.exists()) {
-            Object[] options = {"Download & check", "Cancel"};
-            int choice = JOptionPane.showOptionDialog(this,
-                    "The Minor Planet Center Isolated Tracklet File (ITF) is a public ~130 MB gzipped archive\n"
-                            + "(itf.txt.gz) of all unlinked tracklets submitted worldwide; the MPC has no online\n"
-                            + "cone-search API for it.\n\n"
-                            + "Download and cache it locally at:\n" + cache.file() + "\n\n"
-                            + "Once cached, checking takes a few seconds offline (same night and ±"
-                            + MpcItfCatalog.DEFAULT_NEARBY_DAYS + " days).",
-                    "Download MPC Isolated Tracklet File",
-                    JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE, null, options, options[0]);
-            if (choice != 0) return;
-            shouldDownload = true;
-        } else {
-            String cachedDate = cache.lastModified() == null ? "unknown date"
-                    : cache.lastModified().atZone(ZoneOffset.UTC).toLocalDate().toString();
-            String cachedSize = String.format(Locale.US, "%.1f MB", cache.sizeBytes() / (1024.0 * 1024.0));
-            Object[] options = {"Use cached", "Update & check", "Cancel"};
-            int choice = JOptionPane.showOptionDialog(this,
-                    "Cached MPC Isolated Tracklet File found (" + cachedSize + ", snapshot " + cachedDate + " UTC).\n\n"
-                            + "Use the cached copy (offline, ~2–4 s), or check the MPC for a newer daily snapshot first?",
-                    "Check MPC Isolated Tracklet File",
-                    JOptionPane.YES_NO_CANCEL_OPTION, JOptionPane.QUESTION_MESSAGE, null, options, options[0]);
-            if (choice != 0 && choice != 1) return;
-            shouldDownload = (choice == 1);
-        }
+        ItfCopy.Choice copy = ItfCopy.ask(this, "Cancel");
+        if (copy == ItfCopy.Choice.DECLINED) return;
 
         itfButton.setText("Cancel ITF");
-        compareLabel.setText(shouldDownload ? "Connecting to Minor Planet Center for itf.txt.gz…" : "Scanning cached MPC ITF…");
+        compareLabel.setText(copy == ItfCopy.Choice.DOWNLOAD ? "Connecting to Minor Planet Center for itf.txt.gz…" : "Scanning cached MPC ITF…");
         itfWorker = new SwingWorker<MpcItfCatalog.SearchResult, String>() {
             @Override protected MpcItfCatalog.SearchResult doInBackground() throws Exception {
-                java.nio.file.Path itfFile = cache.file();
-                if (shouldDownload) {
-                    long[] lastUi = {0L};
-                    MpcItfCatalog.DownloadResult dl = MpcItfCatalog.download(home, false, (read, total) -> {
-                        long now = System.nanoTime();
-                        if (now - lastUi[0] >= 150_000_000L || (total > 0 && read >= total)) {
-                            lastUi[0] = now;
-                            if (total > 0) {
-                                int pct = (int) Math.min(100, (read * 100L) / total);
-                                publish(String.format(Locale.US, "Downloading MPC ITF… %.1f / %.1f MB (%d%%)",
-                                        read / (1024.0 * 1024.0), total / (1024.0 * 1024.0), pct));
-                            } else {
-                                publish(String.format(Locale.US, "Downloading MPC ITF… %.1f MB", read / (1024.0 * 1024.0)));
-                            }
-                        }
-                    });
-                    itfFile = dl.file();
-                    publish(dl.updated() ? "MPC ITF downloaded. Scanning tracklets…" : "MPC ITF is already up to date. Scanning tracklets…");
-                }
-                long[] lastScanUi = {0L};
-                return MpcItfCatalog.search(itfFile, queries, MpcItfCatalog.DEFAULT_NEARBY_DAYS, lines -> {
-                    long now = System.nanoTime();
-                    if (now - lastScanUi[0] >= 150_000_000L) {
-                        lastScanUi[0] = now;
-                        publish(String.format(Locale.US, "Scanning MPC ITF… %.1fM lines", lines / 1_000_000.0));
-                    }
-                });
+                java.nio.file.Path itfFile = ItfCopy.get(copy, this::publish);
+                return MpcItfCatalog.search(itfFile, queries, MpcItfCatalog.DEFAULT_NEARBY_DAYS, ItfCopy.scanning(this::publish));
             }
 
             @Override protected void process(List<String> chunks) {
@@ -5110,10 +5077,83 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
 
             @Override public eu.startales.spacepixels.mpc.RecoveryReport.Info checkKnown(File folder) throws Exception {
                 var object = report.objects().stream().filter(o -> o.id().equals(objectId)).findFirst().orElse(null);
-                return eu.startales.spacepixels.mpc.RecoveryReport.checkKnown(folder, settings.getConfig(),
+                var info = eu.startales.spacepixels.mpc.RecoveryReport.checkKnown(folder, settings.getConfig(),
                         object == null || object.names() == null ? List.of() : object.names(), text -> { });
+                SwingUtilities.invokeLater(() -> { if (!closed) refreshExport(); });
+                return info;
+            }
+
+            @Override public SessionSearchPanel.ItfCheck itfCheck() {
+                boolean inPlanner = followUpPlanner != null && followUpPlanner.isShowing();
+                ItfCopy.Choice copy = ItfCopy.askWhenOld(inPlanner ? followUpPlanner : AsteroidsCometsWindow.this, "Skip the ITF check");
+                if (copy == ItfCopy.Choice.DECLINED) return null;
+                return (folder, progress) -> {
+                    var info = RecoveryReport.checkItf(folder, ItfCopy.get(copy, progress), Instant.now(), ItfCopy.scanning(progress));
+                    SwingUtilities.invokeLater(() -> { if (!closed) refreshExport(); });
+                    return info;
+                };
             }
         };
+    }
+
+    /**
+     * Makes the checks of a linked night found along the orbit again, or for the first time when they were skipped in the
+     * planner: the known objects near the find and the MPC's Isolated Tracklet File. Shows what they say when done.
+     */
+    private void checkRecoveredNight(String objectId, File folder) {
+        if (recoveryCheckWorker != null) {
+            JOptionPane.showMessageDialog(this, "A linked night is still being checked.", "Linked nights", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        var keeper = recoveryKeeper(objectId);
+        var itf = keeper.itfCheck();
+        nightsLabel.setHtml(escape("Checking " + folder.getName() + ": asking JPL and SkyBoT about the known objects near the find…"));
+        recoveryCheckWorker = new SwingWorker<String, String>() {
+            @Override protected String doInBackground() throws Exception {
+                List<String> words = new ArrayList<>();
+                try {
+                    words.add(RecoveryReport.knownWords(keeper.checkKnown(folder)));
+                } catch (java.io.IOException failed) {
+                    words.add("The known objects were not checked: " + failed.getMessage());
+                }
+                try {
+                    words.add(ItfPlaceCheck.words(itf == null ? RecoveryReport.load(folder).itf() : itf.check(folder, this::publish).itf()));
+                } catch (java.io.IOException failed) {
+                    words.add("The MPC's Isolated Tracklet File was not checked: " + failed.getMessage());
+                }
+                return String.join("\n\n", words);
+            }
+
+            @Override protected void process(List<String> chunks) {
+                if (!closed) nightsLabel.setHtml(escape("Checking " + folder.getName() + ": " + chunks.getLast()));
+            }
+
+            @Override protected void done() {
+                recoveryCheckWorker = null;
+                if (closed) return;
+                updateNights();
+                if (isCancelled()) return;
+                String words;
+                try {
+                    words = get();
+                } catch (Exception e) {
+                    words = "The night was not checked: " + message(e);
+                }
+                JOptionPane.showMessageDialog(AsteroidsCometsWindow.this, UiStyle.htmlWrappedTo(520, escape(words).replace("\n", "<br>")),
+                        folder.getName(), JOptionPane.INFORMATION_MESSAGE);
+            }
+        };
+        recoveryCheckWorker.execute();
+    }
+
+    /** What a linked night's ITF check found, in a few words: a detected night's from its report, a recovered one's from its own. */
+    static String itfStatus(File folder, String objectId) {
+        RecoveryReport.Info recovery = folder.getName().startsWith(RecoveryReport.PREFIX) ? RecoveryReport.load(folder) : null;
+        if (recovery != null) return ItfPlaceCheck.shortWords(recovery.itf());
+        var checks = IdentificationChecks.load(folder);
+        var check = ItfPlaceCheck.ofReport(checks, objectId);
+        // The last search covered other objects, but an earlier one covered this.
+        return check == null && checks.itf != null && checks.itf.covers(objectId) ? "Checked" : ItfPlaceCheck.shortWords(check);
     }
 
     /** Links or unlinks a visit and refits the selected measurements on a worker. Completion runs on the event thread. */
@@ -5344,7 +5384,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         }
         var fit = orbitVisits.get(objectId);
         long latest = fit == null ? Long.MIN_VALUE : fit.latest(report.sessionStartMillis());
-        var columns = new String[]{"UTC measurement span", "Session / report", "Track", "Identification", "Source", "Used in fit"};
+        var columns = new String[]{"UTC measurement span", "Session / report", "Track", "Identification", "Source", "Used in fit", "MPC ITF"};
         var values = new Object[group.nights().size()][columns.length];
         for (int i = 0; i < group.nights().size(); i++) {
             var night = group.nights().get(i);
@@ -5359,13 +5399,14 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
                     night.object().id(), String.join(" / ", night.object().names()),
                     recovery ? "Targeted recovery · " + source.frames().size() + " frames · " + (subStacks ? "Sub-stacks" : "Whole stack")
                             : night.object().faintMover() ? "Faint mover" : "Detection track",
-                    fit == null ? "Refit required" : used.size() + (used.stream().anyMatch(o -> o.midpointMillis() == latest) ? " · Latest" : "")};
+                    fit == null ? "Refit required" : used.size() + (used.stream().anyMatch(o -> o.midpointMillis() == latest) ? " · Latest" : ""),
+                    itfStatus(source.folder(), night.object().id())};
         }
         JTable table = new JTable(new javax.swing.table.DefaultTableModel(values, columns) {
             @Override public boolean isCellEditable(int row, int column) { return false; }
         });
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        int[] widths = {290, 245, 55, 120, 210, 105};
+        int[] widths = {290, 245, 55, 120, 210, 105, 220};
         table.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
         for (int i = 0; i < widths.length; i++) table.getColumnModel().getColumn(i).setPreferredWidth(UiStyle.space(widths[i]));
         var scroll = new JScrollPane(table);
@@ -5383,10 +5424,10 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
             return;
         }
         table.setRowSelectionInterval(0, 0);
-        Object[] actions = {"Open source", "Unlink this night…", "Close"};
+        Object[] actions = {"Open source", "Check known objects and ITF", "Unlink this night…", "Close"};
         int action = JOptionPane.showOptionDialog(this, content, "Linked nights", JOptionPane.DEFAULT_OPTION,
-                JOptionPane.PLAIN_MESSAGE, null, actions, actions[2]);
-        if (action != 0 && action != 1) return;
+                JOptionPane.PLAIN_MESSAGE, null, actions, actions[3]);
+        if (action < 0 || action > 2) return;
         int row = table.getSelectedRow();
         if (!rowChosen(row, group.nights().size())) {
             // Ctrl-click can clear the table's selection before a button is pressed.
@@ -5398,6 +5439,10 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
         if (action == 0) {
             openStandalone(this, source.folder(), source.objectId(), settings, storage, visualization);
         } else if (action == 1) {
+            if (source.folder().getName().startsWith(RecoveryReport.PREFIX)) checkRecoveredNight(objectId, source.folder());
+            else JOptionPane.showMessageDialog(this, "This night was detected: check it with Identify all and Check MPC ITF in its own window "
+                    + "(Open source).", "Linked nights", JOptionPane.INFORMATION_MESSAGE);
+        } else {
             String remain = group.nights().stream().filter(night -> night != selectedNight)
                     .map(night -> night.name() + " " + night.object().id() + " (" + night.night().report().folder().getName() + ")")
                     .collect(java.util.stream.Collectors.joining(", "));
@@ -5725,7 +5770,7 @@ final class AsteroidsCometsWindow extends JFrame implements SessionViewer {
             }
             if (worker != null) worker.cancel(true);
             worker = null;
-            for (var running : new SwingWorker<?, ?>[]{identifyWorker, itfWorker, curveWorker, subStackWorker, nightsWorker, findOrbWorker, itfTrialWorker, stationWorker, evidenceWorker, evidencePackWorker}) {
+            for (var running : new SwingWorker<?, ?>[]{identifyWorker, itfWorker, curveWorker, subStackWorker, nightsWorker, findOrbWorker, itfTrialWorker, stationWorker, evidenceWorker, evidencePackWorker, recoveryCheckWorker}) {
                 if (running != null) running.cancel(true);
             }
             identifyWorker = itfWorker = curveWorker = subStackWorker = nightsWorker = findOrbWorker = itfTrialWorker = stationWorker = null;

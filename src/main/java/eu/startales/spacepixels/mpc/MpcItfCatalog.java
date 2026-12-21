@@ -92,9 +92,17 @@ public final class MpcItfCatalog {
         void onProgress(long bytesRead, long totalBytes);
     }
 
-    /** One finding to check against the ITF: its mid-epoch, sky position (deg) and angular velocity (arcsec/h). */
+    /**
+     * One finding to check against the ITF: its mid-epoch, sky position (deg) and angular velocity (arcsec/h). With NaN
+     * rates its motion is not known: it is then compared by position only, with the tracklets of its own night.
+     */
     public record FindingQuery(String id, long epochMillis, double raDegrees, double decDegrees,
                                double raRateArcsecPerHour, double decRateArcsecPerHour) {
+        /** Whether the finding's motion is known, so that rates and directions are compared. */
+        public boolean motionKnown() {
+            return Double.isFinite(raRateArcsecPerHour) && Double.isFinite(decRateArcsecPerHour);
+        }
+
         public double speedArcsecPerHour() {
             return Math.hypot(raRateArcsecPerHour, decRateArcsecPerHour);
         }
@@ -315,7 +323,7 @@ public final class MpcItfCatalog {
         for (FindingQuery q : queries) {
             if (q.epochMillis() < minEpoch) minEpoch = q.epochMillis();
             if (q.epochMillis() > maxEpoch) maxEpoch = q.epochMillis();
-            maxSpeedArcsecPerHour = Math.max(maxSpeedArcsecPerHour, q.speedArcsecPerHour());
+            if (q.motionKnown()) maxSpeedArcsecPerHour = Math.max(maxSpeedArcsecPerHour, q.speedArcsecPerHour());
             minDec = Math.min(minDec, q.decDegrees());
             maxDec = Math.max(maxDec, q.decDegrees());
         }
@@ -403,6 +411,7 @@ public final class MpcItfCatalog {
     }
 
     private static FindingMatches matchFinding(FindingQuery q, List<Tracklet> tracklets, int windowDays) {
+        if (!q.motionKnown()) return matchByPosition(q, tracklets);
         double qSpeed = q.speedArcsecPerHour();
         double qPa = q.positionAngleDegrees();
         double cosQ = Math.cos(Math.toRadians(q.decDegrees()));
@@ -456,6 +465,32 @@ public final class MpcItfCatalog {
             nearby = new ArrayList<>(nearby.subList(0, MAX_NEARBY_MATCHES));
         }
         return new FindingMatches(q.id(), List.copyOf(sameNight), List.copyOf(nearby));
+    }
+
+    /**
+     * The tracklets of the finding's own night that lie where it is, for a finding whose motion is not known: each
+     * tracklet is taken to the finding's time by its own motion, when it has one, and matches within
+     * {@value #SAME_NIGHT_NO_RATE_RADIUS_ARCSEC}″. Other nights cannot be compared without a motion.
+     */
+    private static FindingMatches matchByPosition(FindingQuery q, List<Tracklet> tracklets) {
+        List<Match> sameNight = new ArrayList<>();
+        for (Tracklet tr : tracklets) {
+            double dtHours = (tr.midMillis() - q.epochMillis()) / 3_600_000.0;
+            if (Math.abs(dtHours) > SAME_NIGHT_MAX_HOURS) continue;
+            double east = 0, north = 0;
+            if (tr.speedArcsecPerHour() != null && tr.positionAngleDegrees() != null) {
+                double pa = Math.toRadians(tr.positionAngleDegrees());
+                east = -tr.speedArcsecPerHour() * Math.sin(pa) * dtHours;
+                north = -tr.speedArcsecPerHour() * Math.cos(pa) * dtHours;
+            }
+            double dRa = wrapDeltaDeg(tr.midRaDegrees() - q.raDegrees()) * Math.cos(Math.toRadians(q.decDegrees())) * 3600.0 + east;
+            double dDec = (tr.midDecDegrees() - q.decDegrees()) * 3600.0 + north;
+            double offsetArcsec = Math.hypot(dRa, dDec);
+            if (offsetArcsec > SAME_NIGHT_NO_RATE_RADIUS_ARCSEC) continue;
+            sameNight.add(new Match(tr, true, dtHours / 24.0, offsetArcsec, null, null));
+        }
+        sameNight.sort(Comparator.comparingDouble(Match::offsetArcsec));
+        return new FindingMatches(q.id(), List.copyOf(sameNight), List.of());
     }
 
     private static Tracklet summarizeTracklet(String obsCode, String tid, List<Observation> list) {

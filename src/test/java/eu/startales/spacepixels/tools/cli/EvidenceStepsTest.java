@@ -64,6 +64,8 @@ public class EvidenceStepsTest {
         assertNull(uncheckedCounts.get(pG));
         assertEquals(Integer.valueOf(1), uncheckedCounts.get(pR));
         org.junit.Assert.assertNotNull(vR.exportBlock(1, uncheckedCounts.get(pR)));
+        String unchecked = vG.exportBlock(1, 0);
+        org.junit.Assert.assertTrue(unchecked, unchecked.contains("not been checked against the known objects"));
 
         // Two confirmed 1-frame visits on different nights (> 8 h apart) stay blocked.
         vG.knownObjectsChecked = true;

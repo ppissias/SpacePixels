@@ -253,7 +253,7 @@ public final class ReportEvidence {
             RecoveryReport.Info recovery = RecoveryReport.load(night.report());
             if (recovery == null) detected.add(new EvidenceAssembly.DetectedCheck(session, night.report(), night.objectId()));
             else found.add(new EvidenceAssembly.FoundCheck(session, recovery.knownObjectsChecked(), null, recovery.agreeingKnown(),
-                    recovery.knownProblems()));
+                    recovery.knownProblems(), recovery.itf()));
         }
         return EvidenceAssembly.knownObjectChecks(name, evidence, detected, found);
     }

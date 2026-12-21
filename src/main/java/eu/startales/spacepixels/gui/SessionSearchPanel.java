@@ -22,6 +22,7 @@ import eu.startales.spacepixels.fits.WcsSolutionResolver;
 import eu.startales.spacepixels.platesolve.PlateSolveService;
 import eu.startales.spacepixels.platesolve.SessionSolving;
 import eu.startales.spacepixels.mpc.FindOrb;
+import eu.startales.spacepixels.mpc.ItfPlaceCheck;
 import eu.startales.spacepixels.mpc.NightLinks;
 import eu.startales.spacepixels.mpc.ReportedObjects;
 import eu.startales.spacepixels.platesolve.PlateSolutionCorrection;
@@ -90,7 +91,7 @@ final class SessionSearchPanel extends JPanel {
     private final Consumer<LinkOutcome> onFitUpdated;
     private final JButton keep = new JButton("Keep as a recovered night…");
     private final JButton retryLink = new JButton("Retry linking");
-    private final JButton checkKnown = new JButton("Check known objects");
+    private final JButton checkKnown = new JButton("Check known objects and ITF");
 
     /** Result of linking a kept recovery and refitting the orbit; {@code orbit} may be null when no refit ran. */
     record LinkOutcome(FindOrb.Orbit orbit, List<FindOrb.Orbit> samples, int nights, java.time.Instant latest,
@@ -132,6 +133,19 @@ final class SessionSearchPanel extends JPanel {
 
         /** Asks the known-object services about the find and records the answer; on the search thread, may take a minute. */
         RecoveryReport.Info checkKnown(File folder) throws Exception;
+
+        /**
+         * How to look the find up in the MPC's Isolated Tracklet File, asking first when its copy must be fetched or is
+         * old; on the event thread. Null when the user declines, or the caller cannot: the find then stays unchecked,
+         * which the export warns about.
+         */
+        default ItfCheck itfCheck() { return null; }
+    }
+
+    /** Looks a kept find up in the Isolated Tracklet File and records the answer; on the search thread, takes a few seconds. */
+    @FunctionalInterface
+    interface ItfCheck {
+        RecoveryReport.Info check(File folder, Consumer<String> progress) throws Exception;
     }
     private final ExecutorService searcher = Executors.newSingleThreadExecutor(task -> {
         Thread thread = new Thread(task, "SpacePixels session search");
@@ -278,7 +292,8 @@ final class SessionSearchPanel extends JPanel {
         keep.addActionListener(e -> keepFind());
         retryLink.setToolTipText("Link the kept recovery report to the object and refit its orbit");
         retryLink.addActionListener(e -> retryLinking());
-        checkKnown.setToolTipText("Ask JPL and SkyBoT which known objects lie near the find: the export needs this");
+        checkKnown.setToolTipText("Ask JPL and SkyBoT which known objects lie near the find, which the export needs, and look for a "
+                + "tracklet of that night in the MPC's Isolated Tracklet File");
         checkKnown.addActionListener(e -> checkKnownObjects());
         setBorder(BorderFactory.createEmptyBorder(UiStyle.space(8), UiStyle.space(8), UiStyle.space(8), UiStyle.space(8)));
         choose.setToolTipText("A session's folder of prepared, plate-solved frames, or a report folder (detections_…) in it");
@@ -876,7 +891,7 @@ final class SessionSearchPanel extends JPanel {
         long clear = measured.stream().filter(m -> m.centroid() && m.snr() >= RecoveryReport.EXPORT_SNR).count();
         String export = clear >= RecoveryReport.EXPORT_SUB_STACKS
                 ? "Its " + clear + " clear sub-stacks are kept as its places. It can be sent to the MPC once checked against the "
-                + "known objects near it, which is asked next."
+                + "known objects near it, which is asked next, with the tracklets of that night the MPC already has."
                 : "It is seen clearly only in the whole stack, so its place at the middle frame is kept: it refines the orbit but "
                 + "is not sent to the MPC.";
         String text = "<html><div style='width:" + UiStyle.space(420) + "px'>Keep this find of " + escape(object) + " as a recovered night? "
@@ -941,23 +956,40 @@ final class SessionSearchPanel extends JPanel {
         });
     }
 
-    /** Asks about the known objects near the kept find, and shows the answer or why there is none. */
+    /**
+     * Asks about the known objects near the kept find, unless that is done, and looks the find up in the MPC's Isolated
+     * Tracklet File; shows the answers, or why there is none. Neither check waits for the other's success.
+     */
     private void checkKnownObjects() {
         File folder = keptFolder;
         Review current = review;
         if (folder == null || current == null || kept == null || running != null || linking) return;
-        TargetedSearch.Result result = current.result();
-        verdictLabel.setText(verdictHtml(result).replace("</html>", "<br>" + escape(keptText).replace("\n", "<br>")
-                + "<br>Asking JPL and SkyBoT about the known objects near the find…</html>"));
-        run("Checking known objects…", token -> {
-            RecoveryReport.Info info;
-            try {
-                info = kept.checkKnown(folder);
-            } catch (java.io.IOException failed) {
-                String why = failed.getMessage();
-                return () -> showKept("The known objects were not checked: " + why);
+        RecoveryReport.Info before = RecoveryReport.load(folder);
+        boolean askKnown = before == null || !before.knownObjectsChecked();
+        ItfCheck itf = kept.itfCheck();
+        showKept(askKnown ? "Asking JPL and SkyBoT about the known objects near the find…" : "Checking the MPC's Isolated Tracklet File…");
+        run(askKnown ? "Checking known objects…" : "Checking the ITF…", token -> {
+            List<String> words = new ArrayList<>();
+            if (askKnown) {
+                try {
+                    words.add(RecoveryReport.knownWords(kept.checkKnown(folder)));
+                } catch (java.io.IOException failed) {
+                    words.add("The known objects were not checked: " + failed.getMessage());
+                }
+            } else {
+                words.add(RecoveryReport.knownWords(before));
             }
-            return () -> showKept(RecoveryReport.knownWords(info));
+            if (itf != null) {
+                try {
+                    var info = itf.check(folder, text -> SwingUtilities.invokeLater(() -> { if (running == token) stage.setText(text); }));
+                    words.add(ItfPlaceCheck.words(info.itf()));
+                } catch (java.io.IOException failed) {
+                    words.add("The MPC's Isolated Tracklet File was not checked: " + failed.getMessage());
+                }
+            } else {
+                words.add(ItfPlaceCheck.words(before == null ? null : before.itf()));
+            }
+            return () -> showKept(String.join("\n", words));
         });
     }
 
@@ -969,7 +1001,7 @@ final class SessionSearchPanel extends JPanel {
         }
         TargetedSearch.Result result = current.result();
         verdictLabel.setText(verdictHtml(result).replace("</html>", "<br>" + escape(keptText).replace("\n", "<br>")
-                + (known == null ? "" : "<br>" + escape(known)) + "</html>"));
+                + (known == null ? "" : "<br>" + escape(known).replace("\n", "<br>")) + "</html>"));
         knownInfo = RecoveryReport.load(keptFolder);
     }
 
@@ -1223,7 +1255,7 @@ final class SessionSearchPanel extends JPanel {
         retryLink.setVisible(kept != null && keptFolder != null && linkFailed);
         retryLink.setEnabled(!busy && keptFolder != null && linkFailed);
         checkKnown.setVisible(kept != null && keptFolder != null && review != null);
-        checkKnown.setEnabled(!busy && keptFolder != null && review != null && (knownInfo == null || !knownInfo.knownObjectsChecked()));
+        checkKnown.setEnabled(!busy && keptFolder != null && review != null && (knownInfo == null || !knownInfo.knownObjectsChecked() || knownInfo.itf() == null));
         choose.setEnabled(!busy && fitAvailable);
         search.setEnabled(!busy && fitAvailable && plan != null && plan.refusal() == null);
         wide.setVisible(widePlan != null);

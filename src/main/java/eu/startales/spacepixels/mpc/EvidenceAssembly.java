@@ -122,18 +122,19 @@ public final class EvidenceAssembly {
 
     /**
      * A night the object was found on along its orbit, for the known-object checks: its session, whether the known
-     * objects near the find were checked, when (null: not recorded), those that move as it does, and any problems that
-     * made the check incomplete.
+     * objects near the find were checked, when (null: not recorded), those that move as it does, any problems that
+     * made the check incomplete, and the check against the MPC's Isolated Tracklet File (null: not made).
      */
-    public record FoundCheck(String session, boolean checked, String checkedUtc, List<String> agreeing, List<String> problems) {
+    public record FoundCheck(String session, boolean checked, String checkedUtc, List<String> agreeing, List<String> problems,
+                             ItfPlaceCheck itf) {
         public FoundCheck {
             agreeing = agreeing == null ? List.of() : List.copyOf(agreeing);
             problems = problems == null ? List.of() : List.copyOf(problems);
         }
 
-        /** Convenience constructor without recorded check problems. */
-        public FoundCheck(String session, boolean checked, String checkedUtc, List<String> agreeing) {
-            this(session, checked, checkedUtc, agreeing, List.of());
+        /** Convenience constructor without a check against the Isolated Tracklet File. */
+        public FoundCheck(String session, boolean checked, String checkedUtc, List<String> agreeing, List<String> problems) {
+            this(session, checked, checkedUtc, agreeing, problems, null);
         }
     }
 
@@ -809,8 +810,9 @@ public final class EvidenceAssembly {
     /**
      * What the known-object checks of an object's nights in the pack found, as two detailed records: the known objects
      * near it on the nights it was detected on (each report's {@code identify} check) and on the nights found along its
-     * orbit (their recorded checks), and the MPC's Isolated Tracklet File on the detected nights, each stating the
-     * services queried, check/snapshot dates, search radius, magnitude limit and result.
+     * orbit (their recorded checks), and the MPC's Isolated Tracklet File on all of them, each stating the
+     * services queried, check/snapshot dates, search radius, magnitude limit and result. A night that was not checked
+     * is named.
      */
     public static List<String> knownObjectChecks(String name, EvidencePack.ObjectEvidence o, List<DetectedCheck> detected,
                                                  List<FoundCheck> found) {
@@ -875,13 +877,26 @@ public final class EvidenceAssembly {
         }
         for (FoundCheck f : found) {
             if (!nightOf.containsKey(f.session())) continue;
+            if (f.itf() == null) {
+                itfUnchecked.add(night.apply(f.session()));
+            } else {
+                checkedItfNights++;
+                if (f.itf().checkedUtc != null && !f.itf().checkedUtc.isBlank()) itfDates.add(f.itf().checkedUtc);
+                if (f.itf().snapshotUtc != null && !f.itf().snapshotUtc.isBlank()) snapshots.add(f.itf().snapshotUtc);
+                maxNearbyDays = Math.max(maxNearbyDays, f.itf().nearbyDays);
+                if (f.itf().sameNight != null) for (var m : f.itf().sameNight) {
+                    if (m != null && m.tracklet != null) itfMatches.add(m.tracklet.trackletId + " on " + night.apply(f.session()));
+                }
+            }
             if (!f.checked()) { unchecked.add(night.apply(f.session())); continue; }
             checkedKnownNights++;
             if (f.checkedUtc() != null && !f.checkedUtc().isBlank()) dates.add(f.checkedUtc());
             if (!f.problems().isEmpty()) {
                 partialKnown.add(night.apply(f.session()) + " (" + String.join("; ", f.problems()) + ")");
             }
-            for (String a : f.agreeing()) agreeing.add(a + " moves the same way on " + night.apply(f.session()));
+            for (String a : f.agreeing()) {
+                agreeing.add(a + (RecoveryReport.motionCompared(a) ? " moves the same way on " : " is near it on ") + night.apply(f.session()));
+            }
         }
         List<String> out = new ArrayList<>();
         StringBuilder known = new StringBuilder(name).append(", known objects (JPL SB-Ident, IMCCE SkyBoT, JPL Horizons; radius ")
@@ -912,7 +927,7 @@ public final class EvidenceAssembly {
         if (checkedItfNights == 0) {
             itf.append("not checked");
         } else {
-            if (itfMatches.isEmpty()) itf.append("no tracklet on its detected nights matches it");
+            if (itfMatches.isEmpty()) itf.append("no tracklet on its nights matches it");
             else itf.append("matching tracklets ").append(String.join(", ", itfMatches));
             if (!itfUnchecked.isEmpty()) itf.append("; not checked on ").append(String.join(", ", new TreeSet<>(itfUnchecked)));
             if (!partialItf.isEmpty()) itf.append("; incomplete on ").append(String.join(", ", partialItf));
