@@ -48,7 +48,7 @@ public final class SavedFramesFixture {
     public static File save(File source, File[] raws, short[][][] pixels) throws IOException {
         TransientPreparedFrames.Writer writer = TransientPreparedFrames.writer(source);
         for (int i = 0; i < raws.length; i++) {
-            TransientRawSupport.writeMonoCache(writer.frameFile(raws[i]), pixels[i]);
+            TransientRawSupport.writeFrame(writer.frameFile(raws[i]), pixels[i], null, "siril 1.4.4");
             writer.add(raws[i], pixels[i][0].length, pixels[i].length, "siril 1.4.4");
         }
         writer.publish();

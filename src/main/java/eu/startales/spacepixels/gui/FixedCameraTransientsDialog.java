@@ -105,7 +105,10 @@ final class FixedCameraTransientsDialog extends JDialog {
             "Decoding camera RAW with Siril can take longer than the analysis itself. With this option the decoded"
             + " half-size monochrome frames are saved in a prepared_&lt;date&gt;_&lt;time&gt; folder inside the source"
             + " folder, two bytes per pixel (about 9 MB a frame for an 18-megapixel camera). The original RAW files are"
-            + " not changed.<br><br>Every later run on this folder uses the saved frame of each RAW file whose size and"
+            + " not changed.<br><br>The frames are 16-bit FITS files that other programs, such as Siril, open; each"
+            + " header gives the frame's time, exposure and RAW file name. Each pixel is the mean of a 2x2 block of the"
+            + " camera's colour pixels, so for full-size colour work convert the RAW files in Siril instead."
+            + "<br><br>Every later run on this folder uses the saved frame of each RAW file whose size and"
             + " date are unchanged, with or without this option and even without a Siril path, and decodes only the"
             + " rest. The frames are recorded after each batch of 25, so a cancelled run keeps the batches it finished."
             + "<br><br>Delete the prepared folder to free the space; the next run then decodes again.";

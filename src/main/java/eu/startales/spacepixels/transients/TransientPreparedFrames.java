@@ -32,8 +32,9 @@ import java.util.Set;
  * Camera RAW frames that Siril decoded in an earlier fixed-camera run, saved for later runs on the same folder.
  *
  * <p>They live in a {@code prepared_<date>_<time>} folder directly inside the source folder: one half-size
- * monochrome frame per RAW file ({@code <RAW file name>.mono16}, the format of the run's own RAW cache) and a
- * manifest, {@value #MANIFEST}, that records the RAW file each frame came from with its size and modification time.
+ * monochrome frame per RAW file ({@code <RAW file name>.fits}, a 16-bit FITS file that other programs open, as in
+ * the run's own RAW cache; see {@link TransientRawSupport#writeFrame}) and a manifest, {@value #MANIFEST}, that
+ * records the RAW file each frame came from with its size and modification time.
  * A later run uses a saved frame only while its RAW file still has that size and time, so an edited or replaced file
  * is decoded again. The manifest is rewritten after each Siril batch, so a cancelled run keeps the frames it
  * finished and the next run decodes only the rest.</p>
@@ -47,12 +48,15 @@ final class TransientPreparedFrames {
     static final String MANIFEST = "fixed_camera_frames.json";
     /** What the manifest describes, so another JSON file of the same name is not taken for one. */
     static final String KIND = "SpacePixels fixed-camera frames";
-    /** The manifest and frame format; a later change of either starts a new folder instead of mixing. */
-    static final int FORMAT = 1;
+    /**
+     * The manifest and frame format; a later change of either starts a new folder instead of mixing. Format 1 held
+     * {@code .mono16} frames, which are no longer read: their RAW files are decoded again.
+     */
+    static final int FORMAT = 2;
     /** How the frames were made from the RAW mosaic. */
     static final String REDUCTION = "2x2 super-pixel mean of the raw colour mosaic: half size, monochrome";
     /** The extension of a saved frame. */
-    static final String FRAME_EXTENSION = ".mono16";
+    static final String FRAME_EXTENSION = TransientRawSupport.FRAME_EXTENSION;
 
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
 
@@ -112,8 +116,7 @@ final class TransientPreparedFrames {
         if (!raw.isFile() || raw.length() != frame.sourceBytes() || raw.lastModified() != frame.sourceModified()) {
             return false;
         }
-        long expected = 16L + 2L * frame.width() * frame.height();
-        return frame.width() > 0 && frame.height() > 0 && frame.frame().isFile() && frame.frame().length() == expected;
+        return TransientRawSupport.isWholeFrame(frame.frame(), frame.width(), frame.height());
     }
 
     /** The newest folder that supplied a saved frame, or null when none matched. */

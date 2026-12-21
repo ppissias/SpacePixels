@@ -18,16 +18,13 @@ import eu.startales.spacepixels.preparation.SirilPreparationRecipe;
 import io.github.ppissias.jtransient.execution.CancellationScope;
 import io.github.ppissias.jtransient.execution.CancellationToken;
 import io.github.ppissias.jtransient.fixedcamera.CameraSettings;
+import eu.startales.spacepixels.util.StagedFile;
 import nom.tam.fits.BasicHDU;
 import nom.tam.fits.Fits;
+import nom.tam.fits.FitsException;
+import nom.tam.fits.Header;
 
-import java.io.BufferedInputStream;
-import java.io.BufferedOutputStream;
-import java.io.DataInputStream;
-import java.io.DataOutputStream;
 import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -47,12 +44,17 @@ import java.util.Set;
  * only Java code; Siril receives private copies in batches of about 25 under the output folder,
  * writes 16-bit raw colour mosaic FITS, and Java reduces each mosaic to a half-size monochrome
  * frame by the exact 2x2 super-pixel mean ({@link #superPixelMean}) for the screening and
- * detection passes.
+ * detection passes. The frames are kept as 16-bit FITS files ({@link #writeFrame}) that other
+ * programs open.
  */
 final class TransientRawSupport {
     static final Set<String> RAW_EXTENSIONS = Set.of("cr2", "cr3", "nef", "nrw", "arw", "dng", "orf", "rw2",
             "pef", "raf", "srw");
     static final int BATCH_SIZE = 25;
+    /** The extension of a converted frame, in the run's cache and in saved frames. */
+    static final String FRAME_EXTENSION = ".fits";
+    private static final int FITS_BLOCK = 2880;
+    private static final String BOTTOM_UP = "BOTTOM-UP";
 
     private TransientRawSupport() {
     }
@@ -229,8 +231,9 @@ final class TransientRawSupport {
                         if (!Files.isRegularFile(fit)) throw new IOException("Siril produced no output");
                         short[][] mono = readMonoFits(fit.toFile());
                         File cache = saved != null ? saved.frameFile(info.file)
-                                : new File(cacheDir, String.format(Locale.ROOT, "frame_%05d.mono16", info.index));
-                        writeMonoCache(cache, mono);
+                                : new File(cacheDir, String.format(Locale.ROOT, "frame_%05d", info.index)
+                                + FRAME_EXTENSION);
+                        writeFrame(cache, mono, info, decoder.version);
                         if (saved != null) saved.add(info.file, mono[0].length, mono.length, decoder.version);
                         cacheBytes += (long) mono.length * mono[0].length * 2L;
                         info.pixelFile = cache;
@@ -351,28 +354,82 @@ final class TransientRawSupport {
         }
     }
 
-    /** Writes a half-size mono frame in the cache format that {@link #readMonoCache(File)} reads. */
-    static void writeMonoCache(File file, short[][] mono) throws IOException {
-        try (DataOutputStream out = new DataOutputStream(new BufferedOutputStream(new FileOutputStream(file)))) {
-            out.writeBytes("SPMONO16");
-            out.writeInt(mono[0].length);
-            out.writeInt(mono.length);
-            for (short[] row : mono) for (short v : row) out.writeShort(v);
+    /**
+     * Writes a converted frame as a 16-bit FITS file that other programs open: the values as they are (no
+     * {@code BZERO}), the bottom row stored first with {@code ROWORDER = 'BOTTOM-UP'} so that viewers show the
+     * picture the right way up, the frame's time ({@code DATE-OBS}), exposure ({@code EXPTIME}) and RAW file name
+     * ({@code SPORIGIN}, with {@code _} for letters FITS headers cannot hold), and {@code HISTORY} cards that say how
+     * it was made. The file is replaced in one step.
+     *
+     * @param file the file to write
+     * @param mono the frame, top row first
+     * @param info the frame it was decoded for, or null to leave out its time, exposure and file name
+     * @param decoder the decoder, such as "siril 1.4.4", or null
+     * @throws IOException when it cannot be written
+     */
+    static void writeFrame(File file, short[][] mono, TransientFrameInfo info, String decoder) throws IOException {
+        int h = mono.length;
+        short[][] bottomUp = new short[h][];
+        for (int y = 0; y < h; y++) bottomUp[y] = mono[h - 1 - y];
+        try (Fits fits = new Fits()) {
+            BasicHDU<?> hdu = Fits.makeHDU(bottomUp);
+            Header header = hdu.getHeader();
+            header.addValue("ROWORDER", BOTTOM_UP, "first stored row is the bottom of the picture");
+            if (info != null) {
+                header.addValue("DATE-OBS", info.timeText(null), info.fromCameraClock
+                        ? "camera clock, zone not recorded" : "file modification time");
+                if (info.exposureMillis > 0) {
+                    header.addValue("EXPTIME", info.exposureMillis / 1000.0, "exposure in seconds");
+                }
+                header.addValue("SPORIGIN", headerText(info.file.getName()), "Original exposure filename");
+            }
+            header.insertHistory("SpacePixels fixed-camera frame: half size, monochrome,");
+            header.insertHistory("the mean of each 2x2 block of the camera's raw colour mosaic.");
+            if (decoder != null && !decoder.isEmpty()) header.insertHistory("Camera RAW decoded with " + decoder + ".");
+            fits.addHDU(hdu);
+            StagedFile.write(file, staged -> fits.write(staged.toFile()));
+        } catch (FitsException failure) {
+            throw new IOException("Cannot write " + file.getName() + ": " + failure.getMessage(), failure);
         }
     }
 
-    /** Reads a cached half-size mono frame. */
-    static short[][] readMonoCache(File file) throws IOException {
-        try (DataInputStream in = new DataInputStream(new BufferedInputStream(new FileInputStream(file)))) {
-            byte[] magic = in.readNBytes(8);
-            if (magic.length != 8 || !"SPMONO16".equals(new String(magic, StandardCharsets.US_ASCII))) {
-                throw new IOException("Not a SpacePixels mono cache: " + file.getName());
+    /** A file name as a FITS header value, which holds printable ASCII only: any other character becomes {@code _}. */
+    private static String headerText(String name) {
+        return name.replaceAll("[^\\x20-\\x7E]", "_");
+    }
+
+    /**
+     * Reads a converted frame that {@link #writeFrame} wrote.
+     *
+     * @param file the frame file
+     * @return the frame, top row first
+     * @throws IOException when it cannot be read or is not such a frame
+     */
+    static short[][] readFrame(File file) throws IOException {
+        try (Fits fits = new Fits(file)) {
+            BasicHDU<?> hdu = FitsInput.getImageHDU(fits);
+            Header header = hdu == null ? null : hdu.getHeader();
+            if (header == null || !(hdu.getKernel() instanceof short[][] rows) || rows.length == 0
+                    || header.getDoubleValue("BZERO", 0.0) != 0.0 || header.getDoubleValue("BSCALE", 1.0) != 1.0
+                    || !BOTTOM_UP.equals(header.getStringValue("ROWORDER"))) {
+                throw new IOException("Not a SpacePixels converted frame: " + file.getName());
             }
-            int w = in.readInt(), h = in.readInt();
-            short[][] out = new short[h][w];
-            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) out[y][x] = in.readShort();
+            int h = rows.length;
+            short[][] out = new short[h][];
+            for (int y = 0; y < h; y++) out[y] = rows[h - 1 - y];
             return out;
+        } catch (RuntimeException failure) {
+            throw new IOException("Cannot read " + file.getName() + ": " + failure.getMessage(), failure);
         }
+    }
+
+    /** True when a frame file is a whole FITS file for a frame of this size: header and padded data blocks. */
+    static boolean isWholeFrame(File file, int width, int height) {
+        if (width <= 0 || height <= 0 || !file.isFile()) return false;
+        long data = 2L * width * height;
+        long padded = (data + FITS_BLOCK - 1) / FITS_BLOCK * FITS_BLOCK;
+        long length = file.length();
+        return length % FITS_BLOCK == 0 && length >= FITS_BLOCK + padded;
     }
 
     static void deleteTree(Path root) {
