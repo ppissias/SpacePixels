@@ -132,6 +132,8 @@ These videos show the versions available when recorded. Use the [user manual](MA
   </tr>
 </table>
 
+Article written in [ScopeTrader](https://scopetrader.com/asteroid-detection-software-spacepixels/) about SpacePixels.
+
 ## Screenshots and sample reports
 
 Explore full reports and animated detections from real sessions. Finding counts and labels depend on the input data and settings.
