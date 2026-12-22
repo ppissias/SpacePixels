@@ -12,6 +12,7 @@ import io.github.ppissias.jtransient.fixedcamera.CameraScreeningResult;
 import io.github.ppissias.jtransient.fixedcamera.CloudPatches;
 import io.github.ppissias.jtransient.fixedcamera.FrameCondition;
 import io.github.ppissias.jtransient.fixedcamera.SegmentModel;
+import io.github.ppissias.jtransient.fixedcamera.TrailEvidence;
 import org.junit.Test;
 
 import java.io.File;
@@ -33,6 +34,31 @@ public class TransientConditionsTest {
 
     private static CameraEvent line(int index, long timeMillis, double y) {
         return CameraEvent.streak(index, timeMillis, 20, y, 60, y, 40, y, 10, 1, "");
+    }
+
+    /** Short cores require continuation outside the measured ends, away from moving edges. */
+    @Test
+    public void galleryChecksShortSpans() {
+        assertTrue(TransientHighlights.clearSpan(18, new TrailEvidence(5., 0., 0., false, 3., false)));
+        assertFalse(TransientHighlights.clearSpan(18, new TrailEvidence(5., 0., 0., false, 0., false)));
+        assertFalse(TransientHighlights.clearSpan(18, new TrailEvidence(5., -4., 0., false, 3., false)));
+    }
+
+    /** Group only collinear, separate extensions from the same exposure, keeping parallel passes separate. */
+    @Test
+    public void galleryExtensionsRespectTimeDirectionAndDistance() {
+        CameraEvent base = line(7, 0, 40);
+        CameraEvent next = CameraEvent.streak(7, 0, 140, 42, 75, 40, 100, 41, 12, 3, "");
+        assertTrue(TransientHighlights.extension(base, next));
+        assertTrue(TransientHighlights.extension(base,
+                CameraEvent.streak(7, 0, 270, 48, 390, 50, 330, 49, 12, 3, "")));
+        assertFalse(TransientHighlights.extension(line(6, 0, 40), next));
+        assertFalse(TransientHighlights.extension(line(7, 0, 50), next));
+        assertFalse(TransientHighlights.extension(base, line(7, 0, 40)));
+        assertFalse(TransientHighlights.extension(base,
+                CameraEvent.streak(7, 0, 70, 40, 75, 140, 72, 90, 12, 3, "")));
+        assertFalse(TransientHighlights.extension(base,
+                CameraEvent.streak(7, 0, 500, 40, 600, 40, 550, 40, 12, 3, "")));
     }
 
     /** Streak null events in three places within five minutes flag the window; dotted trails never do. */

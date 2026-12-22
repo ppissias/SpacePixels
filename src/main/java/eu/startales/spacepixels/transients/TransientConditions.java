@@ -61,10 +61,14 @@ final class TransientConditions {
 
     /**
      * Returns whether an event's line, from its start to its end, passes through a cloud tile of any
-     * of its frames. A multi-frame event's whole line is checked against each of its frames.
+     * of its frames. A linked event is checked only where it was observed in each frame.
      */
     static boolean crossesCloudPatch(CameraScreeningResult screening, CameraEvent event) {
         if (screening == null || event == null) return false;
+        if (!event.observations.isEmpty()) {
+            for (CameraEvent part : event.observations) if (crossesCloudPatch(screening, part)) return true;
+            return false;
+        }
         for (int fi : event.frameIndices) {
             FrameCondition c = screening.conditionFor(fi);
             if (c == null || c.cloudTiles == 0L) continue;
@@ -204,10 +208,23 @@ final class TransientConditions {
         return out;
     }
 
-    /** Returns whether a null event can show disturbed sky: streaks and streak tracks, not dots or flashes. */
+    /** Local edges should not signal poor weather or increase thresholds over the whole sky. */
+    static boolean foregroundOnly(CameraEvent event) {
+        if (event.observations.isEmpty()) return event.evidence != null && event.evidence.nearForeground();
+        boolean measured = false;
+        for (CameraEvent part : event.observations) {
+            if (part.evidence == null) continue;
+            if (!part.evidence.nearForeground()) return false;
+            measured = true;
+        }
+        return measured;
+    }
+
+    /** Only streaks or tracks away from persistent edges can indicate disturbed sky. */
     static boolean countsAsWeather(CameraEvent e) {
-        return e.kind == io.github.ppissias.jtransient.fixedcamera.CameraEventKind.STREAK
-                || e.kind == io.github.ppissias.jtransient.fixedcamera.CameraEventKind.STREAK_TRACK;
+        return (e.kind == io.github.ppissias.jtransient.fixedcamera.CameraEventKind.STREAK
+                || e.kind == io.github.ppissias.jtransient.fixedcamera.CameraEventKind.STREAK_TRACK)
+                && !foregroundOnly(e);
     }
 
     private static int find(int[] parent, int a) {

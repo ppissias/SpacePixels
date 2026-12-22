@@ -7,6 +7,7 @@ def reportJavascriptTest = tasks.register('reportJavascriptTest', Exec) {
             'src/test/javascript/catalogue-comparison.test.js',
             'src/test/javascript/report-lookups.test.js',
             'src/test/javascript/report-interactions.test.js',
+            'src/test/javascript/transient-report.test.js',
             'src/test/javascript/faint-mover-review.test.js'
     shouldRunAfter tasks.named('test')
 }

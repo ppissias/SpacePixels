@@ -22,10 +22,8 @@ final class TransientEventView {
     final CameraEvent event;
     /** The frame it starts in, which gives its time. */
     final int primaryFrame;
-    /**
-     * The frame its pictures show: its middle one. The cut-outs are centred on the middle of a track's path, where a
-     * moving object is in the middle frame and not in the first.
-     */
+    /** Observation selected for the cut-outs and its frame index. */
+    final CameraEvent picture;
     final int pictureFrame;
     /** True when the event touches a frame flagged in poor conditions. */
     final boolean poor;
@@ -45,9 +43,11 @@ final class TransientEventView {
         this.id = "E" + number;
         this.event = event;
         this.primaryFrame = event.firstFrameIndex;
-        this.pictureFrame = event.frameIndices[(event.frameIndices.length - 1) / 2];
+        this.picture = TransientHighlights.picture(event);
+        this.pictureFrame = picture == event ? event.frameIndices[(event.frameIndices.length - 1) / 2]
+                : picture.firstFrameIndex;
         this.poor = poor;
-        this.matches = matchesFor(event);
+        this.matches = matchesFor(event, picture);
     }
 
     /** The events of a run, numbered from E1 in their order. */
@@ -59,6 +59,12 @@ final class TransientEventView {
         return views;
     }
 
+    /** Returns the observed piece in a frame, or the overall geometry for events without pieces. */
+    CameraEvent inFrame(int index) {
+        for (CameraEvent part : event.observations) if (part.firstFrameIndex == index) return part;
+        return event;
+    }
+
     /** The event's place in the report page. */
     String anchor() {
         return id.toLowerCase(Locale.ROOT);
@@ -66,10 +72,12 @@ final class TransientEventView {
 
     /** The report's name for an event's kind. */
     static String categoryLabel(CameraEvent e) {
+        String caution = caution(TransientHighlights.picture(e));
+        if (caution != null) return caution;
         return switch (e.kind) {
             case STREAK -> "Single-frame streak (meteor candidate)";
             case STREAK_TRACK -> "Multi-frame track (satellite candidate)";
-            case DOTTED_TRAIL -> "Aircraft trail";
+            case DOTTED_TRAIL -> "Dotted trail (possible aircraft)";
             case POINT_FLASH -> "Point flash";
         };
     }
@@ -84,15 +92,25 @@ final class TransientEventView {
         };
     }
 
+    /** The review evidence can make a shape-based object name misleading. */
+    private static String caution(CameraEvent part) {
+        if (part.evidence == null) return null;
+        if (part.evidence.nearForeground()) return "Possible foreground edge";
+        if (part.evidence.recurringPeaks() && part.length <= 40) return "Possible recurring stars";
+        return null;
+    }
+
     /** The sign descriptions an event matches. */
-    private static List<String> matchesFor(CameraEvent e) {
+    private static List<String> matchesFor(CameraEvent e, CameraEvent picture) {
+        String caution = caution(picture);
+        if (caution != null) return List.of(caution);
         List<String> out = new ArrayList<>();
         switch (e.kind) {
             case STREAK -> out.add("meteor candidate (single-frame streak)");
             case STREAK_TRACK -> out.add("satellite candidate (multi-frame track)");
             case DOTTED_TRAIL -> out.add(e.frameIndices.length > 1
-                    ? "aircraft trail (dotted or beaded trail across consecutive frames)"
-                    : "aircraft trail (dotted or beaded trail)");
+                    ? "possible aircraft (dotted or beaded trail across consecutive frames)"
+                    : "possible aircraft (dotted or beaded trail)");
             case POINT_FLASH -> {
                 if (e.reason != null && e.reason.contains("sharper than local star")) {
                     out.add("cosmic ray or hot pixel (sharper than the local star)");
@@ -101,7 +119,6 @@ final class TransientEventView {
                 }
             }
         }
-        if (e.reason != null && e.reason.contains("longer than")) out.add("meteor-like long streak");
         return out;
     }
 

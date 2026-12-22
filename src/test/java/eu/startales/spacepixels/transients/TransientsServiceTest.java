@@ -296,8 +296,20 @@ public class TransientsServiceTest {
         assertEquals(2, trackEvent.get("frameCount").getAsInt());
         assertTrue(trackEvent.getAsJsonArray("matches").toString().contains("satellite candidate"));
         String html = Files.readString(result.reportFile.toPath(), StandardCharsets.UTF_8);
+        assertTrue(html.contains("Night highlights"));
+        assertTrue(html.contains("blink-pick"));
+        assertTrue(root.getAsJsonArray("highlights").size() > 0);
+        assertEquals(2, trackEvent.getAsJsonArray("observations").size());
+        assertTrue(streakEvent.getAsJsonArray("observations").get(0).getAsJsonObject()
+                .getAsJsonObject("evidence").get("contrast").getAsDouble() > 2);
+        var selected = FixedCameraAutoTune.filterEvents(result.events,
+                java.util.Map.of("STREAK", 6.0, "STREAK_TRACK", 10000.0, "DOTTED_TRAIL", 6.0, "POINT_FLASH", 15.0),
+                result.settings);
+        assertTrue(selected.stream().noneMatch(e -> e.kind.name().equals("STREAK_TRACK")));
+        assertTrue(result.events.stream().flatMap(e -> e.observations.stream())
+                .anyMatch(part -> part.kind.name().equals("STREAK") && selected.contains(part)));
         assertTrue(html.contains("Single-frame streaks (meteor candidates)"));
-        assertTrue(html.contains("Multi-frame tracks (satellites)"));
+        assertTrue(html.contains("Multi-frame tracks (satellite candidates)"));
         assertTrue(html.contains("Multi-frame track (satellite candidate)"));
     }
 

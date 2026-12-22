@@ -223,7 +223,7 @@ final class TransientImageRenderer {
         Graphics2D g = image.createGraphics();
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         g.drawImage(crop, 0, 0, null);
-        drawEvent(g, view.event, rect[0], rect[1], EventOutline.margin(rect[2], 300), null, view.poor);
+        drawEvent(g, view.picture, rect[0], rect[1], EventOutline.margin(rect[2], 300), null, view.poor);
         g.dispose();
         return image;
     }

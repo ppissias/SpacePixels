@@ -1261,7 +1261,12 @@ final class FixedCameraAutoTune {
     /** Filters broad real events by the effective chosen thresholds, enabled kinds and minimum length. */
     static List<CameraEvent> filterEvents(List<CameraEvent> broad, Map<String, Double> chosen, CameraSettings requested) {
         List<CameraEvent> out = new ArrayList<>();
-        for (CameraEvent e : broad) if (filterEvent(e, chosen, requested)) out.add(e);
+        CameraSettings effective = requested.copy();
+        effective.streakSigma = chosen.get("STREAK");
+        effective.streakTrackSigma = chosen.get("STREAK_TRACK");
+        effective.dottedTrailSigma = chosen.get("DOTTED_TRAIL");
+        effective.pointFlashSigma = chosen.get("POINT_FLASH");
+        for (CameraEvent e : broad) e.appendSelected(effective, out);
         return out;
     }
 
@@ -1297,22 +1302,6 @@ final class FixedCameraAutoTune {
         return kept;
     }
 
-    /** Returns whether one broad event passes the effective threshold, kind switch and minimum length. */
-    static boolean filterEvent(CameraEvent e, Map<String, Double> chosen, CameraSettings requested) {
-        String kind = kindName(e.kind);
-        double sigma = chosen.get(kind);
-        boolean enabled = switch (e.kind) {
-            case STREAK -> requested.streaksEnabled;
-            case STREAK_TRACK -> requested.streakTracksEnabled;
-            case DOTTED_TRAIL -> requested.dottedTrailsEnabled;
-            case POINT_FLASH -> requested.pointFlashesEnabled;
-        };
-        if (!enabled || e.peakSnr < sigma) return false;
-        if ((e.kind == CameraEventKind.STREAK || e.kind == CameraEventKind.STREAK_TRACK)
-                && e.length < requested.minStreakLengthPx) return false;
-        return true;
-    }
-
     /**
      * Whole-night Auto-Tune after detection: broad real and null event lists are filtered to clean
      * time for the null rates, thresholds are chosen for every profile that has enough clean
@@ -1338,10 +1327,15 @@ final class FixedCameraAutoTune {
         List<String> notes = new ArrayList<>();
         List<CameraEvent> nullClean = new ArrayList<>();
         int inPatches = 0;
+        int foreground = 0;
         for (CameraEvent e : broadNull) {
             if (!eventClean(e, clean)) continue;
             if (TransientConditions.crossesCloudPatch(screening, e)) inPatches++;
+            else if (TransientConditions.foregroundOnly(e)) foreground++;
             else nullClean.add(e);
+        }
+        if (foreground > 0) {
+            notes.add("Left out " + foreground + " null events along local foreground edges from sky tuning.");
         }
         if (inPatches > 0) {
             notes.add("Left out " + inPatches + " null events on clean frames that cross a cloud patch.");
@@ -1495,11 +1489,11 @@ final class FixedCameraAutoTune {
                 Map<String, Integer> actualCounts = new LinkedHashMap<>();
                 for (CameraEvent e : actual) actualCounts.merge(kindName(e.kind), 1, Integer::sum);
                 Map<String, Integer> filteredCounts = new LinkedHashMap<>();
-                for (CameraEvent e : broadReal) {
+                for (CameraEvent e : filterEvents(broadReal, chosen, requested)) {
                     boolean inside = true;
                     for (int f : e.frameIndices) if (f < start || f > end) { inside = false; break; }
                     if (!inside) continue;
-                    if (filterEvent(e, chosen, requested)) filteredCounts.merge(kindName(e.kind), 1, Integer::sum);
+                    filteredCounts.merge(kindName(e.kind), 1, Integer::sum);
                 }
                 notes.add("Sample re-run frames " + start + "-" + end + " at chosen thresholds: real events "
                         + actualCounts + " vs filtered broad " + filteredCounts + ".");
@@ -1521,12 +1515,14 @@ final class FixedCameraAutoTune {
         } else {
             notes.add("Sensitivity not measured (disabled).");
         }
+        // Measure the same recovery of individual spans as in the final real pass. Null rates
+        // are reported for every kind, including those switched off for display.
+        List<CameraEvent> selectedNull = filterEvents(nullClean, chosen, broadSettings(requested));
         Map<String, Integer> nullCounts = new LinkedHashMap<>();
         Map<String, Double> nullRates = new LinkedHashMap<>();
         for (String kind : TransientAutoTuneResult.KINDS) {
             int count = 0;
-            double sigma = chosen.get(kind);
-            for (CameraEvent e : nullClean) if (kindName(e.kind).equals(kind) && e.peakSnr >= sigma) count++;
+            for (CameraEvent e : selectedNull) if (kindName(e.kind).equals(kind)) count++;
             nullCounts.put(kind, count);
             nullRates.put(kind, cleanHours > 0 ? count / cleanHours : 0.0);
         }

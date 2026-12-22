@@ -51,8 +51,8 @@ final class TransientReportPage {
     /** An event kind as the report names it, with its section and the style of its outlines. */
     private enum Kind {
         STREAK(CameraEventKind.STREAK, "streaks", "streak", "Single-frame streaks", "meteor candidates"),
-        TRACK(CameraEventKind.STREAK_TRACK, "tracks", "track", "Multi-frame tracks", "satellites"),
-        TRAIL(CameraEventKind.DOTTED_TRAIL, "trails", "trail", "Aircraft trails", null),
+        TRACK(CameraEventKind.STREAK_TRACK, "tracks", "track", "Multi-frame tracks", "satellite candidates"),
+        TRAIL(CameraEventKind.DOTTED_TRAIL, "trails", "trail", "Dotted trails", "possible aircraft"),
         FLASH(CameraEventKind.POINT_FLASH, "flashes", "flash", "Point flashes", null);
 
         final CameraEventKind kind;
@@ -128,6 +128,7 @@ final class TransientReportPage {
         h.append("<h1>Fixed-camera transients</h1>\n");
         sessionHeader();
         toolbar();
+        highlights();
         overview();
         map();
         for (Kind kind : Kind.values()) {
@@ -184,6 +185,7 @@ final class TransientReportPage {
 
     private void toolbar() {
         h.append("<div class='report-toolbar'><nav class='report-nav'><span class='nav-title'>Jump to</span>");
+        if (!views.isEmpty()) nav("highlights", "Highlights", null, false);
         nav("overview", "Overview", null, false);
         if (hasMap()) nav("map", "Map", null, false);
         for (Kind kind : Kind.values()) {
@@ -229,6 +231,52 @@ final class TransientReportPage {
     }
 
     // ---- What was found ----
+
+    /** Leads with observed spans, including convincing trails from poor-condition frames. */
+    private void highlights() {
+        if (r.screening != null && r.screening.segments().stream().anyMatch(s ->
+                s.motionModel != null && !s.motionModel.timeCheckMessage.isEmpty())) {
+            h.append("<p class='panel motion-warning'>Star motion differs from a fixed camera. Check the capture times. ")
+                    .append("Tracking can leave extra stars in the results. <a href='#screening'>See screening</a></p>");
+        }
+        if (views.isEmpty()) return;
+        List<TransientHighlights.Highlight> cards = TransientHighlights.select(views);
+        h.append("<section class='panel' id='highlights'><h2>Night highlights</h2>");
+        if (cards.isEmpty()) {
+            h.append("<p>No clear trails stood out. <a href='#overview'>Review all detections</a> for faint or broken trails.</p>");
+        } else {
+            h.append("<p class='section-lede'>Likely crossings, including trails in poor conditions. ")
+                    .append("Choose an event number to inspect it. The full list keeps each detection.</p>")
+                    .append("<div class='night-gallery'>");
+            int shown = 0;
+            for (TransientHighlights.Highlight card : cards) {
+                if (shown++ == 6) {
+                    h.append("</div><details><summary>More highlights (").append(cards.size() - 6)
+                            .append(")</summary><div class='night-gallery'>");
+                }
+                TransientEventView v = card.cover();
+                h.append("<article class='night-pick'><h3>").append(esc(card.title())).append("</h3>");
+                if (v.eventImage != null) {
+                    h.append("<a href='#").append(v.anchor()).append("'><img loading='lazy' src='").append(v.eventImage)
+                            .append("' alt='").append(v.id).append(" in frame ").append(v.pictureFrame).append("'></a>");
+                }
+                h.append("<p>Frame ").append(v.pictureFrame);
+                if (card.events().stream().anyMatch(piece -> piece.poor)) h.append(" · poor conditions");
+                h.append("</p><p>").append(esc(card.reason())).append("</p><div class='pick-controls'>");
+                for (TransientEventView piece : card.events()) {
+                    h.append("<a class='id-link' href='#").append(piece.anchor()).append("'>").append(piece.id).append("</a>");
+                }
+                if (v.eventImage != null && (v.beforeImage != null || v.afterImage != null)) {
+                    h.append("<button type='button' class='id-link blink-pick' aria-pressed='false' data-event='")
+                            .append(v.anchor()).append("'>Blink</button>");
+                }
+                h.append("</div></article>");
+            }
+            h.append("</div>");
+            if (cards.size() > 6) h.append("</details>");
+        }
+        h.append("</section>");
+    }
 
     private void overview() {
         h.append("<section class='panel' id='overview'><h2>Overview</h2>");
@@ -373,10 +421,12 @@ final class TransientReportPage {
         h.append("</dl><p class='anomaly-reason'>").append(esc(sentence(String.join("; ", v.matches))));
         if (e.reason != null && !e.reason.isEmpty()) h.append(" Why: ").append(esc(e.reason)).append(".");
         h.append("</p>");
+        String review = TransientHighlights.description(v.picture);
+        if (!review.isEmpty()) h.append("<p class='review-note'>").append(esc(review)).append("</p>");
         if (v.eventImage != null) {
             h.append("<div class='event-pictures'>");
             cutout(v, "Frame before", v.pictureFrame - 1, v.beforeImage, false);
-            cutout(v, single ? "Event frame" : "Middle frame of the event", v.pictureFrame, v.eventImage, true);
+            cutout(v, single ? "Event frame" : "Selected frame of the event", v.pictureFrame, v.eventImage, true);
             cutout(v, "Frame after", v.pictureFrame + 1, v.afterImage, false);
             wholeFrame(v, frame(v.pictureFrame));
             h.append("</div>");
@@ -403,7 +453,7 @@ final class TransientReportPage {
                     .append("' aria-hidden='true'>");
             if (event) {
                 h.append("<g id='outline-").append(v.anchor()).append("'>")
-                        .append(EventOutline.of(v.event).svg(EventOutline.margin(c[2], CUTOUT_SHOWN))).append("</g>");
+                        .append(EventOutline.of(v.picture).svg(EventOutline.margin(c[2], CUTOUT_SHOWN))).append("</g>");
             } else {
                 h.append("<use href='#outline-").append(v.anchor()).append("'/>");
             }
@@ -423,7 +473,7 @@ final class TransientReportPage {
                 .append(info.width).append(" ").append(info.height).append("' aria-hidden='true'>");
         for (TransientEventView other : views) {
             if (other != v && !inFrame(other, v.pictureFrame)) continue;
-            EventOutline outline = EventOutline.of(other.event);
+            EventOutline outline = EventOutline.of(other.inFrame(v.pictureFrame));
             h.append("<g class='outline ").append(style(other)).append(other == v ? "" : " other").append("'>").append(outline.svg(margin));
             label(h, outline, margin, size, other.id);
             h.append("</g>");
@@ -766,7 +816,7 @@ final class TransientReportPage {
             List<FrameEvent> events = new ArrayList<>();
             for (TransientEventView v : views) {
                 if (!inFrame(v, index)) continue;
-                EventOutline o = EventOutline.of(v.event);
+                EventOutline o = EventOutline.of(v.inFrame(index));
                 events.add(new FrameEvent(v.id, style(v), kindName(v) + (v.poor ? ", poor conditions" : ""), rounded(o.x()),
                         rounded(o.y()), rounded(o.half()), rounded(o.spread()), rounded(o.degrees())));
             }
@@ -852,7 +902,7 @@ final class TransientReportPage {
         return switch (v.event.kind) {
             case STREAK -> "Single-frame streak";
             case STREAK_TRACK -> "Multi-frame track";
-            case DOTTED_TRAIL -> "Aircraft trail";
+            case DOTTED_TRAIL -> "Dotted trail";
             case POINT_FLASH -> "Point flash";
         };
     }

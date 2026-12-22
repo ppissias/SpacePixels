@@ -179,7 +179,7 @@ final class TransientReportWriter {
             TransientFrameInfo info = infos.get(pf);
             short[][] target = gray(grayCache, infos, pf);
             double[] levels = TransientImageRenderer.stretchLevels(target);
-            int[] rect = TransientImageRenderer.cutoutRect(e, info.width, info.height);
+            int[] rect = TransientImageRenderer.cutoutRect(v.picture, info.width, info.height);
             String base = String.format(Locale.ROOT, "e%04d", v.number);
             v.eventImage = "events/" + base + "_event.png";
             v.cutout = rect;
@@ -206,7 +206,7 @@ final class TransientReportWriter {
                     colorCache.put(pf, color);
                 }
                 v.colour = color.getWidth() == info.width && color.getHeight() == info.height
-                        ? TransientImageRenderer.colourAt(color, e.x, e.y) : null;
+                        ? TransientImageRenderer.colourAt(color, v.picture.x, v.picture.y) : null;
             } catch (IOException ignored) {
                 v.colour = null;
             }
@@ -385,6 +385,9 @@ final class TransientReportWriter {
                 ? 0.0 : 100.0 * countPoorFrames(r) / r.inventory.frames.size()));
         poor.put("counts", new LinkedHashMap<>(r.poorConditionCountsSummary()));
         root.put("poorConditions", poor);
+        root.put("highlights", TransientHighlights.select(views).stream().map(card -> Map.of(
+                "title", card.title(), "reason", card.reason(), "cover", card.cover().id,
+                "events", card.events().stream().map(v -> v.id).toList())).toList());
         if (r.autoTune != null) root.put("autoTune", autoTuneJson(r.autoTune));
         root.put("suggestedExcludedAreas", r.suggestedExclusionsFile == null ? null : r.suggestedExclusionsFile.getName());
         List<Map<String, Object>> persistent = new ArrayList<>();
@@ -560,6 +563,18 @@ final class TransientReportWriter {
         m.put("sourceCount", e.sourceCount);
         m.put("starShaped", e.starShaped);
         m.put("reason", e.reason);
+        m.put("review", TransientHighlights.description(v.picture));
+        List<CameraEvent> spans = e.observations.isEmpty() ? List.of(e) : e.observations;
+        m.put("observations", spans.stream().map(part -> {
+            Map<String, Object> observation = new LinkedHashMap<>();
+            observation.put("frame", part.firstFrameIndex);
+            observation.put("kind", part.kind.name());
+            observation.put("start", point(part.x1, part.y1));
+            observation.put("end", point(part.x2, part.y2));
+            observation.put("peakSnr", round(part.peakSnr));
+            observation.put("evidence", part.evidence);
+            return observation;
+        }).toList());
         if (v.colour != null) {
             Map<String, Object> colour = new LinkedHashMap<>();
             colour.put("red", v.colour[0]);

@@ -19,6 +19,36 @@
   });
   root.addEventListener('storage', event => { if (event.key === OUTLINES) showOutlines(event.newValue); });
 
+  // Compare the same camera coordinates. Only one preview plays, and only on request.
+  let stopBlink = null;
+  doc.querySelectorAll('.blink-pick').forEach(button => {
+    button.addEventListener('click', () => {
+      const wasPlaying = button.getAttribute('aria-pressed') === 'true';
+      if (stopBlink) stopBlink();
+      if (wasPlaying) return;
+      const card = button.closest('.night-pick');
+      const target = card.querySelector('img');
+      const original = target.src;
+      const images = Array.from(doc.getElementById(button.dataset.event).querySelectorAll('.cutout img'));
+      let i = 0;
+      button.setAttribute('aria-pressed', 'true');
+      button.textContent = 'Stop';
+      const timer = root.setInterval(() => {
+        if (doc.hidden || !card.getClientRects().length) { stopBlink(); return; }
+        target.src = images[i].src;
+        i = (i + 1) % images.length;
+      }, 500);
+      stopBlink = () => {
+        root.clearInterval(timer);
+        target.src = original;
+        button.setAttribute('aria-pressed', 'false');
+        button.textContent = 'Blink';
+        stopBlink = null;
+      };
+    });
+  });
+  root.addEventListener('pagehide', () => { if (stopBlink) stopBlink(); });
+
   // The frame page. Its address names the frame and the event to look at: #frame=12&event=E5.
   const data = doc.getElementById('frame-data');
   if (!data) return;
