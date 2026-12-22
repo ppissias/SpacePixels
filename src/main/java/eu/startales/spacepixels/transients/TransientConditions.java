@@ -92,7 +92,7 @@ final class TransientConditions {
 
     /**
      * Returns a copy of the screening result with NULL_RATE_HIGH flags on frames whose centred five-minute
-     * window has at least three active null-event hits.
+     * window has null events in at least three places (see {@link #nullPlaceCounts}).
      */
     static CameraScreeningResult withNullFlags(CameraScreeningResult screening,
                                                java.util.List<TransientFrameInfo> frames,
@@ -129,9 +129,11 @@ final class TransientConditions {
     }
 
     /**
-     * Counts distinct places of non-point null events in the centred five-minute window around
-     * every frame. Events whose lines lie within 10 px and overlap by at least 25 % along the line
-     * are one place (a fixed foreground light change repeats in one place; weather moves).
+     * Counts distinct places of streak and streak-track null events in the centred five-minute window
+     * around every frame. Events whose lines lie within 10 px and overlap by at least 25 % along the line
+     * are one place (a fixed foreground light change repeats in one place; weather moves). Point flashes
+     * and dotted trails do not count: noise specks line up into faint dotted trails by chance at a steady
+     * rate on a clear night, most often with sharp stars and JPEG noise, so they say nothing about clouds.
      */
     static int[] nullPlaceCounts(java.util.List<TransientFrameInfo> frames,
                                  java.util.List<CameraEvent> nullEvents) {
@@ -142,8 +144,7 @@ final class TransientConditions {
         for (int i = 0; i < n; i++) times[i] = frames.get(i).timestampMillis;
         if (nullEvents != null) {
             for (CameraEvent e : nullEvents) {
-                if (e.kind == io.github.ppissias.jtransient.fixedcamera.CameraEventKind.POINT_FLASH) continue;
-                events.add(e);
+                if (countsAsWeather(e)) events.add(e);
             }
         }
         int m = events.size();
@@ -175,6 +176,12 @@ final class TransientConditions {
             out[i] = Math.min(k, groups);
         }
         return out;
+    }
+
+    /** Returns whether a null event can show disturbed sky: streaks and streak tracks, not dots or flashes. */
+    static boolean countsAsWeather(CameraEvent e) {
+        return e.kind == io.github.ppissias.jtransient.fixedcamera.CameraEventKind.STREAK
+                || e.kind == io.github.ppissias.jtransient.fixedcamera.CameraEventKind.STREAK_TRACK;
     }
 
     private static int find(int[] parent, int a) {

@@ -17,7 +17,7 @@ import java.util.List;
 import static org.junit.Assert.assertEquals;
 
 /**
- * Unit tests for the persistent null-event places suggested as exclusions.
+ * Unit tests for the null-rate flag and the persistent null-event places suggested as exclusions.
  */
 public class TransientConditionsTest {
     private static TransientFrameInfo frame(int index, long timestampMillis) {
@@ -27,6 +27,26 @@ public class TransientConditionsTest {
 
     private static CameraEvent line(int index, long timeMillis, double y) {
         return CameraEvent.streak(index, timeMillis, 20, y, 60, y, 40, y, 10, 1, "");
+    }
+
+    /** Streak null events in three places within five minutes flag the window; dotted trails never do. */
+    @Test
+    public void onlyStreakShapedNullEventsCountTowardsDisturbedSky() {
+        List<TransientFrameInfo> frames = new ArrayList<>();
+        for (int i = 0; i < 20; i++) frames.add(frame(i, 1_000_000L + i * 10_000L));
+        List<CameraEvent> dots = new ArrayList<>();
+        for (int k = 0; k < 6; k++) {
+            double y = 10 + 12 * k;
+            dots.add(CameraEvent.dottedTrail(5 + k, 1_050_000L + k * 10_000L, 20, y, 60, y, 40, y, 9, 10, 4, ""));
+        }
+        int[] fromDots = TransientConditions.nullPlaceCounts(frames, dots);
+        for (int i = 0; i < frames.size(); i++) assertEquals("frame " + i, 0, fromDots[i]);
+        List<CameraEvent> streaks = new ArrayList<>(dots);
+        streaks.add(line(8, 1_080_000L, 15));
+        streaks.add(line(9, 1_090_000L, 35));
+        streaks.add(CameraEvent.streakTrack(new int[]{10, 11}, 1_100_000L, 20, 55, 60, 55, 40, 55, 9, ""));
+        int[] fromStreaks = TransientConditions.nullPlaceCounts(frames, streaks);
+        assertEquals(3, fromStreaks[9]);
     }
 
     /** Repeated lines in three 5-minute bins over at least 15 minutes are listed with a 20 px margin. */
