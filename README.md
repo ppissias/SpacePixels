@@ -134,7 +134,7 @@ These videos show the versions available when recorded. Use the [user manual](MA
 
 **Articles**
 
-- ScopeTrader (21 December 2026): [Asteroid detection software SpacePixels 2026.12-02 builds reproducible evidence packs and adds per filter magnitudes](https://scopetrader.com/asteroid-detection-software-spacepixels/)
+- [ScopeTrader article on SpacePixels (21 December 2026)](https://scopetrader.com/asteroid-detection-software-spacepixels/)
 
 ## Screenshots and sample reports
 
