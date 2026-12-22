@@ -17,6 +17,7 @@ import eu.startales.spacepixels.jobs.JobContext;
 import eu.startales.spacepixels.jobs.JobCoordinator;
 import eu.startales.spacepixels.jobs.JobOutcome;
 import eu.startales.spacepixels.session.ApplicationStorage;
+import eu.startales.spacepixels.transients.FixedCameraStore;
 import eu.startales.spacepixels.transients.TransientFrameProbe;
 import eu.startales.spacepixels.transients.TransientProgress;
 import eu.startales.spacepixels.transients.TransientRequest;
@@ -192,6 +193,17 @@ final class FixedCameraTransientsDialog extends JDialog {
     private final JTextField outputField = new JTextField(36);
     private final JTextField excludeField = new JTextField(36);
     private final JTextField sirilField = new JTextField(36);
+    private final JCheckBox saveCandidatesBox = new JCheckBox("Save candidates for quick reports");
+    private final JCheckBox useSaved = new JCheckBox("Use saved settings");
+    private final JCheckBox replay = new JCheckBox("Regenerate report from candidates");
+    private final JButton viewSaved = new JButton("View results…");
+    private final JLabel savedStatus = new JLabel();
+    private final JPanel savedRow = new JPanel(new FlowLayout(FlowLayout.LEFT, UiStyle.space(4), 0));
+    private String savedProblem;
+    /** Original controls while exploring this folder's calibration. Saved thresholds never leak into another night. */
+    private CameraSettings priorSettings;
+    private AutoTuneProfile savedLevel;
+    private boolean priorAutoTune, priorSensitivity;
     private final JCheckBox autoTuneBox = new JCheckBox("Auto-Tune levels");
     private final JComboBox<AutoTuneProfile> levelBox = new JComboBox<>();
     private final JCheckBox sensitivityBox = new JCheckBox("Measure detection sensitivity (+~10 min)");
@@ -392,6 +404,41 @@ final class FixedCameraTransientsDialog extends JDialog {
 
         SettingsGroup tuning = new SettingsGroup("Auto-Tune and sensitivity");
         tuning.wide(tuningRow());
+        saveCandidatesBox.setName("fixedCamera.saveCandidates");
+        saveCandidatesBox.setToolTipText("Keep the full 6 sigma pass alongside the frames after Auto-Tune.");
+        tuning.wide(saveCandidatesBox);
+        tuning.wide(savedStatus);
+        savedStatus.setName("fixedCamera.savedStatus");
+        savedStatus.setVisible(false);
+        useSaved.setName("fixedCamera.useSaved");
+        viewSaved.setName("fixedCamera.viewSaved");
+        replay.setName("fixedCamera.regenerate");
+        replay.setToolTipText("Skip screening, detection and tuning. The original images are still needed for pictures.");
+        savedRow.add(viewSaved);
+        savedRow.add(useSaved);
+        savedRow.add(replay);
+        savedRow.setVisible(false);
+        tuning.wide(savedRow);
+        useSaved.addActionListener(e -> {
+            if (useSaved.isSelected()) {
+                var t = lastFacts.calibration.saved().result();
+                useCalibration(new FixedCameraTuneView.Selection(null, t.chosenSigmas));
+            } else {
+                leaveCalibration();
+                settingsChanged();
+            }
+        });
+        viewSaved.addActionListener(e -> {
+            var choice = FixedCameraTuneView.choose(this, lastFacts.calibration.saved(), savedProblem);
+            if (choice != null) useCalibration(choice);
+        });
+        replay.addActionListener(e -> settingsChanged());
+        levelBox.addActionListener(e -> {
+            if (loading || !useSaved.isSelected()) return;
+            var level = (AutoTuneProfile) levelBox.getSelectedItem();
+            var sigmas = lastFacts.calibration.saved().result().profileSigmas.get(level.name());
+            useCalibration(new FixedCameraTuneView.Selection(level, sigmas));
+        });
 
         moreButton.setToolTipText("Show or hide the detection kinds, thresholds, dots in a dotted trail, minimum streak"
                 + " length, point-flash target and most events in a frame.");
@@ -657,6 +704,7 @@ final class FixedCameraTransientsDialog extends JDialog {
                 AutoTuneProfile.HIGH, AutoTuneProfile.MAXIMUM}) if (p.name().equals(savedLevel)) level = p;
         levelBox.setSelectedItem(level);
         sensitivityBox.setSelected(prefs.getBoolean("fixedCamera.sensitivity", true));
+        saveCandidatesBox.setSelected(prefs.getBoolean("fixedCamera.saveCandidates", true));
         saveFramesBox.setSelected(prefs.getBoolean("fixedCamera.saveConvertedFrames", false));
         CameraSettings saved = new CameraSettings();
         saved.streaksEnabled = prefs.getBoolean("fixedCamera.streaks", saved.streaksEnabled);
@@ -695,19 +743,22 @@ final class FixedCameraTransientsDialog extends JDialog {
         prefs.put("fixedCamera.source", sourceField.getText().trim());
         prefs.put("fixedCamera.output", outputField.getText().trim());
         prefs.put("fixedCamera.exclude", excludeField.getText().trim());
-        prefs.putBoolean("fixedCamera.autoTune", autoTuneBox.isSelected());
+        prefs.putBoolean("fixedCamera.saveCandidates", saveCandidatesBox.isSelected());
+        prefs.putBoolean("fixedCamera.autoTune", priorSettings == null ? autoTuneBox.isSelected() : priorAutoTune);
         prefs.put("fixedCamera.level", levelBox.getSelectedItem() == null ? FixedCameraTransientsConfig.DEFAULT_LEVEL.name()
                 : ((AutoTuneProfile) levelBox.getSelectedItem()).name());
-        prefs.putBoolean("fixedCamera.sensitivity", sensitivityBox.isSelected());
+        prefs.putBoolean("fixedCamera.sensitivity", priorSettings == null ? sensitivityBox.isSelected() : priorSensitivity);
         prefs.putBoolean("fixedCamera.saveConvertedFrames", saveFramesBox.isSelected());
         prefs.putBoolean("fixedCamera.streaks", streaksBox.isSelected());
         prefs.putBoolean("fixedCamera.tracks", tracksBox.isSelected());
         prefs.putBoolean("fixedCamera.dotted", dottedBox.isSelected());
         prefs.putBoolean("fixedCamera.points", pointsBox.isSelected());
-        prefs.put("fixedCamera.streakSigma", String.valueOf(((Number) streakSigma.getValue()).doubleValue()));
-        prefs.put("fixedCamera.trackSigma", String.valueOf(((Number) trackSigma.getValue()).doubleValue()));
-        prefs.put("fixedCamera.dottedSigma", String.valueOf(((Number) dottedSigma.getValue()).doubleValue()));
-        prefs.put("fixedCamera.pointSigma", String.valueOf(((Number) pointSigma.getValue()).doubleValue()));
+        if (priorSettings == null) {
+            prefs.put("fixedCamera.streakSigma", String.valueOf(((Number) streakSigma.getValue()).doubleValue()));
+            prefs.put("fixedCamera.trackSigma", String.valueOf(((Number) trackSigma.getValue()).doubleValue()));
+            prefs.put("fixedCamera.dottedSigma", String.valueOf(((Number) dottedSigma.getValue()).doubleValue()));
+            prefs.put("fixedCamera.pointSigma", String.valueOf(((Number) pointSigma.getValue()).doubleValue()));
+        }
         prefs.put("fixedCamera.minLength", String.valueOf(((Number) minLength.getValue()).doubleValue()));
         prefs.putInt("fixedCamera.minDots", ((Number) minDots.getValue()).intValue());
         prefs.putInt("fixedCamera.maxEvents", ((Number) maxEvents.getValue()).intValue());
@@ -762,10 +813,16 @@ final class FixedCameraTransientsDialog extends JDialog {
 
     private void fieldsChanged() {
         if (loading) return;
+        leaveCalibration();
+        savedRow.setVisible(false);
+        savedStatus.setVisible(false);
+        updateEnabled();
         // Invalidate any folder check in flight and show the waiting state until the new one ends.
         checkGeneration++;
         awaitingFolderCheck = true;
         lastFacts = null;
+        updateCustomSummary();
+        runButton.setText("Run");
         showCheckingState();
         checkTimer.restart();
     }
@@ -781,8 +838,12 @@ final class FixedCameraTransientsDialog extends JDialog {
     /** Switches off what the choices make unused, so that it is plain which settings the next run takes. */
     private void updateEnabled() {
         boolean autoTune = autoTuneBox.isSelected(), tracks = tracksBox.isSelected(), dotted = dottedBox.isSelected();
-        levelLabel.setEnabled(autoTune);
-        levelBox.setEnabled(autoTune);
+        boolean saved = useSaved.isSelected();
+        autoTuneBox.setEnabled(!saved);
+        sensitivityBox.setEnabled(!saved);
+        saveCandidatesBox.setEnabled(autoTune && !saved);
+        levelLabel.setEnabled(autoTune || saved);
+        levelBox.setEnabled(autoTune || saved);
         Map<JSpinner, Boolean> used = Map.of(streakSigma, streaksBox.isSelected(), trackSigma, tracks,
                 dottedSigma, dotted, pointSigma, pointsBox.isSelected(), minLength, streaksBox.isSelected() || tracks,
                 minDots, dotted, pointTarget, autoTune && pointsBox.isSelected(), maxEvents, true);
@@ -894,6 +955,7 @@ final class FixedCameraTransientsDialog extends JDialog {
             useLargestSetBox.setSelected(false);
         }
         showLargestSetChoice(mixed);
+        showCalibration(check);
         String error = check.errors.isEmpty() ? numberProblem() : check.errors.get(0);
         String warning = null;
         for (String w : check.warnings) if (!w.equals(check.rawMessage)) { warning = w; break; }
@@ -905,7 +967,7 @@ final class FixedCameraTransientsDialog extends JDialog {
         } else {
             checkLabel.setText(" ");
         }
-        runButton.setEnabled(error == null);
+        runButton.setEnabled(error == null && (!useSaved.isSelected() || savedProblem == null));
         growToContent();
     }
 
@@ -951,7 +1013,7 @@ final class FixedCameraTransientsDialog extends JDialog {
     }
 
     private void run() {
-        if (awaitingFolderCheck) return;
+        if (awaitingFolderCheck || lastFacts == null) return;
         FixedCameraTransientsConfig config = currentConfig();
         FixedCameraTransientsConfig.Check check = config.check(lastFacts);
         String error = check.ok() ? numberProblem() : check.errors.get(0);
@@ -959,7 +1021,8 @@ final class FixedCameraTransientsDialog extends JDialog {
             showError(error);
             return;
         }
-        if (!confirmMemory(config, check)) return;
+        if (useSaved.isSelected() && (savedProblem != null || lastFacts.calibration.saved() == null)) return;
+        if (!replay.isSelected() && !confirmMemory(config, check)) return;
         rememberState();
         saveSirilPathIfChanged();
         File outputParent = config.outputFolder != null ? config.outputFolder : config.sourceFolder;
@@ -983,7 +1046,10 @@ final class FixedCameraTransientsDialog extends JDialog {
                     "Fixed-camera transients", JOptionPane.ERROR_MESSAGE);
             return;
         }
-        TransientRequest request = config.toRequest(createdDir, check.excludedFileNames);
+        boolean reuse = useSaved.isSelected();
+        var storage = new TransientRequest.Storage(config.autoTuneEnabled && saveCandidatesBox.isSelected(),
+                reuse, reuse && replay.isSelected(), reuse ? lastFacts.calibration.saved().id() : null);
+        TransientRequest request = config.toRequest(createdDir, check.excludedFileNames, storage, savedLevel);
         dispose();
         startJob(config, request, createdDir, outputParent);
     }
@@ -1054,11 +1120,17 @@ final class FixedCameraTransientsDialog extends JDialog {
                         + (r.suggestedPlaces.size() == 1 ? "" : "s")
                         + ": review them in the report before using them.";
                 String message = "Analysis finished: " + r.inventory.frames.size() + " frames, " + main
-                        + " main events (" + poor + " poor-condition)." + suggested + "\n\nOpen the HTML report now?";
-                Object[] options = {"Open report", "Close"};
+                        + " main events (" + poor + " poor-condition)." + suggested
+                        + (r.storageWarning == null ? "" : "\n" + r.storageWarning) + "\n\nOpen the HTML report now?";
+                boolean canReview = r.savedCalibration != null || r.autoTune != null && r.autoTune.level != null
+                        && r.storageWarning == null;
+                Object[] options = canReview ? new Object[]{"Open report", "Try other settings…", "Close"}
+                        : new Object[]{"Open report", "Close"};
                 int choice = JOptionPane.showOptionDialog(mainPanel, message, "Fixed-camera analysis finished",
                         JOptionPane.DEFAULT_OPTION, JOptionPane.INFORMATION_MESSAGE, null, options, options[0]);
                 if (choice == 0) openReport(r.reportFile, mainPanel);
+                if (canReview && choice == 1) SwingUtilities.invokeLater(() ->
+                        open(mainPanel.getWindowFrame(), mainPanel, applicationSettings, storage));
             } else if (outcome instanceof JobOutcome.Cancelled<?>) {
                 FixedCameraOutputCleanup.removeCreatedFolder(config.sourceFolder, chosenParent, createdDir);
                 JOptionPane.showMessageDialog(mainPanel, "Run cancelled. No report was written.",
@@ -1106,5 +1178,74 @@ final class FixedCameraTransientsDialog extends JDialog {
             dialog.updateEnabled();
             dialog.setVisible(true);
         });
+    }
+
+    /** Shows only facts already read by the folder worker. Stale results stay available for inspection. */
+    private void showCalibration(FixedCameraTransientsConfig.Check check) {
+        var inspection = lastFacts.calibration;
+        var saved = inspection.saved();
+        savedProblem = inspection.problem();
+        if (saved != null && savedProblem == null) {
+            savedProblem = saved.mismatch(currentSettings(), check.excludedFileNames, currentConfig().autoTunePointTarget);
+        }
+        savedRow.setVisible(saved != null);
+        savedStatus.setVisible(saved != null || savedProblem != null);
+        savedStatus.setForeground(savedProblem == null ? UiStyle.helpColor() : UiStyle.warningColor());
+        String summary = saved == null ? "" : FixedCameraTuneView.summary(saved);
+        savedStatus.setText(savedProblem == null ? summary : savedProblem + " Run Auto-Tune again.");
+        useSaved.setEnabled(useSaved.isSelected() || savedProblem == null);
+        boolean withinPass = TransientsService.canFilterBroad(currentSettings());
+        if (!withinPass) replay.setSelected(false);
+        replay.setEnabled(useSaved.isSelected() && inspection.hasCandidates() && withinPass && savedProblem == null);
+        if (useSaved.isSelected() && savedProblem == null && !withinPass) {
+            savedStatus.setText("Below 6 σ, detection runs again with your thresholds. Auto-Tune stays off.");
+        }
+        runButton.setText(replay.isSelected() ? "Regenerate report" : "Run");
+    }
+
+    /** Switches to editable saved thresholds without changing the saved measurements or the kinds in use. */
+    private void useCalibration(FixedCameraTuneView.Selection choice) {
+        loading = true;
+        try {
+            CameraSettings settings = currentSettings();
+            if (priorSettings == null) {
+                priorSettings = settings.copy();
+                priorAutoTune = autoTuneBox.isSelected();
+                priorSensitivity = sensitivityBox.isSelected();
+                replay.setSelected(lastFacts.calibration.hasCandidates());
+            }
+            useSaved.setSelected(true);
+            autoTuneBox.setSelected(false);
+            sensitivityBox.setSelected(false);
+            savedLevel = choice.profile();
+            levelBox.setSelectedItem(savedLevel == null ? lastFacts.calibration.saved().result().level : savedLevel);
+            FixedCameraStore.apply(settings, choice.thresholds());
+            applySettings(settings);
+        } finally {
+            loading = false;
+        }
+        settingsChanged();
+        showMore(true);
+        packOnScreen();
+    }
+
+    /** Restores the user's own threshold preferences when changing folders or requesting fresh tuning. */
+    private void leaveCalibration() {
+        if (priorSettings == null) return;
+        loading = true;
+        try {
+            useSaved.setSelected(false);
+            replay.setSelected(false);
+            autoTuneBox.setSelected(priorAutoTune);
+            sensitivityBox.setSelected(priorSensitivity);
+            streakSigma.setValue(priorSettings.streakSigma);
+            trackSigma.setValue(priorSettings.streakTrackSigma);
+            dottedSigma.setValue(priorSettings.dottedTrailSigma);
+            pointSigma.setValue(priorSettings.pointFlashSigma);
+            priorSettings = null;
+            savedLevel = null;
+        } finally {
+            loading = false;
+        }
     }
 }

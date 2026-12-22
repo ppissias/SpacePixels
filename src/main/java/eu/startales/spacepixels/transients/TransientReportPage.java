@@ -757,9 +757,10 @@ final class TransientReportPage {
         row("Chance test for dots", r.settings.dotChanceTest
                 ? "on (dotted trails and dots joining a track must be unlikely by chance)" : "off");
         row("Most events in a frame", r.settings.maxEventsPerFrame + " (a frame with more reports none)");
-        row("Auto-Tune", r.autoTune != null && r.autoTune.level != null ? r.autoTune.level.displayName() + "; point target "
+        String tuning = r.autoTune != null && r.autoTune.level != null ? r.autoTune.level.displayName() + "; point target "
                 + number(r.autoTune.pointTargetPerHour, 2) + "/h; sampled " + r.autoTune.sampledFrames + " clean frames ("
-                + number(r.autoTune.sampledHours, 2) + " h)" : "off");
+                + number(r.autoTune.sampledHours, 2) + " h)" : "off";
+        row("Auto-Tune", r.savedCalibration == null ? tuning : esc(r.savedCalibration));
         row("Detection sensitivity", r.autoTune != null && r.autoTune.sensitivityMeasured
                 ? "measured on " + r.autoTune.sampledFrames + " clean frames" : "Sensitivity not measured (switched off)");
         row("Poor conditions", poorFramesText());

@@ -52,6 +52,10 @@ public final class TransientRunResult {
     public final List<CameraEvent> events;
     /** Auto-Tune result, or null when Auto-Tune was off or an existing run was reused. */
     public final TransientAutoTuneResult autoTune;
+    /** Saved thresholds or candidate source, separate from fresh calibration measurements. */
+    public String savedCalibration;
+    /** A non-fatal failure to persist the calibration after a successful report. */
+    public String storageWarning;
     /** Persistent null-event places suggested as excluded areas (never applied automatically). */
     public java.util.List<TransientConditions.PersistentPlace> suggestedPlaces = new ArrayList<>();
     /** Suggested exclusions JSON file, or null before writing. */

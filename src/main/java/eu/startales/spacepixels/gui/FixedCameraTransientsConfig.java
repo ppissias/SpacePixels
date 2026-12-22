@@ -7,6 +7,7 @@
  */
 package eu.startales.spacepixels.gui;
 
+import eu.startales.spacepixels.transients.FixedCameraStore;
 import eu.startales.spacepixels.transients.TransientExcludedAreas;
 import eu.startales.spacepixels.transients.TransientFrameProbe;
 import eu.startales.spacepixels.transients.TransientInventory;
@@ -51,6 +52,7 @@ final class FixedCameraTransientsConfig {
         boolean hasStandardImages;
         /** Error when the folder has no readable standard image frames, shown after a mixed-set refusal. */
         String noReadableError;
+        FixedCameraStore.Inspection calibration = new FixedCameraStore.Inspection(null, null, false);
         String excludeError;
         int excludeWidth;
         int excludeHeight;
@@ -227,12 +229,14 @@ final class FixedCameraTransientsConfig {
             out.frameWidth = out.savedWidth;
             out.frameHeight = out.savedHeight;
         }
+        int[][] rectangles = new int[0][];
         if (excludeFile != null) {
             if (!excludeFile.isFile()) {
                 out.excludeError = "Exclusions file not found: " + excludeFile;
             } else {
                 try {
                     TransientExcludedAreas areas = TransientExcludedAreas.read(excludeFile);
+                    rectangles = areas.asArray();
                     out.excludeWidth = areas.width;
                     out.excludeHeight = areas.height;
                 } catch (IOException | IllegalArgumentException bad) {
@@ -240,6 +244,7 @@ final class FixedCameraTransientsConfig {
                 }
             }
         }
+        out.calibration = FixedCameraStore.inspect(sourceFolder, rectangles);
         return out;
     }
 
@@ -370,14 +375,22 @@ final class FixedCameraTransientsConfig {
      * @return request
      */
     TransientRequest toRequest(File resolvedOutputFolder, Set<String> excludedFileNames) {
+        return toRequest(resolvedOutputFolder, excludedFileNames, TransientRequest.Storage.FRESH, null);
+    }
+
+    /** Saved thresholds are already visible in the controls, including edits back to a default value. */
+    TransientRequest toRequest(File resolvedOutputFolder, Set<String> excludedFileNames,
+                               TransientRequest.Storage storage, AutoTuneProfile savedLevel) {
         CameraSettings d = new CameraSettings();
         boolean overrideStreak = autoTuneEnabled && settings.streakSigma != d.streakSigma;
         boolean overrideTrack = autoTuneEnabled && settings.streakTrackSigma != d.streakTrackSigma;
         boolean overrideDotted = autoTuneEnabled && settings.dottedTrailSigma != d.dottedTrailSigma;
         boolean overridePoint = autoTuneEnabled && settings.pointFlashSigma != d.pointFlashSigma;
         return new TransientRequest(sourceFolder, resolvedOutputFolder, excludeFile, false, null, false, settings,
-                autoTuneLevel, autoTunePointTarget, overrideStreak, overrideTrack, overrideDotted, overridePoint,
+                storage.reuse() ? savedLevel : autoTuneLevel, autoTunePointTarget,
+                storage.reuse() || overrideStreak, storage.reuse() || overrideTrack,
+                storage.reuse() || overrideDotted, storage.reuse() || overridePoint,
                 sirilPath.isEmpty() ? null : sirilPath, false, measureSensitivity, excludedFileNames,
-                saveConvertedFrames);
+                saveConvertedFrames).withStorage(storage);
     }
 }

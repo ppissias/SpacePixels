@@ -110,6 +110,8 @@ public final class TransientsService {
         } catch (IOException invalidSiril) {
             throw new IllegalArgumentException("Siril is not usable for camera RAW decoding: " + invalidSiril.getMessage());
         }
+        boolean tuning = request.autoTuneLevel != null && !request.storage.reuse();
+        var original = tuning ? FixedCameraStore.sources(request.folder) : null;
         TransientPreparedFrames savedFrames = TransientPreparedFrames.find(request.folder);
         TransientInventory inventory = TransientInventory.scan(request.folder, rawDecoder,
                 rawDecoder == null ? null : rawLabel(rawDecoder.version), request.excludedFileNames, savedFrames);
@@ -168,31 +170,42 @@ public final class TransientsService {
             settings.excludedAreas = excluded.asArray();
         }
 
+        TransientCandidates candidates = null;
+        String calibration = null;
+        boolean replay = request.storage.regenerate();
+        if (request.storage.reuse()) {
+            var saved = FixedCameraStore.require(request, inventory, settings);
+            var profile = request.autoTuneLevel;
+            var sigmas = profile == null ? saved.result().chosenSigmas : saved.result().profileSigmas.get(profile.name());
+            if (!request.overrideStreakSigma) settings.streakSigma = sigmas.get("STREAK");
+            if (!request.overrideStreakTrackSigma) settings.streakTrackSigma = sigmas.get("STREAK_TRACK");
+            if (!request.overrideDottedTrailSigma) settings.dottedTrailSigma = sigmas.get("DOTTED_TRAIL");
+            if (!request.overridePointFlashSigma) settings.pointFlashSigma = sigmas.get("POINT_FLASH");
+            calibration = (replay ? "Saved candidates" : "Saved thresholds") + " from " + saved.ranAt()
+                    + (profile == null ? "" : " (" + profile.displayName() + ")")
+                    + ". See run settings for applied thresholds.";
+            progress(progress, calibration);
+            if (replay) {
+                if (!canFilterBroad(settings)) throw new IllegalArgumentException(
+                        "Saved candidates start at 6 sigma. Run detection again for lower thresholds.");
+                candidates = TransientCandidates.read(request.folder, saved.id(), inventory);
+            }
+        }
+
         long tScreen = System.currentTimeMillis();
         RunPreviewSink pictures = RunPreviewScope.currentSink();
-        progress.begin(TransientProgress.Stage.SCREEN);
-        CameraScreening screening = new CameraScreening(settings);
-        long lastNotice = 0;
-        for (int i = 0; i < inventory.frames.size(); i++) {
-            checkCancelled();
-            TransientFrameInfo info = inventory.frames.get(i);
-            short[][] pixels = TransientImageReader.readGray(info.pixelFile != null ? info.pixelFile : info.file);
-            screening.accept(new CameraFrame(info.index, info.fileName, info.timestampMillis, info.exposureMillis, pixels));
-            progress.step(i + 1, inventory.frames.size());
-            TransientLivePictures.offerFrame(pictures, pixels, "Screening · frame " + (i + 1) + " of "
-                    + inventory.frames.size());
-            lastNotice = notice(progress, "Screening", i + 1, inventory.frames.size(), lastNotice);
-        }
-        CameraScreeningResult screeningResult = TransientConditions.withNightFlags(screening.finish());
-        long screenMillis = System.currentTimeMillis() - tScreen;
-        progress(progress, "Screening finished in " + seconds(screenMillis) + " s");
+        CameraScreeningResult screeningResult = replay ? candidates.screening()
+                : screen(settings, inventory, progress, pictures);
+        long screenMillis = replay ? 0 : System.currentTimeMillis() - tScreen;
+        if (!replay) progress(progress, "Screening finished in " + seconds(screenMillis) + " s");
 
         TransientAutoTuneResult autoTune = null;
         TransientConditions.PersistentPlaces persistentSuggestions =
                 new TransientConditions.PersistentPlaces(new ArrayList<>());
-        boolean autoTuneAfterDetection = !request.screenOnly && request.autoTuneLevel != null;
+        boolean autoTuneAfterDetection = !request.screenOnly && tuning;
+        boolean filterBroad = autoTuneAfterDetection || request.storage.reuse() && canFilterBroad(settings);
         boolean sensitivityAfterDetection = !request.screenOnly && request.measureSensitivity;
-        if (request.screenOnly && request.autoTuneLevel != null) {
+        if (request.screenOnly && tuning) {
             checkCancelled();
             progress.begin(TransientProgress.Stage.AUTO_TUNE);
             progress(progress, "Auto-Tune (" + request.autoTuneLevel.displayName() + ")");
@@ -210,8 +223,11 @@ public final class TransientsService {
         List<CameraEvent> events = new ArrayList<>();
         Set<Integer> capped = new HashSet<>();
         long tDetect = System.currentTimeMillis();
-        if (!request.screenOnly) {
-            CameraSettings detectSettings = autoTuneAfterDetection ? FixedCameraAutoTune.broadSettings(settings)
+        if (replay) {
+            events = candidates.events();
+            persistentSuggestions = new TransientConditions.PersistentPlaces(candidates.places());
+        } else if (!request.screenOnly) {
+            CameraSettings detectSettings = filterBroad ? FixedCameraAutoTune.broadSettings(settings)
                     : settings.copy();
             CameraDetector detector = new CameraDetector(screeningResult, detectSettings);
             CameraDetector nullDetector = new CameraDetector(new CameraScreeningResult(
@@ -267,7 +283,7 @@ public final class TransientsService {
                     throw new java.util.concurrent.CancellationException("Fixed-camera run cancelled.");
                 }
             });
-            lastNotice = 0;
+            long lastNotice = 0;
             progress.begin(TransientProgress.Stage.DETECT);
             TransientLivePictures.DetectionView view = new TransientLivePictures.DetectionView(pictures,
                     autoTuneAfterDetection ? "Detection, every kind at 6 sigma for Auto-Tune" : "Detection",
@@ -344,7 +360,11 @@ public final class TransientsService {
                 checkCancelled();
                 progress.begin(TransientProgress.Stage.AUTO_TUNE);
                 progress(progress, "Auto-Tune (" + request.autoTuneLevel.displayName() + ") from clean night null events");
-                List<CameraEvent> broadReal = new ArrayList<>(events);
+                List<CameraEvent> broadReal = events;
+                if (request.storage.saveCandidates()) {
+                    candidates = new TransientCandidates(screeningResult.conditions(), screeningResult.segments(),
+                            broadReal, persistentSuggestions.places);
+                }
                 autoTune = FixedCameraAutoTune.tuneFromNight(inventory, screeningResult, broadReal, rawNull,
                         settings, request, progress);
                 if (!request.overrideStreakSigma) settings.streakSigma = autoTune.chosenSigmas.get("STREAK");
@@ -355,7 +375,16 @@ public final class TransientsService {
                         + ", tracks " + fmt(autoTune.chosenSigmas.get("STREAK_TRACK"))
                         + ", dotted trails " + fmt(autoTune.chosenSigmas.get("DOTTED_TRAIL"))
                         + ", point flashes " + fmt(autoTune.chosenSigmas.get("POINT_FLASH")) + " sigma");
-                events = new ArrayList<>(FixedCameraAutoTune.filterEvents(broadReal, autoTune.chosenSigmas, settings));
+            } else if (sensitivityAfterDetection) {
+                checkCancelled();
+                progress(progress, "Sensitivity measurement at fixed thresholds (Auto-Tune off)");
+                autoTune = FixedCameraAutoTune.measureSensitivityFixed(inventory, screeningResult, settings,
+                        request, progress);
+            }
+        }
+        if (!request.screenOnly) {
+            if (filterBroad) {
+                events = FixedCameraAutoTune.filterEvents(events, settings);
                 // The broad pass has no per-frame limit; the requested one applies to what is reported.
                 Set<Integer> overLimit = new HashSet<>();
                 int filtered = events.size();
@@ -366,11 +395,6 @@ public final class TransientsService {
                             + " more than " + settings.maxEventsPerFrame + " events and report none ("
                             + (filtered - events.size()) + " events left out)");
                 }
-            } else if (sensitivityAfterDetection) {
-                checkCancelled();
-                progress(progress, "Sensitivity measurement at fixed thresholds (Auto-Tune off)");
-                autoTune = FixedCameraAutoTune.measureSensitivityFixed(inventory, screeningResult, settings,
-                        request, progress);
             }
             events.sort(Comparator.comparingInt((CameraEvent e) -> e.firstFrameIndex)
                     .thenComparingInt(e -> e.kind.ordinal())
@@ -388,9 +412,21 @@ public final class TransientsService {
         progress.begin(TransientProgress.Stage.REPORT);
         progress(progress, "Writing the report (" + events.size() + " events)");
         long tWrite = System.currentTimeMillis();
+        result.savedCalibration = calibration;
         result.suggestedPlaces = persistentSuggestions.places;
         result.suggestedExclusionsFile = new File(outputDir, TransientReportWriter.SUGGESTED_EXCLUSIONS_FILE);
         TransientReportWriter.write(result, progress);
+        if (tuning) {
+            checkCancelled();
+            try {
+                result.storageWarning = FixedCameraStore.save(request, result, original, candidates);
+                progress(progress, result.storageWarning != null ? result.storageWarning
+                        : "Saved " + FixedCameraStore.FILE_NAME + (candidates == null ? "" : " and the broad candidates"));
+            } catch (IOException | RuntimeException failure) {
+                result.storageWarning = "Report complete. Could not save Auto-Tune for reuse. " + failure.getMessage();
+                progress(progress, result.storageWarning);
+            }
+        }
         if (!request.keepRawCache) TransientRawSupport.deleteTree(new File(outputDir, "raw_cache").toPath());
         long writeMillis = System.currentTimeMillis() - tWrite;
         long total = System.currentTimeMillis() - tAll;
@@ -404,6 +440,8 @@ public final class TransientsService {
         TransientRunResult finalResult = new TransientRunResult(false, request.screenOnly, request.folder, outputDir,
                 result.reportFile, result.jsonFile, inventory, screeningResult, settings, request.clockOffsetSeconds,
                 excludedList, events, capped, screenMillis, result.detectionMillis + writeMillis, total, autoTune);
+        finalResult.savedCalibration = calibration;
+        finalResult.storageWarning = result.storageWarning;
         finalResult.suggestedPlaces = persistentSuggestions.places;
         finalResult.suggestedExclusionsFile = new File(outputDir, TransientReportWriter.SUGGESTED_EXCLUSIONS_FILE);
         return finalResult;
@@ -444,9 +482,13 @@ public final class TransientsService {
         int blockFrames = FixedCameraAutoTune.blockFrameCount(inventory, request.cameraSettings, frames);
         Map<TransientProgress.Stage, Double> plan = new java.util.EnumMap<>(TransientProgress.Stage.class);
         plan.put(TransientProgress.Stage.DECODE, rawToDecode * TransientProgress.DECODE_COST);
+        if (request.storage.regenerate()) {
+            plan.put(TransientProgress.Stage.REPORT, frames * TransientProgress.REPORT_COST);
+            return plan;
+        }
         plan.put(TransientProgress.Stage.SCREEN, frames * TransientProgress.SCREEN_COST);
         if (!request.screenOnly) plan.put(TransientProgress.Stage.DETECT, (double) frames);
-        if (request.autoTuneLevel != null) {
+        if (request.autoTuneLevel != null && !request.storage.reuse()) {
             // After detection: one re-run of up to three sample blocks. Screen-only: a null pass and a broad pass per
             // candidate block, then a verification pass.
             double blocks = Math.min(frames, 3.0 * blockFrames);
@@ -580,5 +622,31 @@ public final class TransientsService {
     /** Sends a progress line when a sink is given. */
     private static void progress(Consumer<String> progress, String text) {
         if (progress != null) progress.accept(text);
+    }
+
+    /** All enabled event kinds must lie within the broad pass for filtering to be complete. */
+    public static boolean canFilterBroad(CameraSettings s) {
+        return (!s.streaksEnabled || s.streakSigma >= 6) && (!s.streakTracksEnabled || s.streakTrackSigma >= 6)
+                && (!s.dottedTrailsEnabled || s.dottedTrailSigma >= 6)
+                && (!s.pointFlashesEnabled || s.pointFlashSigma >= 6);
+    }
+
+    /** Screens the admitted inputs once. Replaying a saved pass bypasses this stage. */
+    private static CameraScreeningResult screen(CameraSettings settings, TransientInventory inventory,
+                                                 TransientProgress progress, RunPreviewSink pictures) throws IOException {
+        progress.begin(TransientProgress.Stage.SCREEN);
+        CameraScreening screening = new CameraScreening(settings);
+        long lastNotice = 0;
+        for (int i = 0; i < inventory.frames.size(); i++) {
+            checkCancelled();
+            TransientFrameInfo info = inventory.frames.get(i);
+            short[][] pixels = TransientImageReader.readGray(info.pixelFile != null ? info.pixelFile : info.file);
+            screening.accept(new CameraFrame(info.index, info.fileName, info.timestampMillis, info.exposureMillis, pixels));
+            progress.step(i + 1, inventory.frames.size());
+            TransientLivePictures.offerFrame(pictures, pixels, "Screening · frame " + (i + 1) + " of "
+                    + inventory.frames.size());
+            lastNotice = notice(progress, "Screening", i + 1, inventory.frames.size(), lastNotice);
+        }
+        return TransientConditions.withNightFlags(screening.finish());
     }
 }

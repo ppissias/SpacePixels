@@ -281,6 +281,48 @@ public final class TransientRequest {
                             boolean overrideDottedTrailSigma, boolean overridePointFlashSigma,
                             String sirilExecutablePath, boolean keepRawCache, boolean measureSensitivity,
                             Set<String> excludedFileNames, boolean saveConvertedFrames) {
+        this(folder, outputFolder, excludeFile, screenOnly, clockOffsetSeconds, again, cameraSettings,
+                autoTuneLevel, autoTunePointTarget, overrideStreakSigma, overrideStreakTrackSigma,
+                overrideDottedTrailSigma, overridePointFlashSigma, sirilExecutablePath, keepRawCache,
+                measureSensitivity, excludedFileNames, saveConvertedFrames, Storage.FRESH);
+    }
+
+    /** Storage and reuse choices captured with the input snapshot. */
+    public record Storage(boolean saveCandidates, boolean reuse, boolean regenerate, String expectedRunId) {
+        /** Run normally and save just the calibration if Auto-Tune runs. */
+        public static final Storage FRESH = new Storage(false, false, false, null);
+
+        /** A report replay uses saved thresholds and never replaces the calibration. */
+        public Storage {
+            if (regenerate) reuse = true;
+            if (reuse && saveCandidates) throw new IllegalArgumentException("Choose saving or reusing candidates.");
+        }
+    }
+
+    /** Optional calibration and candidate reuse for this run. */
+    public final Storage storage;
+
+    /** Returns a copy with the requested storage policy, suppressing fresh injections on reuse. */
+    public TransientRequest withStorage(Storage options) {
+        if (options.saveCandidates() && (autoTuneLevel == null || screenOnly)) {
+            throw new IllegalArgumentException("Saving candidates requires a full Auto-Tune run.");
+        }
+        if (options.reuse() && screenOnly) throw new IllegalArgumentException("Reuse requires a full report.");
+        return new TransientRequest(folder, outputFolder, excludeFile, screenOnly, clockOffsetSeconds, again,
+                cameraSettings, autoTuneLevel, autoTunePointTarget, overrideStreakSigma, overrideStreakTrackSigma,
+                overrideDottedTrailSigma, overridePointFlashSigma, sirilExecutablePath, keepRawCache,
+                measureSensitivity && !options.reuse(), excludedFileNames, saveConvertedFrames, options);
+    }
+
+    /** Captures all work and storage options. */
+    private TransientRequest(File folder, File outputFolder, File excludeFile, boolean screenOnly,
+                            Double clockOffsetSeconds, boolean again, CameraSettings cameraSettings,
+                            AutoTuneProfile autoTuneLevel, Double autoTunePointTarget,
+                            boolean overrideStreakSigma, boolean overrideStreakTrackSigma,
+                            boolean overrideDottedTrailSigma, boolean overridePointFlashSigma,
+                            String sirilExecutablePath, boolean keepRawCache, boolean measureSensitivity,
+                            Set<String> excludedFileNames, boolean saveConvertedFrames, Storage storage) {
+        this.storage = storage;
         this.folder = folder;
         this.outputFolder = outputFolder;
         this.excludeFile = excludeFile;

@@ -1260,12 +1260,14 @@ final class FixedCameraAutoTune {
 
     /** Filters broad real events by the effective chosen thresholds, enabled kinds and minimum length. */
     static List<CameraEvent> filterEvents(List<CameraEvent> broad, Map<String, Double> chosen, CameraSettings requested) {
-        List<CameraEvent> out = new ArrayList<>();
         CameraSettings effective = requested.copy();
-        effective.streakSigma = chosen.get("STREAK");
-        effective.streakTrackSigma = chosen.get("STREAK_TRACK");
-        effective.dottedTrailSigma = chosen.get("DOTTED_TRAIL");
-        effective.pointFlashSigma = chosen.get("POINT_FLASH");
+        FixedCameraStore.apply(effective, chosen);
+        return filterEvents(broad, effective);
+    }
+
+    /** Uses the same final selection for a new pass and a saved pass. */
+    static List<CameraEvent> filterEvents(List<CameraEvent> broad, CameraSettings effective) {
+        List<CameraEvent> out = new ArrayList<>();
         for (CameraEvent e : broad) e.appendSelected(effective, out);
         return out;
     }

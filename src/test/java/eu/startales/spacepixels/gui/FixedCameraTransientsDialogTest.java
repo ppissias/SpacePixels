@@ -632,4 +632,46 @@ public class FixedCameraTransientsDialogTest {
             close(ref, prefs);
         }
     }
+
+    /** The dialog applies saved values and switches back to the original controls when reuse is cleared. */
+    @Test
+    public void savedCalibrationControls() throws Exception {
+        File folder = temporary.newFolder("saved_settings");
+        for (int i = 0; i < 10; i++) {
+            File image = new File(folder, "frame_" + i + ".jpg");
+            writeJpeg(image, 240, 160);
+            assertTrue(image.setLastModified(1_600_000_000_000L + i * 30_000L));
+        }
+        var settings = new io.github.ppissias.jtransient.fixedcamera.CameraSettings();
+        settings.streakSigma = 9;
+        var request = new eu.startales.spacepixels.transients.TransientRequest(folder, null, null, false, null,
+                false, settings, io.github.ppissias.jtransient.engine.AutoTuneProfile.MEDIUM, null,
+                true, false, false, false, null, false, false);
+        eu.startales.spacepixels.transients.TransientsService.run(request.withStorage(
+                new eu.startales.spacepixels.transients.TransientRequest.Storage(true, false, false, null)), null);
+        Preferences prefs = testPreferences(folder);
+        FixedCameraTransientsDialog[] ref = new FixedCameraTransientsDialog[1];
+        try {
+            var dialog = openWithAllSettings(ref, prefs);
+            onEdt(() -> {
+                var root = dialog.getContentPane();
+                var reuse = (JCheckBox) findByName(root, "fixedCamera.useSaved");
+                var replay = (JCheckBox) findByName(root, "fixedCamera.regenerate");
+                assertTrue(reuse.isEnabled());
+                reuse.doClick();
+                assertEquals(9., number(dialog, "streaksSigma").getValue());
+                assertTrue(replay.isSelected());
+                assertFalse(findCheckBox(root, "Measure detection sensitivity").isEnabled());
+                number(dialog, "streaksSigma").setValue(5.);
+                assertFalse(replay.isEnabled());
+                assertFalse(replay.isSelected());
+                reuse.doClick();
+                assertEquals(6., number(dialog, "streaksSigma").getValue());
+                assertTrue(findCheckBox(root, "Measure detection sensitivity").isEnabled());
+                return null;
+            });
+        } finally {
+            close(ref, prefs);
+        }
+    }
 }

@@ -388,6 +388,7 @@ final class TransientReportWriter {
         root.put("highlights", TransientHighlights.select(views).stream().map(card -> Map.of(
                 "title", card.title(), "reason", card.reason(), "cover", card.cover().id,
                 "events", card.events().stream().map(v -> v.id).toList())).toList());
+        if (r.savedCalibration != null) root.put("savedCalibration", r.savedCalibration);
         if (r.autoTune != null) root.put("autoTune", autoTuneJson(r.autoTune));
         root.put("suggestedExcludedAreas", r.suggestedExclusionsFile == null ? null : r.suggestedExclusionsFile.getName());
         List<Map<String, Object>> persistent = new ArrayList<>();
@@ -497,7 +498,8 @@ final class TransientReportWriter {
         for (int fi : r.cappedFrames) flagCounts.merge(ConditionFlag.TOO_MANY_EVENTS.name(), 1, Integer::sum);
         List<Map<String, Object>> flagged = new ArrayList<>();
         for (FrameCondition c : sr.conditions()) {
-            Set<ConditionFlag> flags = new java.util.HashSet<>(c.flags);
+            Set<ConditionFlag> flags = java.util.EnumSet.noneOf(ConditionFlag.class);
+            flags.addAll(c.flags);
             if (r.cappedFrames.contains(c.frameIndex)) flags.add(ConditionFlag.TOO_MANY_EVENTS);
             for (ConditionFlag f : flags) flagCounts.merge(f.name(), 1, Integer::sum);
             if (!flags.isEmpty()) {

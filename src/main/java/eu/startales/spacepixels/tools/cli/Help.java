@@ -260,6 +260,7 @@ final class Help {
                     transients <folder> [--output <dir>] [--exclude <excluded_areas.json>] [--screen-only]
                                [--clock-offset <+HH:MM|-HH:MM>] [--again] [--siril <siril-cli>]
                                [--keep-raw-cache] [--save-converted-frames] [--no-sensitivity]
+                               [--save-candidates | --reuse-auto-tune | --regenerate-report]
                                [--auto-tune off|low|medium|high|maximum]
                                [--auto-tune-point-target <events/hour>]
                                [--streaks on|off] [--streak-sigma <sigma>]
@@ -304,6 +305,10 @@ final class Help {
                       brightness in separate time slots, with 90 % binomial intervals and separate merged,
                       wrong-kind and missed counts; --no-sensitivity skips it and the report says sensitivity
                       not measured.
+                      Auto-Tune saves fixed_camera_auto_tune.json beside the frames. Add --save-candidates
+                      to a full tuned run to allow --regenerate-report without detection. --reuse-auto-tune
+                      runs detection with saved thresholds. Both use the last settings or the profile given
+                      by --auto-tune, accept individual sigma overrides and skip sensitivity measurement.
                       Events on screening-flagged poor-condition frames are reported separately from the main
                       counts. Supported inputs in this version are the Java image formats JPEG, PNG, BMP, GIF and
                       TIFF; FITS and XISF are not yet read by this command.""";

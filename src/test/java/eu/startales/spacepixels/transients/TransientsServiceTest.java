@@ -444,7 +444,11 @@ public class TransientsServiceTest {
         assertEquals("applied point threshold should match Auto-Tune", chosen.get("POINT_FLASH").getAsDouble(),
                 settingsJson.get("pointFlashSigma").getAsDouble(), 1e-9);
         assertNotNull(result.autoTune);
-        System.out.println("DBG_SENS " + sensitivity.toString());
+        var saved = FixedCameraStore.inspect(folder, new int[0][]);
+        assertEquals(null, saved.problem());
+        assertFalse(saved.hasCandidates());
+        assertEquals(result.autoTune.injectionRecovered, saved.saved().result().injectionRecovered);
+        assertEquals(result.autoTune.profileSigmas, saved.saved().result().profileSigmas);
         String html = Files.readString(result.reportFile.toPath(), StandardCharsets.UTF_8);
         assertTrue(html.contains("Auto-Tune"));
         assertTrue(html.contains("Injected sensitivity"));
@@ -571,5 +575,80 @@ public class TransientsServiceTest {
                 root.getAsJsonObject("frames").get("count").getAsInt());
         assertTrue(root.getAsJsonObject("frames").get("skippedFiles").toString()
                 .contains("small_extra.jpg (excluded: other frame size or type)"));
+    }
+
+    /** Regeneration applies the original broad-pass filter, with no second detection or tuning. */
+    @Test
+    public void savedCandidatesReproduceTheReportAndRejectChangedInputs() throws Exception {
+        File folder = temporary.newFolder("reuse");
+        SyntheticFixedCameraFolder.write(folder, true);
+        CameraSettings settings = new CameraSettings();
+        settings.streakSigma = 7.5;
+        var request = new TransientRequest(folder, null, null, false, null, false, settings,
+                AutoTuneProfile.MEDIUM, null, true, false, false, false, null, false, false);
+        var original = TransientsService.run(request.withStorage(
+                new TransientRequest.Storage(true, false, false, null)), null);
+        var inspection = FixedCameraStore.inspect(folder, new int[0][]);
+        assertTrue(inspection.problem(), inspection.hasCandidates());
+        var saved = inspection.saved();
+        var options = new TransientRequest.Storage(false, true, true, saved.id());
+        List<String> log = new ArrayList<>();
+        var copy = TransientsService.run(request.withStorage(options), log::add);
+        assertEquals(0, copy.screeningMillis);
+        assertEquals(null, copy.autoTune);
+        assertFalse(original.outputFolder.equals(copy.outputFolder));
+        assertTrue(log.stream().noneMatch(line -> line.startsWith("Detection") || line.startsWith("Screening")));
+        for (String key : List.of("eventFrames", "counts", "screening", "highlights", "poorConditions", "settings")) {
+            assertEquals(key, json(original.jsonFile).get(key), json(copy.jsonFile).get(key));
+        }
+        assertEquals(7.5, copy.settings.streakSigma, 0);
+        var manual = settings.copy();
+        manual.streakSigma = 6;
+        manual.streakTracksEnabled = false;
+        manual.maxEventsPerFrame = 2;
+        var high = new TransientRequest(folder, null, null, false, null, false, manual,
+                AutoTuneProfile.HIGH, null, true, false, false, false, null, false, true);
+        var edited = TransientsService.run(high.withStorage(options), null);
+        assertEquals(6, edited.settings.streakSigma, 0);
+        assertEquals(saved.result().profileSigmas.get("HIGH").get("STREAK_TRACK"), edited.settings.streakTrackSigma, 0);
+        assertTrue(edited.events.stream().noneMatch(e -> e.kind.name().equals("STREAK_TRACK")));
+        assertEquals(saved.id(), FixedCameraStore.inspect(folder, new int[0][]).saved().id());
+        assertNotNull(FixedCameraStore.inspect(folder, new int[][]{{0, 0, 8, 8}}).problem());
+        assertNotNull(saved.mismatch(settings, java.util.Set.of("changed.jpg"), null));
+        assertNotNull(saved.mismatch(settings, java.util.Set.of(), 3.0));
+        manual.dotChanceTest = !manual.dotChanceTest;
+        assertNotNull(saved.mismatch(manual, java.util.Set.of(), null));
+        high.cameraSettings.streakSigma = 5;
+        org.junit.Assert.assertThrows(IllegalArgumentException.class, () -> TransientsService.run(high.withStorage(options), null));
+        Files.writeString(TransientCandidates.file(folder).toPath(), "truncated");
+        org.junit.Assert.assertThrows(IllegalArgumentException.class, () -> TransientsService.run(request.withStorage(options), null));
+        var rerun = TransientsService.run(request.withStorage(
+                new TransientRequest.Storage(false, true, false, saved.id())), null);
+        assertEquals(json(original.jsonFile).get("eventFrames"), json(rerun.jsonFile).get("eventFrames"));
+        Files.writeString(new File(folder, "new.jpg").toPath(), "changed");
+        assertNotNull(FixedCameraStore.inspect(folder, new int[0][]).problem());
+        org.junit.Assert.assertThrows(IllegalArgumentException.class, () -> TransientsService.run(request.withStorage(options), null));
+    }
+
+    /** A storage failure leaves the report intact, and a missing candidate archive still allows calibration reuse. */
+    @Test
+    public void candidateWriteFailureKeepsTheCalibrationAndReport() throws Exception {
+        File folder = temporary.newFolder("partial_save");
+        SyntheticFixedCameraFolder.write(folder, false, false);
+        File obstacle = TransientCandidates.file(folder);
+        assertTrue(obstacle.mkdir());
+        Files.writeString(new File(obstacle, "keep").toPath(), "occupied");
+        var request = new TransientRequest(folder, null, null, false, null, false, new CameraSettings(),
+                AutoTuneProfile.MEDIUM, null, false, false, false, false, null, false, false);
+        var run = TransientsService.run(request.withStorage(
+                new TransientRequest.Storage(true, false, false, null)), null);
+        assertTrue(run.reportFile.isFile());
+        assertNotNull(run.storageWarning);
+        var check = FixedCameraStore.inspect(folder, new int[0][]);
+        assertEquals(null, check.problem());
+        assertFalse(check.hasCandidates());
+        assertEquals(run.autoTune.profileSigmas, check.saved().result().profileSigmas);
+        Files.writeString(new File(folder, FixedCameraStore.FILE_NAME).toPath(), "{");
+        assertNotNull(FixedCameraStore.inspect(folder, new int[0][]).problem());
     }
 }

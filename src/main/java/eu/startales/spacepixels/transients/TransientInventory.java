@@ -158,15 +158,7 @@ public final class TransientInventory {
         if (folder == null || !folder.isDirectory()) {
             throw new IllegalArgumentException("Fixed-camera folder not found: " + folder);
         }
-        File[] files = folder.listFiles();
-        if (files == null) throw new IOException("Cannot list " + folder);
-        List<File> candidates = new ArrayList<>();
-        for (File f : files) {
-            if (!f.isFile()) continue;
-            String ext = extension(f);
-            if (IMAGE_EXTENSIONS.contains(ext) || TransientRawSupport.isRaw(ext)) candidates.add(f);
-        }
-        candidates.sort(Comparator.comparing(File::getName));
+        List<File> candidates = candidateFiles(folder);
         Set<String> excluded = excludedFileNames == null ? Set.of() : excludedFileNames;
         List<TransientFrameInfo> raw = new ArrayList<>();
         List<String> skipped = new ArrayList<>();
@@ -320,5 +312,19 @@ public final class TransientInventory {
         } catch (IOException | RuntimeException failure) {
             return null;
         }
+    }
+
+    /** All supported files in stable name order, also used to check a saved calibration. */
+    static List<File> candidateFiles(File folder) throws IOException {
+        File[] files = folder.listFiles();
+        if (files == null) throw new IOException("Cannot list " + folder);
+        List<File> candidates = new ArrayList<>();
+        for (File f : files) {
+            if (!f.isFile()) continue;
+            String ext = extension(f);
+            if (IMAGE_EXTENSIONS.contains(ext) || TransientRawSupport.isRaw(ext)) candidates.add(f);
+        }
+        candidates.sort(Comparator.comparing(File::getName));
+        return candidates;
     }
 }

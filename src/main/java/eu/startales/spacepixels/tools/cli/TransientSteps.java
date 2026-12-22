@@ -51,6 +51,9 @@ final class TransientSteps {
      * @param keepRawCache true to keep the RAW mono cache
      * @param measureSensitivity true to measure injected sensitivity
      * @param saveConvertedFrames true to save decoded RAW frames in the folder for later runs
+     * @param saveCandidates keep the broad measurements after a full calibration
+     * @param reuse use the saved thresholds without tuning
+     * @param regenerate reapply selection to the saved measurements without detection
      * @param document command result document to fill
      * @param log progress stream
      * @return exit code
@@ -61,13 +64,15 @@ final class TransientSteps {
                    Double autoTunePointTarget, boolean overrideStreakSigma, boolean overrideStreakTrackSigma,
                    boolean overrideDottedTrailSigma, boolean overridePointFlashSigma,
                    String sirilExecutablePath, boolean keepRawCache, boolean measureSensitivity,
-                   boolean saveConvertedFrames, Map<String, Object> document, PrintStream log) throws Exception {
+                   boolean saveConvertedFrames, boolean saveCandidates, boolean reuse, boolean regenerate,
+                   Map<String, Object> document, PrintStream log) throws Exception {
         TransientRunResult result;
         try {
             TransientRequest request = new TransientRequest(folder, output, exclude, screenOnly, clockOffsetSeconds,
                     again, settings, autoTuneLevel, autoTunePointTarget, overrideStreakSigma,
                     overrideStreakTrackSigma, overrideDottedTrailSigma, overridePointFlashSigma,
-                    sirilExecutablePath, keepRawCache, measureSensitivity, null, saveConvertedFrames);
+                    sirilExecutablePath, keepRawCache, measureSensitivity, null, saveConvertedFrames)
+                    .withStorage(new TransientRequest.Storage(saveCandidates, reuse, regenerate, null));
             result = TransientsService.run(request, log::println);
         } catch (IllegalArgumentException invalid) {
             throw new CliException(CliException.INVALID_INPUT, invalid.getMessage());
@@ -84,7 +89,9 @@ final class TransientSteps {
                         StandardCharsets.UTF_8)).getAsJsonObject();
                 if (existing.has("frames") && existing.get("frames").isJsonObject()
                         && existing.getAsJsonObject("frames").has("count")) {
-                    document.put("frames", existing.getAsJsonObject("frames").get("count").getAsInt());
+                    if (result.savedCalibration != null) document.put("savedCalibration", result.savedCalibration);
+            if (result.storageWarning != null) document.put("storageWarning", result.storageWarning);
+            document.put("frames", existing.getAsJsonObject("frames").get("count").getAsInt());
                 }
                 if (existing.has("counts") && existing.get("counts").isJsonObject()) {
                     document.put("counts", toMap(existing.getAsJsonObject("counts")));
