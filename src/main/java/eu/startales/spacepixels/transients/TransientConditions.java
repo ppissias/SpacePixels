@@ -9,16 +9,20 @@ package eu.startales.spacepixels.transients;
 
 import io.github.ppissias.jtransient.fixedcamera.CameraEvent;
 import io.github.ppissias.jtransient.fixedcamera.CameraScreeningResult;
+import io.github.ppissias.jtransient.fixedcamera.CloudPatches;
 import io.github.ppissias.jtransient.fixedcamera.ConditionFlag;
 import io.github.ppissias.jtransient.fixedcamera.FrameCondition;
+import io.github.ppissias.jtransient.fixedcamera.SegmentModel;
 
 import java.util.EnumSet;
 import java.util.Set;
 
 /**
  * Poor-condition classification shared by the Auto-Tune sampling and the report. A frame is in poor
- * conditions when screening flagged high sky level, high noise or a star-count drop;
- * {@link ConditionFlag#TOO_MANY_EVENTS} is a detection cap and is tracked separately.
+ * conditions when screening flagged high sky level, high noise or a star-count drop, or the night
+ * and null-rate checks flagged it; {@link ConditionFlag#TOO_MANY_EVENTS} is a detection cap and is
+ * tracked separately. {@link ConditionFlag#CLOUD_PATCH} leaves the frame clean: only an event whose
+ * line crosses one of that frame's cloud tiles is in poor conditions.
  */
 final class TransientConditions {
     static final Set<ConditionFlag> POOR_FLAGS = EnumSet.of(ConditionFlag.SKY_LEVEL_HIGH,
@@ -30,6 +34,8 @@ final class TransientConditions {
     static final double PLACE_MARGIN_PX = 10.0;
     static final double PLACE_MIN_OVERLAP = 0.25;
     static final int NULL_WINDOW_EVENTS = 3;
+    /** Steps along an event's line when checking it against cloud tiles (tiles are 1/8 of the width). */
+    static final int LINE_SAMPLES = 20;
 
     private TransientConditions() {
     }
@@ -46,10 +52,30 @@ final class TransientConditions {
         return screening != null && isPoor(screening.conditionFor(frameIndex));
     }
 
-    /** Returns whether an event touches any frame in poor conditions. */
+    /** Returns whether an event touches any frame in poor conditions or crosses a cloud patch. */
     static boolean isPoorEvent(CameraScreeningResult screening, CameraEvent event) {
         if (screening == null || event == null) return false;
         for (int fi : event.frameIndices) if (isPoor(screening, fi)) return true;
+        return crossesCloudPatch(screening, event);
+    }
+
+    /**
+     * Returns whether an event's line, from its start to its end, passes through a cloud tile of any
+     * of its frames. A multi-frame event's whole line is checked against each of its frames.
+     */
+    static boolean crossesCloudPatch(CameraScreeningResult screening, CameraEvent event) {
+        if (screening == null || event == null) return false;
+        for (int fi : event.frameIndices) {
+            FrameCondition c = screening.conditionFor(fi);
+            if (c == null || c.cloudTiles == 0L) continue;
+            SegmentModel seg = screening.segmentFor(fi);
+            if (seg == null) continue;
+            for (int k = 0; k <= LINE_SAMPLES; k++) {
+                double x = event.x1 + (event.x2 - event.x1) * k / LINE_SAMPLES;
+                double y = event.y1 + (event.y2 - event.y1) * k / LINE_SAMPLES;
+                if (c.isCloudTile(CloudPatches.tileIndex(x, y, seg.width, seg.height))) return true;
+            }
+        }
         return false;
     }
 
@@ -85,7 +111,7 @@ final class TransientConditions {
                     : EnumSet.copyOf(c.flags);
             if (c.skyMedian > NIGHT_SKY_FACTOR * ref[0]) flags.add(ConditionFlag.SKY_ABOVE_NIGHT);
             if (ref[1] > 0 && c.starCount < NIGHT_STAR_FACTOR * ref[1]) flags.add(ConditionFlag.STARS_BELOW_NIGHT);
-            out.add(new FrameCondition(c.frameIndex, c.timestampMillis, c.skyMedian, c.skyNoise, c.starCount, flags));
+            out.add(c.withFlags(flags));
         }
         return new CameraScreeningResult(out, screening.segments(), screening.screeningMillis);
     }
@@ -123,7 +149,7 @@ final class TransientConditions {
             if (c.frameIndex >= 0 && c.frameIndex < n && flagFrame[c.frameIndex]) {
                 flags.add(ConditionFlag.NULL_RATE_HIGH);
             }
-            out.add(new FrameCondition(c.frameIndex, c.timestampMillis, c.skyMedian, c.skyNoise, c.starCount, flags));
+            out.add(c.withFlags(flags));
         }
         return new CameraScreeningResult(out, screening.segments(), screening.screeningMillis);
     }

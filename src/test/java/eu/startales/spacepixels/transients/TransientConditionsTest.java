@@ -8,6 +8,10 @@
 package eu.startales.spacepixels.transients;
 
 import io.github.ppissias.jtransient.fixedcamera.CameraEvent;
+import io.github.ppissias.jtransient.fixedcamera.CameraScreeningResult;
+import io.github.ppissias.jtransient.fixedcamera.CloudPatches;
+import io.github.ppissias.jtransient.fixedcamera.FrameCondition;
+import io.github.ppissias.jtransient.fixedcamera.SegmentModel;
 import org.junit.Test;
 
 import java.io.File;
@@ -15,6 +19,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 /**
  * Unit tests for the null-rate flag and the persistent null-event places suggested as exclusions.
@@ -47,6 +53,29 @@ public class TransientConditionsTest {
         streaks.add(CameraEvent.streakTrack(new int[]{10, 11}, 1_100_000L, 20, 55, 60, 55, 40, 55, 9, ""));
         int[] fromStreaks = TransientConditions.nullPlaceCounts(frames, streaks);
         assertEquals(3, fromStreaks[9]);
+    }
+
+    /** Only an event whose line crosses a cloud tile of one of its frames is in poor conditions. */
+    @Test
+    public void eventsCrossingCloudTilesArePoor() {
+        List<FrameCondition> conditions = new ArrayList<>();
+        for (int i = 0; i < 3; i++) {
+            FrameCondition c = new FrameCondition(i, 1_000_000L + i * 30_000L, 100, 5, 500, null,
+                    new float[CloudPatches.TILES], new int[CloudPatches.TILES]);
+            // Frame 1 has a cloud over the tile that holds (150, 50) in an 800 x 600 frame.
+            conditions.add(i == 1 ? c.withCloudTiles(1L << CloudPatches.tileIndex(150, 50, 800, 600)) : c);
+        }
+        CameraScreeningResult screening = new CameraScreeningResult(conditions, List.of(new SegmentModel(0, 2, 800,
+                600, null, null, new boolean[600][800], new boolean[600][800])), 0);
+        CameraEvent crossing = CameraEvent.streak(1, 1_030_000L, 20, 50, 180, 50, 100, 50, 10, 1, "");
+        CameraEvent elsewhere = CameraEvent.streak(1, 1_030_000L, 500, 400, 560, 400, 530, 400, 10, 1, "");
+        CameraEvent otherFrame = CameraEvent.streak(0, 1_000_000L, 20, 50, 180, 50, 100, 50, 10, 1, "");
+        CameraEvent track = CameraEvent.streakTrack(new int[]{0, 1}, 1_000_000L, 20, 50, 180, 50, 100, 50, 10, "");
+        assertTrue(TransientConditions.isPoorEvent(screening, crossing));
+        assertFalse(TransientConditions.isPoorEvent(screening, elsewhere));
+        assertFalse(TransientConditions.isPoorEvent(screening, otherFrame));
+        assertTrue(TransientConditions.isPoorEvent(screening, track));
+        assertFalse("the frame itself stays clean", TransientConditions.isPoor(screening, 1));
     }
 
     /** Repeated lines in three 5-minute bins over at least 15 minutes are listed with a 20 px margin. */

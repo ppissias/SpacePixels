@@ -330,7 +330,9 @@ final class FixedCameraAutoTune {
             blocks.add(b.block);
             sampledFrames += b.block.frameCount;
             sampledHours += b.block.hours;
-            broadAll.addAll(b.broadEvents);
+            for (CameraEvent e : b.broadEvents) {
+                if (!TransientConditions.crossesCloudPatch(screening, e)) broadAll.add(e);
+            }
         }
         for (CameraEvent e : broadAll) {
             notes.add("Null event: " + e.kind + " frame " + e.firstFrameIndex + " peak "
@@ -1335,7 +1337,15 @@ final class FixedCameraAutoTune {
         double cleanHours = cleanCount * cadence / 3600.0;
         List<String> notes = new ArrayList<>();
         List<CameraEvent> nullClean = new ArrayList<>();
-        for (CameraEvent e : broadNull) if (eventClean(e, clean)) nullClean.add(e);
+        int inPatches = 0;
+        for (CameraEvent e : broadNull) {
+            if (!eventClean(e, clean)) continue;
+            if (TransientConditions.crossesCloudPatch(screening, e)) inPatches++;
+            else nullClean.add(e);
+        }
+        if (inPatches > 0) {
+            notes.add("Left out " + inPatches + " null events on clean frames that cross a cloud patch.");
+        }
         Map<SegmentModel, double[][]> maskDists = new LinkedHashMap<>();
         for (CameraEvent e : nullClean) {
             if (e.kind != CameraEventKind.STREAK) continue;

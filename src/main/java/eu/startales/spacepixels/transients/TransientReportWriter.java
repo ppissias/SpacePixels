@@ -17,6 +17,7 @@ import eu.startales.spacepixels.util.StagedFile;
 import io.github.ppissias.jtransient.execution.CancellationScope;
 import io.github.ppissias.jtransient.fixedcamera.CameraEvent;
 import io.github.ppissias.jtransient.fixedcamera.CameraScreeningResult;
+import io.github.ppissias.jtransient.fixedcamera.CloudPatches;
 import io.github.ppissias.jtransient.fixedcamera.ConditionFlag;
 import io.github.ppissias.jtransient.fixedcamera.FrameCondition;
 import io.github.ppissias.jtransient.fixedcamera.MotionModel;
@@ -509,6 +510,14 @@ final class TransientReportWriter {
                 fm.put("skyMedian", round4(c.skyMedian));
                 fm.put("skyNoise", round4(c.skyNoise));
                 fm.put("starCount", c.starCount);
+                if (c.cloudTiles != 0L) {
+                    SegmentModel seg = sr.segmentFor(c.frameIndex);
+                    List<int[]> tiles = new ArrayList<>();
+                    for (int t = 0; t < CloudPatches.TILES; t++) {
+                        if (c.isCloudTile(t) && seg != null) tiles.add(CloudPatches.tileRect(t, seg.width, seg.height));
+                    }
+                    fm.put("cloudTiles", tiles);
+                }
                 flagged.add(fm);
             }
         }

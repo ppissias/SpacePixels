@@ -13,6 +13,7 @@ import eu.startales.spacepixels.report.SharedReportPage;
 import eu.startales.spacepixels.util.BuildInfo;
 import io.github.ppissias.jtransient.fixedcamera.CameraEvent;
 import io.github.ppissias.jtransient.fixedcamera.CameraEventKind;
+import io.github.ppissias.jtransient.fixedcamera.CloudPatches;
 import io.github.ppissias.jtransient.fixedcamera.ConditionFlag;
 import io.github.ppissias.jtransient.fixedcamera.FrameCondition;
 import io.github.ppissias.jtransient.fixedcamera.MotionModel;
@@ -447,7 +448,7 @@ final class TransientReportPage {
     private void poorConditionEvents() {
         if (poorEvents == 0) return;
         group("poor-conditions", "Poor-condition events (" + poorEvents + ")", "Events that touch a frame flagged for its sky, noise "
-                + "or star count. They are kept for review and are not in the main counts.");
+                + "or star count, or cross a cloud patch. They are kept for review and are not in the main counts.");
         table("Kind", "Events");
         for (Kind kind : Kind.values()) cells(esc(kind.heading()), poorCounts.get(kind));
         cells("<b>Total</b>", "<b>" + poorEvents + "</b>");
@@ -508,7 +509,10 @@ final class TransientReportPage {
         for (FrameCondition c : flagged) {
             TransientFrameInfo info = frame(c.frameIndex);
             List<String> names = new ArrayList<>();
-            for (ConditionFlag flag : flags(c)) names.add(flagName(flag));
+            for (ConditionFlag flag : flags(c)) {
+                names.add(flag == ConditionFlag.CLOUD_PATCH ? flagName(flag) + " (" + Long.bitCount(c.cloudTiles)
+                        + " of " + CloudPatches.TILES + " tiles)" : flagName(flag));
+            }
             cells(frameViews.containsKey(c.frameIndex) ? "<a href='" + FRAME_PAGE + "#frame=" + c.frameIndex + "' target='_blank'>"
                             + c.frameIndex + "</a>" : c.frameIndex,
                     esc(time(info)), esc(String.join(", ", names)), eventsByFrame.getOrDefault(c.frameIndex, 0),
@@ -891,8 +895,14 @@ final class TransientReportPage {
 
     private String poorFramesText() {
         int poor = TransientReportWriter.countPoorFrames(r);
+        int patches = 0;
+        for (FrameCondition c : r.screening.conditions()) {
+            if (c.has(ConditionFlag.CLOUD_PATCH) && !TransientConditions.isPoor(c)) patches++;
+        }
         return String.format(Locale.ROOT, "%d of %d frames (%.1f %%) carry a screening flag for poor conditions.", poor,
-                inv.frames.size(), inv.frames.isEmpty() ? 0.0 : 100.0 * poor / inv.frames.size());
+                inv.frames.size(), inv.frames.isEmpty() ? 0.0 : 100.0 * poor / inv.frames.size())
+                + (patches == 0 ? "" : String.format(Locale.ROOT, " %d other %s a cloud patch over part of the sky; only"
+                + " events crossing it count as poor.", patches, patches == 1 ? "frame has" : "frames have"));
     }
 
     /** A frame's condition flags, with the one for too many events, which the search adds. */
@@ -914,6 +924,7 @@ final class TransientReportPage {
             case NULL_RATE_HIGH -> "Disturbed sky";
             case SKY_ABOVE_NIGHT -> "Brighter than the night";
             case STARS_BELOW_NIGHT -> "Fewer stars than the night";
+            case CLOUD_PATCH -> "Cloud patch";
         };
     }
 
@@ -926,6 +937,8 @@ final class TransientReportPage {
             case NULL_RATE_HIGH -> "Repeated false alarms within five minutes, as under a cloud bank";
             case SKY_ABOVE_NIGHT -> "The sky is brighter than in the clear part of the night, as in twilight or haze";
             case STARS_BELOW_NIGHT -> "Fewer stars than in the clear part of the night, as in twilight or haze";
+            case CLOUD_PATCH -> "Part of the sky changed brightness against the rest of the frame, as under a passing"
+                    + " cloud; only events crossing that part count as poor conditions, the frame itself stays clean";
         };
     }
 
