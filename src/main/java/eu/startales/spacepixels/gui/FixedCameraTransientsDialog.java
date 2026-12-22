@@ -68,8 +68,9 @@ final class FixedCameraTransientsDialog extends JDialog {
     private static final String AUTOTUNE_INFO =
             "Auto-Tune measures the clean frames and picks a sigma threshold for streaks, streak tracks, dotted trails and"
             + " point flashes so that false alarms stay near a target rate: Low 0.25, Medium 1, High 3 and Maximum 10"
-            + " events per hour.<br><br>A level is applied only when the night has enough clean data; otherwise the"
-            + " configured thresholds are kept and the report says why. Editing a kind's sigma while Auto-Tune is on"
+            + " events per hour.<br><br>A level needs enough clean data to confirm its target (three hours for"
+            + " Medium). With less, Auto-Tune only raises a threshold when the false alarms clearly exceed the target,"
+            + " and otherwise keeps the configured one; the report says which. Editing a kind's sigma while Auto-Tune is on"
             + " overrides Auto-Tune for that kind.";
     private static final String LEVEL_TIP =
             "Low is strictest (fewest noise detections); Maximum is most sensitive (most candidates to review).";

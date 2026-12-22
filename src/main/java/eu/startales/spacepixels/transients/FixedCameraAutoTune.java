@@ -59,6 +59,12 @@ import java.util.function.Consumer;
  */
 final class FixedCameraAutoTune {
     static final double[] GRID = TransientAutoTuneResult.THRESHOLD_GRID;
+    /**
+     * Fewest null events at a threshold that can move it up. With the exposure a verified level needs
+     * (expected count at least 3) the Poisson rule already needs 7 or more, so this matters only for short
+     * runs, where one or two chance events would otherwise count as an excess.
+     */
+    static final int MIN_EXCESS_EVENTS = 3;
     static final double[] AMPLITUDES = TransientAutoTuneResult.AMPLITUDES;
     /** Level null targets in events per hour, in AutoTuneProfile order. */
     static final double[] LEVEL_TARGETS = {0.25, 1.0, 3.0, 10.0};
@@ -352,13 +358,16 @@ final class FixedCameraAutoTune {
                 }
                 double requiredHours = target > 1e-9 ? 3.0 / target : Double.POSITIVE_INFINITY;
                 if (sampledHours + 1e-9 < requiredHours) {
-                    sig.put(kind, currentSigma(settings, kind));
-                    rates.put(kind, 0.0);
-                    {
+                    double configured = currentSigma(settings, kind);
+                    double[] raised = raiseOnEvidence(kind, broadAll, sampledHours, target, configured, profile.name(),
+                            notes, "sampled");
+                    sig.put(kind, raised != null ? raised[0] : configured);
+                    rates.put(kind, raised != null ? raised[1] : 0.0);
+                    if (raised == null) {
                         notes.add("Not enough clean data to verify the " + profile.displayName().toLowerCase(Locale.ROOT)
                                 + " target for " + kind + " (sampled " + String.format(Locale.ROOT, "%.2f", sampledHours)
                                 + " h, need " + String.format(Locale.ROOT, "%.2f", requiredHours)
-                                + " h); kept the configured threshold.");
+                                + " h) and no clear excess of null events; kept the configured threshold.");
                     }
                     continue;
                 }
@@ -1305,7 +1314,8 @@ final class FixedCameraAutoTune {
     /**
      * Whole-night Auto-Tune after detection: broad real and null event lists are filtered to clean
      * time for the null rates, thresholds are chosen for every profile that has enough clean
-     * exposure (3 / target hours), and the caller filters the real broad list by the result.
+     * exposure (3 / target hours) and only raised on a clear excess for one that has less
+     * ({@link #raiseOnEvidence}), and the caller filters the real broad list by the result.
      */
     static TransientAutoTuneResult tuneFromNight(TransientInventory inventory, CameraScreeningResult screening,
                                                  List<CameraEvent> broadReal, List<CameraEvent> broadNull,
@@ -1351,21 +1361,26 @@ final class FixedCameraAutoTune {
                 double requiredHours = target > 1e-9 ? 3.0 / target : Double.POSITIVE_INFINITY;
                 if (cleanHours + 1e-9 < requiredHours) {
                     double configured = currentSigma(requested, kind);
+                    double[] raised = raiseOnEvidence(kind, nullClean, cleanHours, target, configured, profile.name(),
+                            notes, "clean");
+                    if (raised != null) {
+                        sig.put(kind, raised[0]);
+                        rates.put(kind, raised[1]);
+                        continue;
+                    }
                     sig.put(kind, configured);
                     long at6 = 0;
                     for (CameraEvent e : nullClean) if (kindName(e.kind).equals(kind) && e.peakSnr >= 6.0) at6++;
                     double rate6 = cleanHours > 0 ? at6 / cleanHours : 0.0;
                     rates.put(kind, rate6);
-                    {
-                        notes.add("Not enough clean data to verify the " + profile.displayName().toLowerCase(Locale.ROOT)
-                                + " target for " + kind + " (clean " + String.format(Locale.ROOT, "%.2f", cleanHours)
-                                + " h, need " + String.format(Locale.ROOT, "%.2f", requiredHours)
-                                + " h; clean exposure resolves only about " + String.format(Locale.ROOT, "%.2f",
-                                cleanHours > 0 ? 3.0 / cleanHours : 0.0)
-                                + "/h, rate at 6 sigma " + String.format(Locale.ROOT, "%.2f", rate6)
-                                + "/h); kept the configured threshold " + String.format(Locale.ROOT, "%.1f", configured)
-                                + " sigma.");
-                    }
+                    notes.add("Not enough clean data to verify the " + profile.displayName().toLowerCase(Locale.ROOT)
+                            + " target for " + kind + " (clean " + String.format(Locale.ROOT, "%.2f", cleanHours)
+                            + " h, need " + String.format(Locale.ROOT, "%.2f", requiredHours)
+                            + " h; clean exposure resolves only about " + String.format(Locale.ROOT, "%.2f",
+                            cleanHours > 0 ? 3.0 / cleanHours : 0.0)
+                            + "/h, rate at 6 sigma " + String.format(Locale.ROOT, "%.2f", rate6)
+                            + "/h) and no clear excess of null events; kept the configured threshold "
+                            + String.format(Locale.ROOT, "%.1f", configured) + " sigma.");
                     continue;
                 }
                 double[] picked = chooseThreshold(kind, nullClean, cleanHours, target, profile.name(), notes, "clean");
@@ -1603,8 +1618,31 @@ final class FixedCameraAutoTune {
     }
 
     /**
+     * Threshold for a kind when the clean exposure is shorter than a level needs to verify its target
+     * (3 / target hours). Such a run cannot show that a threshold meets the target, but it can show that one
+     * does not: the same Poisson rule as {@link #chooseThreshold} moves up the grid while the null events are
+     * clearly too many (at least {@link #MIN_EXCESS_EVENTS} of them). Returns {@code {sigma, null rate per hour}} when that ends above the configured
+     * threshold, with notes saying why, or {@code null} to keep the configured threshold; it never lowers it.
+     */
+    static double[] raiseOnEvidence(String kind, List<CameraEvent> events, double hours, double target,
+                                    double configured, String profile, List<String> notes, String hoursLabel) {
+        if (!(hours > 0)) return null;
+        List<String> steps = new ArrayList<>();
+        double[] picked = chooseThreshold(kind, events, hours, target, profile, steps, hoursLabel);
+        if (picked[0] <= configured + 1e-9) return null;
+        notes.addAll(steps);
+        notes.add("Short clean exposure for the " + profile.toLowerCase(Locale.ROOT) + " target for " + kind
+                + " (" + String.format(Locale.ROOT, "%.2f", hours) + " h, need "
+                + String.format(Locale.ROOT, "%.2f", 3.0 / target) + " h to verify it), but null events clearly exceed"
+                + " the target; raised the threshold from " + String.format(Locale.ROOT, "%.1f", configured) + " to "
+                + String.format(Locale.ROOT, "%.1f", picked[0]) + " sigma.");
+        return picked;
+    }
+
+    /**
      * Picks the threshold by Poisson evidence: at each grid threshold with k null events in T
-     * hours, move up only when P(N >= k | target * T) < 0.05; otherwise keep that threshold.
+     * hours, move up only when P(N >= k | target * T) < 0.05 and k is at least {@link #MIN_EXCESS_EVENTS};
+     * otherwise keep that threshold.
      */
     private static double[] chooseThreshold(String kind, List<CameraEvent> events, double hours, double target,
                                             String profile, List<String> notes, String hoursLabel) {
@@ -1616,7 +1654,7 @@ final class FixedCameraAutoTune {
             for (CameraEvent e : events) if (kindName(e.kind).equals(kind) && e.peakSnr >= threshold) count++;
             double rate = hours > 0 ? count / hours : 0.0;
             double p = poissonTail(count, expected);
-            boolean moveUp = p < 0.05;
+            boolean moveUp = p < 0.05 && count >= MIN_EXCESS_EVENTS;
             if (!moveUp || threshold == GRID[GRID.length - 1]) {
                 pick = threshold;
                 pickRate = rate;
