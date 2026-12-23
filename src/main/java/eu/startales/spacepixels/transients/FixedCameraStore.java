@@ -28,7 +28,7 @@ import java.util.UUID;
 /** The latest calibration of a camera folder. Only the worker reads files. The window compares snapshots. */
 public final class FixedCameraStore {
     public static final String FILE_NAME = "fixed_camera_auto_tune.json";
-    private static final int VERSION = 1;
+    private static final int VERSION = 2;
     private static final Gson JSON = new GsonBuilder().setPrettyPrinting().create();
 
     /** Static storage operations only. */
@@ -77,19 +77,25 @@ public final class FixedCameraStore {
                 f.exposureMillis, f.width, f.height)).toList();
     }
 
+    /** Older thresholds can still be applied to a fresh pass, but the old candidates lack the new filtering. */
+    public static boolean earlierDetector(Saved saved) {
+        return saved.version != VERSION;
+    }
+
     /** Reads only the summary and the input directory, never the large archive, on the folder worker. */
     public static Inspection inspect(File folder, int[][] exclusions) {
         File file = new File(folder, FILE_NAME);
         if (!file.isFile()) return new Inspection(null, null, false);
         try (var reader = Files.newBufferedReader(file.toPath())) {
             Saved saved = JSON.fromJson(reader, Saved.class);
-            if (saved == null || saved.version != VERSION) {
+            if (saved == null || (saved.version != 1 && saved.version != VERSION)) {
                 return new Inspection(null, "Incompatible saved Auto-Tune format.", false);
             }
             validate(saved);
             String issue = !saved.sources.equals(sources(folder)) ? "The source files changed."
                     : !Arrays.deepEquals(saved.exclusions, exclusions) ? "The excluded areas changed." : null;
-            return new Inspection(saved, issue, saved.candidates && TransientCandidates.file(folder).isFile());
+            return new Inspection(saved, issue, saved.version == VERSION && saved.candidates
+                    && TransientCandidates.file(folder).isFile());
         } catch (IOException | RuntimeException bad) {
             return new Inspection(null, "Cannot read the saved Auto-Tune results.", false);
         }
@@ -137,7 +143,8 @@ public final class FixedCameraStore {
         if (reason == null && !s.frames.equals(frames(inventory))) reason = "The usable frames or their times changed.";
         if (reason == null) reason = s.mismatch(settings, request.excludedFileNames, request.autoTunePointTarget);
         if (reason == null && request.storage.regenerate() && !inspection.hasCandidates) {
-            reason = "There are no saved candidates. Enable Save candidates for a full Auto-Tune run.";
+            reason = s.version != VERSION ? "Saved candidates predate the current star filter."
+                    : "There are no saved candidates. Enable Save candidates for a full Auto-Tune run.";
         }
         if (reason != null) throw new IllegalArgumentException(reason + " Run Auto-Tune again.");
         return s;

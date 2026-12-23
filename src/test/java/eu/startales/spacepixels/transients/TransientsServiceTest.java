@@ -175,17 +175,24 @@ public class TransientsServiceTest {
             assertTrue(section + " at " + at, at > previous);
             previous = at;
         }
-        for (String control : List.of("report-previous", "report-finding-select", "report-next", "report-outlines",
+        for (String control : List.of("report-previous", "report-finding-select", "report-next", "report-outlines", "report-pixels",
                 "report-theme", "report-text-size")) {
             assertEquals(control, 2, html.split("id='" + control + "'", -1).length);
         }
         String framePage = Files.readString(new File(out, "frame_view.html").toPath(), StandardCharsets.UTF_8);
+        assertTrue(framePage.contains("id='frame-pixels'"));
+        assertTrue(framePage.contains("id='report-pixels'"));
+        assertEquals(html.split("class='cutout event-frame'", -1).length,
+                html.split("class='detected-pixels'", -1).length);
         String data = framePage.substring(framePage.indexOf('[', framePage.indexOf("id='frame-data'")));
         var frames = com.google.gson.JsonParser.parseString(data.substring(0, data.indexOf("</script>"))).getAsJsonArray();
         for (var frame : root.getAsJsonArray("eventFrames")) {
             JsonObject shown = null;
             for (var f : frames) if (f.getAsJsonObject().get("frame").equals(frame.getAsJsonObject().get("frame"))) shown = f.getAsJsonObject();
             assertNotNull(shown);
+            for (var part : shown.getAsJsonArray("events")) {
+                assertTrue(part.getAsJsonObject().get("pixels").getAsString().startsWith("M"));
+            }
             assertTrue(new File(out, shown.get("view").getAsString()).isFile());
             for (var event : frame.getAsJsonObject().getAsJsonArray("events")) {
                 String id = event.getAsJsonObject().get("id").getAsString();
@@ -577,6 +584,14 @@ public class TransientsServiceTest {
                 .contains("small_extra.jpg (excluded: other frame size or type)"));
     }
 
+    /** Runs stop at the right edge, even if the next pixel has the next linear index. */
+    @Test
+    public void pixelRows() {
+        assertEquals("M8 0h2v1h-2zM0 1h1v1h-1zM4 1h1v1h-1z",
+                TransientReportPage.pixelPath(new int[]{8, 9, 10, 14}, 10));
+        assertEquals("", TransientReportPage.pixelPath(new int[0], 10));
+    }
+
     /** Regeneration applies the original broad-pass filter, with no second detection or tuning. */
     @Test
     public void savedCandidatesReproduceTheReportAndRejectChangedInputs() throws Exception {
@@ -602,6 +617,18 @@ public class TransientsServiceTest {
             assertEquals(key, json(original.jsonFile).get(key), json(copy.jsonFile).get(key));
         }
         assertEquals(7.5, copy.settings.streakSigma, 0);
+        assertTrue(Files.readString(copy.reportFile.toPath()).contains("<path d='M"));
+        var summary = new File(folder, FixedCameraStore.FILE_NAME).toPath();
+        String current = Files.readString(summary);
+        var legacy = json(summary.toFile());
+        legacy.addProperty("version", 1);
+        Files.writeString(summary, legacy.toString());
+        var old = FixedCameraStore.inspect(folder, new int[0][]);
+        assertEquals(saved.result().profileSigmas, old.saved().result().profileSigmas);
+        assertFalse(old.hasCandidates());
+        org.junit.Assert.assertThrows(IllegalArgumentException.class,
+                () -> TransientsService.run(request.withStorage(options), null));
+        Files.writeString(summary, current);
         var manual = settings.copy();
         manual.streakSigma = 6;
         manual.streakTracksEnabled = false;

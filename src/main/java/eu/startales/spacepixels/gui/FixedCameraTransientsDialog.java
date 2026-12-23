@@ -198,6 +198,8 @@ final class FixedCameraTransientsDialog extends JDialog {
     private final JCheckBox replay = new JCheckBox("Regenerate report from candidates");
     private final JButton viewSaved = new JButton("View results…");
     private final JLabel savedStatus = new JLabel();
+    private final FixedCameraTuneView.Overview profiles =
+            new FixedCameraTuneView.Overview(this::currentSettings, this::useCalibration);
     private final JPanel savedRow = new JPanel(new FlowLayout(FlowLayout.LEFT, UiStyle.space(4), 0));
     private String savedProblem;
     /** Original controls while exploring this folder's calibration. Saved thresholds never leak into another night. */
@@ -419,6 +421,7 @@ final class FixedCameraTransientsDialog extends JDialog {
         savedRow.add(replay);
         savedRow.setVisible(false);
         tuning.wide(savedRow);
+        tuning.wide(profiles);
         useSaved.addActionListener(e -> {
             if (useSaved.isSelected()) {
                 var t = lastFacts.calibration.saved().result();
@@ -503,8 +506,9 @@ final class FixedCameraTransientsDialog extends JDialog {
         levelBox.setRenderer(new DefaultListCellRenderer() {
             @Override public Component getListCellRendererComponent(JList<?> list, Object value, int index,
                                                                     boolean selected, boolean focus) {
-                return super.getListCellRendererComponent(list,
-                        value instanceof AutoTuneProfile p ? p.displayName() : value, index, selected, focus);
+                Object label = value instanceof AutoTuneProfile p ? p.displayName() : value;
+                if (index < 0 && useSaved.isSelected() && profiles.isVisible()) label = profiles.activeLevel();
+                return super.getListCellRendererComponent(list, label, index, selected, focus);
             }
         });
         UiStyle.inputWidth(levelBox, 100);
@@ -815,6 +819,7 @@ final class FixedCameraTransientsDialog extends JDialog {
         if (loading) return;
         leaveCalibration();
         savedRow.setVisible(false);
+        profiles.setVisible(false);
         savedStatus.setVisible(false);
         updateEnabled();
         // Invalidate any folder check in flight and show the waiting state until the new one ends.
@@ -1189,6 +1194,11 @@ final class FixedCameraTransientsDialog extends JDialog {
             savedProblem = saved.mismatch(currentSettings(), check.excludedFileNames, currentConfig().autoTunePointTarget);
         }
         savedRow.setVisible(saved != null);
+        if (saved == null) profiles.setVisible(false);
+        else {
+            profiles.update(saved.result(), savedProblem == null, savedLevel);
+            levelBox.repaint();
+        }
         savedStatus.setVisible(saved != null || savedProblem != null);
         savedStatus.setForeground(savedProblem == null ? UiStyle.helpColor() : UiStyle.warningColor());
         String summary = saved == null ? "" : FixedCameraTuneView.summary(saved);

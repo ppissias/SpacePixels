@@ -220,7 +220,11 @@ final class TransientReportPage {
     private void outlinesControl() {
         h.append("<label class='report-speed-control'>Outlines <select id='report-outlines' title='When the outline around ")
                 .append("an event is drawn over its pictures'><option value='hover'>On mouse-over</option>")
-                .append("<option value='on'>Always</option></select></label>");
+                .append("<option value='on'>Always</option></select></label>")
+                .append("<label class='report-speed-control'>Detected pixels <select id='report-pixels' ")
+                .append("title='Red shows the pixels grouped by the detector in this exposure, before the event threshold is applied'>")
+                .append("<option value='hover'>On mouse-over</option><option value='on'>Always</option>")
+                .append("<option value='off'>Off</option></select></label>");
     }
 
     private void nav(String anchor, String label, Integer count, boolean muted) {
@@ -457,9 +461,31 @@ final class TransientReportPage {
             } else {
                 h.append("<use href='#outline-").append(v.anchor()).append("'/>");
             }
-            h.append("</svg></a>");
+            h.append("</svg>");
+            if (event) {
+                h.append("<svg class='detected-pixels' aria-hidden='true' viewBox='").append(c[0]).append(" ")
+                        .append(c[1]).append(" ").append(c[2]).append(" ").append(c[3]).append("'><path d='")
+                        .append(pixelPath(v.picture.footprint, frame(frame).width)).append("'/></svg>");
+            }
+            h.append("</a>");
         }
         h.append("<figcaption>").append(esc(caption)).append(image == null ? "" : " · " + frame).append("</figcaption></figure>");
+    }
+
+    /** Draws sorted detector pixels in frame coordinates, merging horizontal runs without joining adjacent rows. */
+    static String pixelPath(int[] pixels, int width) {
+        if (pixels == null || pixels.length == 0) return "";
+        StringBuilder path = new StringBuilder();
+        for (int i = 0; i < pixels.length;) {
+            int start = pixels[i++], x = start % width, length = 1;
+            while (i < pixels.length && x + length < width && pixels[i] == start + length) {
+                length++;
+                i++;
+            }
+            path.append('M').append(x).append(' ').append(start / width)
+                    .append('h').append(length).append("v1h-").append(length).append('z');
+        }
+        return path.toString();
     }
 
     /** The whole frame of an event, with all its events outlined on mouse-over, linked to the page that shows it full size. */
@@ -787,7 +813,7 @@ final class TransientReportPage {
 
     /** An event as the frame page draws it: its outline without the margin, which follows the zoom. */
     private record FrameEvent(String id, String kind, String name, double x, double y, double half, double spread,
-                              double degrees) {
+                              double degrees, String pixels) {
     }
 
     /** A frame of the frame page. */
@@ -817,9 +843,11 @@ final class TransientReportPage {
             List<FrameEvent> events = new ArrayList<>();
             for (TransientEventView v : views) {
                 if (!inFrame(v, index)) continue;
-                EventOutline o = EventOutline.of(v.inFrame(index));
+                CameraEvent observation = v.inFrame(index);
+                EventOutline o = EventOutline.of(observation);
                 events.add(new FrameEvent(v.id, style(v), kindName(v) + (v.poor ? ", poor conditions" : ""), rounded(o.x()),
-                        rounded(o.y()), rounded(o.half()), rounded(o.spread()), rounded(o.degrees())));
+                        rounded(o.y()), rounded(o.half()), rounded(o.spread()), rounded(o.degrees()),
+                        pixelPath(observation.footprint, info.width)));
             }
             frames.add(new FrameEntry(index, time(info), info.fileName, view, hrefFor(r.outputFolder, info.file),
                     info.width, info.height, events));
@@ -838,6 +866,7 @@ final class TransientReportPage {
                 .append("<a class='id-link' id='frame-original' target='_blank'>Original frame</a>")
                 .append(SharedReportPage.APPEARANCE_CONTROLS).append("</div><div class='report-nav' id='frame-events'></div></div>\n")
                 .append("<div class='frame-stage' id='frame-stage'><div class='marked' id='frame-holder'><img id='frame-image' alt=''>")
+                .append("<svg class='detected-pixels' id='frame-pixels' aria-hidden='true'></svg>")
                 .append("<svg class='marks' id='frame-marks' aria-hidden='true'></svg></div></div>\n")
                 .append("<noscript><p>This page needs JavaScript. The pictures are in the report's <code>frames</code> folder.</p></noscript>\n")
                 .append("<script type='application/json' id='frame-data'>").append(GSON.toJson(frames).replace("</", "<\\/"))

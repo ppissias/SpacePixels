@@ -19,6 +19,21 @@
   });
   root.addEventListener('storage', event => { if (event.key === OUTLINES) showOutlines(event.newValue); });
 
+  // Keep the measured pixels separate from the outline reused on neighbouring exposures.
+  const PIXELS = 'spacepixels.transients.pixels';
+  const pixels = doc.getElementById('report-pixels');
+  function showPixels(value) {
+    const mode = value === 'on' || value === 'off' ? value : 'hover';
+    doc.documentElement.setAttribute('data-pixels', mode);
+    if (pixels) pixels.value = mode;
+  }
+  try { showPixels(root.localStorage.getItem(PIXELS)); } catch (e) { showPixels('hover'); }
+  if (pixels) pixels.addEventListener('change', () => {
+    showPixels(pixels.value);
+    try { root.localStorage.setItem(PIXELS, pixels.value); } catch (e) { /* Session only. */ }
+  });
+  root.addEventListener('storage', event => { if (event.key === PIXELS) showPixels(event.newValue); });
+
   // Compare the same camera coordinates. Only one preview plays, and only on request.
   let stopBlink = null;
   doc.querySelectorAll('.blink-pick').forEach(button => {
@@ -109,6 +124,9 @@
     focused = event ? event.id : null;
     if (frame !== current) {
       current = frame;
+      const layer = element('frame-pixels');
+      layer.setAttribute('viewBox', '0 0 ' + frame.width + ' ' + frame.height);
+      layer.innerHTML = frame.events.map(e => '<path d="' + e.pixels + '"/>').join('');
       image.src = frame.view;
       image.width = frame.width;
       image.height = frame.height;

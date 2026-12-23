@@ -31,7 +31,7 @@ import java.util.List;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 
-/** Broad detections and report inputs from one complete pass. No pixels or raw negative detections are stored. */
+/** Broad detections and report inputs from one complete pass. No image intensities or raw negative detections are stored. */
 record TransientCandidates(List<FrameCondition> conditions, List<SegmentModel> segments, List<CameraEvent> events,
                            List<TransientConditions.PersistentPlace> places) {
     private static final Gson JSON = new GsonBuilder().serializeSpecialFloatingPointValues()

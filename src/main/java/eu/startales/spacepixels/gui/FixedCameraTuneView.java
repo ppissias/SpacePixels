@@ -10,6 +10,7 @@ package eu.startales.spacepixels.gui;
 import eu.startales.spacepixels.transients.FixedCameraStore;
 import eu.startales.spacepixels.transients.TransientAutoTuneResult;
 import io.github.ppissias.jtransient.engine.AutoTuneProfile;
+import io.github.ppissias.jtransient.fixedcamera.CameraSettings;
 
 import javax.swing.*;
 import javax.swing.table.DefaultTableModel;
@@ -17,8 +18,11 @@ import java.awt.*;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 /** Read-only measurements from one calibration. Selection returns thresholds to the dialog on the EDT. */
 final class FixedCameraTuneView {
@@ -33,15 +37,32 @@ final class FixedCameraTuneView {
         String time = DateTimeFormatter.ofPattern("dd MMM yyyy, HH:mm").withZone(ZoneId.systemDefault())
                 .format(Instant.parse(saved.ranAt()));
         return "Saved " + time + "  ·  " + t.totalFrames + " frames  ·  " + t.poorConditionFrames
-                + " poor" + (saved.screenOnly() ? "  ·  screening sample" : "");
+                + " poor" + (FixedCameraStore.earlierDetector(saved) ? "  ·  Earlier detector, rerun Auto-Tune for new rates" : "")
+                + (saved.screenOnly() ? "  ·  screening sample" : "");
     }
 
-    /** A null profile denotes the exact last run, including any manual threshold overrides. */
+    /** A null profile denotes last-run values or a custom combination of categories. */
     record Selection(AutoTuneProfile profile, Map<String, Double> thresholds) { }
 
-    /** Offers the applied thresholds and four profiles. Stale results are for inspection only. */
-    static Selection choose(Component parent, FixedCameraStore.Saved saved, String problem) {
-        var t = saved.result();
+    /** Returns the complete row, or replaces only one category in the active spinner values. */
+    private static Selection selection(TransientAutoTuneResult t, int row, int column, CameraSettings current) {
+        var profile = row == 0 ? null : AutoTuneProfile.values()[row - 1];
+        var values = profile == null ? t.chosenSigmas : t.profileSigmas.get(profile.name());
+        if (column == 0) return new Selection(profile, values);
+        String kind = TransientAutoTuneResult.KINDS.get(column - 1);
+        var mixed = new LinkedHashMap<>(thresholds(current));
+        mixed.put(kind, values.get(kind));
+        return new Selection(null, Map.copyOf(mixed));
+    }
+
+    /** Copies the four editable thresholds in the table's units. */
+    private static Map<String, Double> thresholds(CameraSettings settings) {
+        return Map.of("STREAK", settings.streakSigma, "STREAK_TRACK", settings.streakTrackSigma,
+                "DOTTED_TRAIL", settings.dottedTrailSigma, "POINT_FLASH", settings.pointFlashSigma);
+    }
+
+    /** The same read-only measurements in the main dialog and in the detailed results window. */
+    private static JTable table(TransientAutoTuneResult t) {
         var levels = AutoTuneProfile.values();
         Object[][] rows = new Object[levels.length + 1][HEADINGS.length];
         rows[0][0] = "Last run";
@@ -63,6 +84,92 @@ final class FixedCameraTuneView {
         table.setRowHeight(Math.max(table.getRowHeight(), table.getFontMetrics(table.getFont()).getHeight() + 10));
         table.setPreferredScrollableViewportSize(new Dimension(UiStyle.space(700), rows.length * table.getRowHeight()));
         table.setRowSelectionInterval(0, 0);
+        table.setName("fixedCamera.profileTable");
+        return table;
+    }
+
+    /** Inline comparison. Moving the selection never edits the settings until the user applies it. */
+    static final class Overview extends JPanel {
+        private final Supplier<CameraSettings> current;
+        private final Consumer<Selection> apply;
+        private final JButton rowButton = new JButton("Apply row");
+        private final JButton cellButton = new JButton("Apply category");
+        private String activeLevel;
+        private TransientAutoTuneResult result;
+        private JTable table;
+
+        /** Creates the controls on the EDT. The caller owns the current settings and applies choices. */
+        Overview(Supplier<CameraSettings> current, Consumer<Selection> apply) {
+            super(new BorderLayout(0, UiStyle.space(4)));
+            this.current = current;
+            this.apply = apply;
+            setVisible(false);
+            setOpaque(false);
+            rowButton.setName("fixedCamera.applyRow");
+            cellButton.setName("fixedCamera.applyCategory");
+            rowButton.addActionListener(e -> choose(0));
+            cellButton.addActionListener(e -> choose(table.getSelectedColumn()));
+            JPanel controls = new JPanel(new FlowLayout(FlowLayout.LEADING, UiStyle.space(4), 0));
+            controls.setOpaque(false);
+            controls.add(rowButton);
+            controls.add(cellButton);
+            add(controls, BorderLayout.SOUTH);
+            add(new JLabel("Threshold (σ) and false alarms/hour. Rates are estimates except for Last run."),
+                    BorderLayout.NORTH);
+        }
+
+        /** Label for the closed level selector, including overrides that do not match a whole profile. */
+        String activeLevel() {
+            return activeLevel;
+        }
+
+        /** Rebuilds the rows only for a new calibration so spinner edits preserve the selection. */
+        void update(TransientAutoTuneResult next, boolean usable, AutoTuneProfile selected) {
+            if (next != result) {
+                if (table != null) remove(((BorderLayout) getLayout()).getLayoutComponent(BorderLayout.CENTER));
+                result = next;
+                table = table(next);
+                table.setCellSelectionEnabled(true);
+                table.setToolTipText("Select any cell to apply that category or the entire row.");
+                table.getSelectionModel().addListSelectionListener(e -> selectionChanged());
+                table.getColumnModel().getSelectionModel().addListSelectionListener(e -> selectionChanged());
+                table.changeSelection(0, 0, false, false);
+                JScrollPane pane = new JScrollPane(table);
+                pane.setPreferredSize(new Dimension(UiStyle.space(590), table.getRowHeight() * table.getRowCount()
+                        + table.getTableHeader().getPreferredSize().height + UiStyle.space(5)));
+                add(pane, BorderLayout.CENTER);
+            }
+            table.setEnabled(usable);
+            selectionChanged();
+            var values = thresholds(current.get());
+            if (selected != null && values.equals(next.profileSigmas.get(selected.name()))) {
+                activeLevel = selected.displayName();
+            } else {
+                activeLevel = values.equals(next.chosenSigmas) ? "Last run" : "Custom";
+            }
+            setVisible(true);
+        }
+
+        /** Names the category that will change and prevents applying stale or empty cells. */
+        private void selectionChanged() {
+            int col = table.getSelectedColumn();
+            rowButton.setEnabled(table.isEnabled() && table.getSelectedRow() >= 0);
+            cellButton.setEnabled(rowButton.isEnabled() && col > 0);
+            cellButton.setText(col > 0 ? "Apply " + HEADINGS[col].toLowerCase(Locale.ROOT) : "Apply category");
+        }
+
+        /** Applies the selected row or cell with all other controls left alone. */
+        private void choose(int col) {
+            if (table.isEnabled() && table.getSelectedRow() >= 0 && col >= 0) {
+                apply.accept(selection(result, table.getSelectedRow(), col, current.get()));
+            }
+        }
+    }
+
+    /** Offers the applied thresholds and four profiles. Stale results are for inspection only. */
+    static Selection choose(Component parent, FixedCameraStore.Saved saved, String problem) {
+        var t = saved.result();
+        JTable table = table(t);
         JPanel body = new JPanel(new BorderLayout(0, 10));
         body.add(new JLabel(summary(saved) + "  ·  " + t.sampledFrames + " sampled"), BorderLayout.NORTH);
         body.add(new JScrollPane(table));
@@ -96,8 +203,7 @@ final class FixedCameraTuneView {
                 JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, options, options[0]);
         int row = table.getSelectedRow();
         if (problem != null || answer != 0 || row < 0) return null;
-        return row == 0 ? new Selection(null, t.chosenSigmas)
-                : new Selection(levels[row - 1], t.profileSigmas.get(levels[row - 1].name()));
+        return selection(t, row, 0, null);
     }
 
     /** Recovery by injected brightness for the original settings only. Empty samples show no percentage. */
