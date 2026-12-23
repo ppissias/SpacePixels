@@ -187,7 +187,7 @@ final class FixedCameraAutoTune {
             this.original = new ArrayList<>(n);
             for (int k = 0; k < n; k++) {
                 TransientFrameInfo info = inventory.frames.get(start + k);
-                original.add(TransientImageReader.readGray(info.pixelFile != null ? info.pixelFile : info.file));
+                original.add(TransientImageReader.readGray(info));
             }
             this.height = original.get(0).length;
             this.width = original.get(0)[0].length;
@@ -550,7 +550,7 @@ final class FixedCameraAutoTune {
         for (int k = 0; k < n; k++) {
             checkCancelled();
             TransientFrameInfo info = inventory.frames.get(start + k);
-            short[][] px = TransientImageReader.readGray(info.pixelFile != null ? info.pixelFile : info.file);
+            short[][] px = TransientImageReader.readGray(info);
             pixels.add(px);
             FrameCondition c = screening.conditionFor(start + k);
             sky[k] = c != null ? c.skyMedian : medianSky(px);
@@ -1473,7 +1473,7 @@ final class FixedCameraAutoTune {
                 List<short[][]> realPixels = new ArrayList<>();
                 for (int i = start; i <= end; i++) {
                     checkCancelled();
-                    realPixels.add(TransientImageReader.readGray(inventory.frames.get(i).pixelFile != null ? inventory.frames.get(i).pixelFile : inventory.frames.get(i).file));
+                    realPixels.add(TransientImageReader.readGray(inventory.frames.get(i)));
                 }
                 CameraDetector det = new CameraDetector(screening, eff);
                 List<CameraEvent> actual = new ArrayList<>();

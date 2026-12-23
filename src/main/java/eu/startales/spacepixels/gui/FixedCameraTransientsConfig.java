@@ -28,7 +28,6 @@ import java.util.Set;
 final class FixedCameraTransientsConfig {
     private static final Set<String> RAW_EXTENSIONS = Set.of("cr2", "cr3", "nef", "nrw", "arw", "dng", "orf",
             "rw2", "pef", "raf", "srw");
-    private static final Set<String> STANDARD_IMAGE_EXTENSIONS = Set.of("jpg", "jpeg", "png", "bmp", "gif", "tif", "tiff");
     static final AutoTuneProfile DEFAULT_LEVEL = AutoTuneProfile.MEDIUM;
 
     /** Folder inspection result produced off the event thread. */
@@ -157,7 +156,7 @@ final class FixedCameraTransientsConfig {
             if (!f.isFile()) continue;
             String name = f.getName();
             int dot = name.lastIndexOf('.');
-            if (dot >= 0 && STANDARD_IMAGE_EXTENSIONS.contains(name.substring(dot + 1).toLowerCase(Locale.ROOT))) {
+            if (dot >= 0 && TransientInventory.isStandardImage(name.substring(dot + 1).toLowerCase(Locale.ROOT))) {
                 return true;
             }
         }

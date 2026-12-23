@@ -16,9 +16,8 @@ import java.io.IOException;
 import java.util.Iterator;
 
 /**
- * Reads fixed-camera frames through Java's image readers, one frame at a time. Pixels are
- * converted to monochrome signed-short values (0..255 for the eight-bit ImageIO sources of this
- * first version); callers keep at most the rolling window in memory.
+ * Loads one frame at a time as signed-short monochrome rows. FITS uses the selected sequence scale,
+ * RAW uses the decoded mosaic means and ordinary images use 8-bit luma.
  */
 final class TransientImageReader {
     static {
@@ -52,17 +51,13 @@ final class TransientImageReader {
         }
     }
 
-    /**
-     * Reads one frame as a monochrome pixel matrix using the same luma weights as the fixed-camera
-     * reference measurements.
-     *
-     * @param file image file
-     * @return gray pixel rows
-     * @throws IOException when the file cannot be decoded
-     */
-    static short[][] readGray(File file) throws IOException {
-        if (file.getName().endsWith(TransientRawSupport.FRAME_EXTENSION)) return TransientRawSupport.readFrame(file);
-        BufferedImage image = readColor(file);
+    /** A saved RAW conversion and an original FITS exposure can both have the same suffix. */
+    static short[][] readGray(TransientFrameInfo info) throws IOException {
+        if (TransientRawSupport.isRaw(TransientInventory.extension(info.file))) {
+            return TransientRawSupport.readFrame(info.pixelFile);
+        }
+        if ("FITS".equals(info.format)) return TransientFits.read(info.file, info.fitsScale);
+        BufferedImage image = readColor(info.file);
         int w = image.getWidth(), h = image.getHeight();
         short[][] out = new short[h][w];
         int[] rgb = new int[w];

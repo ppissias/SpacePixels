@@ -43,7 +43,8 @@ public final class FixedCameraStore {
     /** A versioned calibration with all profile measurements and an optional matching candidate archive. */
     public record Saved(int version, String id, String ranAt, boolean screenOnly, boolean candidates,
                         List<Source> sources, List<Frame> frames, Set<String> omitted, int[][] exclusions,
-                        JsonElement detector, Double pointTarget, TransientAutoTuneResult result) {
+                        JsonElement detector, Double pointTarget, TransientAutoTuneResult result,
+                        TransientFits.Scale fitsScale) {
 
         /** Checks the controls that affect calibration. Pure reporting controls may change. */
         public String mismatch(CameraSettings settings, Set<String> excludedFiles, Double target) {
@@ -103,6 +104,9 @@ public final class FixedCameraStore {
                 || r.level == null || r.notes == null || s.frames.size() != r.totalFrames || r.totalFrames < 1) {
             throw new IllegalArgumentException("Incomplete calibration");
         }
+        if ("FITS".equals(TransientFrameProbe.displayFormat(s.frames.get(0).name)) && s.fitsScale == null) {
+            throw new IllegalArgumentException("Missing FITS scale");
+        }
         if (r.sensitivityMeasured) {
             for (String type : TransientAutoTuneResult.INJECTION_TYPES) {
                 Objects.requireNonNull(r.injectionInjected.get(type));
@@ -154,7 +158,7 @@ public final class FixedCameraStore {
         }
         Saved saved = new Saved(VERSION, id, Instant.now().toString(), run.screenOnly, candidates != null && warning == null,
                 original, frames(run.inventory), request.excludedFileNames, run.settings.excludedAreas,
-                signature(run.settings), request.autoTunePointTarget, run.autoTune);
+                signature(run.settings), request.autoTunePointTarget, run.autoTune, run.inventory.frames.get(0).fitsScale);
         validate(saved);
         StagedFile.write(new File(request.folder, FILE_NAME), path -> {
             try (var writer = Files.newBufferedWriter(path)) { JSON.toJson(saved, writer); }

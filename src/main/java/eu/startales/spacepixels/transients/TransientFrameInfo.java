@@ -29,7 +29,7 @@ public final class TransientFrameInfo {
     public int width;
     /** Frame height in pixels. */
     public int height;
-    /** Effective timestamp in milliseconds; recorded wall time as UTC when from EXIF, else file time. */
+    /** Effective timestamp in milliseconds; recorded wall time as UTC when from EXIF or FITS, else file time. */
     public final long timestampMillis;
     /** True when the timestamp came from camera EXIF or another recorded camera time. */
     public final boolean fromCameraClock;
@@ -41,6 +41,8 @@ public final class TransientFrameInfo {
     public final String exposureSource;
     /** File to decode for analysis pixels: the original image or its half-size RAW mono cache. */
     public File pixelFile;
+    /** Shared conversion for original FITS inputs, set before the first analysis pass. */
+    TransientFits.Scale fitsScale;
 
     /**
      * Creates a frame record.

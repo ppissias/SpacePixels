@@ -310,8 +310,8 @@ final class Help {
                       runs detection with saved thresholds. Both use the last settings or the profile given
                       by --auto-tune, accept individual sigma overrides and skip sensitivity measurement.
                       Events on screening-flagged poor-condition frames are reported separately from the main
-                      counts. Supported inputs in this version are the Java image formats JPEG, PNG, BMP, GIF and
-                      TIFF; FITS and XISF are not yet read by this command.""";
+                      counts. Supported inputs include JPEG, PNG, BMP, GIF, TIFF, monochrome or RGB FITS
+                      (.fit, .fits, .fts) and camera RAW with Siril.""";
             case "quality": return """
                     quality [<session>...] [--folder <dir>] [--profile <file>] [--workspace <folder>]
                       Runs standalone per-frame quality control without detection: background median and noise, FWHM,

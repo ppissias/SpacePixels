@@ -89,7 +89,7 @@ final class TransientReportWriter {
             int refIndex = result.inventory.frames.size() / 2;
             TransientFrameInfo refInfo = result.inventory.frames.get(refIndex);
             try {
-                short[][] refGray = TransientImageReader.readGray(refInfo.pixelFile != null ? refInfo.pixelFile : refInfo.file);
+                short[][] refGray = TransientImageReader.readGray(refInfo);
                 double[] levels = TransientImageRenderer.stretchLevels(refGray);
                 TransientImageRenderer.writeJpeg(new File(outDir, REFERENCE_FRAME).toPath(),
                         TransientImageRenderer.renderGray(refGray, levels[0], levels[1]), 0.9f);
@@ -199,6 +199,7 @@ final class TransientReportWriter {
                 TransientImageRenderer.writePng(new File(eventsDir, base + "_after.png").toPath(),
                         TransientImageRenderer.renderCrop(after, rect, levels[0], levels[1]));
             }
+            if ("FITS".equals(info.format)) continue;
             try {
                 BufferedImage color = colorCache.get(pf);
                 if (color == null) {
@@ -218,7 +219,7 @@ final class TransientReportWriter {
             throws IOException {
         short[][] g = cache.get(index);
         if (g == null) {
-            g = TransientImageReader.readGray(infos.get(index).pixelFile != null ? infos.get(index).pixelFile : infos.get(index).file);
+            g = TransientImageReader.readGray(infos.get(index));
             cache.put(index, g);
         }
         return g;
@@ -239,7 +240,7 @@ final class TransientReportWriter {
             progress.refresh();
             if (fi < 0 || fi >= infos.size()) continue;
             TransientFrameInfo info = infos.get(fi);
-            short[][] gray = TransientImageReader.readGray(info.pixelFile != null ? info.pixelFile : info.file);
+            short[][] gray = TransientImageReader.readGray(info);
             double[] levels = TransientImageRenderer.stretchLevels(gray);
             BufferedImage full = TransientImageRenderer.renderGray(gray, levels[0], levels[1]);
             String viewName = String.format(Locale.ROOT, "frames/view_%05d.jpg", fi);
@@ -367,6 +368,9 @@ final class TransientReportWriter {
         frames.put("exposedFraction", inv.exposedFraction);
         frames.put("exposedPercent", round(inv.exposedFraction * 100.0));
         root.put("frames", frames);
+        if (!inv.frames.isEmpty() && inv.frames.get(0).fitsScale != null) {
+            root.put("fitsScale", inv.frames.get(0).fitsScale);
+        }
         root.put("screening", screeningJson(r));
         List<Map<String, Object>> excluded = new ArrayList<>();
         for (int[] rect : r.excludedAreas) {

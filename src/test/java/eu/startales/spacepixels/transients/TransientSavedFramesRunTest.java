@@ -50,7 +50,7 @@ public class TransientSavedFramesRunTest {
             TransientFrameInfo frame = original.frames.get(i);
             raws[i] = SavedFramesFixture.writeRaw(source, String.format(Locale.ROOT, "IMG_%04d.CR2", i),
                     frame.timestampMillis);
-            pixels[i] = TransientImageReader.readGray(frame.file);
+            pixels[i] = TransientImageReader.readGray(frame);
         }
         File saved = SavedFramesFixture.save(source, raws, pixels);
         SavedFramesFixture.writeRaw(source, "IMG_9999.CR2",

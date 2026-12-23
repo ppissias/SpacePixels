@@ -30,6 +30,11 @@ import java.util.TreeSet;
 public final class TransientInventory {
     static final Set<String> IMAGE_EXTENSIONS = Set.of("jpg", "jpeg", "png", "bmp", "gif", "tif", "tiff");
 
+    /** Direct image formats, shared by inventory, size probes and dialog validation. */
+    public static boolean isStandardImage(String extension) {
+        return IMAGE_EXTENSIONS.contains(extension) || TransientFits.supports(extension);
+    }
+
     /** Folder that was inventoried. */
     public final File folder;
     /** Frames in chronological order. */
@@ -169,6 +174,15 @@ public final class TransientInventory {
                 continue;
             }
             String ext = extension(file);
+            if (TransientFits.supports(ext)) {
+                try {
+                    raw.add(TransientFits.probe(file));
+                    formats.add("FITS");
+                } catch (IOException failure) {
+                    skipped.add(file.getName() + " (" + failure.getMessage() + ")");
+                }
+                continue;
+            }
             boolean isRaw = TransientRawSupport.isRaw(ext);
             TransientPreparedFrames.Saved savedFrame = isRaw ? converted.lookup(file) : null;
             if (isRaw && rawDecoder == null && savedFrame == null) {
@@ -272,6 +286,7 @@ public final class TransientInventory {
             TransientFrameInfo nf = new TransientFrameInfo(kept.size(), f.file, f.format, f.width, f.height,
                     f.timestampMillis, f.fromCameraClock, f.timeSource, f.exposureMillis, f.exposureSource);
             nf.pixelFile = f.pixelFile;
+            nf.fitsScale = f.fitsScale;
             kept.add(nf);
         }
         List<String> newSkipped = new ArrayList<>(skippedFiles);
@@ -297,6 +312,14 @@ public final class TransientInventory {
      * @return {width, height}, or null when no reader recognizes the file
      */
     static int[] imageSize(File file) {
+        if (TransientFits.supports(extension(file))) {
+            try {
+                var info = TransientFits.probe(file);
+                return new int[]{info.width, info.height};
+            } catch (IOException failure) {
+                return null;
+            }
+        }
         try (ImageInputStream in = ImageIO.createImageInputStream(file)) {
             if (in == null) return null;
             Iterator<ImageReader> readers = ImageIO.getImageReaders(in);
@@ -322,7 +345,7 @@ public final class TransientInventory {
         for (File f : files) {
             if (!f.isFile()) continue;
             String ext = extension(f);
-            if (IMAGE_EXTENSIONS.contains(ext) || TransientRawSupport.isRaw(ext)) candidates.add(f);
+            if (isStandardImage(ext) || TransientRawSupport.isRaw(ext)) candidates.add(f);
         }
         candidates.sort(Comparator.comparing(File::getName));
         return candidates;

@@ -105,7 +105,7 @@ public final class TransientSampleFrames implements AutoCloseable {
     public synchronized BufferedImage load(int index) throws IOException {
         TransientFrameInfo frame = inventory.frames.get(index);
         if (TransientRawSupport.needsDecoding(frame)) decode(index);
-        short[][] pixels = TransientImageReader.readGray(frame.pixelFile != null ? frame.pixelFile : frame.file);
+        short[][] pixels = TransientImageReader.readGray(frame);
         double[] levels = TransientImageRenderer.stretchLevels(pixels);
         return TransientImageRenderer.renderGray(pixels, levels[0], levels[1]);
     }

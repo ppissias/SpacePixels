@@ -101,7 +101,9 @@ public class TransientPreparedFramesTest {
         }
         short[][] read = TransientRawSupport.readFrame(file);
         for (int y = 0; y < 4; y++) assertArrayEquals(frame[y], read[y]);
-        assertArrayEquals(frame[2], TransientImageReader.readGray(file)[2]);
+        info.pixelFile = file;
+        short[][] cached = TransientImageReader.readGray(info);
+        for (int y = 0; y < 4; y++) assertArrayEquals(frame[y], cached[y]);
     }
 
     /** FITS headers hold ASCII only, so a RAW file with other letters in its name still gets its frame. */

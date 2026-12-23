@@ -72,7 +72,7 @@ public final class SavedFramesFixture {
         for (int i = 0; i < count; i++) {
             TransientFrameInfo frame = inventory.frames.get(i);
             raws[i] = writeRaw(source, String.format(java.util.Locale.ROOT, "IMG_%04d.CR2", i), frame.timestampMillis);
-            pixels[i] = TransientImageReader.readGray(frame.file);
+            pixels[i] = TransientImageReader.readGray(frame);
         }
         return save(source, raws, pixels);
     }

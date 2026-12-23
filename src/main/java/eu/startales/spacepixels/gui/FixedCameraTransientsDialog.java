@@ -50,10 +50,10 @@ final class FixedCameraTransientsDialog extends JDialog {
     static final long NEEDED_THRESHOLD_ONLY_BYTES = 996L * 1024L * 1024L;
 
     private static final String SOURCE_TIP =
-            "Folder with the fixed-camera frames (JPEG, PNG, BMP, GIF, TIFF, or camera RAW when the Siril path is set).";
+            "Folder with the fixed-camera frames (JPEG, PNG, BMP, GIF, TIFF, FITS or camera RAW when the Siril path is set).";
     private static final String SOURCE_INFO =
-            "Frames are read in time order: camera EXIF time when present, otherwise the file modification time."
-            + " Subfolders are not read.<br><br>JPEG, PNG, BMP, GIF and TIFF files are read directly. Camera RAW files"
+            "Frames are read in time order: FITS observation time or camera EXIF time when present, otherwise the file modification time."
+            + " Subfolders are not read.<br><br>JPEG, PNG, BMP, GIF, TIFF and FITS files are read directly. Camera RAW files"
             + " are decoded through Siril when a Siril path is set. The original files are only read and never changed."
             + "<br><br>Frames of different pixel sizes or file types are not mixed in one run. When the folder holds"
             + " more than one set, the dialog suggests using only the largest set and leaving the smaller sets out.";

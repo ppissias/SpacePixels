@@ -7,14 +7,10 @@
  */
 package eu.startales.spacepixels.transients;
 
-import javax.imageio.ImageIO;
-import javax.imageio.ImageReader;
-import javax.imageio.stream.ImageInputStream;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -287,6 +283,7 @@ public final class TransientFrameProbe {
     /** Display format of a frame file: "JPEG" for .jpg/.jpeg, "TIFF" for .tif/.tiff, else the upper-case extension. */
     static String displayFormat(String fileName) {
         String ext = extension(fileName);
+        if (TransientFits.supports(ext)) return "FITS";
         if (ext.equals("jpg") || ext.equals("jpeg")) return "JPEG";
         if (ext.equals("tif") || ext.equals("tiff")) return "TIFF";
         return ext.toUpperCase(Locale.ROOT);
@@ -308,24 +305,7 @@ public final class TransientFrameProbe {
             if (exif.width > 0 && exif.height > 0) return new int[]{exif.width / 2, exif.height / 2};
             return null;
         }
-        if (!TransientInventory.IMAGE_EXTENSIONS.contains(ext)) return null;
-        try (ImageInputStream in = ImageIO.createImageInputStream(file)) {
-            if (in == null) return null;
-            Iterator<ImageReader> readers = ImageIO.getImageReaders(in);
-            if (!readers.hasNext()) return null;
-            ImageReader reader = readers.next();
-            try {
-                reader.setInput(in, true, true);
-                int width = reader.getWidth(0);
-                int height = reader.getHeight(0);
-                if (width > 0 && height > 0) return new int[]{width, height};
-            } finally {
-                reader.dispose();
-            }
-        } catch (Exception ignored) {
-            // Try the next readable frame.
-        }
-        return null;
+        return TransientInventory.isStandardImage(ext) ? TransientInventory.imageSize(file) : null;
     }
 
     private static String extension(String name) {

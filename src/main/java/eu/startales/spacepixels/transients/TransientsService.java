@@ -173,8 +173,10 @@ public final class TransientsService {
         TransientCandidates candidates = null;
         String calibration = null;
         boolean replay = request.storage.regenerate();
+        TransientFits.Scale fitsScale = null;
         if (request.storage.reuse()) {
             var saved = FixedCameraStore.require(request, inventory, settings);
+            fitsScale = saved.fitsScale();
             var profile = request.autoTuneLevel;
             var sigmas = profile == null ? saved.result().chosenSigmas : saved.result().profileSigmas.get(profile.name());
             if (!request.overrideStreakSigma) settings.streakSigma = sigmas.get("STREAK");
@@ -190,6 +192,11 @@ public final class TransientsService {
                         "Saved candidates start at 6 sigma. Run detection again for lower thresholds.");
                 candidates = TransientCandidates.read(request.folder, saved.id(), inventory);
             }
+        }
+
+        if ("FITS".equals(inventory.frames.get(0).format)) {
+            if (fitsScale == null) fitsScale = TransientFits.plan(inventory, progress);
+            for (TransientFrameInfo frame : inventory.frames) frame.fitsScale = fitsScale;
         }
 
         long tScreen = System.currentTimeMillis();
@@ -294,7 +301,7 @@ public final class TransientsService {
                 for (int i = 0; i < inventory.frames.size(); i++) {
                     checkCancelled();
                     TransientFrameInfo info = inventory.frames.get(i);
-                    short[][] pixels = TransientImageReader.readGray(info.pixelFile != null ? info.pixelFile : info.file);
+                    short[][] pixels = TransientImageReader.readGray(info);
                     List<CameraEvent> found = detector.accept(new CameraFrame(info.index, info.fileName,
                             info.timestampMillis, info.exposureMillis, pixels));
                     events.addAll(found);
@@ -481,7 +488,9 @@ public final class TransientsService {
         int frames = inventory.frames.size();
         int blockFrames = FixedCameraAutoTune.blockFrameCount(inventory, request.cameraSettings, frames);
         Map<TransientProgress.Stage, Double> plan = new java.util.EnumMap<>(TransientProgress.Stage.class);
-        plan.put(TransientProgress.Stage.DECODE, rawToDecode * TransientProgress.DECODE_COST);
+        boolean scanFits = !request.storage.reuse() && frames > 0 && "FITS".equals(inventory.frames.get(0).format);
+        plan.put(TransientProgress.Stage.DECODE, scanFits ? frames * TransientProgress.SCREEN_COST
+                : rawToDecode * TransientProgress.DECODE_COST);
         if (request.storage.regenerate()) {
             plan.put(TransientProgress.Stage.REPORT, frames * TransientProgress.REPORT_COST);
             return plan;
@@ -640,7 +649,7 @@ public final class TransientsService {
         for (int i = 0; i < inventory.frames.size(); i++) {
             checkCancelled();
             TransientFrameInfo info = inventory.frames.get(i);
-            short[][] pixels = TransientImageReader.readGray(info.pixelFile != null ? info.pixelFile : info.file);
+            short[][] pixels = TransientImageReader.readGray(info);
             screening.accept(new CameraFrame(info.index, info.fileName, info.timestampMillis, info.exposureMillis, pixels));
             progress.step(i + 1, inventory.frames.size());
             TransientLivePictures.offerFrame(pictures, pixels, "Screening · frame " + (i + 1) + " of "

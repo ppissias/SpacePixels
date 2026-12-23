@@ -32,6 +32,22 @@ public class FixedCameraTransientsConfigTest {
     @Rule
     public TemporaryFolder temporary = new TemporaryFolder();
 
+    @Test
+    public void acceptsOriginalRgbFitsWithoutSiril() throws Exception {
+        File folder = temporary.newFolder();
+        try (var fits = new nom.tam.fits.Fits()) {
+            fits.addHDU(nom.tam.fits.Fits.makeHDU(new short[3][24][32]));
+            fits.write(new File(folder, "camera.fits"));
+        }
+        var facts = FixedCameraTransientsConfig.probeFolder(folder, null, null);
+        assertTrue(facts.errors.isEmpty());
+        assertTrue(facts.hasStandardImages);
+        assertEquals(null, facts.noReadableError);
+        assertEquals("FITS", facts.frameSets.get(0).format);
+        assertEquals(32, facts.frameWidth);
+        assertEquals(24, facts.frameHeight);
+    }
+
     private static void writeJpeg(File file, int width, int height) throws Exception {
         BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_BYTE_GRAY);
         ImageIO.write(image, "jpg", file);
