@@ -94,10 +94,15 @@ final class TransientEventView {
 
     /** The review evidence can make a shape-based object name misleading. */
     private static String caution(CameraEvent part) {
-        if (part.evidence == null) return null;
+        if (part.evidence == null || TransientHighlights.clear(part)) return null;
         if (part.evidence.nearForeground()) return "Possible foreground edge";
         if (part.evidence.recurringPeaks() && part.length <= 40) return "Possible recurring stars";
         return null;
+    }
+
+    /** Whether the pictures suggest stars or the edge of the foreground instead of an object. */
+    boolean doubtful() {
+        return caution(picture) != null;
     }
 
     /** The sign descriptions an event matches. */

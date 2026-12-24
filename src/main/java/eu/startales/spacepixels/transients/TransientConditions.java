@@ -257,6 +257,19 @@ final class TransientConditions {
         }
     }
 
+    /** The share of the frame that was searched, from 0 to 1: outside the masks, on average over the night's frames. */
+    static double searchedShare(CameraScreeningResult screening) {
+        double open = 0, frames = 0;
+        for (io.github.ppissias.jtransient.fixedcamera.SegmentModel s : screening.segments()) {
+            long masked = 0;
+            for (int y = 0; y < s.height; y++) for (int x = 0; x < s.width; x++) if (s.isExcluded(x, y)) masked++;
+            int n = s.lastFrameIndex - s.firstFrameIndex + 1;
+            open += n * (1.0 - masked / ((double) s.width * s.height));
+            frames += n;
+        }
+        return frames == 0 ? 0 : open / frames;
+    }
+
     /** Persistent places suggested as excluded areas, never applied automatically. */
     static final class PersistentPlaces {
         final java.util.List<PersistentPlace> places;

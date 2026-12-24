@@ -89,6 +89,7 @@ final class TransientReportPage {
     private final Map<Kind, Integer> counts = new EnumMap<>(Kind.class);
     private final Map<Kind, Integer> poorCounts = new EnumMap<>(Kind.class);
     private final int poorEvents;
+    private final List<TransientHighlights.Highlight> highlights;
 
     private TransientReportPage(TransientRunResult result, List<TransientEventView> views,
                                 Map<Integer, String> frameViews, Pictures pictures) {
@@ -107,6 +108,7 @@ final class TransientReportPage {
             if (v.poor) poor++;
         }
         poorEvents = poor;
+        highlights = TransientHighlights.select(views);
     }
 
     /**
@@ -135,7 +137,7 @@ final class TransientReportPage {
             if (counts.get(kind) == 0) continue;
             h.append("<section class='panel' id='").append(kind.anchor).append("'><h2>").append(esc(kind.heading()))
                     .append(" (").append(counts.get(kind)).append(")</h2>\n");
-            for (TransientEventView v : views) if (v.is(kind.kind, false)) eventCard(v);
+            eventCards(views.stream().filter(v -> v.is(kind.kind, false)).toList());
             h.append("</section>\n");
         }
         poorConditionEvents();
@@ -175,6 +177,9 @@ final class TransientReportPage {
         }
         item("Cadence", number(inv.medianCadenceSeconds, 1) + " s");
         if (inv.exposedFraction > 0) item("Exposed", number(inv.exposedFraction * 100, 1) + " % of the time");
+        if (r.screening != null && !r.screening.segments().isEmpty()) {
+            item("Searched", number(TransientConditions.searchedShare(r.screening) * 100, 0) + " % of the frame");
+        }
         h.append("</div>\n");
     }
 
@@ -244,7 +249,7 @@ final class TransientReportPage {
                     .append("Tracking can leave extra stars in the results. <a href='#screening'>See screening</a></p>");
         }
         if (views.isEmpty()) return;
-        List<TransientHighlights.Highlight> cards = TransientHighlights.select(views);
+        List<TransientHighlights.Highlight> cards = highlights;
         h.append("<section class='panel' id='highlights'><h2>Night highlights</h2>");
         if (cards.isEmpty()) {
             h.append("<p>No clear trails stood out. <a href='#overview'>Review all detections</a> for faint or broken trails.</p>");
@@ -399,6 +404,21 @@ final class TransientReportPage {
                 .append(frame.width).append(" ").append(frame.height).append("'").append(on ? "" : " style='display:none'").append(">");
     }
 
+    /** The cards of one kind; those that are probably no object come last, folded away. */
+    private void eventCards(List<TransientEventView> shown) {
+        List<TransientEventView> doubtful = new ArrayList<>();
+        for (TransientEventView v : shown) {
+            if (v.doubtful() && highlights.stream().noneMatch(card -> card.events().contains(v))) doubtful.add(v);
+            else eventCard(v);
+        }
+        if (doubtful.isEmpty()) return;
+        h.append("<details class='doubtful-events'><summary>Probably stars or foreground (").append(doubtful.size())
+                .append(")</summary><p>In these, the same light is also in a neighbouring frame, where the stars have moved to, or the ")
+                .append("event lies along the edge of the foreground.</p>");
+        for (TransientEventView v : doubtful) eventCard(v);
+        h.append("</details>");
+    }
+
     /** An event: what was measured, its cut-outs in three frames, and the whole frame. */
     private void eventCard(TransientEventView v) {
         CameraEvent e = v.event;
@@ -532,7 +552,7 @@ final class TransientReportPage {
         for (Kind kind : Kind.values()) {
             if (poorCounts.get(kind) == 0) continue;
             h.append("<h3>").append(esc(kind.heading())).append(" (").append(poorCounts.get(kind)).append(")</h3>");
-            for (TransientEventView v : views) if (v.is(kind.kind, true)) eventCard(v);
+            eventCards(views.stream().filter(v -> v.is(kind.kind, true)).toList());
         }
         endGroup();
     }

@@ -45,7 +45,7 @@ final class TransientHighlights {
     /** Requires a clear narrow line that fades in the available adjacent exposures. */
     private static boolean supported(CameraEvent part) {
         TrailEvidence e = part.evidence;
-        if (e == null || e.nearForeground()) return false;
+        if (e == null || !clearOfForeground(part.length, e)) return false;
         // A long continuous line may cross stars, even when the extractor split it into dots.
         if (e.recurringPeaks() && part.length <= 40) return false;
         if (e.previous() == null && e.next() == null) return false;
@@ -53,8 +53,22 @@ final class TransientHighlights {
                 && (e.previous() == null || e.previous() < 1) && (e.next() == null || e.next() < 1);
     }
 
+    /**
+     * Beside the foreground only a strong line counts that is gone in both adjacent exposures without a trace. A leaf
+     * that moved leaves its place darker than the sky around it.
+     */
+    static boolean clearOfForeground(double length, TrailEvidence e) {
+        if (!e.nearForeground()) return true;
+        return length >= 25 && e.contrast() != null && e.contrast() > 3 && blank(e.previous()) && blank(e.next());
+    }
+
+    /** Neither the line nor a dark trace of it was measured. */
+    private static boolean blank(Double contrast) {
+        return contrast != null && contrast > -2 && contrast < 1;
+    }
+
     /** A short blend can join a pass but needs evidence beyond its core to stand on its own. */
-    private static boolean clear(CameraEvent part) {
+    static boolean clear(CameraEvent part) {
         if (!supported(part)) return false;
         return clearSpan(part.length, part.evidence);
     }

@@ -49,6 +49,7 @@ a.marked:hover, a.marked:focus-visible { border-color: var(--sp-accent); outline
 /* An event's card: what was measured in a few lines, then its pictures side by side. */
 .event-card { border-left-color: var(--tr-outline); margin-bottom: 22px; }
 .event-card small { color: var(--sp-text-muted); }
+.doubtful-events > summary { cursor: pointer; color: var(--sp-text-soft); font-weight: 600; margin: 10px 0; }
 .event-pictures { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; }
 .event-pictures figure { margin: 0; min-width: 0; }
 .event-pictures .cutout { flex: 1 1 200px; max-width: 320px; }

@@ -130,4 +130,16 @@ public class TransientConditionsTest {
         assertEquals(80, place.rect[2]);
         assertEquals(40, place.rect[3]);
     }
+
+    /** Beside the foreground a strong line counts, unless a neighbour shows it too or a dark trace of a moved leaf. */
+    @Test
+    public void galleryKeepsClearTrailsBesideTheForeground() {
+        assertTrue(TransientHighlights.clearOfForeground(60, new TrailEvidence(9., -0.5, 0.2, false, null, true, null)));
+        assertTrue(TransientHighlights.clearOfForeground(12, new TrailEvidence(5., 0., 0., false, null, false, null)));
+        assertFalse(TransientHighlights.clearOfForeground(60, new TrailEvidence(9., -4., 0.2, false, null, true, null)));
+        assertFalse(TransientHighlights.clearOfForeground(60, new TrailEvidence(9., -0.5, 1.5, false, null, true, null)));
+        assertFalse(TransientHighlights.clearOfForeground(60, new TrailEvidence(9., -0.5, null, false, null, true, null)));
+        assertFalse(TransientHighlights.clearOfForeground(18, new TrailEvidence(9., -0.5, 0.2, false, null, true, null)));
+        assertFalse(TransientHighlights.clearOfForeground(60, new TrailEvidence(2.5, -0.5, 0.2, false, null, true, null)));
+    }
 }
