@@ -133,6 +133,9 @@ final class AcknowledgementsDialog extends JDialog {
                 + "for providing some of the test data used by SpacePixels.</p>"
                 + "<p>DECam data from the <a href='https://astroarchive.noirlab.edu/'>NSF NOIRLab Astro Data Archive</a> were used to test "
                 + "and improve SpacePixels.</p>"
+                + "<p>Public images from the <a href='https://www.mmto.org/all-sky-camera/'>all-sky camera</a> of the "
+                + "<a href='https://www.mmto.org/'>MMT Observatory</a>, a joint facility of the Smithsonian Institution and the "
+                + "University of Arizona, were used to test and improve Meteor Watch.</p>"
                 + "<p class='muted'>If you have sub-exposure sequences of moving objects (asteroids, comets), optical transients, "
                 + "or variable stars that you would like to contribute for testing and algorithm development, please reach out via "
                 + "the <a href='https://github.com/ppissias/SpacePixels'>SpacePixels GitHub repository</a> or email me at petrospis@gmail.com.</p>";

@@ -154,7 +154,7 @@ These videos show the versions available when recorded. Use the [user manual](MA
 
 Explore full reports and animated detections from real sessions. Finding counts and labels depend on the input data and settings.
 
-Many thanks to Klangwolke, TheStarsabove and Austral Kiwi at Cloudynights, and to Duncan Warren for the Apophis raw images. Many thanks to [Kumar](https://github.com/chvvkumar) for providing many, very useful datasets! DECam data from the [NSF NOIRLab Astro Data Archive](https://astroarchive.noirlab.edu/) were also used to test and improve SpacePixels.
+Many thanks to Klangwolke, TheStarsabove and Austral Kiwi at Cloudynights, and to Duncan Warren for the Apophis raw images. Many thanks to [Kumar](https://github.com/chvvkumar) for providing many, very useful datasets! DECam data from the [NSF NOIRLab Astro Data Archive](https://astroarchive.noirlab.edu/) were also used to test and improve SpacePixels, and images from the all-sky camera of the [MMT Observatory](https://www.mmto.org/) to test and improve Meteor Watch.
 
 **Check out sample reports:**
 
@@ -553,6 +553,10 @@ These open additional checks or information in a browser:
 #### NSF NOIRLab (DECam data)
 
 SpacePixels was tested and improved with public data obtained with the Dark Energy Camera (DECam), which was constructed by the Dark Energy Survey (DES) collaboration, on the Víctor M. Blanco 4-meter Telescope at NSF Cerro Tololo Inter-American Observatory, NSF NOIRLab, and distributed by the [NSF NOIRLab Astro Data Archive](https://astroarchive.noirlab.edu/). NSF NOIRLab is managed by the Association of Universities for Research in Astronomy (AURA) under a cooperative agreement with the U.S. National Science Foundation. [NOIRLab acknowledgement guidance](https://noirlab.edu/science/about/scientific-acknowledgments).
+
+#### MMT Observatory (all-sky camera images)
+
+Meteor Watch was tested and improved with public images from the [all-sky camera](https://www.mmto.org/all-sky-camera/) of the MMT Observatory on Mount Hopkins, Arizona, a joint facility of the Smithsonian Institution and the University of Arizona.
 
 ### Software & Utilities
 
