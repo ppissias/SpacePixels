@@ -234,7 +234,7 @@ final class TransientConditions {
 
     /** One persistent place where null events repeat during the night. */
     static final class PersistentPlace {
-        /** Bounding box including a 20 px margin, clipped to the frame: {x, y, width, height}. */
+        /** Box around the null events with a margin, clipped to the frame: {x, y, width, height}. */
         final int[] rect;
         /** Average event centre x. */
         final double x;
@@ -268,78 +268,6 @@ final class TransientConditions {
             frames += n;
         }
         return frames == 0 ? 0 : open / frames;
-    }
-
-    /** Persistent places suggested as excluded areas, never applied automatically. */
-    static final class PersistentPlaces {
-        final java.util.List<PersistentPlace> places;
-        PersistentPlaces(java.util.List<PersistentPlace> places) { this.places = places; }
-    }
-
-    /**
-     * Clusters all non-point null events of the night by place (10 px / 25 % line geometry). A
-     * place is persistent when its events occupy at least three separate 5-minute bins and span
-     * at least 15 minutes. Used only for suggestions, never to suppress flags.
-     */
-    static PersistentPlaces persistentPlaces(java.util.List<TransientFrameInfo> frames,
-                                             java.util.List<CameraEvent> nullEvents) {
-        int n = frames == null ? 0 : frames.size();
-        long[] times = new long[n];
-        int width = 0, height = 0;
-        for (int i = 0; i < n; i++) {
-            times[i] = frames.get(i).timestampMillis;
-            width = Math.max(width, frames.get(i).width);
-            height = Math.max(height, frames.get(i).height);
-        }
-        java.util.List<CameraEvent> ev = new java.util.ArrayList<>();
-        java.util.List<Long> et = new java.util.ArrayList<>();
-        if (nullEvents != null) {
-            for (CameraEvent e : nullEvents) {
-                if (e.kind == io.github.ppissias.jtransient.fixedcamera.CameraEventKind.POINT_FLASH) continue;
-                int mid = e.frameIndices.length > 0 ? e.frameIndices[e.frameIndices.length / 2] : -1;
-                long t = mid >= 0 && mid < n ? times[mid] : 0;
-                ev.add(e); et.add(t);
-            }
-        }
-        int m = ev.size();
-        int[] parent = new int[m];
-        for (int i = 0; i < m; i++) parent[i] = i;
-        for (int i = 0; i < m; i++) for (int j = i + 1; j < m; j++) {
-            if (linesNear(ev.get(i), ev.get(j), PLACE_MARGIN_PX, PLACE_MIN_OVERLAP)) {
-                int ri = find(parent, i), rj = find(parent, j);
-                if (ri != rj) parent[ri] = rj;
-            }
-        }
-        java.util.Map<Integer, java.util.List<Integer>> groups = new java.util.LinkedHashMap<>();
-        for (int i = 0; i < m; i++) groups.computeIfAbsent(find(parent, i), k -> new java.util.ArrayList<>()).add(i);
-        java.util.List<PersistentPlace> places = new java.util.ArrayList<>();
-        for (java.util.List<Integer> members : groups.values()) {
-            long minT = Long.MAX_VALUE, maxT = Long.MIN_VALUE;
-            java.util.Set<Long> bins = new java.util.HashSet<>();
-            double sx = 0, sy = 0;
-            double minX = Double.MAX_VALUE, maxX = -Double.MAX_VALUE, minY = Double.MAX_VALUE, maxY = -Double.MAX_VALUE;
-            for (int i : members) {
-                long t = et.get(i);
-                minT = Math.min(minT, t); maxT = Math.max(maxT, t);
-                CameraEvent e = ev.get(i);
-                sx += e.x; sy += e.y;
-                minX = Math.min(minX, Math.min(e.x, Math.min(e.x1, e.x2)));
-                maxX = Math.max(maxX, Math.max(e.x, Math.max(e.x1, e.x2)));
-                minY = Math.min(minY, Math.min(e.y, Math.min(e.y1, e.y2)));
-                maxY = Math.max(maxY, Math.max(e.y, Math.max(e.y1, e.y2)));
-            }
-            for (int i : members) bins.add(Math.floorDiv(et.get(i) - minT, 300_000L));
-            long span = maxT - minT;
-            if (bins.size() >= 3 && span >= 900_000L) {
-                int x0 = (int) Math.max(0, Math.floor(minX - 20.0));
-                int y0 = (int) Math.max(0, Math.floor(minY - 20.0));
-                int x1 = (int) Math.min(width, Math.ceil(maxX + 20.0));
-                int y1 = (int) Math.min(height, Math.ceil(maxY + 20.0));
-                places.add(new PersistentPlace(new int[]{x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0)},
-                        sx / members.size(), sy / members.size(), members.size(), span / 60_000.0, bins.size()));
-            }
-        }
-        return new PersistentPlaces(places);
     }
 
     /** Returns whether two event lines lie within the margin and overlap along the line in either direction. */

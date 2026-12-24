@@ -207,8 +207,7 @@ public final class TransientsService {
         if (!replay) progress(progress, "Screening finished in " + seconds(screenMillis) + " s");
 
         TransientAutoTuneResult autoTune = null;
-        TransientConditions.PersistentPlaces persistentSuggestions =
-                new TransientConditions.PersistentPlaces(new ArrayList<>());
+        List<TransientConditions.PersistentPlace> falseAlarmPlaces = List.of();
         boolean autoTuneAfterDetection = !request.screenOnly && tuning;
         boolean filterBroad = autoTuneAfterDetection || request.storage.reuse() && canFilterBroad(settings);
         boolean sensitivityAfterDetection = !request.screenOnly && request.measureSensitivity;
@@ -232,7 +231,7 @@ public final class TransientsService {
         long tDetect = System.currentTimeMillis();
         if (replay) {
             events = candidates.events();
-            persistentSuggestions = new TransientConditions.PersistentPlaces(candidates.places());
+            falseAlarmPlaces = candidates.places();
         } else if (!request.screenOnly) {
             CameraSettings detectSettings = filterBroad ? FixedCameraAutoTune.broadSettings(settings)
                     : settings.copy();
@@ -332,19 +331,19 @@ public final class TransientsService {
             }
             List<CameraEvent> rawNull = new ArrayList<>(nullEvents);
             int[] places = TransientConditions.nullPlaceCounts(inventory.frames, rawNull);
-            persistentSuggestions = TransientConditions.persistentPlaces(inventory.frames, rawNull);
+            falseAlarmPlaces = TransientSuggestedAreas.find(screeningResult, inventory.frames, rawNull);
             screeningResult = TransientConditions.withNullFlags(screeningResult, inventory.frames, rawNull, places);
             capped.addAll(detector.tooManyEventsFrames());
             progress(progress, "Null-condition check took " + seconds(nullNanos[0] / 1_000_000L)
-                    + " s (" + rawNull.size() + " null events; suggested persistent places "
-                    + persistentSuggestions.places.size() + ")");
-            if (!persistentSuggestions.places.isEmpty()) {
+                    + " s (" + rawNull.size() + " null events; places where they come back "
+                    + falseAlarmPlaces.size() + ")");
+            if (!falseAlarmPlaces.isEmpty()) {
                 StringBuilder sb = new StringBuilder();
-                for (TransientConditions.PersistentPlace p : persistentSuggestions.places) {
+                for (TransientConditions.PersistentPlace p : falseAlarmPlaces) {
                     if (sb.length() > 0) sb.append("; ");
                     sb.append(p.description());
                 }
-                progress(progress, "Persistent null places (suggested exclusions only, not applied): " + sb);
+                progress(progress, "Places where null events come back (not applied): " + sb);
             }
             StringBuilder flagRanges = new StringBuilder();
             int rStart = -1, rMax = 0, rMaxFrame = -1, rCount = 0;
@@ -370,7 +369,7 @@ public final class TransientsService {
                 List<CameraEvent> broadReal = events;
                 if (request.storage.saveCandidates()) {
                     candidates = new TransientCandidates(screeningResult.conditions(), screeningResult.segments(),
-                            broadReal, persistentSuggestions.places);
+                            broadReal, falseAlarmPlaces);
                 }
                 autoTune = FixedCameraAutoTune.tuneFromNight(inventory, screeningResult, broadReal, rawNull,
                         settings, request, progress);
@@ -420,7 +419,8 @@ public final class TransientsService {
         progress(progress, "Writing the report (" + events.size() + " events)");
         long tWrite = System.currentTimeMillis();
         result.savedCalibration = calibration;
-        result.suggestedPlaces = persistentSuggestions.places;
+        List<TransientEventView> views = TransientEventView.of(result);
+        result.suggestedAreas = TransientSuggestedAreas.useful(falseAlarmPlaces, views, TransientHighlights.select(views));
         result.suggestedExclusionsFile = new File(outputDir, TransientReportWriter.SUGGESTED_EXCLUSIONS_FILE);
         TransientReportWriter.write(result, progress);
         if (tuning) {
@@ -449,7 +449,7 @@ public final class TransientsService {
                 excludedList, events, capped, screenMillis, result.detectionMillis + writeMillis, total, autoTune);
         finalResult.savedCalibration = calibration;
         finalResult.storageWarning = result.storageWarning;
-        finalResult.suggestedPlaces = persistentSuggestions.places;
+        finalResult.suggestedAreas = result.suggestedAreas;
         finalResult.suggestedExclusionsFile = new File(outputDir, TransientReportWriter.SUGGESTED_EXCLUSIONS_FILE);
         return finalResult;
         } finally {

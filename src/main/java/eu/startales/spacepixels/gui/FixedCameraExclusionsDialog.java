@@ -10,6 +10,7 @@ package eu.startales.spacepixels.gui;
 import eu.startales.spacepixels.detection.ExcludedAreas;
 import eu.startales.spacepixels.transients.TransientExcludedAreas;
 import eu.startales.spacepixels.transients.TransientSampleFrames;
+import eu.startales.spacepixels.transients.TransientSuggestions;
 import io.github.ppissias.jtransient.engine.ExcludedArea;
 
 import javax.swing.BorderFactory;
@@ -40,6 +41,7 @@ import java.awt.event.WindowEvent;
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
@@ -49,8 +51,9 @@ import java.util.function.Consumer;
 /**
  * Draws the excluded areas of a fixed-camera run on one of its frames: a drag marks a rectangle, and rectangles may
  * overlap. The areas are saved as {@value #FILE_NAME} beside the frames, in the format of a report's suggested areas,
- * and the file is handed to the fixed-camera window. Frames are read and decoded off the event thread, one at a time;
- * everything else runs on it.
+ * and the file is handed to the fixed-camera window. The areas a report suggests are offered on the same picture, to be
+ * left out or ignored one by one or all together; nothing is left out by itself. Frames are read and decoded off the
+ * event thread, one at a time; everything else runs on it.
  */
 class FixedCameraExclusionsDialog extends JDialog {
     /** The drawn areas' file in the source folder; the reports' suggestions have another name and are never replaced. */
@@ -94,15 +97,45 @@ class FixedCameraExclusionsDialog extends JDialog {
     private File loadedFrom;
     private boolean changed;
 
+    /** One area of the report's suggestions: open until it is left out or ignored. */
+    private static final class Offer {
+        final ExcludedArea area;
+        final String effect;
+        boolean ignored, accepted;
+
+        Offer(ExcludedArea area, String effect) {
+            this.area = area;
+            this.effect = effect;
+        }
+    }
+
+    /** The suggestions of a report, or null when there are none; taken over with the first picture's size. */
+    private final TransientSuggestions suggestions;
+    private final List<Offer> offers = new ArrayList<>();
+    /** The suggestions still open, in the order they are drawn and listed. */
+    private List<Offer> openOffers = List.of();
+    final JButton acceptAll = new JButton("Accept all");
+    final JLabel offersTitle = new JLabel(" ");
+    private final JPanel offerList = new JPanel();
+    private final JPanel offerBox = new JPanel();
+
+    /** A window without suggestions; see the other constructor. */
+    FixedCameraExclusionsDialog(Window owner, File source, File current, String sirilPath, Consumer<File> chosen) {
+        this(owner, source, current, sirilPath, chosen, null);
+    }
+
     /**
      * @param owner the fixed-camera window
      * @param source the source folder, or null when none is chosen yet: an image is then opened by hand
      * @param current the exclusions file in use, whose areas are shown for editing, or null
      * @param sirilPath the Siril executable that decodes camera RAW frames, or blank
      * @param chosen receives the saved file, or null when no area is left
+     * @param suggestions the areas a report suggests, offered on the picture, or null
      */
-    FixedCameraExclusionsDialog(Window owner, File source, File current, String sirilPath, Consumer<File> chosen) {
+    FixedCameraExclusionsDialog(Window owner, File source, File current, String sirilPath, Consumer<File> chosen,
+                                TransientSuggestions suggestions) {
         super(owner, TITLE, ModalityType.APPLICATION_MODAL);
+        this.suggestions = suggestions;
         this.folder = source;
         this.sirilPath = sirilPath;
         this.chosen = chosen;
@@ -155,11 +188,12 @@ class FixedCameraExclusionsDialog extends JDialog {
         note.setVisible(false);
         list.setLayout(new BoxLayout(list, BoxLayout.Y_AXIS));
         WrappingHelpLabel help = new WrappingHelpLabel("Drag on the image to mark an area that is left out of the search "
-                + "in every frame, such as trees, a roof or a lamp. Areas may overlap.<br><br>Right-click an area to remove "
-                + "it. The wheel zooms and a right-drag moves the image.", 260);
+                + "in every frame, such as trees, a roof or a lamp. Areas may overlap. Drag an edge or a corner to resize one."
+                + "<br><br>Right-click an area to remove it. The wheel zooms and a right-drag moves the image.", 260);
+        buildOffers();
         JPanel top = new JPanel();
         top.setLayout(new BoxLayout(top, BoxLayout.Y_AXIS));
-        for (JComponent c : new JComponent[]{help, note, summary, removeAll}) {
+        for (JComponent c : new JComponent[]{help, note, offerBox, summary, removeAll}) {
             c.setAlignmentX(Component.LEFT_ALIGNMENT);
             top.add(c);
             top.add(Box.createVerticalStrut(UiStyle.space(8)));
@@ -192,6 +226,97 @@ class FixedCameraExclusionsDialog extends JDialog {
         content.add(side, BorderLayout.EAST);
         content.add(bottom, BorderLayout.SOUTH);
         setContentPane(content);
+    }
+
+    /** The part of the side panel that lists a report's suggestions; hidden while none is open. */
+    private void buildOffers() {
+        offerBox.setLayout(new BoxLayout(offerBox, BoxLayout.Y_AXIS));
+        offersTitle.setFont(UiStyle.sectionFont());
+        offersTitle.setForeground(OverlayStyle.SUGGESTED_LINE);
+        WrappingHelpLabel text = new WrappingHelpLabel("False alarms keep coming back in the dashed boxes. Click a box to leave it "
+                + "out. Nothing is searched there afterwards, so check what it hides.", 260);
+        acceptAll.setToolTipText("Leave out every suggested area.");
+        acceptAll.addActionListener(e -> accept(openOffers));
+        offerList.setLayout(new BoxLayout(offerList, BoxLayout.Y_AXIS));
+        for (JComponent c : new JComponent[]{offersTitle, text, offerList, acceptAll}) {
+            c.setAlignmentX(Component.LEFT_ALIGNMENT);
+            offerBox.add(c);
+            offerBox.add(Box.createVerticalStrut(UiStyle.space(6)));
+        }
+        offerBox.setVisible(false);
+    }
+
+    /** Offers the report's suggestions that no area covers yet, when they are for frames of this size. */
+    private void takeSuggestions(int width, int height) {
+        if (suggestions == null || suggestions.width() != width || suggestions.height() != height) return;
+        for (TransientSuggestions.Area suggested : suggestions.areas()) {
+            // The constructor clips the rectangle to the frame.
+            for (ExcludedArea area : new ExcludedAreas(width, height,
+                    ExcludedAreas.fromRectangles(List.of(suggested.rectangle()))).areas()) {
+                offers.add(new Offer(area, suggested.effect()));
+            }
+        }
+    }
+
+    /** Whether one of the areas covers this one. */
+    private boolean covered(ExcludedArea a) {
+        return areas.areas().stream().anyMatch(b -> b.x() <= a.x() && b.y() <= a.y()
+                && b.x() + b.width() >= a.x() + a.width() && b.y() + b.height() >= a.y() + a.height());
+    }
+
+    private void accept(List<Offer> accepted) {
+        ExcludedAreas now = areas;
+        for (Offer offer : accepted) {
+            offer.accepted = true;
+            now = now.with(offer.area);
+        }
+        change(now);
+    }
+
+    /** Whether a suggestion still waits for an answer. An accepted one may be resized; removed again, it comes back. */
+    private boolean isOpen(Offer offer) {
+        return !offer.ignored && !covered(offer.area) && !(offer.accepted && areas.areas().stream().anyMatch(a ->
+                a.x() < offer.area.x() + offer.area.width() && offer.area.x() < a.x() + a.width()
+                        && a.y() < offer.area.y() + offer.area.height() && offer.area.y() < a.y() + a.height()));
+    }
+
+    /** Lists the open suggestions and offers them on the picture. */
+    private void refreshOffers() {
+        openOffers = offers.stream().filter(this::isOpen).toList();
+        view.setSuggestedAreas(openOffers.stream().map(offer -> new FrameView.SuggestedArea(offer.area, offer.effect)).toList());
+        offerBox.setVisible(!openOffers.isEmpty());
+        offersTitle.setText("Suggested areas (" + openOffers.size() + ")");
+        offerList.removeAll();
+        for (Offer offer : openOffers) {
+            JButton use = new JButton("Leave out");
+            use.addActionListener(e -> accept(List.of(offer)));
+            JButton ignore = new JButton("Ignore");
+            ignore.addActionListener(e -> {
+                offer.ignored = true;
+                refresh();
+            });
+            JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEFT, UiStyle.space(4), 0));
+            for (JButton b : new JButton[]{use, ignore}) {
+                b.setMargin(new Insets(0, UiStyle.space(6), 0, UiStyle.space(6)));
+                b.getAccessibleContext().setAccessibleName(b.getText() + " the area " + place(offer.area));
+                buttons.add(b);
+            }
+            JPanel row = new JPanel(new BorderLayout());
+            row.setAlignmentX(Component.LEFT_ALIGNMENT);
+            JLabel text = new JLabel(offer.effect);
+            text.setToolTipText(place(offer.area));
+            row.add(text, BorderLayout.NORTH);
+            row.add(buttons, BorderLayout.WEST);
+            row.setBorder(BorderFactory.createEmptyBorder(UiStyle.space(2), 0, UiStyle.space(4), 0));
+            offerList.add(row);
+        }
+        offerBox.revalidate();
+        offerBox.repaint();
+    }
+
+    private static String place(ExcludedArea area) {
+        return String.format(Locale.ROOT, "x %d–%d, y %d–%d", area.x(), area.x() + area.width() - 1,
+                area.y(), area.y() + area.height() - 1);
     }
 
     /** Reads the areas in use, or an earlier drawing for the folder, to go on from. */
@@ -297,6 +422,12 @@ class FixedCameraExclusionsDialog extends JDialog {
             @Override public void drawn(ExcludedArea area) { change(areas.with(area)); }
 
             @Override public void removeAt(int at) { if (at >= 0 && at < areas.areas().size()) change(areas.without(at)); }
+
+            @Override public boolean resizes() { return true; }
+
+            @Override public void resized(int at, ExcludedArea area) { change(areas.replacing(at, area)); }
+
+            @Override public void suggestionClicked(int at) { if (at < openOffers.size()) accept(List.of(openOffers.get(at))); }
         });
         refresh();
     }
@@ -304,6 +435,7 @@ class FixedCameraExclusionsDialog extends JDialog {
     /** The first picture gives the frame size; the areas read before are taken over when they are for that size. */
     private void takeWaitingAreas(int width, int height) {
         areas = ExcludedAreas.none(width, height);
+        takeSuggestions(width, height);
         if (waiting == null) return;
         // A file may leave its size out; its areas are then for these frames.
         if ((waiting.width == 0 || waiting.width == width) && (waiting.height == 0 || waiting.height == height)) {
@@ -330,6 +462,7 @@ class FixedCameraExclusionsDialog extends JDialog {
     private void refresh() {
         List<ExcludedArea> all = areas.areas();
         view.setExcludedAreas(all);
+        refreshOffers();
         summary.setText(all.isEmpty() ? "No excluded areas." : String.format(Locale.ROOT, "%d %s · %.1f %% of the frame",
                 all.size(), all.size() == 1 ? "area" : "areas", 100 * areas.fraction()));
         removeAll.setEnabled(!all.isEmpty());
@@ -345,8 +478,7 @@ class FixedCameraExclusionsDialog extends JDialog {
             remove.getAccessibleContext().setAccessibleName("Remove area " + (i + 1));
             remove.setMargin(new Insets(0, UiStyle.space(4), 0, UiStyle.space(4)));
             remove.addActionListener(e -> change(areas.without(index)));
-            row.add(new JLabel(String.format(Locale.ROOT, "x %d–%d, y %d–%d", area.x(), area.x() + area.width() - 1,
-                    area.y(), area.y() + area.height() - 1)), BorderLayout.CENTER);
+            row.add(new JLabel(place(area)), BorderLayout.CENTER);
             row.add(remove, BorderLayout.EAST);
             row.setBorder(BorderFactory.createEmptyBorder(UiStyle.space(1), 0, UiStyle.space(1), UiStyle.space(4)));
             list.add(row);

@@ -132,6 +132,12 @@ final class FixedCameraTransientsConfig {
         this.saveConvertedFrames = saveConvertedFrames;
     }
 
+    /** The same choices with another exclusions file, or none for null. */
+    FixedCameraTransientsConfig withExcludeFile(File file) {
+        return new FixedCameraTransientsConfig(sourceFolder, outputFolder, file, sirilPath, settings, autoTuneEnabled,
+                autoTuneLevel, autoTunePointTarget, measureSensitivity, useLargestSet, saveConvertedFrames);
+    }
+
     /** Names of files with camera RAW extensions directly in the folder. */
     static List<String> rawFileNames(File folder) {
         List<String> names = new ArrayList<>();

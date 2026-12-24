@@ -8,6 +8,8 @@
 package eu.startales.spacepixels.gui;
 
 import eu.startales.spacepixels.transients.TransientExcludedAreas;
+import eu.startales.spacepixels.transients.TransientSuggestions;
+import io.github.ppissias.jtransient.engine.ExcludedArea;
 import org.junit.After;
 import org.junit.Assume;
 import org.junit.Before;
@@ -85,7 +87,11 @@ public class FixedCameraExclusionsDialogTest {
     }
 
     private void open(File current) throws Exception {
-        dialog = onEdt(() -> new FixedCameraExclusionsDialog(null, folder, current, "", chosen::add) {
+        open(current, null);
+    }
+
+    private void open(File current, TransientSuggestions suggestions) throws Exception {
+        dialog = onEdt(() -> new FixedCameraExclusionsDialog(null, folder, current, "", chosen::add, suggestions) {
             @Override boolean confirmReplace(File target) {
                 questions++;
                 return replace;
@@ -208,6 +214,71 @@ public class FixedCameraExclusionsDialogTest {
         onEdt(() -> { dialog.openFrames(image); return null; });
         waitFor("the refusal", () -> dialog.note.isVisible() && dialog.note.getText().contains("200 × 100"));
         assertEquals("the drawn area stays", 1, (int) onEdt(() -> dialog.areas().areas().size()));
+    }
+
+    private static String area(int x, int y, int width, int height, String more) {
+        return "{\"x\":" + x + ",\"y\":" + y + ",\"width\":" + width + ",\"height\":" + height + more + "}";
+    }
+
+    /** A report folder with two suggested areas, the second of which would hide a clear trail. */
+    private TransientSuggestions suggest() throws Exception {
+        File report = new File(folder, "transients_20260101_000000");
+        assertTrue(report.mkdir());
+        java.nio.file.Files.writeString(new File(report, "suggested_excluded_areas.json").toPath(),
+                "{\"width\":400,\"height\":300,\"areas\":["
+                        + area(40, 60, 80, 60, ",\"findings\":[\"E1\",\"E4\",\"E9\"],\"clearTrails\":[]") + ","
+                        + area(240, 150, 100, 90, ",\"findings\":[\"E2\",\"E3\"],\"clearTrails\":[\"E7\"]") + "]}");
+        return TransientSuggestions.ofNewestReport(folder, null);
+    }
+
+    private void click(double fx, double fy) throws Exception {
+        onEdt(() -> {
+            int[] at = at(fx, fy);
+            mouse(MouseEvent.MOUSE_PRESSED, MouseEvent.BUTTON1, at[0], at[1]);
+            mouse(MouseEvent.MOUSE_RELEASED, MouseEvent.BUTTON1, at[0], at[1]);
+            return null;
+        });
+    }
+
+    @Test
+    public void aSuggestionIsLeftOutOnlyWhenClicked() throws Exception {
+        TransientSuggestions suggestions = suggest();
+        assertEquals("removes 3 findings", suggestions.areas().get(0).effect());
+        assertEquals("removes 2 findings, hides E7", suggestions.areas().get(1).effect());
+        open(null, suggestions);
+        assertTrue("nothing is left out by itself", onEdt(() -> dialog.areas().isEmpty()));
+        assertEquals("Suggested areas (2)", onEdt(() -> dialog.offersTitle.getText()));
+
+        click(0.2, 0.3);
+        assertEquals("Suggested areas (1)", onEdt(() -> dialog.offersTitle.getText()));
+        ExcludedArea left = onEdt(() -> dialog.areas().areas().get(0));
+        assertEquals(new ExcludedArea(40, 60, 80, 60), left);
+        click(0.5, 0.1);
+        assertEquals("a click beside the boxes does nothing", 1, (int) onEdt(() -> dialog.areas().areas().size()));
+
+        onEdt(() -> {
+            int[] at = at(0.2, 0.3);
+            mouse(MouseEvent.MOUSE_PRESSED, MouseEvent.BUTTON3, at[0], at[1]);
+            mouse(MouseEvent.MOUSE_RELEASED, MouseEvent.BUTTON3, at[0], at[1]);
+            return null;
+        });
+        assertEquals("a removed one is offered again", "Suggested areas (2)", onEdt(() -> dialog.offersTitle.getText()));
+        onEdt(() -> { dialog.acceptAll.doClick(); dialog.save.doClick(); return null; });
+        assertEquals(2, TransientExcludedAreas.read(chosen.get(0)).rectangles.size());
+    }
+
+    @Test
+    public void anAreaIsResizedByItsEdge() throws Exception {
+        open(null, suggest());
+        click(0.2, 0.3);
+        // The right edge lies at 120 of 400 px; it is dragged to 200.
+        drag(0.3, 0.3, 0.5, 0.3);
+        List<ExcludedArea> all = onEdt(() -> dialog.areas().areas());
+        assertEquals("resized, not drawn anew: " + all, 1, all.size());
+        assertEquals(40, all.get(0).x());
+        assertEquals(60, all.get(0).height());
+        assertEquals(160, all.get(0).width(), 3);
+        assertEquals("the resized one is not offered again", "Suggested areas (1)", onEdt(() -> dialog.offersTitle.getText()));
     }
 
     @Test

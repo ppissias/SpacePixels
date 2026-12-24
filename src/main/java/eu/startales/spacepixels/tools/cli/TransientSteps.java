@@ -114,7 +114,7 @@ final class TransientSteps {
             document.put("poorConditions", poor);
             if (result.suggestedExclusionsFile != null) {
                 document.put("suggestedExcludedAreas", result.suggestedExclusionsFile.getAbsolutePath());
-                document.put("suggestedExclusionCount", result.suggestedPlaces.size());
+                document.put("suggestedExclusionCount", result.suggestedAreas.size());
             }
             if (result.autoTune != null) {
                 Map<String, Object> tune = new LinkedHashMap<>();

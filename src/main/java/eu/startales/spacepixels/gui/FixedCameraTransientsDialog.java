@@ -22,6 +22,7 @@ import eu.startales.spacepixels.transients.TransientFrameProbe;
 import eu.startales.spacepixels.transients.TransientProgress;
 import eu.startales.spacepixels.transients.TransientRequest;
 import eu.startales.spacepixels.transients.TransientRunResult;
+import eu.startales.spacepixels.transients.TransientSuggestions;
 import eu.startales.spacepixels.transients.TransientsService;
 import eu.startales.spacepixels.util.RunDirectories;
 import io.github.ppissias.jtransient.engine.AutoTuneProfile;
@@ -35,7 +36,9 @@ import javax.swing.event.DocumentListener;
 import java.awt.*;
 import java.io.File;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.function.Function;
@@ -84,18 +87,20 @@ final class FixedCameraTransientsDialog extends JDialog {
             + " 90 % confidence intervals at each brightness.<br><br>It never changes the thresholds or the detected"
             + " events. When memory is tight, fewer clean blocks are used or sensitivity is skipped and the report says"
             + " so.";
+    private static final String REVIEW_AREAS = "Review suggested areas…";
     private static final String EXCLUDE_TIP =
             "Optional file of rectangles to ignore during detection. Draw them on a frame, or choose a reviewed"
             + " suggested_excluded_areas.json from an earlier run.";
     private static final String EXCLUDE_INFO =
             "Excluded areas are not searched for events. <b>Draw\u2026</b> shows a frame of the source folder, on which"
-            + " you drag rectangles over trees, roofs or lamps; they may overlap. They are saved as "
+            + " you drag rectangles over trees, roofs or lamps; they may overlap. Areas suggested by the newest report"
+            + " are shown there as dashed boxes: click one to leave it out, or accept all of them. The areas are saved as "
             + FixedCameraExclusionsDialog.FILE_NAME + " in the source folder, and drawing again goes on from them."
             + "<br><br>The file holds rectangles {x, y, width, height} for the frame size; the report's"
             + " suggested_excluded_areas.json uses the same format and can be opened and changed the same way."
-            + "<br><br>Suggested areas mark places where false alarms repeat; review them first, because a persistent"
-            + " cloud bank or another real sky change can also repeat in one place, and excluding it can hide its cloud"
-            + " flag and night null-rate flag.<br><br>If the file's frame size differs from the frames, the run is"
+            + "<br><br>Suggested areas mark places where false alarms keep coming back. Nothing is searched in an area that"
+            + " is left out, so each says how many findings of the last report it removes and which clear trails it"
+            + " would have hidden.<br><br>If the file's frame size differs from the frames, the run is"
             + " refused (for camera RAW the exact check runs after decoding).";
     private static final String SIRIL_TIP =
             "Path to the Siril siril-cli executable used to decode camera RAW files. Leave blank to skip RAW files.";
@@ -569,7 +574,7 @@ final class FixedCameraTransientsDialog extends JDialog {
                     // The same file may hold other areas now, which the folder check has to read again.
                     if (path.equals(excludeField.getText())) fieldsChanged();
                     else excludeField.setText(path);
-                });
+                }, TransientSuggestions.ofNewestReport(source, config.outputFolder));
     }
 
     /** One group per kind of event, two abreast, with each kind's own settings. */
@@ -1120,21 +1125,25 @@ final class FixedCameraTransientsDialog extends JDialog {
                 rememberReport(r.reportFile);
                 int main = r.mainEvents().size();
                 int poor = r.poorConditionEvents().size();
-                String suggested = r.suggestedPlaces.isEmpty() ? ""
-                        : "\n" + r.suggestedPlaces.size() + " suggested exclusion area"
-                        + (r.suggestedPlaces.size() == 1 ? "" : "s")
-                        + ": review them in the report before using them.";
+                String suggested = r.suggestedAreas.isEmpty() ? ""
+                        : "\n" + r.suggestedAreas.size() + " suggested exclusion area"
+                        + (r.suggestedAreas.size() == 1 ? "" : "s") + ", where false alarms keep coming back.";
                 String message = "Analysis finished: " + r.inventory.frames.size() + " frames, " + main
                         + " main events (" + poor + " poor-condition)." + suggested
                         + (r.storageWarning == null ? "" : "\n" + r.storageWarning) + "\n\nOpen the HTML report now?";
                 boolean canReview = r.savedCalibration != null || r.autoTune != null && r.autoTune.level != null
                         && r.storageWarning == null;
-                Object[] options = canReview ? new Object[]{"Open report", "Try other settings…", "Close"}
-                        : new Object[]{"Open report", "Close"};
+                TransientSuggestions suggestions = TransientSuggestions.read(r.suggestedExclusionsFile);
+                List<String> options = new ArrayList<>(List.of("Open report"));
+                if (suggestions != null) options.add(REVIEW_AREAS);
+                if (canReview) options.add("Try other settings…");
+                options.add("Close");
                 int choice = JOptionPane.showOptionDialog(mainPanel, message, "Fixed-camera analysis finished",
-                        JOptionPane.DEFAULT_OPTION, JOptionPane.INFORMATION_MESSAGE, null, options, options[0]);
+                        JOptionPane.DEFAULT_OPTION, JOptionPane.INFORMATION_MESSAGE, null, options.toArray(), options.get(0));
+                String answer = choice < 0 ? "" : options.get(choice);
                 if (choice == 0) openReport(r.reportFile, mainPanel);
-                if (canReview && choice == 1) SwingUtilities.invokeLater(() ->
+                if (answer.equals(REVIEW_AREAS)) reviewSuggestions(config, suggestions);
+                if (answer.startsWith("Try")) SwingUtilities.invokeLater(() ->
                         open(mainPanel.getWindowFrame(), mainPanel, applicationSettings, storage));
             } else if (outcome instanceof JobOutcome.Cancelled<?>) {
                 FixedCameraOutputCleanup.removeCreatedFolder(config.sourceFolder, chosenParent, createdDir);
@@ -1159,6 +1168,12 @@ final class FixedCameraTransientsDialog extends JDialog {
                     JOptionPane.WARNING_MESSAGE);
             open(mainPanel.getWindowFrame(), mainPanel, applicationSettings, storage);
         }
+    }
+
+    /** Offers a finished run's suggested areas on a frame, and opens this window with the accepted ones for a new run. */
+    private void reviewSuggestions(FixedCameraTransientsConfig config, TransientSuggestions suggestions) {
+        SwingUtilities.invokeLater(() -> new FixedCameraExclusionsDialog(mainPanel.getWindowFrame(), config.sourceFolder,
+                config.excludeFile, config.sirilPath, file -> reopen(config.withExcludeFile(file)), suggestions).setVisible(true));
     }
 
     private void reopen(FixedCameraTransientsConfig config) {

@@ -56,8 +56,8 @@ public final class TransientRunResult {
     public String savedCalibration;
     /** A non-fatal failure to persist the calibration after a successful report. */
     public String storageWarning;
-    /** Persistent null-event places suggested as excluded areas (never applied automatically). */
-    public java.util.List<TransientConditions.PersistentPlace> suggestedPlaces = new ArrayList<>();
+    /** Places where false alarms come back, suggested as excluded areas (never applied automatically). */
+    public java.util.List<TransientSuggestedAreas.Area> suggestedAreas = java.util.List.of();
     /** Suggested exclusions JSON file, or null before writing. */
     public File suggestedExclusionsFile;
     /** Frames capped because too many events were grouped. */

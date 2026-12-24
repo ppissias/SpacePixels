@@ -198,7 +198,7 @@ final class TransientReportPage {
         }
         if (poorEvents > 0) nav("poor-conditions", "Poor-condition events", poorEvents, true);
         nav("screening", "Screening", null, true);
-        nav("suggested-exclusions", "Suggested exclusions", r.suggestedPlaces.size(), true);
+        nav("suggested-exclusions", "Suggested exclusions", r.suggestedAreas.size(), true);
         if (r.autoTune != null) nav("auto-tune", autoTuneTitle(), null, true);
         nav("run", "Run information", null, true);
         h.append("</nav><div class='report-controls'>");
@@ -336,7 +336,7 @@ final class TransientReportPage {
 
     private boolean hasMap() {
         return pictures.referenceFrame() != null
-                && (!views.isEmpty() || !r.excludedAreas.isEmpty() || !r.suggestedPlaces.isEmpty());
+                && (!views.isEmpty() || !r.excludedAreas.isEmpty() || !r.suggestedAreas.isEmpty());
     }
 
     /** The middle frame with the events in layers that can be switched, and the excluded and suggested areas. */
@@ -352,7 +352,7 @@ final class TransientReportPage {
         }
         eventLayer(layers, "Poor-condition events", "poor", poorEvents, false, v -> v.poor, frame);
         List<int[]> suggested = new ArrayList<>();
-        for (TransientConditions.PersistentPlace place : r.suggestedPlaces) suggested.add(place.rect);
+        for (TransientSuggestedAreas.Area area : r.suggestedAreas) suggested.add(area.place().rect);
         areaLayer(layers, "Excluded areas", "excluded", r.excludedAreas, true, frame);
         areaLayer(layers, "Suggested exclusions", "suggested", suggested, false, frame);
         if (pictures.eventsMap() != null) {
@@ -658,22 +658,24 @@ final class TransientReportPage {
 
     /** The places where false alarms repeat (never applied automatically). */
     private void suggestedExclusions() {
-        group("suggested-exclusions", "Suggested exclusions (" + r.suggestedPlaces.size() + ")",
-                "Places where false alarms repeat. They have not been applied.");
-        if (r.suggestedPlaces.isEmpty()) {
-            h.append("<p>No place produced null events repeatedly through the night.</p>");
+        group("suggested-exclusions", "Suggested exclusions (" + r.suggestedAreas.size() + ")",
+                "Places where false alarms keep coming back. They have not been applied.");
+        if (r.suggestedAreas.isEmpty()) {
+            h.append("<p>False alarms do not keep coming back at any place of the frame, so there is nothing to leave out.</p>");
         } else {
-            h.append("<p>False alarms repeat at these places. The boxes are suggestions only and have not been applied; do not apply ")
-                    .append("them blindly. Review each one first, because a persistent cloud bank or other real sky change can also ")
-                    .append("repeat in one place, and excluding it would hide its cloud flag (for example, the whole-night cloud check ")
-                    .append("can be lost if its worst frames sit inside a box). Switch on <b>Suggested exclusions</b> on the map to see ")
-                    .append("where they lie. The same rectangles are in <code>").append(TransientReportWriter.SUGGESTED_EXCLUSIONS_FILE)
-                    .append("</code>, for <code>--exclude</code> or for the window's <b>Exclusions file</b>, where <b>Draw…</b> shows ")
-                    .append("them on a frame and lets you change them.</p>");
-            table("#", "x", "y", "Width", "Height", "Null events", "Span (min)", "5-min windows");
+            h.append("<p>False alarms keep coming back at these places through the night, more often than chance explains. Nothing ")
+                    .append("has been left out yet. Review each box first: switch on <b>Suggested exclusions</b> on the map to see where ")
+                    .append("it lies. Nothing is searched inside an excluded area, so <b>Clear trails lost</b> lists the highlights of ")
+                    .append("this night that a box would have hidden. The boxes are in <code>")
+                    .append(TransientReportWriter.SUGGESTED_EXCLUSIONS_FILE).append("</code>; <b>Draw…</b> in the window shows them on a ")
+                    .append("frame, where you accept or change them, and <code>--exclude</code> takes the file too.</p>");
+            table("#", "x", "y", "Width", "Height", "Findings removed", "Clear trails lost", "False alarms", "Over (min)");
             int number = 1;
-            for (TransientConditions.PersistentPlace p : r.suggestedPlaces) {
-                cells(number++, p.rect[0], p.rect[1], p.rect[2], p.rect[3], p.events, number(p.spanMinutes, 1), p.bins);
+            for (TransientSuggestedAreas.Area area : r.suggestedAreas) {
+                TransientConditions.PersistentPlace p = area.place();
+                cells(number++, p.rect[0], p.rect[1], p.rect[2], p.rect[3], area.findings().size(),
+                        area.clearTrails().isEmpty() ? "none" : String.join(", ", area.clearTrails()), p.events,
+                        number(p.spanMinutes, 0));
             }
             endTable();
         }

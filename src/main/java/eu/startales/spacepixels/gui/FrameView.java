@@ -179,15 +179,32 @@ final class FrameView extends JComponent implements javax.accessibility.Accessib
 
         /** The area at this index of {@link #setExcludedAreas}'s list, right-clicked. */
         void removeAt(int index);
+
+        /** Whether an area can be resized by dragging its edges and corners. */
+        default boolean resizes() { return false; }
+
+        /** The area at this index, after its edge or corner was dragged. */
+        default void resized(int index, io.github.ppissias.jtransient.engine.ExcludedArea area) { }
+
+        /** The area at this index of {@link #setSuggestedAreas}'s list, clicked. */
+        default void suggestionClicked(int index) { }
     }
+
+    /** An area offered to be left out, with a few words about it. */
+    record SuggestedArea(io.github.ppissias.jtransient.engine.ExcludedArea area, String text) { }
 
     /** The areas left out of detection, drawn while their layer is on; empty for none. */
     private java.util.List<io.github.ppissias.jtransient.engine.ExcludedArea> excludedAreas = java.util.List.of();
+    /** The areas offered to be left out, drawn dashed while areas are edited. */
+    private java.util.List<SuggestedArea> suggestedAreas = java.util.List.of();
     /** Non-null while the user draws excluded areas: a left drag draws a rectangle instead of moving the image. */
     private ExcludedAreaEditing excludedAreaEditing;
     /** The corners of the rectangle being drawn, in frame pixels; null when none. */
     private Point drawStart;
     private Point drawEnd;
+    /** The area whose edge or corner is dragged, or null, with its shape while it is dragged. */
+    private Grip grip;
+    private io.github.ppissias.jtransient.engine.ExcludedArea resizing;
     private double dragCenterX;
     private double dragCenterY;
 
@@ -204,6 +221,12 @@ final class FrameView extends JComponent implements javax.accessibility.Accessib
             @Override
             public void mousePressed(MouseEvent e) {
                 if (excludedAreaEditing != null && SwingUtilities.isLeftMouseButton(e)) {
+                    grip = gripAt(e.getX(), e.getY());
+                    if (grip != null) {
+                        resizing = excludedAreas.get(grip.index);
+                        dragStart = null;
+                        return;
+                    }
                     drawStart = clampedPixelAt(e.getX(), e.getY());
                     drawEnd = drawStart;
                     dragStart = null;
@@ -217,12 +240,29 @@ final class FrameView extends JComponent implements javax.accessibility.Accessib
 
             @Override
             public void mouseReleased(MouseEvent e) {
+                if (grip != null) {
+                    int index = grip.index;
+                    var area = resizing;
+                    grip = null;
+                    resizing = null;
+                    repaint();
+                    if (excludedAreaEditing != null && index < excludedAreas.size() && !area.equals(excludedAreas.get(index))) {
+                        excludedAreaEditing.resized(index, area);
+                    }
+                    return;
+                }
                 if (drawStart != null) {
                     Point end = clampedPixelAt(e.getX(), e.getY());
                     java.awt.Rectangle box = end == null ? null : box(drawStart, end);
                     drawStart = null;
                     drawEnd = null;
                     repaint();
+                    int suggestion = suggestedAreaAt(e.getX(), e.getY());
+                    if (suggestion >= 0 && box != null && Math.max(box.width, box.height) * scale() < 5
+                            && excludedAreaEditing != null) {
+                        excludedAreaEditing.suggestionClicked(suggestion);
+                        return;
+                    }
                     if (box != null && box.width >= 2 && box.height >= 2 && excludedAreaEditing != null) {
                         excludedAreaEditing.drawn(new io.github.ppissias.jtransient.engine.ExcludedArea(
                                 box.x, box.y, box.width, box.height));
@@ -238,6 +278,13 @@ final class FrameView extends JComponent implements javax.accessibility.Accessib
 
             @Override
             public void mouseDragged(MouseEvent e) {
+                if (grip != null) {
+                    Point to = clampedPixelAt(e.getX(), e.getY());
+                    if (to != null) resizing = grip.moved(resizing, to);
+                    repaint();
+                    reportCursor(e.getX(), e.getY());
+                    return;
+                }
                 if (drawStart != null) {
                     Point end = clampedPixelAt(e.getX(), e.getY());
                     if (end != null) drawEnd = end;
@@ -257,6 +304,7 @@ final class FrameView extends JComponent implements javax.accessibility.Accessib
 
             @Override
             public void mouseMoved(MouseEvent e) {
+                if (excludedAreaEditing != null) setCursor(editingCursor(e.getX(), e.getY()));
                 reportCursor(e.getX(), e.getY());
             }
 
@@ -302,6 +350,75 @@ final class FrameView extends JComponent implements javax.accessibility.Accessib
         repaint();
     }
 
+    /** Offers these areas, dashed, while areas are edited; a click on one goes to the editing's receiver. EDT. */
+    void setSuggestedAreas(java.util.List<SuggestedArea> areas) {
+        suggestedAreas = java.util.List.copyOf(areas);
+        repaint();
+    }
+
+    /**
+     * An edge or a corner of an excluded area.
+     *
+     * @param horizontal -1 for the left edge, 1 for the right one, 0 for neither
+     * @param vertical -1 for the top edge, 1 for the bottom one, 0 for neither
+     */
+    private record Grip(int index, int horizontal, int vertical) {
+        /** The area with this edge or corner moved to a pixel; the opposite one stays, and a pixel is always left. */
+        io.github.ppissias.jtransient.engine.ExcludedArea moved(io.github.ppissias.jtransient.engine.ExcludedArea area,
+                                                                Point to) {
+            int x0 = area.x(), y0 = area.y(), x1 = x0 + area.width(), y1 = y0 + area.height();
+            if (horizontal < 0) x0 = Math.min(to.x, x1 - 1);
+            if (horizontal > 0) x1 = Math.max(to.x + 1, x0 + 1);
+            if (vertical < 0) y0 = Math.min(to.y, y1 - 1);
+            if (vertical > 0) y1 = Math.max(to.y + 1, y0 + 1);
+            return new io.github.ppissias.jtransient.engine.ExcludedArea(x0, y0, x1 - x0, y1 - y0);
+        }
+
+        Cursor cursor() {
+            int[][] types = {{Cursor.NW_RESIZE_CURSOR, Cursor.N_RESIZE_CURSOR, Cursor.NE_RESIZE_CURSOR},
+                    {Cursor.W_RESIZE_CURSOR, Cursor.CROSSHAIR_CURSOR, Cursor.E_RESIZE_CURSOR},
+                    {Cursor.SW_RESIZE_CURSOR, Cursor.S_RESIZE_CURSOR, Cursor.SE_RESIZE_CURSOR}};
+            return Cursor.getPredefinedCursor(types[vertical + 1][horizontal + 1]);
+        }
+    }
+
+    /** The edge or corner of the last-drawn area within a few screen pixels of the point, or null. */
+    private Grip gripAt(int screenX, int screenY) {
+        double scale = scale();
+        if (excludedAreaEditing == null || !excludedAreaEditing.resizes() || shownWidth() <= 0 || scale <= 0) return null;
+        double near = 5;
+        for (int i = excludedAreas.size() - 1; i >= 0; i--) {
+            var a = excludedAreas.get(i);
+            double x0 = left(scale) + a.x() * scale, x1 = x0 + a.width() * scale;
+            double y0 = top(scale) + a.y() * scale, y1 = y0 + a.height() * scale;
+            if (screenX < x0 - near || screenX > x1 + near || screenY < y0 - near || screenY > y1 + near) continue;
+            int horizontal = screenX >= x1 - near ? 1 : screenX <= x0 + near ? -1 : 0;
+            int vertical = screenY >= y1 - near ? 1 : screenY <= y0 + near ? -1 : 0;
+            if (horizontal != 0 || vertical != 0) return new Grip(i, horizontal, vertical);
+        }
+        return null;
+    }
+
+    /** The mouse pointer while areas are edited: it shows where an edge can be dragged and a suggestion clicked. */
+    private Cursor editingCursor(int screenX, int screenY) {
+        Grip under = gripAt(screenX, screenY);
+        if (under != null) return under.cursor();
+        return Cursor.getPredefinedCursor(suggestedAreaAt(screenX, screenY) >= 0 ? Cursor.HAND_CURSOR : Cursor.CROSSHAIR_CURSOR);
+    }
+
+    /** The index of the smallest suggested area under the screen point, or -1. */
+    private int suggestedAreaAt(int screenX, int screenY) {
+        Point p = pixelAt(screenX, screenY);
+        int best = -1;
+        for (int i = 0; p != null && i < suggestedAreas.size(); i++) {
+            var a = suggestedAreas.get(i).area;
+            if (!a.contains(p.x, p.y)) continue;
+            if (best < 0 || (long) a.width() * a.height() < (long) suggestedAreas.get(best).area.width()
+                    * suggestedAreas.get(best).area.height()) best = i;
+        }
+        return best;
+    }
+
     /**
      * Turns excluded-area drawing on (a non-null receiver) or off. While on, a left drag draws a rectangle, a right drag
      * moves the image and a right click removes the area under it; the areas are drawn even when their layer is off. EDT.
@@ -310,6 +427,8 @@ final class FrameView extends JComponent implements javax.accessibility.Accessib
         excludedAreaEditing = editing;
         drawStart = null;
         drawEnd = null;
+        grip = null;
+        resizing = null;
         setCursor(editing == null ? Cursor.getDefaultCursor() : Cursor.getPredefinedCursor(Cursor.CROSSHAIR_CURSOR));
         repaint();
     }
@@ -350,8 +469,23 @@ final class FrameView extends JComponent implements javax.accessibility.Accessib
         Graphics2D g = (Graphics2D) g2.create();
         try {
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            if (excludedAreaEditing != null) {
+                g.setFont(UiStyle.bodyFont());
+                for (SuggestedArea suggested : suggestedAreas) {
+                    var area = suggested.area;
+                    java.awt.geom.Rectangle2D r = new java.awt.geom.Rectangle2D.Double(left + area.x() * scale,
+                            top + area.y() * scale, area.width() * scale, area.height() * scale);
+                    g.setColor(OverlayStyle.SUGGESTED_FILL);
+                    g.fill(r);
+                    g.setColor(OverlayStyle.SUGGESTED_LINE);
+                    g.setStroke(new BasicStroke(1.5f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10, new float[]{6, 4}, 0));
+                    g.draw(r);
+                    label(g, suggested.text, r);
+                }
+            }
             if (shown) {
-                for (var area : excludedAreas) {
+                for (int i = 0; i < excludedAreas.size(); i++) {
+                    var area = grip != null && grip.index == i ? resizing : excludedAreas.get(i);
                     java.awt.geom.Rectangle2D r = new java.awt.geom.Rectangle2D.Double(left + area.x() * scale,
                             top + area.y() * scale, area.width() * scale, area.height() * scale);
                     g.setColor(OverlayStyle.EXCLUDED_FILL);
@@ -378,6 +512,18 @@ final class FrameView extends JComponent implements javax.accessibility.Accessib
         } finally {
             g.dispose();
         }
+    }
+
+    /** Writes a few words above a rectangle, or inside it at the top of the view, on a dark ground. */
+    private void label(Graphics2D g, String text, java.awt.geom.Rectangle2D r) {
+        FontMetrics metrics = g.getFontMetrics();
+        int width = metrics.stringWidth(text) + 8, height = metrics.getHeight();
+        int x = (int) Math.max(0, Math.min(r.getX(), getWidth() - width));
+        int y = (int) (r.getY() - height - 2 >= 0 ? r.getY() - height - 2 : Math.max(0, r.getY()) + 2);
+        g.setColor(new Color(0, 0, 0, 150));
+        g.fillRect(x, y, width, height);
+        g.setColor(OverlayStyle.SUGGESTED_LINE);
+        g.drawString(text, x + 4, y + metrics.getAscent());
     }
 
     void setCaption(String caption) {

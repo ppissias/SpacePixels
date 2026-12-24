@@ -46,6 +46,9 @@ final class OverlayStyle {
     /** Areas left out of detection: a light, transparent red, with a firmer outline. */
     static final Color EXCLUDED_FILL = new Color(255, 96, 96, 64);
     static final Color EXCLUDED_LINE = new Color(255, 110, 110, 210);
+    /** Areas suggested to be left out: amber and dashed, as in the fixed-camera report. */
+    static final Color SUGGESTED_FILL = new Color(255, 180, 40, 40);
+    static final Color SUGGESTED_LINE = new Color(255, 180, 40, 230);
     /** The image well behind the swatches, so light marks show in the light theme too. */
     private static final Color SWATCH_BACKGROUND = new Color(0x14121f);
     private static final float[] FAINT_MOVER_DASH = {5, 4};

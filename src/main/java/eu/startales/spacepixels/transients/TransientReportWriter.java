@@ -260,7 +260,7 @@ final class TransientReportWriter {
         return out;
     }
 
-    /** Writes suggested excluded areas (persistent null-event places plus 20 px margin); never applied. */
+    /** Writes the suggested excluded areas, with what each would take out of this report; never applied. */
     private static void writeSuggestedExclusions(TransientRunResult r) throws IOException {
         Map<String, Object> root = new LinkedHashMap<>();
         int width = 0, height = 0;
@@ -271,12 +271,15 @@ final class TransientReportWriter {
         root.put("width", width);
         root.put("height", height);
         List<Map<String, Object>> areas = new ArrayList<>();
-        for (TransientConditions.PersistentPlace p : r.suggestedPlaces) {
+        for (TransientSuggestedAreas.Area area : r.suggestedAreas) {
+            TransientConditions.PersistentPlace p = area.place();
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("x", p.rect[0]); m.put("y", p.rect[1]); m.put("width", p.rect[2]); m.put("height", p.rect[3]);
             m.put("nullEvents", p.events);
             m.put("spanMinutes", round(p.spanMinutes));
             m.put("windows", p.bins);
+            m.put("findings", area.findings());
+            m.put("clearTrails", area.clearTrails());
             areas.add(m);
         }
         root.put("areas", areas);
@@ -396,11 +399,14 @@ final class TransientReportWriter {
         if (r.autoTune != null) root.put("autoTune", autoTuneJson(r.autoTune));
         root.put("suggestedExcludedAreas", r.suggestedExclusionsFile == null ? null : r.suggestedExclusionsFile.getName());
         List<Map<String, Object>> persistent = new ArrayList<>();
-        for (TransientConditions.PersistentPlace p : r.suggestedPlaces) {
+        for (TransientSuggestedAreas.Area area : r.suggestedAreas) {
+            TransientConditions.PersistentPlace p = area.place();
             Map<String, Object> pm = new LinkedHashMap<>();
             pm.put("x", round(p.x)); pm.put("y", round(p.y));
             pm.put("nullEvents", p.events); pm.put("spanMinutes", round(p.spanMinutes)); pm.put("windows", p.bins);
             pm.put("rectangle", List.of(p.rect[0], p.rect[1], p.rect[2], p.rect[3]));
+            pm.put("findings", area.findings());
+            pm.put("clearTrails", area.clearTrails());
             persistent.add(pm);
         }
         root.put("persistentPlaces", persistent);
