@@ -449,6 +449,8 @@ final class TransientReportWriter {
                 sm.put("motion", null);
             } else {
                 Map<String, Object> mm = new LinkedHashMap<>();
+                mm.put("projection", m.projection.name().toLowerCase(Locale.ROOT));
+                if (m.projection == MotionModel.Projection.RADIAL) mm.put("radialK3", round6(m.radialK3));
                 mm.put("focalLengthPx", round4(m.focalLengthPx()));
                 mm.put("centerX", round4(m.centerX));
                 mm.put("centerY", round4(m.centerY));

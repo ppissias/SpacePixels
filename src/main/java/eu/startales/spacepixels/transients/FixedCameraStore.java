@@ -28,7 +28,8 @@ import java.util.UUID;
 /** The latest calibration of a camera folder. Only the worker reads files. The window compares snapshots. */
 public final class FixedCameraStore {
     public static final String FILE_NAME = "fixed_camera_auto_tune.json";
-    private static final int VERSION = 2;
+    /** Raised when the detector's candidates change, so an archive is replayed only by the detector that made it. */
+    private static final int VERSION = 3;
     private static final Gson JSON = new GsonBuilder().setPrettyPrinting().create();
 
     /** Static storage operations only. */
@@ -88,7 +89,7 @@ public final class FixedCameraStore {
         if (!file.isFile()) return new Inspection(null, null, false);
         try (var reader = Files.newBufferedReader(file.toPath())) {
             Saved saved = JSON.fromJson(reader, Saved.class);
-            if (saved == null || (saved.version != 1 && saved.version != VERSION)) {
+            if (saved == null || saved.version < 1 || saved.version > VERSION) {
                 return new Inspection(null, "Incompatible saved Auto-Tune format.", false);
             }
             validate(saved);
@@ -143,7 +144,7 @@ public final class FixedCameraStore {
         if (reason == null && !s.frames.equals(frames(inventory))) reason = "The usable frames or their times changed.";
         if (reason == null) reason = s.mismatch(settings, request.excludedFileNames, request.autoTunePointTarget);
         if (reason == null && request.storage.regenerate() && !inspection.hasCandidates) {
-            reason = s.version != VERSION ? "Saved candidates predate the current star filter."
+            reason = s.version != VERSION ? "Saved candidates come from an earlier detector."
                     : "There are no saved candidates. Enable Save candidates for a full Auto-Tune run.";
         }
         if (reason != null) throw new IllegalArgumentException(reason + " Run Auto-Tune again.");

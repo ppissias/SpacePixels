@@ -39,9 +39,9 @@ public class TransientConditionsTest {
     /** Short cores require continuation outside the measured ends, away from moving edges. */
     @Test
     public void galleryChecksShortSpans() {
-        assertTrue(TransientHighlights.clearSpan(18, new TrailEvidence(5., 0., 0., false, 3., false)));
-        assertFalse(TransientHighlights.clearSpan(18, new TrailEvidence(5., 0., 0., false, 0., false)));
-        assertFalse(TransientHighlights.clearSpan(18, new TrailEvidence(5., -4., 0., false, 3., false)));
+        assertTrue(TransientHighlights.clearSpan(18, new TrailEvidence(5., 0., 0., false, 3., false, null)));
+        assertFalse(TransientHighlights.clearSpan(18, new TrailEvidence(5., 0., 0., false, 0., false, null)));
+        assertFalse(TransientHighlights.clearSpan(18, new TrailEvidence(5., -4., 0., false, 3., false, null)));
     }
 
     /** Group only collinear, separate extensions from the same exposure, keeping parallel passes separate. */

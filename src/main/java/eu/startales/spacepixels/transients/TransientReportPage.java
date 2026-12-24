@@ -597,14 +597,23 @@ final class TransientReportPage {
         endTable();
     }
 
+    /** Names the fitted lens. A radial lens with k3 near 1/3 is an ordinary one; towards 0 it is a fisheye. */
+    private static String lensName(MotionModel m) {
+        if (m.projection != MotionModel.Projection.RADIAL) return "ordinary lens";
+        return m.radialK3 > 0.15 ? "ordinary lens with distortion" : "fisheye lens";
+    }
+
     private void segments() {
         h.append("<h3>Star motion and shape</h3>");
         table("Frames", "Count", "Motion model", "Star shape", "Masks");
         for (SegmentModel seg : r.screening.segments()) {
             MotionModel m = seg.motionModel;
             String motion = m == null ? "not fitted" : String.format(Locale.ROOT,
-                    "f = %.1f px, centre (%.1f, %.1f), pole (%.4f, %.4f) rad, RMS %.3f px (median %.3f), %d matches, rate ratio %.4f%s",
-                    m.focalLengthPx(), m.centerX, m.centerY, m.poleAlpha, m.poleBeta, m.fitRmsPx, m.fitMedianPx,
+                    "%s, f = %.1f px%s, centre (%.1f, %.1f), pole (%.4f, %.4f) rad, RMS %.3f px (median %.3f), %d matches, rate ratio %.4f%s",
+                    lensName(m), m.focalLengthPx(),
+                    m.projection == MotionModel.Projection.RADIAL
+                            ? String.format(Locale.ROOT, " (k3 %.4f)", m.radialK3) : "",
+                    m.centerX, m.centerY, m.poleAlpha, m.poleBeta, m.fitRmsPx, m.fitMedianPx,
                     m.fitMatches, m.measuredRateRatio, m.timeCheckMessage.isEmpty() ? "" : " - " + m.timeCheckMessage);
             int hot = 0, foreground = 0;
             for (boolean[] row : seg.hotPixelMask) for (boolean b : row) if (b) hot++;
