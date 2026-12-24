@@ -12,14 +12,21 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
 import eu.startales.spacepixels.util.StagedFile;
 import io.github.ppissias.jtransient.engine.AutoTuneProfile;
+import io.github.ppissias.jtransient.fixedcamera.CameraEvent;
+import io.github.ppissias.jtransient.fixedcamera.CameraEventKind;
 import io.github.ppissias.jtransient.fixedcamera.CameraSettings;
 
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.Arrays;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -41,17 +48,25 @@ public final class FixedCameraStore {
     /** Exact order and decoded geometry required for assigning candidates to the same exposures. */
     record Frame(String name, long time, long exposure, int width, int height) { }
 
-    /** A versioned calibration with all profile measurements and an optional matching candidate archive. */
+    /**
+     * A versioned calibration with all profile measurements and an optional matching candidate archive. A file of an
+     * earlier version has no {@code elapsedSeconds} (0) and no {@code profileEvents} (null).
+     *
+     * @param elapsedSeconds how long the run took, with its report when it wrote one
+     * @param profileEvents the events outside poor conditions that a report with each profile's thresholds lists:
+     *                      profile, kind, count; null without candidates
+     */
     public record Saved(int version, String id, String ranAt, boolean screenOnly, boolean candidates,
                         List<Source> sources, List<Frame> frames, Set<String> omitted, int[][] exclusions,
                         JsonElement detector, Double pointTarget, TransientAutoTuneResult result,
-                        TransientFits.Scale fitsScale) {
+                        TransientFits.Scale fitsScale, long elapsedSeconds,
+                        Map<String, Map<String, Integer>> profileEvents) {
 
         /** Checks the controls that affect calibration. Pure reporting controls may change. */
         public String mismatch(CameraSettings settings, Set<String> excludedFiles, Double target) {
             if (!omitted.equals(excludedFiles)) return "The selected frame set changed.";
             if (!Objects.equals(pointTarget, target)) return "The point-flash target changed.";
-            if (!detector.equals(signature(settings))) return "The detection settings changed.";
+            if (!detector.equals(signature(settings))) return "The streak length or the settings for dots changed.";
             return null;
         }
     }
@@ -81,6 +96,12 @@ public final class FixedCameraStore {
     /** Older thresholds can still be applied to a fresh pass, but the old candidates lack the new filtering. */
     public static boolean earlierDetector(Saved saved) {
         return saved.version != VERSION;
+    }
+
+    /** When the run ended, in local time. */
+    public static String localTime(Saved saved) {
+        return DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", Locale.ENGLISH).withZone(ZoneId.systemDefault())
+                .format(Instant.parse(saved.ranAt));
     }
 
     /** Reads only the summary and the input directory, never the large archive, on the folder worker. */
@@ -145,7 +166,7 @@ public final class FixedCameraStore {
         if (reason == null) reason = s.mismatch(settings, request.excludedFileNames, request.autoTunePointTarget);
         if (reason == null && request.storage.regenerate() && !inspection.hasCandidates) {
             reason = s.version != VERSION ? "Saved candidates come from an earlier detector."
-                    : "There are no saved candidates. Enable Save candidates for a full Auto-Tune run.";
+                    : "There are no saved candidates; a full Auto-Tune run keeps them (--save-candidates).";
         }
         if (reason != null) throw new IllegalArgumentException(reason + " Run Auto-Tune again.");
         return s;
@@ -166,12 +187,79 @@ public final class FixedCameraStore {
         }
         Saved saved = new Saved(VERSION, id, Instant.now().toString(), run.screenOnly, candidates != null && warning == null,
                 original, frames(run.inventory), request.excludedFileNames, run.settings.excludedAreas,
-                signature(run.settings), request.autoTunePointTarget, run.autoTune, run.inventory.frames.get(0).fitsScale);
+                signature(run.settings), request.autoTunePointTarget, run.autoTune, run.inventory.frames.get(0).fitsScale,
+                run.totalMillis / 1000, candidates == null ? null : profileEvents(run, candidates.events()));
         validate(saved);
         StagedFile.write(new File(request.folder, FILE_NAME), path -> {
             try (var writer = Files.newBufferedWriter(path)) { JSON.toJson(saved, writer); }
         });
         return warning;
+    }
+
+    /**
+     * What a report with each profile's thresholds would list outside poor conditions, by kind. A kind that is
+     * switched off is counted as if it were on, since it can be switched on without tuning again.
+     */
+    private static Map<String, Map<String, Integer>> profileEvents(TransientRunResult run, List<CameraEvent> broad) {
+        Map<String, Map<String, Integer>> profiles = new LinkedHashMap<>();
+        for (var profile : run.autoTune.profileSigmas.entrySet()) {
+            CameraSettings settings = run.settings.copy();
+            apply(settings, profile.getValue());
+            Map<String, Integer> counts = countReported(run, broad, settings);
+            for (CameraEventKind kind : CameraEventKind.values()) {
+                if (enabled(settings, kind)) continue;
+                CameraSettings with = settings.copy();
+                switch (kind) {
+                    case STREAK -> with.streaksEnabled = true;
+                    case STREAK_TRACK -> with.streakTracksEnabled = true;
+                    case DOTTED_TRAIL -> with.dottedTrailsEnabled = true;
+                    case POINT_FLASH -> with.pointFlashesEnabled = true;
+                }
+                counts.put(kind.name(), countReported(run, broad, with).get(kind.name()));
+            }
+            profiles.put(profile.getKey(), counts);
+        }
+        return profiles;
+    }
+
+    /** Counts the events of each kind that pass these settings, the limit of events in a frame included. */
+    private static Map<String, Integer> countReported(TransientRunResult run, List<CameraEvent> broad, CameraSettings settings) {
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        for (CameraEventKind kind : CameraEventKind.values()) counts.put(kind.name(), 0);
+        List<CameraEvent> passed = FixedCameraAutoTune.filterEvents(broad, settings);
+        for (CameraEvent event : FixedCameraAutoTune.capFrames(passed, settings.maxEventsPerFrame, new HashSet<>())) {
+            if (!run.isPoorConditionEvent(event)) counts.merge(event.kind.name(), 1, Integer::sum);
+        }
+        return counts;
+    }
+
+    /** Whether the settings report this kind of event. */
+    public static boolean enabled(CameraSettings settings, CameraEventKind kind) {
+        return switch (kind) {
+            case STREAK -> settings.streaksEnabled;
+            case STREAK_TRACK -> settings.streakTracksEnabled;
+            case DOTTED_TRAIL -> settings.dottedTrailsEnabled;
+            case POINT_FLASH -> settings.pointFlashesEnabled;
+        };
+    }
+
+    /** The four thresholds of these settings by kind name. */
+    public static Map<String, Double> thresholds(CameraSettings settings) {
+        return Map.of("STREAK", settings.streakSigma, "STREAK_TRACK", settings.streakTrackSigma,
+                "DOTTED_TRAIL", settings.dottedTrailSigma, "POINT_FLASH", settings.pointFlashSigma);
+    }
+
+    /**
+     * The profile of a saved run whose four thresholds these are; null for other thresholds.
+     *
+     * @param chosen the profile that was chosen, which counts when several have the same thresholds, or null
+     */
+    static AutoTuneProfile profileOf(TransientAutoTuneResult result, Map<String, Double> thresholds, AutoTuneProfile chosen) {
+        if (chosen != null && thresholds.equals(result.profileSigmas.get(chosen.name()))) return chosen;
+        for (AutoTuneProfile profile : AutoTuneProfile.values()) {
+            if (thresholds.equals(result.profileSigmas.get(profile.name()))) return profile;
+        }
+        return null;
     }
 
     /** Sets every threshold, including values equal to the program defaults. */

@@ -7,7 +7,11 @@
  */
 package eu.startales.spacepixels.gui;
 
+import eu.startales.spacepixels.transients.FixedCameraStore;
 import eu.startales.spacepixels.transients.TransientExcludedAreas;
+import eu.startales.spacepixels.transients.TransientRequest;
+import eu.startales.spacepixels.transients.TransientsService;
+import io.github.ppissias.jtransient.engine.AutoTuneProfile;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -28,6 +32,7 @@ import java.awt.image.BufferedImage;
 import java.io.File;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
@@ -199,6 +204,7 @@ public class FixedCameraTransientsDialogTest {
             assertNotNull(checking);
             assertTrue(checking, checking.contains("Checking frames"));
             assertFalse("Run stays disabled while checking", onEdt(() -> runEnabled(dialog)));
+            assertFalse("so does Auto-Tune", onEdt(() -> findByName(dialog.getContentPane(), "fixedCamera.tune").isEnabled()));
 
             // A settings change during the check neither starts another probe nor enables Run.
             toggleSensitivity(dialog);
@@ -288,8 +294,6 @@ public class FixedCameraTransientsDialogTest {
                 assertTrue(number(dialog, "pointsSigma").isEnabled());
                 assertTrue(findByName(dialog.getContentPane(), "fixedCamera.pointsSigma.slider").isEnabled());
                 assertTrue(number(dialog, "pointTarget").isEnabled());
-                findCheckBox(dialog.getContentPane(), "Auto-Tune levels").doClick();
-                assertFalse("the target is Auto-Tune's", number(dialog, "pointTarget").isEnabled());
                 findCheckBox(dialog.getContentPane(), "Dotted trails").doClick();
                 assertFalse(number(dialog, "minDots").isEnabled());
                 Component chance = findByName(dialog.getContentPane(), "fixedCamera.chanceTest");
@@ -635,9 +639,9 @@ public class FixedCameraTransientsDialogTest {
             JCheckBox sensitivity = onEdt(() -> findCheckBox(dialog.getContentPane(), "Measure detection sensitivity"));
             assertNotNull(sensitivity);
             assertNotNull("sensitivity tooltip", sensitivity.getToolTipText());
-            JCheckBox autoTune = onEdt(() -> findCheckBox(dialog.getContentPane(), "Auto-Tune levels"));
-            assertNotNull(autoTune);
-            assertNotNull("Auto-Tune tooltip", autoTune.getToolTipText());
+            for (String button : List.of("fixedCamera.tune", "fixedCamera.run")) {
+                assertNotNull(button, ((JButton) onEdt(() -> findByName(dialog.getContentPane(), button))).getToolTipText());
+            }
             JCheckBox streaks = onEdt(() -> findCheckBox(dialog.getContentPane(), "Streaks"));
             assertNotNull(streaks);
             assertNotNull("Streaks tooltip", streaks.getToolTipText());
@@ -685,7 +689,7 @@ public class FixedCameraTransientsDialogTest {
             assertTrue(summary, summary.contains("at most 20 events a frame"));
             assertTrue(summary, summary.contains("chance test on"));
             onEdt(() -> {
-                for (JButton button : buttons(dialog.getRootPane())) if ("Cancel".equals(button.getText())) button.doClick();
+                for (JButton button : buttons(dialog.getRootPane())) if ("Close".equals(button.getText())) button.doClick();
                 return null;
             });
 
@@ -746,62 +750,175 @@ public class FixedCameraTransientsDialogTest {
         }
     }
 
-    /** The dialog applies saved values and switches back to the original controls when reuse is cleared. */
-    @Test
-    public void savedCalibrationControls() throws Exception {
-        File folder = temporary.newFolder("saved_settings");
+    /** Ten empty frames whose Auto-Tune has run on its own, as the window's button does. */
+    private File tunedNight(String name) throws Exception {
+        File folder = temporary.newFolder(name);
         for (int i = 0; i < 10; i++) {
             File image = new File(folder, "frame_" + i + ".jpg");
             writeJpeg(image, 240, 160);
             assertTrue(image.setLastModified(1_600_000_000_000L + i * 30_000L));
         }
-        var settings = new io.github.ppissias.jtransient.fixedcamera.CameraSettings();
-        settings.streakSigma = 9;
-        var request = new eu.startales.spacepixels.transients.TransientRequest(folder, null, null, false, null,
-                false, settings, io.github.ppissias.jtransient.engine.AutoTuneProfile.MEDIUM, null,
-                true, false, false, false, null, false, false);
-        eu.startales.spacepixels.transients.TransientsService.run(request.withStorage(
-                new eu.startales.spacepixels.transients.TransientRequest.Storage(true, false, false, null)), null);
-        Preferences prefs = testPreferences(folder);
+        runAutoTune(folder);
+        return folder;
+    }
+
+    private static void runAutoTune(File folder) throws Exception {
+        var config = new FixedCameraTransientsConfig(folder, null, null, "", null, true, AutoTuneProfile.MEDIUM, null, false);
+        TransientsService.run(config.forAutoTune().toRequest(null, Set.of(), TransientRequest.Storage.TUNE_ONLY, null), null);
+    }
+
+    private static String text(FixedCameraTransientsDialog dialog, String name) {
+        return ((JLabel) findByName(dialog.getContentPane(), "fixedCamera." + name)).getText();
+    }
+
+    /** Writes other thresholds for a profile into the saved results, as a noisier night would give. */
+    private static void setProfile(File folder, String profile, double streaks, double points) throws Exception {
+        var file = new File(folder, FixedCameraStore.FILE_NAME).toPath();
+        var root = com.google.gson.JsonParser.parseString(java.nio.file.Files.readString(file)).getAsJsonObject();
+        var sigmas = root.getAsJsonObject("result").getAsJsonObject("profileSigmas").getAsJsonObject(profile);
+        sigmas.addProperty("STREAK", streaks);
+        sigmas.addProperty("POINT_FLASH", points);
+        java.nio.file.Files.writeString(file, root.toString());
+    }
+
+    /**
+     * Without Auto-Tune the window says so and Detect takes the user's thresholds. Choosing a folder where it has run
+     * shows the results with the profile in the box applied; leaving it gives the user's own thresholds back, and those
+     * are what is remembered.
+     */
+    @Test
+    public void aFoldersAutoTuneIsShownAppliedAndLeftWithIt() throws Exception {
+        File tuned = tunedNight("tuned_night"), bare = night("untuned_night", 240, 160, false);
+        setProfile(tuned, "LOW", 12, 18);
+        setProfile(tuned, "HIGH", 8, 22);
+        Preferences prefs = testPreferences(bare);
+        prefs.put("fixedCamera.level", "HIGH");
+        prefs.put("fixedCamera.streakSigma", "7.0");
+        FixedCameraTransientsDialog[] ref = new FixedCameraTransientsDialog[1];
+        try {
+            var dialog = openWithAllSettings(ref, prefs);
+            var root = dialog.getContentPane();
+            onEdt(() -> {
+                assertTrue(text(dialog, "lastAutoTune"), text(dialog, "lastAutoTune").contains("has not run yet"));
+                assertFalse(findByName(root, "fixedCamera.profileTable").getParent().getParent().getParent().isVisible());
+                assertTrue(text(dialog, "detectNote"), text(dialog, "detectNote").contains("Without Auto-Tune"));
+                assertEquals("the next step", findByName(root, "fixedCamera.tune"), dialog.getRootPane().getDefaultButton());
+                assertEquals(7., number(dialog, "streaksSigma").getValue());
+                return null;
+            });
+            enter(dialog, "source", tuned.getAbsolutePath());
+            onEdt(() -> {
+                assertTrue(text(dialog, "lastAutoTune"), text(dialog, "lastAutoTune").contains("Auto-Tune ran on "));
+                assertTrue(text(dialog, "lastAutoTune"), text(dialog, "lastAutoTune").contains("10 frames"));
+                assertEquals("the profile in the box", 8., number(dialog, "streaksSigma").getValue());
+                assertEquals(22., number(dialog, "pointsSigma").getValue());
+                assertTrue(text(dialog, "detectNote"), text(dialog, "detectNote").contains("High thresholds. The frames have been searched already"));
+                assertEquals(findByName(root, "fixedCamera.run"), dialog.getRootPane().getDefaultButton());
+
+                var table = (JTable) findByName(root, "fixedCamera.profileTable");
+                assertEquals(4, table.getRowCount());
+                assertEquals("\u25cf High", table.getValueAt(2, 0));
+                assertEquals(2, table.getSelectedRow());
+                assertEquals("a kind that is switched off", "off", table.getValueAt(2, 5));
+                assertTrue(table.getValueAt(2, 2).toString(), table.getValueAt(2, 2).toString().contains("above 8 \u03c3"));
+
+                // One kind of another profile, then that whole profile.
+                var one = (JButton) findByName(root, "fixedCamera.useKind");
+                assertFalse("no kind chosen", one.isEnabled());
+                table.changeSelection(0, 2, false, false);
+                assertEquals("Use Its Streaks Only", one.getText());
+                assertEquals("choosing a cell changes nothing", 8., number(dialog, "streaksSigma").getValue());
+                one.doClick();
+                assertEquals(12., number(dialog, "streaksSigma").getValue());
+                assertEquals(22., number(dialog, "pointsSigma").getValue());
+                assertTrue(text(dialog, "detectNote"), text(dialog, "detectNote").contains("with your changes"));
+                ((JButton) findByName(root, "fixedCamera.useProfile")).doClick();
+                assertEquals(18., number(dialog, "pointsSigma").getValue());
+                assertEquals("\u25cf Low", table.getValueAt(0, 0));
+                assertFalse("its thresholds are nothing to reset", findButton(root, "Reset to defaults").isEnabled());
+
+                number(dialog, "streaksSigma").setValue(5.);
+                assertTrue(text(dialog, "detectNote"), text(dialog, "detectNote").contains("did not look below 6"));
+                assertTrue("Detect still runs", runEnabled(dialog));
+                findButton(root, "Reset to defaults").doClick();
+                assertEquals("back to the profile", 12., number(dialog, "streaksSigma").getValue());
+                number(dialog, "minDots").setValue(5);
+                assertTrue(text(dialog, "detectNote"), text(dialog, "detectNote").contains("so Detect searches the frames again"));
+                assertTrue(text(dialog, "autoTuneProblem"), text(dialog, "autoTuneProblem").contains("Run Auto-Tune again"));
+                number(dialog, "minDots").setValue(3);
+                return null;
+            });
+            enter(dialog, "source", bare.getAbsolutePath());
+            onEdt(() -> {
+                assertEquals("the user's own", 7., number(dialog, "streaksSigma").getValue());
+                assertTrue(text(dialog, "lastAutoTune").contains("has not run yet"));
+                return null;
+            });
+            enter(dialog, "source", tuned.getAbsolutePath());
+            onEdt(() -> {
+                findButton(root, "Close").doClick();
+                return null;
+            });
+            assertEquals("a folder's thresholds are not remembered as the user's", 7., Double.parseDouble(prefs.get("fixedCamera.streakSigma", "")), 0);
+        } finally {
+            close(ref, prefs);
+        }
+    }
+
+    /** Areas drawn after Auto-Tune keep its thresholds in use, but the frames have to be searched again. */
+    @Test
+    public void otherAreasMakeDetectSearchAgainWithTheSameThresholds() throws Exception {
+        File tuned = tunedNight("areas_after");
+        setProfile(tuned, "MEDIUM", 9, 15);
+        Preferences prefs = testPreferences(tuned);
         FixedCameraTransientsDialog[] ref = new FixedCameraTransientsDialog[1];
         try {
             var dialog = openWithAllSettings(ref, prefs);
             onEdt(() -> {
-                var root = dialog.getContentPane();
-                var reuse = (JCheckBox) findByName(root, "fixedCamera.useSaved");
-                var replay = (JCheckBox) findByName(root, "fixedCamera.regenerate");
-                assertTrue(reuse.isEnabled());
-                var table = (JTable) findByName(root, "fixedCamera.profileTable");
-                var row = (JButton) findByName(root, "fixedCamera.applyRow");
-                var cell = (JButton) findByName(root, "fixedCamera.applyCategory");
-                assertTrue(table.isVisible());
-                assertEquals(5, table.getColumnCount());
-                assertEquals(5, table.getRowCount());
-                assertFalse(cell.isEnabled());
-                table.changeSelection(0, 1, false, false);
-                assertFalse(reuse.isSelected());
-                assertTrue(cell.isEnabled());
-                cell.doClick();
-                assertTrue(reuse.isSelected());
-                assertEquals(9., number(dialog, "streaksSigma").getValue());
-                number(dialog, "pointsSigma").setValue(23.);
-                table.changeSelection(1, 1, false, false);
-                cell.doClick();
-                assertEquals(23., number(dialog, "pointsSigma").getValue());
-                table.changeSelection(0, 0, false, false);
-                row.doClick();
-                assertFalse(number(dialog, "pointsSigma").getValue().equals(23.));
-                assertEquals(9., number(dialog, "streaksSigma").getValue());
-                assertTrue(replay.isSelected());
-                assertFalse(findCheckBox(root, "Measure detection sensitivity").isEnabled());
-                number(dialog, "streaksSigma").setValue(5.);
-                assertFalse(replay.isEnabled());
-                assertFalse(replay.isSelected());
-                reuse.doClick();
-                assertEquals(6., number(dialog, "streaksSigma").getValue());
-                assertTrue(findCheckBox(root, "Measure detection sensitivity").isEnabled());
+                number(dialog, "tracksSigma").setValue(10.);
                 return null;
             });
+            File areas = new File(temporary.getRoot(), "areas.json");
+            TransientExcludedAreas.write(areas, 240, 160, List.of(new int[]{0, 0, 20, 20}));
+            enter(dialog, "exclude", areas.getAbsolutePath());
+            onEdt(() -> {
+                assertEquals(9., number(dialog, "streaksSigma").getValue());
+                assertEquals("the user's change too", 10., number(dialog, "tracksSigma").getValue());
+                assertTrue(text(dialog, "detectNote"), text(dialog, "detectNote").contains("The excluded areas changed since Auto-Tune ran, so Detect searches"));
+                return null;
+            });
+        } finally {
+            close(ref, prefs);
+        }
+    }
+
+    /** After a run the window opens with its thresholds, or after Auto-Tune with the new results applied. */
+    @Test
+    public void theWindowOpensAgainWithTheChoicesOfTheRun() throws Exception {
+        File tuned = tunedNight("again_night");
+        setProfile(tuned, "MEDIUM", 9, 15);
+        Preferences prefs = testPreferences(tuned);
+        prefs.put("fixedCamera.streakSigma", "6.5");
+        var settings = new io.github.ppissias.jtransient.fixedcamera.CameraSettings();
+        settings.streakSigma = 11;
+        var config = new FixedCameraTransientsConfig(tuned, null, null, "", settings, true, AutoTuneProfile.MEDIUM, null, false);
+        var choices = new FixedCameraTransientsDialog.Choices(config, true, AutoTuneProfile.MEDIUM, false);
+        FixedCameraTransientsDialog[] ref = new FixedCameraTransientsDialog[1];
+        try {
+            for (var after : List.of(choices, choices.withNewResults())) {
+                var dialog = openWithAllSettings(ref, prefs);
+                onEdt(() -> {
+                    dialog.restore(after);
+                    return null;
+                });
+                waitUntil("the check after the run", () -> runEnabled(dialog));
+                onEdt(() -> {
+                    assertEquals(after.newResults() ? 9. : 11., number(dialog, "streaksSigma").getValue());
+                    findButton(dialog.getContentPane(), "Close").doClick();
+                    return null;
+                });
+                assertEquals("the user's own stay remembered", "6.5", prefs.get("fixedCamera.streakSigma", ""));
+            }
         } finally {
             close(ref, prefs);
         }

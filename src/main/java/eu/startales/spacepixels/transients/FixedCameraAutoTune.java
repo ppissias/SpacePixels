@@ -351,7 +351,8 @@ final class FixedCameraAutoTune {
             Map<String, Double> rates = new LinkedHashMap<>();
             Map<String, Double> targets = new LinkedHashMap<>();
             for (String kind : TransientAutoTuneResult.KINDS) {
-                double target = kind.equals("POINT_FLASH") ? pointTarget : levelTarget(profile);
+                double target = kind.equals("POINT_FLASH") && request.autoTunePointTarget != null ? pointTarget
+                        : levelTarget(profile);
                 targets.put(kind, target);
                 if (accepted.isEmpty()) {
                     sig.put(kind, currentSigma(settings, kind));
@@ -1362,7 +1363,8 @@ final class FixedCameraAutoTune {
             Map<String, Double> rates = new LinkedHashMap<>();
             Map<String, Double> targets = new LinkedHashMap<>();
             for (String kind : TransientAutoTuneResult.KINDS) {
-                double target = kind.equals("POINT_FLASH") ? pointTarget : levelTarget(profile);
+                double target = kind.equals("POINT_FLASH") && request.autoTunePointTarget != null ? pointTarget
+                        : levelTarget(profile);
                 targets.put(kind, target);
                 double requiredHours = target > 1e-9 ? 3.0 / target : Double.POSITIVE_INFINITY;
                 if (cleanHours + 1e-9 < requiredHours) {
@@ -1378,7 +1380,9 @@ final class FixedCameraAutoTune {
                     long at6 = 0;
                     for (CameraEvent e : nullClean) if (kindName(e.kind).equals(kind) && e.peakSnr >= 6.0) at6++;
                     double rate6 = cleanHours > 0 ? at6 / cleanHours : 0.0;
-                    rates.put(kind, rate6);
+                    long atConfigured = 0;
+                    for (CameraEvent e : nullClean) if (kindName(e.kind).equals(kind) && e.peakSnr >= configured) atConfigured++;
+                    rates.put(kind, cleanHours > 0 ? atConfigured / cleanHours : 0.0);
                     notes.add("Not enough clean data to verify the " + profile.displayName().toLowerCase(Locale.ROOT)
                             + " target for " + kind + " (clean " + String.format(Locale.ROOT, "%.2f", cleanHours)
                             + " h, need " + String.format(Locale.ROOT, "%.2f", requiredHours)

@@ -50,10 +50,12 @@ public final class TransientRunResult {
     public final List<int[]> excludedAreas;
     /** All events in chronological order, including poor-condition events; empty when screening only or reused. */
     public final List<CameraEvent> events;
-    /** Auto-Tune result, or null when Auto-Tune was off or an existing run was reused. */
+    /** This run's own Auto-Tune result, or null when Auto-Tune was off, saved earlier or an existing run was reused. */
     public final TransientAutoTuneResult autoTune;
     /** Saved thresholds or candidate source, separate from fresh calibration measurements. */
     public String savedCalibration;
+    /** The earlier Auto-Tune run whose thresholds or candidates this run used, or null. */
+    public FixedCameraStore.Saved savedAutoTune;
     /** A non-fatal failure to persist the calibration after a successful report. */
     public String storageWarning;
     /** Places where false alarms come back, suggested as excluded areas (never applied automatically). */
@@ -105,9 +107,9 @@ public final class TransientRunResult {
      * @param reused true when an existing complete run was reused
      * @param screenOnly true when screening only was requested
      * @param folder input folder
-     * @param outputFolder output folder
-     * @param reportFile report file
-     * @param jsonFile JSON file
+     * @param outputFolder output folder, or null when Auto-Tune ran alone
+     * @param reportFile report file or null
+     * @param jsonFile JSON file or null
      * @param inventory frame inventory or null
      * @param screening screening result or null
      * @param settings settings used

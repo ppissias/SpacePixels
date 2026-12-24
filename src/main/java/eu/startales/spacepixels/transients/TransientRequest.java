@@ -288,14 +288,23 @@ public final class TransientRequest {
     }
 
     /** Storage and reuse choices captured with the input snapshot. */
-    public record Storage(boolean saveCandidates, boolean reuse, boolean regenerate, String expectedRunId) {
+    public record Storage(boolean saveCandidates, boolean reuse, boolean regenerate, String expectedRunId,
+                          boolean tuneOnly) {
         /** Run normally and save just the calibration if Auto-Tune runs. */
         public static final Storage FRESH = new Storage(false, false, false, null);
+        /** Stop after Auto-Tune: its results and candidates are saved beside the frames and no report is written. */
+        public static final Storage TUNE_ONLY = new Storage(true, false, false, null, true);
 
         /** A report replay uses saved thresholds and never replaces the calibration. */
         public Storage {
             if (regenerate) reuse = true;
             if (reuse && saveCandidates) throw new IllegalArgumentException("Choose saving or reusing candidates.");
+            if (tuneOnly && !saveCandidates) throw new IllegalArgumentException("Auto-Tune alone saves its candidates.");
+        }
+
+        /** A run that writes a report. */
+        public Storage(boolean saveCandidates, boolean reuse, boolean regenerate, String expectedRunId) {
+            this(saveCandidates, reuse, regenerate, expectedRunId, false);
         }
     }
 

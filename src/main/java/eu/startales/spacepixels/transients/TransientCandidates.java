@@ -94,7 +94,7 @@ record TransientCandidates(List<FrameCondition> conditions, List<SegmentModel> s
             return c;
         } catch (IOException | RuntimeException bad) {
             throw new IllegalArgumentException("Saved candidates are damaged or belong to another run. "
-                    + "Run Auto-Tune again with Save candidates.", bad);
+                    + "Run Auto-Tune again.", bad);
         }
     }
 

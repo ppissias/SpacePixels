@@ -58,6 +58,38 @@ public class TransientRunControlTest {
         assertFalse("no report after a cancel", new File(out, TransientsService.JSON_FILE).isFile());
     }
 
+    /** Cancelling Auto-Tune on its own leaves the folder as it was, with the results of the run before. */
+    @Test
+    public void cancelledAutoTuneChangesNothing() throws Exception {
+        File folder = temporary.newFolder("frames");
+        SyntheticFixedCameraFolder.write(folder, true);
+        TransientRequest request = new TransientRequest(folder, null, null, false, null, false, new CameraSettings(),
+                AutoTuneProfile.MEDIUM, null, false, false, false, false, null, false, false)
+                .withStorage(TransientRequest.Storage.TUNE_ONLY);
+        List<Integer> percents = new ArrayList<>();
+        TransientsService.run(request, new TransientProgress((percent, line) -> percents.add(percent)));
+        assertTrue("without a report to write, tuning fills the bar: " + percents, percents.get(percents.size() - 1) >= 90);
+        String id = FixedCameraStore.inspect(folder, new int[0][]).saved().id();
+        List<String> before = names(folder);
+        AtomicBoolean cancelled = new AtomicBoolean();
+        try (CancellationScope scope = CancellationScope.open(cancelled::get)) {
+            TransientsService.run(request, new TransientProgress((percent, line) -> {
+                if (line.startsWith("Auto-Tune")) cancelled.set(true);
+            }));
+            fail("the run should have been cancelled");
+        } catch (CancellationException expected) {
+            // The run stopped where the token was first checked after the cancel.
+        }
+        assertEquals(before, names(folder));
+        assertEquals(id, FixedCameraStore.inspect(folder, new int[0][]).saved().id());
+    }
+
+    private static List<String> names(File folder) {
+        List<String> names = new ArrayList<>(List.of(folder.list()));
+        Collections.sort(names);
+        return names;
+    }
+
     /**
      * The percentage never falls, starts low, and reaches the report stage near the end; with Auto-Tune and
      * sensitivity on, the live view also gets the ringed injection cut-outs and the report's event cut-outs.

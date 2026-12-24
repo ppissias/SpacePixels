@@ -397,6 +397,11 @@ final class TransientReportWriter {
                 "events", card.events().stream().map(v -> v.id).toList())).toList());
         if (r.savedCalibration != null) root.put("savedCalibration", r.savedCalibration);
         if (r.autoTune != null) root.put("autoTune", autoTuneJson(r.autoTune));
+        if (r.savedAutoTune != null) {
+            Map<String, Object> earlier = autoTuneJson(r.savedAutoTune.result());
+            earlier.put("ranAt", r.savedAutoTune.ranAt());
+            root.put("savedAutoTune", earlier);
+        }
         root.put("suggestedExcludedAreas", r.suggestedExclusionsFile == null ? null : r.suggestedExclusionsFile.getName());
         List<Map<String, Object>> persistent = new ArrayList<>();
         for (TransientSuggestedAreas.Area area : r.suggestedAreas) {

@@ -199,7 +199,7 @@ final class TransientReportPage {
         if (poorEvents > 0) nav("poor-conditions", "Poor-condition events", poorEvents, true);
         nav("screening", "Screening", null, true);
         nav("suggested-exclusions", "Suggested exclusions", r.suggestedAreas.size(), true);
-        if (r.autoTune != null) nav("auto-tune", autoTuneTitle(), null, true);
+        if (tuning() != null) nav("auto-tune", autoTuneTitle(), null, true);
         nav("run", "Run information", null, true);
         h.append("</nav><div class='report-controls'>");
         if (!views.isEmpty()) {
@@ -309,7 +309,8 @@ final class TransientReportPage {
             }
         }
         h.append("<p class='nothing-found'>").append(esc(poorFramesText())).append(" ")
-                .append(r.autoTune != null && r.autoTune.level != null
+                .append(r.savedCalibration != null ? esc(r.savedCalibration) + "."
+                        : r.autoTune != null && r.autoTune.level != null
                         ? "Auto-Tune " + esc(r.autoTune.level.displayName()) + " was on." : "Auto-Tune was off.")
                 .append("</p>");
         if (!views.isEmpty()) eventTable();
@@ -682,17 +683,24 @@ final class TransientReportPage {
         endGroup();
     }
 
+    /** This run's Auto-Tune, or the earlier one it took its thresholds from; null without either. */
+    private TransientAutoTuneResult tuning() {
+        return r.autoTune != null ? r.autoTune : r.savedAutoTune != null ? r.savedAutoTune.result() : null;
+    }
+
     private String autoTuneTitle() {
-        return r.autoTune.level != null ? "Auto-Tune" : "Sensitivity at fixed thresholds";
+        return tuning().level != null ? "Auto-Tune" : "Sensitivity at fixed thresholds";
     }
 
     /** The thresholds Auto-Tune chose, their false-alarm rates, and the measured sensitivity. */
     private void autoTune() {
-        TransientAutoTuneResult t = r.autoTune;
+        TransientAutoTuneResult t = tuning();
         if (t == null) return;
         boolean tuned = t.level != null;
+        boolean saved = r.autoTune == null;
         group("auto-tune", autoTuneTitle(), tuned ? "The chosen thresholds, their false alarms and what they can find."
                 : "What the configured thresholds can find.");
+        if (saved) savedThresholds(t);
         h.append("<p>").append(tuned ? esc(t.level.displayName()) + " profile; point-flash null target "
                         + number(t.pointTargetPerHour, 2) + " events/hour. "
                         : "Auto-Tune off; sensitivity is measured at the configured thresholds. ")
@@ -701,7 +709,8 @@ final class TransientReportPage {
                 .append(t.poorConditionFrames).append(" of ").append(t.totalFrames).append(" (").append(number(t.poorConditionShare * 100, 1))
                 .append(" %). Rejected dirty sample blocks: ").append(t.rejectedDirtyBlocks).append(".</p>");
         if (tuned) {
-            h.append("<h3>Chosen thresholds and verification null rates</h3>");
+            h.append(saved ? "<h3>The Auto-Tune run's own thresholds and null rates</h3>"
+                    : "<h3>Chosen thresholds and verification null rates</h3>");
             table("Kind", "Target (/h)", "Chosen (σ)", "Estimated null (/h)", "Measured null (/h)", "Measured null events");
             for (String kind : TransientAutoTuneResult.KINDS) {
                 cells(esc(kindTitle(kind)), number(t.profileTargets.get(t.level.name()).get(kind), 2), number(t.chosenSigmas.get(kind), 1),
@@ -727,6 +736,10 @@ final class TransientReportPage {
             for (String kind : TransientAutoTuneResult.KINDS) cells(esc(kindTitle(kind)), number(t.chosenSigmas.get(kind), 1));
             endTable();
         }
+        if (saved && t.sensitivityMeasured && !FixedCameraStore.thresholds(r.settings).equals(t.chosenSigmas)) {
+            h.append("<p>The sensitivity below was measured with the Auto-Tune run's own thresholds, not with this"
+                    + " report's.</p>");
+        }
         if (t.sensitivityMeasured) sensitivity(t);
         else h.append("<p class='nothing-found'>Sensitivity not measured (switched off).</p>");
         if (!t.blocks.isEmpty()) {
@@ -741,6 +754,19 @@ final class TransientReportPage {
             h.append("</ul>");
         }
         endGroup();
+    }
+
+    /** This report's thresholds beside the false alarms the earlier Auto-Tune run measured for them. */
+    private void savedThresholds(TransientAutoTuneResult t) {
+        h.append("<p>").append(esc(r.savedCalibration)).append(". The measurements below are from that run.</p>");
+        table("Kind", "This report (σ)", "Null (/h)");
+        for (CameraEventKind kind : CameraEventKind.values()) {
+            double sigma = FixedCameraStore.thresholds(r.settings).get(kind.name());
+            Double rate = t.nullRate(kind.name(), sigma);
+            cells(esc(kindTitle(kind.name())), FixedCameraStore.enabled(r.settings, kind) ? number(sigma, 1) : "off",
+                    rate == null ? "not measured at this threshold" : number(rate, 2));
+        }
+        endTable();
     }
 
     private void sensitivity(TransientAutoTuneResult t) {
@@ -818,8 +844,9 @@ final class TransientReportPage {
                 + number(r.autoTune.pointTargetPerHour, 2) + "/h; sampled " + r.autoTune.sampledFrames + " clean frames ("
                 + number(r.autoTune.sampledHours, 2) + " h)" : "off";
         row("Auto-Tune", r.savedCalibration == null ? tuning : esc(r.savedCalibration));
-        row("Detection sensitivity", r.autoTune != null && r.autoTune.sensitivityMeasured
-                ? "measured on " + r.autoTune.sampledFrames + " clean frames" : "Sensitivity not measured (switched off)");
+        row("Detection sensitivity", tuning() != null && tuning().sensitivityMeasured
+                ? "measured on " + tuning().sampledFrames + " clean frames"
+                + (r.autoTune == null ? " in the Auto-Tune run" : "") : "Sensitivity not measured (switched off)");
         row("Poor conditions", poorFramesText());
         row("Frames changed", "never; the original files are only read");
         endTable();

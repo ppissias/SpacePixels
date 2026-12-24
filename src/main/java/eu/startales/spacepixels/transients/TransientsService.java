@@ -70,7 +70,9 @@ public final class TransientsService {
     /**
      * Runs the analysis for one request, reporting progress lines with the whole run's percentage. A
      * {@link CancellationScope} open on the calling thread stops the run, including a Siril batch and the worker
-     * threads; a {@link RunPreviewScope} open on it receives pictures of the work for a live view.
+     * threads; a {@link RunPreviewScope} open on it receives pictures of the work for a live view. With
+     * {@link TransientRequest.Storage#TUNE_ONLY} the run ends once Auto-Tune's results are saved beside the frames: it
+     * makes no output folder and the result has no report.
      *
      * @param request run request
      * @param progress progress with percentages, or null
@@ -85,8 +87,12 @@ public final class TransientsService {
         }
         if (progress == null) progress = TransientProgress.lines(null);
         long tAll = System.currentTimeMillis();
+        boolean tuneOnly = request.storage.tuneOnly();
         File outputDir;
-        if (request.outputFolder != null) {
+        if (tuneOnly) {
+            requireCanSave(request.folder);
+            outputDir = null;
+        } else if (request.outputFolder != null) {
             outputDir = request.outputFolder;
             File existingJson = new File(outputDir, JSON_FILE);
             if (!request.again && existingJson.isFile() && isComplete(existingJson)) {
@@ -103,6 +109,7 @@ public final class TransientsService {
             outputDir = RunDirectories.create(request.folder.toPath(), "transients_").toFile();
         }
         boolean cleanRawCache = !request.keepRawCache;
+        File decodeFolder = null;
         try {
         TransientRawSupport.Decoder rawDecoder = null;
         try {
@@ -147,8 +154,11 @@ public final class TransientsService {
                             + notWritable.getMessage(), notWritable);
                 }
             }
+            // Auto-Tune alone has no report folder: what Siril decodes is kept beside the frames until it ends.
+            if (tuneOnly) decodeFolder = RunDirectories.create(request.folder.toPath(), "auto_tune_").toFile();
             Map<Integer, String> failedRaw = new java.util.LinkedHashMap<>();
-            TransientRawSupport.convertAll(inventory, outputDir, rawDecoder, saveTo, progress, failedRaw);
+            TransientRawSupport.convertAll(inventory, tuneOnly ? decodeFolder : outputDir, rawDecoder, saveTo, progress,
+                    failedRaw);
             if (!failedRaw.isEmpty()) inventory = inventory.without(failedRaw);
         }
         requireUniformFrameSize(inventory, false);
@@ -172,10 +182,12 @@ public final class TransientsService {
 
         TransientCandidates candidates = null;
         String calibration = null;
+        FixedCameraStore.Saved savedTune = null;
         boolean replay = request.storage.regenerate();
         TransientFits.Scale fitsScale = null;
         if (request.storage.reuse()) {
             var saved = FixedCameraStore.require(request, inventory, settings);
+            savedTune = saved;
             fitsScale = saved.fitsScale();
             var profile = request.autoTuneLevel;
             var sigmas = profile == null ? saved.result().chosenSigmas : saved.result().profileSigmas.get(profile.name());
@@ -183,9 +195,10 @@ public final class TransientsService {
             if (!request.overrideStreakTrackSigma) settings.streakTrackSigma = sigmas.get("STREAK_TRACK");
             if (!request.overrideDottedTrailSigma) settings.dottedTrailSigma = sigmas.get("DOTTED_TRAIL");
             if (!request.overridePointFlashSigma) settings.pointFlashSigma = sigmas.get("POINT_FLASH");
-            calibration = (replay ? "Saved candidates" : "Saved thresholds") + " from " + saved.ranAt()
-                    + (profile == null ? "" : " (" + profile.displayName() + ")")
-                    + ". See run settings for applied thresholds.";
+            var inUse = FixedCameraStore.profileOf(saved.result(), FixedCameraStore.thresholds(settings), profile);
+            calibration = (inUse == null ? "Own thresholds" : inUse.displayName() + " thresholds")
+                    + " after the Auto-Tune run of " + FixedCameraStore.localTime(saved)
+                    + (replay ? "; what it found was used again" : "; the frames were searched again");
             progress(progress, calibration);
             if (replay) {
                 if (!canFilterBroad(settings)) throw new IllegalArgumentException(
@@ -381,6 +394,12 @@ public final class TransientsService {
                         + ", tracks " + fmt(autoTune.chosenSigmas.get("STREAK_TRACK"))
                         + ", dotted trails " + fmt(autoTune.chosenSigmas.get("DOTTED_TRAIL"))
                         + ", point flashes " + fmt(autoTune.chosenSigmas.get("POINT_FLASH")) + " sigma");
+                if (tuneOnly) {
+                    return saveTuning(request, new TransientRunResult(false, false, request.folder, null, null, null,
+                            inventory, screeningResult, settings, request.clockOffsetSeconds, excludedList, List.of(),
+                            Set.of(), screenMillis, System.currentTimeMillis() - tDetect,
+                            System.currentTimeMillis() - tAll, autoTune), original, candidates, progress);
+                }
             } else if (sensitivityAfterDetection) {
                 checkCancelled();
                 progress(progress, "Sensitivity measurement at fixed thresholds (Auto-Tune off)");
@@ -419,6 +438,7 @@ public final class TransientsService {
         progress(progress, "Writing the report (" + events.size() + " events)");
         long tWrite = System.currentTimeMillis();
         result.savedCalibration = calibration;
+        result.savedAutoTune = savedTune;
         List<TransientEventView> views = TransientEventView.of(result);
         result.suggestedAreas = TransientSuggestedAreas.useful(falseAlarmPlaces, views, TransientHighlights.select(views));
         result.suggestedExclusionsFile = new File(outputDir, TransientReportWriter.SUGGESTED_EXCLUSIONS_FILE);
@@ -448,13 +468,44 @@ public final class TransientsService {
                 result.reportFile, result.jsonFile, inventory, screeningResult, settings, request.clockOffsetSeconds,
                 excludedList, events, capped, screenMillis, result.detectionMillis + writeMillis, total, autoTune);
         finalResult.savedCalibration = calibration;
+        finalResult.savedAutoTune = savedTune;
         finalResult.storageWarning = result.storageWarning;
         finalResult.suggestedAreas = result.suggestedAreas;
         finalResult.suggestedExclusionsFile = new File(outputDir, TransientReportWriter.SUGGESTED_EXCLUSIONS_FILE);
         return finalResult;
         } finally {
-            if (cleanRawCache) TransientRawSupport.deleteTree(new File(outputDir, "raw_cache").toPath());
+            if (decodeFolder != null) TransientRawSupport.deleteTree(decodeFolder.toPath());
+            if (cleanRawCache && outputDir != null) {
+                TransientRawSupport.deleteTree(new File(outputDir, "raw_cache").toPath());
+            }
         }
+    }
+
+    /** Refuses before the long work when Auto-Tune could not leave its results beside the frames. */
+    private static void requireCanSave(File folder) {
+        if (!folder.isDirectory()) throw new IllegalArgumentException("Fixed-camera folder not found: " + folder);
+        if (!Files.isWritable(folder.toPath())) {
+            throw new IllegalArgumentException("Auto-Tune saves its results beside the frames, but this folder cannot"
+                    + " be written: " + folder);
+        }
+    }
+
+    /**
+     * Ends a run of Auto-Tune alone: its results and candidates are saved beside the frames, for a later run to write
+     * the report from. Unlike after a report, a calibration that cannot be saved is a failure here.
+     */
+    private static TransientRunResult saveTuning(TransientRequest request, TransientRunResult tuned,
+                                                 List<FixedCameraStore.Source> original, TransientCandidates candidates,
+                                                 TransientProgress progress) throws IOException {
+        checkCancelled();
+        try {
+            tuned.storageWarning = FixedCameraStore.save(request, tuned, original, candidates);
+        } catch (IOException | RuntimeException failure) {
+            throw new IOException("Could not save the Auto-Tune results. " + failure.getMessage(), failure);
+        }
+        progress(progress, tuned.storageWarning != null ? tuned.storageWarning
+                : "Saved " + FixedCameraStore.FILE_NAME + " and the broad candidates");
+        return tuned;
     }
 
     /**
@@ -505,7 +556,9 @@ public final class TransientsService {
         }
         boolean sensitivity = request.measureSensitivity && (!request.screenOnly || request.autoTuneLevel != null);
         if (sensitivity) plan.put(TransientProgress.Stage.SENSITIVITY, TransientProgress.SENSITIVITY_COST);
-        plan.put(TransientProgress.Stage.REPORT, frames * TransientProgress.REPORT_COST);
+        if (!request.storage.tuneOnly()) {
+            plan.put(TransientProgress.Stage.REPORT, frames * TransientProgress.REPORT_COST);
+        }
         return plan;
     }
 

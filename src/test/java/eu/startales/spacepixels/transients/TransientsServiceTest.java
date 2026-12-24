@@ -657,6 +657,75 @@ public class TransientsServiceTest {
         org.junit.Assert.assertThrows(IllegalArgumentException.class, () -> TransientsService.run(request.withStorage(options), null));
     }
 
+    /**
+     * Auto-Tune on its own leaves only its results beside the frames, and the report written from them is the one a
+     * single run gives. The counts shown for each profile are those of its report.
+     */
+    @Test
+    public void autoTuneAloneThenTheReportEqualsOneRun() throws Exception {
+        File folder = temporary.newFolder("two_steps"), together = temporary.newFolder("one_run");
+        SyntheticFixedCameraFolder.write(folder, true);
+        for (File frame : folder.listFiles()) {
+            File copy = new File(together, frame.getName());
+            Files.copy(frame.toPath(), copy.toPath());
+            assertTrue(copy.setLastModified(frame.lastModified()));
+        }
+        java.util.Set<String> before = java.util.Set.of(folder.list());
+        var request = new TransientRequest(folder, null, null, false, null, false, new CameraSettings(),
+                AutoTuneProfile.MEDIUM, null, false, false, false, false, null, false, false);
+        List<String> log = new ArrayList<>();
+        var tuned = TransientsService.run(request.withStorage(TransientRequest.Storage.TUNE_ONLY), log::add);
+        assertEquals(null, tuned.outputFolder);
+        assertEquals(null, tuned.reportFile);
+        assertNotNull(tuned.autoTune);
+        assertTrue(log.toString(), log.stream().noneMatch(line -> line.startsWith("Writing the report")));
+        var added = new java.util.TreeSet<>(List.of(folder.list()));
+        added.removeAll(before);
+        assertEquals(new java.util.TreeSet<>(List.of(FixedCameraStore.FILE_NAME, TransientCandidates.file(folder).getName())), added);
+
+        var saved = FixedCameraStore.inspect(folder, new int[0][]).saved();
+        var single = TransientsService.run(new TransientRequest(together, null, null, false, null, false,
+                new CameraSettings(), AutoTuneProfile.MEDIUM, null, false, false, false, false, null, false, false), null);
+        for (AutoTuneProfile profile : AutoTuneProfile.values()) {
+            CameraSettings settings = new CameraSettings();
+            settings.pointFlashesEnabled = profile == AutoTuneProfile.HIGH;
+            FixedCameraStore.apply(settings, saved.result().profileSigmas.get(profile.name()));
+            var report = TransientsService.run(new TransientRequest(folder, null, null, false, null, false, settings,
+                    profile, null, true, true, true, true, null, false, false).withStorage(
+                    new TransientRequest.Storage(false, true, true, saved.id())), null);
+            var counts = report.countsByKind();
+            for (var kind : counts.keySet()) {
+                if (!FixedCameraStore.enabled(settings, kind)) continue;
+                assertEquals(profile + " " + kind, counts.get(kind), saved.profileEvents().get(profile.name()).get(kind.name()));
+            }
+            assertEquals(saved.id(), report.savedAutoTune.id());
+            assertTrue(report.savedCalibration, report.savedCalibration.startsWith(profile.displayName() + " thresholds after"));
+            var written = json(report.jsonFile);
+            assertFalse("not tuned by this run", written.has("autoTune"));
+            assertEquals(saved.ranAt(), written.getAsJsonObject("savedAutoTune").get("ranAt").getAsString());
+            String html = Files.readString(report.reportFile.toPath());
+            assertTrue(html.contains("The measurements below are from that run."));
+            if (profile != AutoTuneProfile.MEDIUM) continue;
+            for (String key : List.of("eventFrames", "counts", "screening", "highlights", "poorConditions", "settings")) {
+                assertEquals(key, json(single.jsonFile).get(key), written.get(key));
+            }
+        }
+    }
+
+    /** The point-flash target follows each profile unless one was given for all of them. */
+    @Test
+    public void everyProfileHasItsOwnPointFlashTarget() throws Exception {
+        File folder = temporary.newFolder("targets");
+        SyntheticFixedCameraFolder.write(folder, false, false);
+        for (Double given : new Double[]{null, 2.0}) {
+            var tuned = TransientsService.run(new TransientRequest(folder, null, null, false, null, false,
+                    new CameraSettings(), AutoTuneProfile.LOW, given, false, false, false, false, null, false, false)
+                    .withStorage(TransientRequest.Storage.TUNE_ONLY), null).autoTune;
+            assertEquals(given == null ? 0.25 : 2, tuned.profileTargets.get("LOW").get("POINT_FLASH"), 0);
+            assertEquals(given == null ? 10 : 2, tuned.profileTargets.get("MAXIMUM").get("POINT_FLASH"), 0);
+        }
+    }
+
     /** A storage failure leaves the report intact, and a missing candidate archive still allows calibration reuse. */
     @Test
     public void candidateWriteFailureKeepsTheCalibrationAndReport() throws Exception {

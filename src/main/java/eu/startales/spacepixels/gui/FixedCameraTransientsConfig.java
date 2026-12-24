@@ -141,6 +141,28 @@ final class FixedCameraTransientsConfig {
     }
 
     /**
+     * The same choices for Auto-Tune alone. The thresholds in the window belong to detection: Auto-Tune starts from the
+     * defaults, so that none of them overrides what it chooses.
+     */
+    FixedCameraTransientsConfig forAutoTune() {
+        CameraSettings start = settings.copy();
+        FixedCameraStore.apply(start, FixedCameraStore.thresholds(new CameraSettings()));
+        return new FixedCameraTransientsConfig(sourceFolder, null, excludeFile, sirilPath, start, true, autoTuneLevel,
+                autoTunePointTarget, measureSensitivity, useLargestSet, saveConvertedFrames);
+    }
+
+    /**
+     * The same choices for a report with the thresholds in the window, without tuning or the sensitivity measurement.
+     *
+     * @param saved the Auto-Tune run whose results the report uses, or null for none
+     */
+    FixedCameraTransientsConfig forDetection(FixedCameraStore.Saved saved) {
+        // The point-flash target steers only Auto-Tune, so another one does not make its results unusable here.
+        return new FixedCameraTransientsConfig(sourceFolder, outputFolder, excludeFile, sirilPath, settings, false, null,
+                saved == null ? autoTunePointTarget : saved.pointTarget(), false, useLargestSet, saveConvertedFrames);
+    }
+
+    /**
      * The areas saved with a source folder, which belong to its frames only. Reads that file.
      *
      * @param sourceFolder source frame folder, or null
@@ -374,7 +396,7 @@ final class FixedCameraTransientsConfig {
 
     /** The space the saved frames will take, from the half-size frame size: two bytes per pixel. */
     private static String savingNote(boolean saving, int frames, int width, int height) {
-        if (!saving) return "";
+        if (!saving) return ", for Auto-Tune and again for the report";
         if (width <= 0 || height <= 0) return " and save them in the source folder";
         long bytes = (long) frames * width * height * 2L;
         return " and save them in the source folder (about " + Math.max(1, Math.round(bytes / (1024.0 * 1024.0)))

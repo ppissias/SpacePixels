@@ -44,7 +44,13 @@ import java.util.Map;
 import java.util.function.Function;
 import java.util.prefs.Preferences;
 
-/** Configuration dialog for fixed-camera (all-sky) transient analysis. */
+/**
+ * The Meteor Watch window: the folder of pictures, then Auto-Tune as a step of its own with the results of its last run
+ * on that folder, then Detect, which writes the report. Auto-Tune searches the frames at 6 sigma and saves what it
+ * finds, so Detect only writes the report while those results fit the folder and the settings, and searches the frames
+ * again when they do not. The thresholds in the fields are always the ones Detect uses; those of a folder's Auto-Tune
+ * are put there when the folder is chosen and never replace the user's own.
+ */
 final class FixedCameraTransientsDialog extends JDialog {
     private static final String PREF_LATEST_REPORT = "fixedCamera.latestReport";
     /** Measured peak heap of the full 2017 night with sensitivity on (peak 1295 MB under -Xmx1500m). */
@@ -52,6 +58,11 @@ final class FixedCameraTransientsDialog extends JDialog {
     /** Measured peak heap without sensitivity (peak 996 MB under -Xmx1200m). */
     static final long NEEDED_THRESHOLD_ONLY_BYTES = 996L * 1024L * 1024L;
 
+    private static final String INTRO =
+            "<b>Meteor Watch</b> looks through a large number of pictures from a camera that did not move, such as a night"
+            + " of exposures from a tripod during a meteor shower. It finds the meteors and other interesting things:"
+            + " satellites, aircraft and flashes.<br><br>Choose the folder with your pictures, run <b>Auto-Tune</b>, then"
+            + " click <b>Detect</b>.";
     private static final String SOURCE_TIP =
             "Folder with the fixed-camera frames (JPEG, PNG, BMP, GIF, TIFF, FITS or camera RAW when the Siril path is set).";
     private static final String SOURCE_INFO =
@@ -61,30 +72,35 @@ final class FixedCameraTransientsDialog extends JDialog {
             + "<br><br>Frames of different pixel sizes or file types are not mixed in one run. When the folder holds"
             + " more than one set, the dialog suggests using only the largest set and leaving the smaller sets out.";
     private static final String OUTPUT_TIP =
-            "Folder where a new transients_<date>_<time> folder is created. Leave blank to create it inside the source folder.";
+            "Folder where Detect creates a new transients_<date>_<time> folder with the report. Leave blank to create it"
+            + " inside the source folder.";
     private static final String OUTPUT_INFO =
-            "Each run writes a new folder named transients_&lt;date&gt;_&lt;time&gt; with the HTML report, transients.json,"
+            "Each Detect writes a new folder named transients_&lt;date&gt;_&lt;time&gt; with the HTML report, transients.json,"
             + " event pictures and suggested_excluded_areas.json. Nothing is overwritten.<br><br>Leave this blank to"
             + " create that folder inside the source folder, or choose a folder to create it inside. Cancelling or a"
             + " failure removes only the folder the run created.";
     private static final String AUTOTUNE_TIP =
-            "Choose each detection kind's sigma threshold automatically from the night's clean frames.";
+            "Search the whole night once and choose the thresholds of every profile from its clear frames.";
     private static final String AUTOTUNE_INFO =
-            "Auto-Tune measures the clean frames and picks a sigma threshold for streaks, streak tracks, dotted trails and"
-            + " point flashes so that false alarms stay near a target rate: Low 0.25, Medium 1, High 3 and Maximum 10"
-            + " events per hour.<br><br>A level needs enough clean data to confirm its target (three hours for"
-            + " Medium). With less, Auto-Tune only raises a threshold when the false alarms clearly exceed the target,"
-            + " and otherwise keeps the configured one; the report says which. Editing a kind's sigma while Auto-Tune is on"
-            + " overrides Auto-Tune for that kind.";
+            "Auto-Tune searches all the frames and measures how often noise alone looks like an event. From that it picks a"
+            + " threshold for streaks, streak tracks, dotted trails and point flashes so that false alarms stay near a"
+            + " target: Low 0.25, Medium 1, High 3 and Maximum 10 events per hour.<br><br>It takes a while on a long"
+            + " night. Its results are saved beside the frames, together with what it found, so <b>Detect</b> only has to"
+            + " write the report and you can try another profile without searching again. Choosing the folder again shows"
+            + " them.<br><br>A profile needs enough clear sky to confirm its target (three hours for Medium). With less,"
+            + " Auto-Tune only raises a threshold when the false alarms clearly exceed the target; <b>Measurements\u2026</b>"
+            + " says which.<br><br>Run it again after changing the frames, the excluded areas, the minimum streak length"
+            + " or the settings for dots. Until then Detect searches the frames itself.";
     private static final String LEVEL_TIP =
-            "Low is strictest (fewest noise detections); Maximum is most sensitive (most candidates to review).";
+            "The profile whose thresholds are used when Auto-Tune has finished; you can take another one from the table"
+            + " afterwards. Low is strictest (fewest false alarms); Maximum is most sensitive (most findings to review).";
     private static final String SENSITIVITY_TIP =
-            "Inject artificial meteors, satellite tracks and point flashes into clean frames and report how many are"
-            + " recovered. Adds about 10 minutes.";
+            "While tuning, also put artificial meteors, satellite tracks and point flashes into clear frames and count how"
+            + " many are found. Adds about 10 minutes.";
     private static final String SENSITIVITY_INFO =
             "SpacePixels places 50 synthetic meteors, satellite tracks and point flashes at each of six brightness levels"
             + " on clean frames and checks how many its detector recovers. The report gives recovered fractions with"
-            + " 90 % confidence intervals at each brightness.<br><br>It never changes the thresholds or the detected"
+            + " 90 % confidence intervals at each brightness, for the profile applied after the run.<br><br>It never changes the thresholds or the detected"
             + " events. When memory is tight, fewer clean blocks are used or sensitivity is skipped and the report says"
             + " so.";
     private static final String REVIEW_AREAS = "Review suggested areas…";
@@ -98,24 +114,27 @@ final class FixedCameraTransientsDialog extends JDialog {
             + FixedCameraExclusionsDialog.FILE_NAME + " in the source folder. They belong to that folder: choosing it again"
             + " loads them, and another folder has its own."
             + "<br><br>The file holds rectangles {x, y, width, height} for the frame size; the report's"
-            + " suggested_excluded_areas.json uses the same format and can be opened and changed the same way."
+            + " suggested_excluded_areas.json uses the same format and can be opened and changed the same way. Draw the"
+            + " areas before running Auto-Tune, so that it measures the same sky."
             + "<br><br>Suggested areas mark places where false alarms keep coming back. Nothing is searched in an area that"
             + " is left out, so each says how many findings of the last report it removes and which clear trails it"
             + " would have hidden.<br><br>If the file's frame size differs from the frames, the run is"
             + " refused (for camera RAW the exact check runs after decoding).";
     private static final String SIRIL_TIP =
-            "Path to the Siril siril-cli executable used to decode camera RAW files. Leave blank to skip RAW files.";
+            "Only needed for camera RAW files: the siril-cli program that converts them.";
     private static final String SIRIL_INFO =
             "Siril decodes camera RAW files (CR2, CR3, NEF, NRW, ARW, DNG, ORF, RW2, PEF, RAF, SRW) into a private"
             + " half-size monochrome cache inside the output folder. The original files are not changed.<br><br>Without"
             + " a path, RAW files are skipped and only standard images are analysed; when only RAW files remain, the run"
-            + " is refused. The path is saved as the application's Siril path when you run.<br><br>To keep the decoded"
-            + " frames for later runs, tick <b>Save converted RAW frames for future runs</b>.";
+            + " is refused. The path is saved as the application's Siril path when you run.";
+    private static final String RAW_NOTE =
+            "Only needed if your pictures are camera RAW files, such as CR2, NEF or ARW.";
     private static final String SAVE_TIP =
-            "Keep the frames Siril decodes in a prepared_<date>_<time> folder inside the source folder, so later runs"
-            + " on this folder skip the decoding.";
+            "Keep the frames Siril converts in a prepared_<date>_<time> folder inside the source folder. Auto-Tune and"
+            + " Detect both need them; without this, Siril converts the files for each.";
     private static final String SAVE_INFO =
-            "Decoding camera RAW with Siril can take longer than the analysis itself. With this option the decoded"
+            "Decoding camera RAW with Siril can take longer than the analysis itself, and both Auto-Tune and the pictures"
+            + " in the report need the decoded frames. With this option the decoded"
             + " half-size monochrome frames are saved in a prepared_&lt;date&gt;_&lt;time&gt; folder inside the source"
             + " folder, two bytes per pixel (about 9 MB a frame for an 18-megapixel camera). The original RAW files are"
             + " not changed.<br><br>The frames are 16-bit FITS files that other programs, such as Siril, open; each"
@@ -172,9 +191,7 @@ final class FixedCameraTransientsDialog extends JDialog {
             "A safety net for frames that are broken rather than busy. SpacePixels counts the events found in each"
             + " frame: every streak, dotted trail and point flash (point flashes only when they are on) above its"
             + " threshold, with streaks at least the minimum streak length. A streak track counts once in every frame"
-            + " it crosses. Dots that only join a track, and detections below the thresholds, do not count. With"
-            + " Auto-Tune on, the count uses Auto-Tune's thresholds, so it is the number of events the report would"
-            + " show for that frame.<br><br>A frame with more events than this reports none of them and is listed as"
+            + " it crosses. Dots that only join a track, and detections below the thresholds, do not count.<br><br>A frame with more events than this reports none of them and is listed as"
             + " having too many events. So many events in one frame usually come from the frame itself, such as cloud,"
             + " twilight, a passing light, a knocked tripod or, with point flashes on, stars flickering under haze."
             + " Real frames rarely have more than a few events, but a satellite train or a meteor outburst can have"
@@ -183,13 +200,12 @@ final class FixedCameraTransientsDialog extends JDialog {
     private static final String MIN_LENGTH_INFO =
             "Streaks and streak tracks shorter than this many pixels are not reported. Default 15 px.";
     private static final String POINT_TARGET_TIP =
-            "Target false point-flash detections per hour for Auto-Tune; 0 uses the selected level's target.";
+            "Target false point-flash detections per hour for the next Auto-Tune; 0 uses each profile's own target.";
     private static final String POINT_TARGET_INFO =
-            "When Auto-Tune is on, this overrides the point-flash false-alarm target of the selected level, in events per"
-            + " hour. Enter 0 to use the level's own target (Low 0.25, Medium 1, High 3, Maximum 10 events per hour).";
+            "When Auto-Tune runs, this replaces the point-flash false-alarm target of every profile, in events per hour."
+            + " Enter 0 to use each profile's own target (Low 0.25, Medium 1, High 3, Maximum 10 events per hour).";
     private static final String SIGMA_TIP_SUFFIX =
-            " Lower finds fainter events and more noise. When Auto-Tune is on, an edited sigma overrides Auto-Tune for"
-            + " this kind.";
+            " Lower finds fainter events and more noise. Auto-Tune sets it; Detect uses the value shown here.";
 
     private final MainApplicationPanel mainPanel;
     private final ApplicationSettings applicationSettings;
@@ -199,24 +215,17 @@ final class FixedCameraTransientsDialog extends JDialog {
     private final JTextField outputField = new JTextField(36);
     private final JTextField excludeField = new JTextField(36);
     private final JTextField sirilField = new JTextField(36);
-    private final JCheckBox saveCandidatesBox = new JCheckBox("Save candidates for quick reports");
-    private final JCheckBox useSaved = new JCheckBox("Use saved settings");
-    private final JCheckBox replay = new JCheckBox("Regenerate report from candidates");
-    private final JButton viewSaved = new JButton("View results…");
-    private final JLabel savedStatus = new JLabel();
-    private final FixedCameraTuneView.Overview profiles =
-            new FixedCameraTuneView.Overview(this::currentSettings, this::useCalibration);
-    private final JPanel savedRow = new JPanel(new FlowLayout(FlowLayout.LEFT, UiStyle.space(4), 0));
-    private String savedProblem;
-    /** Original controls while exploring this folder's calibration. Saved thresholds never leak into another night. */
-    private CameraSettings priorSettings;
-    private AutoTuneProfile savedLevel;
-    private boolean priorAutoTune, priorSensitivity;
-    private final JCheckBox autoTuneBox = new JCheckBox("Auto-Tune levels");
+    private final FixedCameraTuneView tuneView = new FixedCameraTuneView(this::useThresholds);
+    /** The user's own thresholds while those of the folder's Auto-Tune are in the fields; null otherwise. */
+    private CameraSettings ownThresholds;
+    /** The profile last taken from the folder's Auto-Tune, also after one of its thresholds was changed. */
+    private AutoTuneProfile applied;
+    /** The next folder check that finds Auto-Tune results puts the thresholds of the profile in the box in the fields. */
+    private boolean tunePending = true;
     private final JComboBox<AutoTuneProfile> levelBox = new JComboBox<>();
     private final JCheckBox sensitivityBox = new JCheckBox("Measure detection sensitivity (+~10 min)");
-    private final JCheckBox saveFramesBox = new JCheckBox("Save converted RAW frames for future runs");
-    private final JLabel levelLabel = new JLabel("Level");
+    private final JCheckBox saveFramesBox = new JCheckBox("Keep the converted frames (Auto-Tune and Detect both need them)");
+    private final JLabel levelLabel = new JLabel("Apply after run:");
     private final JPanel savePanel = new JPanel(new FlowLayout(FlowLayout.LEFT, UiStyle.space(2), 0));
     private final JLabel rawLabel = new JLabel(" ");
     private final JLabel checkLabel = new JLabel(" ");
@@ -245,7 +254,10 @@ final class FixedCameraTransientsDialog extends JDialog {
     private final JSpinner pointTarget = decimal(0.0, 0.0, 1000.0, 0.25);
     /** Every number with its slider and unit, by the name an error message gives it. */
     private final Map<String, SettingsGroup.NumberRow> numbers = new LinkedHashMap<>();
-    private final JButton runButton = new JButton("Run");
+    private final JButton tuneButton = new JButton("Run Auto-Tune");
+    private final JButton runButton = new JButton("Detect");
+    /** Says which thresholds Detect uses, and why it searches the frames again when it does. */
+    private final WrappingHelpLabel detectNote = new WrappingHelpLabel(" ", 600).fillParentWidth();
     private final JButton resetButton = new JButton("Reset to defaults");
     private final JCheckBox useLargestSetBox = new JCheckBox();
     private final JPanel largestSetPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
@@ -283,13 +295,14 @@ final class FixedCameraTransientsDialog extends JDialog {
         this.folderProbe = folderProbe;
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
         buildForm();
-        getRootPane().setDefaultButton(runButton);
         getRootPane().registerKeyboardAction(e -> { rememberState(); dispose(); },
                 KeyStroke.getKeyStroke("ESCAPE"), JComponent.WHEN_IN_FOCUSED_WINDOW);
 
         checkLabel.setName("fixedCamera.check");
         customLabel.setName("fixedCamera.custom");
         runButton.setName("fixedCamera.run");
+        tuneButton.setName("fixedCamera.tune");
+        detectNote.setName("fixedCamera.detectNote");
         checkTimer = new Timer(300, e -> startFolderCheck());
         checkTimer.setRepeats(false);
         onChange(sourceField, this::fieldsChanged);
@@ -299,14 +312,14 @@ final class FixedCameraTransientsDialog extends JDialog {
             if (!loading) areasPending = false;
             fieldsChanged();
         });
-        for (JCheckBox box : new JCheckBox[]{autoTuneBox, sensitivityBox, saveFramesBox, streaksBox, tracksBox,
+        for (JCheckBox box : new JCheckBox[]{sensitivityBox, saveFramesBox, streaksBox, tracksBox,
                 dottedBox, pointsBox, chanceBox}) {
             box.addActionListener(e -> settingsChanged());
         }
         useLargestSetBox.addActionListener(e -> settingsChanged());
         for (SettingsGroup.NumberRow number : numbers.values()) number.spinner().addChangeListener(e -> settingsChanged());
         resetButton.addActionListener(e -> {
-            applySettings(defaults);
+            applySettings(usualSettings());
             pointTarget.setValue(0.0);
             for (SettingsGroup.NumberRow number : numbers.values()) {
                 // A value that was the default already does not replace a text that is not a number.
@@ -338,20 +351,53 @@ final class FixedCameraTransientsDialog extends JDialog {
         open(owner, mainPanel, applicationSettings, storage, null);
     }
 
-    /** Opens the window; after a finished run with the areas that run used, or with none when it used none. */
+    /** Opens the window, after a run with the choices made for it. */
     private static void open(JFrame owner, MainApplicationPanel mainPanel, ApplicationSettings applicationSettings,
-                             ApplicationStorage storage, FixedCameraTransientsConfig finished) {
+                             ApplicationStorage storage, Choices choices) {
         if (mainPanel != null && mainPanel.isUiLocked()) {
             JOptionPane.showMessageDialog(owner, "Wait until the current task has finished then try again.",
                     "Meteor Watch", JOptionPane.INFORMATION_MESSAGE);
             return;
         }
         FixedCameraTransientsDialog dialog = new FixedCameraTransientsDialog(owner, mainPanel, applicationSettings, storage);
-        if (finished != null) {
-            dialog.showAreas(finished.excludeFile);
-            dialog.startFolderCheck();
-        }
+        if (choices != null) dialog.restore(choices);
         dialog.setVisible(true);
+    }
+
+    /**
+     * What a run was started with, to open the window with it again. The folders and the settings are remembered by
+     * then; the rest is not, or belongs to the run.
+     *
+     * @param tuned the thresholds are from the folder's Auto-Tune, not the user's own
+     * @param applied the profile they were taken from, or null
+     * @param newResults Auto-Tune has finished, and the profile in the box is to be applied
+     */
+    record Choices(FixedCameraTransientsConfig config, boolean tuned, AutoTuneProfile applied, boolean newResults) {
+        Choices withExcludeFile(File file) {
+            return new Choices(config.withExcludeFile(file), tuned, applied, newResults);
+        }
+
+        Choices withNewResults() {
+            return new Choices(config, tuned, applied, true);
+        }
+    }
+
+    /** Puts a run's choices back in a window that has just been made from the remembered ones. */
+    void restore(Choices choices) {
+        showAreas(choices.config.excludeFile);
+        loading = true;
+        useLargestSetBox.setSelected(choices.config.useLargestSet);
+        if (choices.tuned && !choices.newResults) {
+            ownThresholds = currentSettings();
+            applied = choices.applied;
+            tunePending = false;
+            applySettings(choices.config.settings);
+        }
+        loading = false;
+        rememberAreas();
+        startFolderCheck();
+        updateCustomSummary();
+        updateEnabled();
     }
 
     static File latestReport() {
@@ -403,14 +449,16 @@ final class FixedCameraTransientsDialog extends JDialog {
     }
 
     /**
-     * The frames, camera RAW and Auto-Tune in a group each, the other settings in groups that More settings unfolds,
-     * and the result of the folder check beside the buttons, where it stays in view while the form scrolls.
+     * What the window is for, then a group for each step and one for camera RAW, the other settings in groups that More
+     * settings unfolds, and the result of the folder check beside the buttons, where it stays in view while the form
+     * scrolls.
      */
     private void buildForm() {
-        SettingsGroup frames = new SettingsGroup("Frames and report");
+        JPanel intro = SettingsGroup.line(new BorderLayout());
+        intro.add(new WrappingHelpLabel(INTRO, 640).fillParentWidth());
+
+        SettingsGroup frames = new SettingsGroup("1. Pictures");
         pathRow(frames, "Source folder", "source", sourceField, "Choose fixed-camera source folder", true, SOURCE_TIP, SOURCE_INFO);
-        pathRow(frames, "Output folder", "output", outputField, "Choose output folder", true, OUTPUT_TIP, OUTPUT_INFO);
-        outputField.putClientProperty("JTextField.placeholderText", "A new folder inside the source folder");
         JButton draw = new JButton("Draw\u2026");
         draw.setName("fixedCamera.drawExclusions");
         draw.setToolTipText("Open a frame of the source folder and draw the areas to leave out on it.");
@@ -419,7 +467,8 @@ final class FixedCameraTransientsDialog extends JDialog {
                 EXCLUDE_INFO, draw);
         excludeField.putClientProperty("JTextField.placeholderText", "None: the whole frame is searched");
 
-        SettingsGroup raw = new SettingsGroup("Camera RAW");
+        SettingsGroup raw = new SettingsGroup("Camera RAW files");
+        raw.wide(new WrappingHelpLabel(RAW_NOTE, 600).fillParentWidth());
         pathRow(raw, "Siril path", "siril", sirilField, "Choose siril-cli executable", false, SIRIL_TIP, SIRIL_INFO);
         sirilField.putClientProperty("JTextField.placeholderText", "Without Siril, camera RAW files are skipped");
         rawLabel.setToolTipText("Camera RAW files found in the source folder and whether Siril will decode them.");
@@ -431,44 +480,17 @@ final class FixedCameraTransientsDialog extends JDialog {
         savePanel.add(infoIcon("fixedCamera.info.saveConvertedFrames", "Save converted RAW frames", SAVE_TIP, SAVE_INFO));
         raw.wide(savePanel);
 
-        SettingsGroup tuning = new SettingsGroup("Auto-Tune and sensitivity");
+        SettingsGroup tuning = new SettingsGroup("2. Auto-Tune");
         tuning.wide(tuningRow());
-        saveCandidatesBox.setName("fixedCamera.saveCandidates");
-        saveCandidatesBox.setToolTipText("Keep the full 6 sigma pass alongside the frames after Auto-Tune.");
-        tuning.wide(saveCandidatesBox);
-        tuning.wide(savedStatus);
-        savedStatus.setName("fixedCamera.savedStatus");
-        savedStatus.setVisible(false);
-        useSaved.setName("fixedCamera.useSaved");
-        viewSaved.setName("fixedCamera.viewSaved");
-        replay.setName("fixedCamera.regenerate");
-        replay.setToolTipText("Skip screening, detection and tuning. The original images are still needed for pictures.");
-        savedRow.add(viewSaved);
-        savedRow.add(useSaved);
-        savedRow.add(replay);
-        savedRow.setVisible(false);
-        tuning.wide(savedRow);
-        tuning.wide(profiles);
-        useSaved.addActionListener(e -> {
-            if (useSaved.isSelected()) {
-                var t = lastFacts.calibration.saved().result();
-                useCalibration(new FixedCameraTuneView.Selection(null, t.chosenSigmas));
-            } else {
-                leaveCalibration();
-                settingsChanged();
-            }
-        });
-        viewSaved.addActionListener(e -> {
-            var choice = FixedCameraTuneView.choose(this, lastFacts.calibration.saved(), savedProblem);
-            if (choice != null) useCalibration(choice);
-        });
-        replay.addActionListener(e -> settingsChanged());
+        tuning.wide(tuneView);
         levelBox.addActionListener(e -> {
-            if (loading || !useSaved.isSelected()) return;
-            var level = (AutoTuneProfile) levelBox.getSelectedItem();
-            var sigmas = lastFacts.calibration.saved().result().profileSigmas.get(level.name());
-            useCalibration(new FixedCameraTuneView.Selection(level, sigmas));
+            if (!loading && tuneView.isShowingResults()) tuneView.selectProfile((AutoTuneProfile) levelBox.getSelectedItem());
         });
+
+        SettingsGroup detect = new SettingsGroup("3. Detect");
+        detect.wide(detectNote);
+        pathRow(detect, "Output folder", "output", outputField, "Choose output folder", true, OUTPUT_TIP, OUTPUT_INFO);
+        outputField.putClientProperty("JTextField.placeholderText", "A new folder inside the source folder");
 
         moreButton.setToolTipText("Show or hide the detection kinds, thresholds, dots in a dotted trail, minimum streak"
                 + " length, point-flash target and most events in a frame.");
@@ -479,17 +501,19 @@ final class FixedCameraTransientsDialog extends JDialog {
             packOnScreen();
         });
         resetButton.setToolTipText("Put the detection kinds, thresholds, dots in a dotted trail, chance test, minimum"
-                + " streak length, point-flash target and most events in a frame back to their defaults.");
-        JPanel more = SettingsGroup.line(new BorderLayout(UiStyle.space(10), 0));
+                + " streak length, point-flash target and most events in a frame back to their defaults. The thresholds go"
+                + " back to those of the Auto-Tune profile in use.");
+        JPanel more = new JPanel(new BorderLayout(UiStyle.space(10), 0));
         more.add(moreButton, BorderLayout.WEST);
         more.add(customLabel, BorderLayout.CENTER);
         more.add(resetButton, BorderLayout.EAST);
+        detect.wide(more);
         buildMorePanel();
 
         JPanel form = new WidthTrackingPanel();
         form.setLayout(new BoxLayout(form, BoxLayout.Y_AXIS));
         form.setBorder(new EmptyBorder(UiStyle.space(12), UiStyle.space(12), UiStyle.space(8), UiStyle.space(12)));
-        for (JComponent part : new JComponent[]{frames, raw, tuning, more, morePanel}) {
+        for (JComponent part : new JComponent[]{intro, frames, raw, tuning, detect, morePanel}) {
             if (form.getComponentCount() > 0) form.add(Box.createVerticalStrut(UiStyle.space(8)));
             form.add(part);
         }
@@ -509,11 +533,11 @@ final class FixedCameraTransientsDialog extends JDialog {
             part.setAlignmentX(LEFT_ALIGNMENT);
             status.add(part);
         }
-        JButton cancel = new JButton("Cancel");
-        cancel.setToolTipText("Close without running.");
+        JButton cancel = new JButton("Close");
+        cancel.setToolTipText("Close the window; its settings are remembered.");
         cancel.addActionListener(e -> { rememberState(); dispose(); });
-        runButton.setToolTipText("Start the analysis and write a new transients_<date>_<time> report folder.");
-        runButton.addActionListener(e -> run());
+        runButton.setToolTipText("Write a report with the thresholds in use, in a new transients_<date>_<time> folder.");
+        runButton.addActionListener(e -> run(false));
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, UiStyle.space(8), 0));
         buttons.add(cancel);
         buttons.add(runButton);
@@ -526,30 +550,29 @@ final class FixedCameraTransientsDialog extends JDialog {
         return bar;
     }
 
-    /** Auto-Tune with its level, and the sensitivity check, on one line while it fits. */
+    /** The profile to apply, the button that runs Auto-Tune, and the sensitivity check, on one line while it fits. */
     private JPanel tuningRow() {
-        for (AutoTuneProfile p : new AutoTuneProfile[]{AutoTuneProfile.LOW, AutoTuneProfile.MEDIUM,
-                AutoTuneProfile.HIGH, AutoTuneProfile.MAXIMUM}) levelBox.addItem(p);
+        for (AutoTuneProfile p : AutoTuneProfile.values()) levelBox.addItem(p);
+        levelBox.setName("fixedCamera.level");
         levelBox.setRenderer(new DefaultListCellRenderer() {
             @Override public Component getListCellRendererComponent(JList<?> list, Object value, int index,
                                                                     boolean selected, boolean focus) {
-                Object label = value instanceof AutoTuneProfile p ? p.displayName() : value;
-                if (index < 0 && useSaved.isSelected() && profiles.isVisible()) label = profiles.activeLevel();
-                return super.getListCellRendererComponent(list, label, index, selected, focus);
+                return super.getListCellRendererComponent(list, value instanceof AutoTuneProfile p ? p.displayName() : value,
+                        index, selected, focus);
             }
         });
         UiStyle.inputWidth(levelBox, 100);
         levelLabel.setLabelFor(levelBox);
         levelLabel.setToolTipText(LEVEL_TIP);
         levelBox.setToolTipText(LEVEL_TIP);
-        autoTuneBox.setToolTipText(AUTOTUNE_TIP);
+        tuneButton.setToolTipText(AUTOTUNE_TIP);
+        tuneButton.addActionListener(e -> run(true));
         sensitivityBox.setToolTipText(SENSITIVITY_TIP);
         JPanel autoTune = new JPanel(new FlowLayout(FlowLayout.LEFT, UiStyle.space(4), 0));
-        autoTune.add(autoTuneBox);
-        autoTune.add(infoIcon("fixedCamera.info.autoTune", "Auto-Tune", AUTOTUNE_TIP, AUTOTUNE_INFO));
-        autoTune.add(Box.createHorizontalStrut(UiStyle.space(6)));
         autoTune.add(levelLabel);
         autoTune.add(levelBox);
+        autoTune.add(tuneButton);
+        autoTune.add(infoIcon("fixedCamera.info.autoTune", "Auto-Tune", AUTOTUNE_TIP, AUTOTUNE_INFO));
         JPanel sensitivity = new JPanel(new FlowLayout(FlowLayout.LEFT, UiStyle.space(4), 0));
         sensitivity.add(sensitivityBox);
         sensitivity.add(infoIcon("fixedCamera.info.sensitivity", "Measure detection sensitivity", SENSITIVITY_TIP,
@@ -557,7 +580,7 @@ final class FixedCameraTransientsDialog extends JDialog {
         JPanel row = new WidthFollowingPanel();
         row.setLayout(new WrapLayout(FlowLayout.LEFT, 0, 0));
         row.add(autoTune);
-        row.add(Box.createHorizontalStrut(UiStyle.space(28)));
+        row.add(Box.createHorizontalStrut(UiStyle.space(20)));
         row.add(sensitivity);
         return row;
     }
@@ -624,7 +647,7 @@ final class FixedCameraTransientsDialog extends JDialog {
 
         SettingsGroup points = new SettingsGroup("Point flashes");
         kindRow(points, pointsBox, "points", POINTS_TIP, POINTS_INFO, pointSigma, sigma);
-        numberRow(points, "Auto-Tune target (0 = level)", "pointTarget", POINT_TARGET_TIP, POINT_TARGET_INFO,
+        numberRow(points, "Auto-Tune target (0 = profile)", "pointTarget", POINT_TARGET_TIP, POINT_TARGET_INFO,
                 pointTarget, "per hour", 0, 10);
         points.finish();
 
@@ -635,7 +658,7 @@ final class FixedCameraTransientsDialog extends JDialog {
 
         morePanel.setLayout(new BoxLayout(morePanel, BoxLayout.Y_AXIS));
         morePanel.setAlignmentX(LEFT_ALIGNMENT);
-        JLabel note = new JLabel("While Auto-Tune is on, it chooses the thresholds (\u03c3); one you change here is kept.");
+        JLabel note = new JLabel("Auto-Tune chooses the thresholds (\u03c3). Detect uses the values shown here, also those you change.");
         note.setForeground(UiStyle.helpColor());
         note.setAlignmentX(LEFT_ALIGNMENT);
         morePanel.add(note);
@@ -731,15 +754,12 @@ final class FixedCameraTransientsDialog extends JDialog {
         excludeField.setText(rememberedAreas(sourceField.getText()));
         savedSirilPath = applicationSettings == null ? "" : applicationSettings.getConfig().sirilExecutablePath;
         sirilField.setText(savedSirilPath == null ? "" : savedSirilPath);
-        autoTuneBox.setSelected(prefs.getBoolean("fixedCamera.autoTune", true));
         AutoTuneProfile level = FixedCameraTransientsConfig.DEFAULT_LEVEL;
         String savedLevel = prefs.get("fixedCamera.level", level.name());
-        for (AutoTuneProfile p : new AutoTuneProfile[]{AutoTuneProfile.LOW, AutoTuneProfile.MEDIUM,
-                AutoTuneProfile.HIGH, AutoTuneProfile.MAXIMUM}) if (p.name().equals(savedLevel)) level = p;
+        for (AutoTuneProfile p : AutoTuneProfile.values()) if (p.name().equals(savedLevel)) level = p;
         levelBox.setSelectedItem(level);
         sensitivityBox.setSelected(prefs.getBoolean("fixedCamera.sensitivity", true));
-        saveCandidatesBox.setSelected(prefs.getBoolean("fixedCamera.saveCandidates", true));
-        saveFramesBox.setSelected(prefs.getBoolean("fixedCamera.saveConvertedFrames", false));
+        saveFramesBox.setSelected(prefs.getBoolean("fixedCamera.saveConvertedFrames", true));
         CameraSettings saved = new CameraSettings();
         saved.streaksEnabled = prefs.getBoolean("fixedCamera.streaks", saved.streaksEnabled);
         saved.streakTracksEnabled = prefs.getBoolean("fixedCamera.tracks", saved.streakTracksEnabled);
@@ -795,17 +815,16 @@ final class FixedCameraTransientsDialog extends JDialog {
         prefs.put("fixedCamera.source", sourceField.getText().trim());
         prefs.put("fixedCamera.output", outputField.getText().trim());
         rememberAreas();
-        prefs.putBoolean("fixedCamera.saveCandidates", saveCandidatesBox.isSelected());
-        prefs.putBoolean("fixedCamera.autoTune", priorSettings == null ? autoTuneBox.isSelected() : priorAutoTune);
         prefs.put("fixedCamera.level", levelBox.getSelectedItem() == null ? FixedCameraTransientsConfig.DEFAULT_LEVEL.name()
                 : ((AutoTuneProfile) levelBox.getSelectedItem()).name());
-        prefs.putBoolean("fixedCamera.sensitivity", priorSettings == null ? sensitivityBox.isSelected() : priorSensitivity);
+        prefs.putBoolean("fixedCamera.sensitivity", sensitivityBox.isSelected());
         prefs.putBoolean("fixedCamera.saveConvertedFrames", saveFramesBox.isSelected());
         prefs.putBoolean("fixedCamera.streaks", streaksBox.isSelected());
         prefs.putBoolean("fixedCamera.tracks", tracksBox.isSelected());
         prefs.putBoolean("fixedCamera.dotted", dottedBox.isSelected());
         prefs.putBoolean("fixedCamera.points", pointsBox.isSelected());
-        if (priorSettings == null) {
+        // The thresholds of a folder's Auto-Tune belong to that folder.
+        if (ownThresholds == null) {
             prefs.put("fixedCamera.streakSigma", String.valueOf(((Number) streakSigma.getValue()).doubleValue()));
             prefs.put("fixedCamera.trackSigma", String.valueOf(((Number) trackSigma.getValue()).doubleValue()));
             prefs.put("fixedCamera.dottedSigma", String.valueOf(((Number) dottedSigma.getValue()).doubleValue()));
@@ -859,23 +878,18 @@ final class FixedCameraTransientsDialog extends JDialog {
         double target = ((Number) pointTarget.getValue()).doubleValue();
         AutoTuneProfile level = (AutoTuneProfile) levelBox.getSelectedItem();
         return new FixedCameraTransientsConfig(source, output, exclude, sirilField.getText(), currentSettings(),
-                autoTuneBox.isSelected(), level, target > 0 ? target : null, sensitivityBox.isSelected(),
+                true, level, target > 0 ? target : null, sensitivityBox.isSelected(),
                 useLargestSetBox.isSelected(), saveFramesBox.isSelected());
     }
 
     private void fieldsChanged() {
         if (loading) return;
-        leaveCalibration();
-        savedRow.setVisible(false);
-        profiles.setVisible(false);
-        savedStatus.setVisible(false);
         updateEnabled();
         // Invalidate any folder check in flight and show the waiting state until the new one ends.
         checkGeneration++;
         awaitingFolderCheck = true;
         lastFacts = null;
         updateCustomSummary();
-        runButton.setText("Run");
         showCheckingState();
         checkTimer.restart();
     }
@@ -890,16 +904,10 @@ final class FixedCameraTransientsDialog extends JDialog {
 
     /** Switches off what the choices make unused, so that it is plain which settings the next run takes. */
     private void updateEnabled() {
-        boolean autoTune = autoTuneBox.isSelected(), tracks = tracksBox.isSelected(), dotted = dottedBox.isSelected();
-        boolean saved = useSaved.isSelected();
-        autoTuneBox.setEnabled(!saved);
-        sensitivityBox.setEnabled(!saved);
-        saveCandidatesBox.setEnabled(autoTune && !saved);
-        levelLabel.setEnabled(autoTune || saved);
-        levelBox.setEnabled(autoTune || saved);
+        boolean tracks = tracksBox.isSelected(), dotted = dottedBox.isSelected();
         Map<JSpinner, Boolean> used = Map.of(streakSigma, streaksBox.isSelected(), trackSigma, tracks,
                 dottedSigma, dotted, pointSigma, pointsBox.isSelected(), minLength, streaksBox.isSelected() || tracks,
-                minDots, dotted, pointTarget, autoTune && pointsBox.isSelected(), maxEvents, true);
+                minDots, dotted, pointTarget, pointsBox.isSelected(), maxEvents, true);
         for (SettingsGroup.NumberRow number : numbers.values()) number.setEnabled(used.get(number.spinner()));
         chanceBox.setEnabled(dotted || tracks);
         resetButton.setEnabled(!customLabel.getText().isBlank() || numberProblem() != null);
@@ -924,6 +932,9 @@ final class FixedCameraTransientsDialog extends JDialog {
         checkLabel.setText("Checking frames\u2026");
         checkLabel.setForeground(UiStyle.helpColor());
         runButton.setEnabled(false);
+        tuneButton.setEnabled(false);
+        tuneView.clear();
+        detectNote.setHtml(" ");
     }
 
     /** Shows or hides the mixed-folder suggestion row, resizing a packed dialog when it changes. */
@@ -943,6 +954,8 @@ final class FixedCameraTransientsDialog extends JDialog {
         boolean keepAreas = probedSource.isEmpty() && hasText(excludeField);
         probedSource = source;
         useLargestSetBox.setSelected(false);
+        leaveTune();
+        tunePending = true;
         if (keepAreas) return;
         showAreas(null);
         areasPending = true;
@@ -998,6 +1011,7 @@ final class FixedCameraTransientsDialog extends JDialog {
                 }
                 awaitingFolderCheck = false;
                 lastFacts = facts;
+                followTune();
                 applyCheck(currentConfig().check(facts));
             }
         };
@@ -1033,7 +1047,7 @@ final class FixedCameraTransientsDialog extends JDialog {
             useLargestSetBox.setSelected(false);
         }
         showLargestSetChoice(mixed);
-        showCalibration(check);
+        showTune(check);
         String error = check.errors.isEmpty() ? numberProblem() : check.errors.get(0);
         String warning = null;
         for (String w : check.warnings) if (!w.equals(check.rawMessage)) { warning = w; break; }
@@ -1045,7 +1059,8 @@ final class FixedCameraTransientsDialog extends JDialog {
         } else {
             checkLabel.setText(" ");
         }
-        runButton.setEnabled(error == null && (!useSaved.isSelected() || savedProblem == null));
+        runButton.setEnabled(error == null);
+        tuneButton.setEnabled(error == null);
         growToContent();
     }
 
@@ -1062,7 +1077,7 @@ final class FixedCameraTransientsDialog extends JDialog {
     }
 
     private void updateCustomSummary() {
-        CameraSettings s = currentSettings();
+        CameraSettings s = currentSettings(), defaults = usualSettings();
         StringBuilder sb = new StringBuilder();
         if (s.streaksEnabled != defaults.streaksEnabled) sb.append(s.streaksEnabled ? "streaks on; " : "streaks off; ");
         else if (s.streakSigma != defaults.streakSigma) sb.append("streaks ").append(trimNumber(s.streakSigma)).append("\u03c3; ");
@@ -1090,46 +1105,50 @@ final class FixedCameraTransientsDialog extends JDialog {
         return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
     }
 
-    private void run() {
+    /** Starts Auto-Tune, or Detect with the thresholds in the fields. */
+    private void run(boolean tuning) {
         if (awaitingFolderCheck || lastFacts == null) return;
-        FixedCameraTransientsConfig config = currentConfig();
-        FixedCameraTransientsConfig.Check check = config.check(lastFacts);
+        FixedCameraTransientsConfig choices = currentConfig();
+        FixedCameraTransientsConfig.Check check = choices.check(lastFacts);
         String error = check.ok() ? numberProblem() : check.errors.get(0);
         if (error != null) {
             showError(error);
             return;
         }
-        if (useSaved.isSelected() && (savedProblem != null || lastFacts.calibration.saved() == null)) return;
-        if (!replay.isSelected() && !confirmMemory(config, check)) return;
+        FixedCameraStore.Saved saved = lastFacts.calibration.saved();
+        boolean reuse = !tuning && saved != null && tuneProblem(check) == null;
+        boolean reportOnly = reuse && searchReason(check) == null;
+        FixedCameraTransientsConfig config = tuning ? choices.forAutoTune() : choices.forDetection(reuse ? saved : null);
+        if (!reportOnly && !confirmMemory(config, check)) return;
         rememberState();
         saveSirilPathIfChanged();
-        File outputParent = config.outputFolder != null ? config.outputFolder : config.sourceFolder;
-        if (config.outputFolder != null) {
-            if (!outputParent.exists() && !outputParent.mkdirs()) {
-                JOptionPane.showMessageDialog(this, "Could not create the output folder: " + outputParent,
-                        "Meteor Watch", JOptionPane.ERROR_MESSAGE);
-                return;
-            }
-            if (!outputParent.isDirectory()) {
-                JOptionPane.showMessageDialog(this, "The output folder is not a folder: " + outputParent,
-                        "Meteor Watch", JOptionPane.ERROR_MESSAGE);
-                return;
-            }
+        File createdDir = null, outputParent = null;
+        if (!tuning) {
+            outputParent = config.outputFolder != null ? config.outputFolder : config.sourceFolder;
+            createdDir = createReportFolder(outputParent);
+            if (createdDir == null) return;
         }
-        File createdDir;
-        try {
-            createdDir = RunDirectories.create(outputParent.toPath(), "transients_").toFile();
-        } catch (IOException failure) {
-            JOptionPane.showMessageDialog(this, "Could not create the output folder: " + failure.getMessage(),
-                    "Meteor Watch", JOptionPane.ERROR_MESSAGE);
-            return;
-        }
-        boolean reuse = useSaved.isSelected();
-        var storage = new TransientRequest.Storage(config.autoTuneEnabled && saveCandidatesBox.isSelected(),
-                reuse, reuse && replay.isSelected(), reuse ? lastFacts.calibration.saved().id() : null);
-        TransientRequest request = config.toRequest(createdDir, check.excludedFileNames, storage, savedLevel);
+        var storage = tuning ? TransientRequest.Storage.TUNE_ONLY
+                : new TransientRequest.Storage(false, reuse, reportOnly, reuse ? saved.id() : null);
+        TransientRequest request = config.toRequest(createdDir, check.excludedFileNames, storage, reuse ? applied : null);
         dispose();
-        startJob(config, request, createdDir, outputParent);
+        startJob(new Choices(choices, ownThresholds != null, applied, false), request, createdDir, outputParent);
+    }
+
+    /** Makes the run's own folder, and the chosen one first when it does not exist; says why when it cannot. */
+    private File createReportFolder(File outputParent) {
+        String problem = null;
+        if (!outputParent.exists() && !outputParent.mkdirs()) problem = "Could not create the output folder: " + outputParent;
+        else if (!outputParent.isDirectory()) problem = "The output folder is not a folder: " + outputParent;
+        else {
+            try {
+                return RunDirectories.create(outputParent.toPath(), "transients_").toFile();
+            } catch (IOException failure) {
+                problem = "Could not create the output folder: " + failure.getMessage();
+            }
+        }
+        JOptionPane.showMessageDialog(this, problem, "Meteor Watch", JOptionPane.ERROR_MESSAGE);
+        return null;
     }
 
     /** Measured heap need at 1920x1280, scaled by the first frame's pixel count. */
@@ -1171,8 +1190,10 @@ final class FixedCameraTransientsDialog extends JDialog {
         storage.submit("Application defaults", () -> { applicationSettings.save(snapshot); return null; });
     }
 
-    private void startJob(FixedCameraTransientsConfig config, TransientRequest request, File createdDir,
-                          File chosenParent) {
+    /** Runs the request in the background and opens this window again, or the report, when it ends. */
+    private void startJob(Choices choices, TransientRequest request, File createdDir, File chosenParent) {
+        FixedCameraTransientsConfig config = choices.config;
+        boolean tuning = request.storage.tuneOnly();
         RunPreviewSink previews = mainPanel.previewSink();
         Job<TransientRunResult> job = (JobContext context) -> {
             // Cancel reaches the loops, the Siril batches and the worker threads through the cancellation scope.
@@ -1183,13 +1204,19 @@ final class FixedCameraTransientsDialog extends JDialog {
                     context.progress(percent, line);
                 });
                 TransientRunResult result = TransientsService.run(request, progress);
-                context.progress(100, "Meteor Watch finished");
+                context.progress(100, tuning ? "Auto-Tune finished" : "Meteor Watch finished");
                 return JobOutcome.completed(result);
             }
         };
         JobCoordinator.OutcomeHandler<TransientRunResult> handler = (handle, outcome) -> {
             if (outcome instanceof JobOutcome.Completed<TransientRunResult> completed) {
                 TransientRunResult r = completed.result();
+                if (tuning) {
+                    if (r.storageWarning != null) JOptionPane.showMessageDialog(mainPanel, r.storageWarning,
+                            "Auto-Tune finished", JOptionPane.WARNING_MESSAGE);
+                    reopen(choices.withNewResults());
+                    return;
+                }
                 rememberReport(r.reportFile);
                 int main = r.mainEvents().size();
                 int poor = r.poorConditionEvents().size();
@@ -1198,148 +1225,153 @@ final class FixedCameraTransientsDialog extends JDialog {
                         + (r.suggestedAreas.size() == 1 ? "" : "s") + ", where false alarms keep coming back.";
                 String message = "Analysis finished: " + r.inventory.frames.size() + " frames, " + main
                         + " main events (" + poor + " poor-condition)." + suggested
-                        + (r.storageWarning == null ? "" : "\n" + r.storageWarning) + "\n\nOpen the HTML report now?";
-                boolean canReview = r.savedCalibration != null || r.autoTune != null && r.autoTune.level != null
-                        && r.storageWarning == null;
+                        + "\n\nOpen the HTML report now?";
                 TransientSuggestions suggestions = TransientSuggestions.read(r.suggestedExclusionsFile);
                 List<String> options = new ArrayList<>(List.of("Open report"));
                 if (suggestions != null) options.add(REVIEW_AREAS);
-                if (canReview) options.add("Try other settings…");
+                options.add("Try other settings…");
                 options.add("Close");
                 int choice = JOptionPane.showOptionDialog(mainPanel, message, "Meteor Watch finished",
                         JOptionPane.DEFAULT_OPTION, JOptionPane.INFORMATION_MESSAGE, null, options.toArray(), options.get(0));
                 String answer = choice < 0 ? "" : options.get(choice);
                 if (choice == 0) openReport(r.reportFile, mainPanel);
-                if (answer.equals(REVIEW_AREAS)) reviewSuggestions(config, suggestions);
-                if (answer.startsWith("Try")) SwingUtilities.invokeLater(() ->
-                        open(mainPanel.getWindowFrame(), mainPanel, applicationSettings, storage, config));
-            } else if (outcome instanceof JobOutcome.Cancelled<?>) {
-                FixedCameraOutputCleanup.removeCreatedFolder(config.sourceFolder, chosenParent, createdDir);
-                JOptionPane.showMessageDialog(mainPanel, "Run cancelled. No report was written.",
-                        "Meteor Watch", JOptionPane.INFORMATION_MESSAGE);
-                reopen(config);
+                if (answer.equals(REVIEW_AREAS)) reviewSuggestions(choices, suggestions);
+                if (answer.startsWith("Try")) reopen(choices);
+                return;
+            }
+            // Auto-Tune made no folder here: the service removes its own.
+            if (!tuning) FixedCameraOutputCleanup.removeCreatedFolder(config.sourceFolder, chosenParent, createdDir);
+            if (outcome instanceof JobOutcome.Cancelled<?>) {
+                JOptionPane.showMessageDialog(mainPanel, tuning ? "Auto-Tune cancelled. Nothing was changed."
+                        : "Run cancelled. No report was written.", "Meteor Watch", JOptionPane.INFORMATION_MESSAGE);
             } else if (outcome instanceof JobOutcome.Failed<?> failed) {
-                FixedCameraOutputCleanup.removeCreatedFolder(config.sourceFolder, chosenParent, createdDir);
-                FailureDialog.show(mainPanel, "Meteor Watch failed", failed.reason(), failed.cause());
-                reopen(config);
+                FailureDialog.show(mainPanel, tuning ? "Auto-Tune failed" : "Meteor Watch failed", failed.reason(), failed.cause());
             } else if (outcome instanceof JobOutcome.Declined<?> declined) {
-                FixedCameraOutputCleanup.removeCreatedFolder(config.sourceFolder, chosenParent, createdDir);
                 JOptionPane.showMessageDialog(mainPanel, declined.reason(), "Meteor Watch",
                         JOptionPane.WARNING_MESSAGE);
-                reopen(config);
             }
+            reopen(choices);
         };
         JobCoordinator.Admission admission = mainPanel.startFixedCameraTransients(job, handler);
         if (!admission.admitted()) {
-            FixedCameraOutputCleanup.removeCreatedFolder(config.sourceFolder, chosenParent, createdDir);
+            if (!tuning) FixedCameraOutputCleanup.removeCreatedFolder(config.sourceFolder, chosenParent, createdDir);
             JOptionPane.showMessageDialog(mainPanel, admission.refusal(), "Meteor Watch",
                     JOptionPane.WARNING_MESSAGE);
-            open(mainPanel.getWindowFrame(), mainPanel, applicationSettings, storage);
+            reopen(choices);
         }
     }
 
     /** Offers a finished run's suggested areas on a frame, and opens this window with the accepted ones for a new run. */
-    private void reviewSuggestions(FixedCameraTransientsConfig config, TransientSuggestions suggestions) {
+    private void reviewSuggestions(Choices choices, TransientSuggestions suggestions) {
+        FixedCameraTransientsConfig config = choices.config;
         SwingUtilities.invokeLater(() -> new FixedCameraExclusionsDialog(mainPanel.getWindowFrame(), config.sourceFolder,
-                config.excludeFile, config.sirilPath, file -> reopen(config.withExcludeFile(file)), suggestions).setVisible(true));
+                config.excludeFile, config.sirilPath, file -> reopen(choices.withExcludeFile(file)), suggestions).setVisible(true));
     }
 
-    private void reopen(FixedCameraTransientsConfig config) {
-        SwingUtilities.invokeLater(() -> {
-            FixedCameraTransientsDialog dialog = new FixedCameraTransientsDialog(mainPanel.getWindowFrame(),
-                    mainPanel, applicationSettings, storage);
-            dialog.loading = true;
-            dialog.sourceField.setText(config.sourceFolder == null ? "" : config.sourceFolder.getAbsolutePath());
-            dialog.outputField.setText(config.outputFolder == null ? "" : config.outputFolder.getAbsolutePath());
-            dialog.showAreas(config.excludeFile);
-            dialog.sirilField.setText(config.sirilPath);
-            dialog.autoTuneBox.setSelected(config.autoTuneEnabled);
-            if (config.autoTuneLevel != null) dialog.levelBox.setSelectedItem(config.autoTuneLevel);
-            dialog.sensitivityBox.setSelected(config.measureSensitivity);
-            dialog.applySettings(config.settings);
-            dialog.pointTarget.setValue(config.autoTunePointTarget == null ? 0.0 : config.autoTunePointTarget);
-            dialog.useLargestSetBox.setSelected(config.useLargestSet);
-            dialog.probedSource = dialog.sourceField.getText().trim();
-            dialog.loading = false;
-            dialog.rememberAreas();
-            dialog.startFolderCheck();
-            dialog.updateCustomSummary();
-            dialog.updateEnabled();
-            dialog.setVisible(true);
-        });
+    private void reopen(Choices choices) {
+        SwingUtilities.invokeLater(() -> open(mainPanel.getWindowFrame(), mainPanel, applicationSettings, storage, choices));
     }
 
-    /** Shows only facts already read by the folder worker. Stale results stay available for inspection. */
-    private void showCalibration(FixedCameraTransientsConfig.Check check) {
-        var inspection = lastFacts.calibration;
-        var saved = inspection.saved();
-        savedProblem = inspection.problem();
-        if (saved != null && savedProblem == null) {
-            savedProblem = saved.mismatch(currentSettings(), check.excludedFileNames, currentConfig().autoTunePointTarget);
+    /** The settings Reset goes back to: the defaults, with the thresholds of the Auto-Tune profile in use. */
+    private CameraSettings usualSettings() {
+        CameraSettings usual = new CameraSettings();
+        var saved = lastFacts == null ? null : lastFacts.calibration.saved();
+        if (ownThresholds != null && applied != null && saved != null) {
+            FixedCameraStore.apply(usual, saved.result().profileSigmas.get(applied.name()));
         }
-        savedRow.setVisible(saved != null);
-        if (saved == null) profiles.setVisible(false);
-        else {
-            profiles.update(saved.result(), savedProblem == null, savedLevel);
-            levelBox.repaint();
-        }
-        savedStatus.setVisible(saved != null || savedProblem != null);
-        savedStatus.setForeground(savedProblem == null ? UiStyle.helpColor() : UiStyle.warningColor());
-        String summary = saved == null ? "" : FixedCameraTuneView.summary(saved);
-        savedStatus.setText(savedProblem == null ? summary : savedProblem + " Run Auto-Tune again.");
-        useSaved.setEnabled(useSaved.isSelected() || savedProblem == null);
-        boolean withinPass = TransientsService.canFilterBroad(currentSettings());
-        if (!withinPass) replay.setSelected(false);
-        replay.setEnabled(useSaved.isSelected() && inspection.hasCandidates() && withinPass && savedProblem == null);
-        if (useSaved.isSelected() && savedProblem == null && !withinPass) {
-            savedStatus.setText("Below 6 σ, detection runs again with your thresholds. Auto-Tune stays off.");
-        }
-        runButton.setText(replay.isSelected() ? "Regenerate report" : "Run");
+        return usual;
     }
 
-    /** Switches to editable saved thresholds without changing the saved measurements or the kinds in use. */
-    private void useCalibration(FixedCameraTuneView.Selection choice) {
+    /** After a folder check: takes the thresholds of the folder's Auto-Tune, or gives the user's own back without one. */
+    private void followTune() {
+        var saved = lastFacts.calibration.saved();
+        if (saved == null) {
+            leaveTune();
+            return;
+        }
+        if (!tunePending) return;
+        tunePending = false;
+        AutoTuneProfile profile = (AutoTuneProfile) levelBox.getSelectedItem();
+        useThresholds(new FixedCameraTuneView.Selection(profile, saved.result().profileSigmas.get(profile.name())));
+    }
+
+    /** Puts thresholds from the folder's Auto-Tune in the fields; the user's own are kept for other folders. */
+    private void useThresholds(FixedCameraTuneView.Selection choice) {
+        boolean before = loading;
         loading = true;
-        try {
-            CameraSettings settings = currentSettings();
-            if (priorSettings == null) {
-                priorSettings = settings.copy();
-                priorAutoTune = autoTuneBox.isSelected();
-                priorSensitivity = sensitivityBox.isSelected();
-                replay.setSelected(lastFacts.calibration.hasCandidates());
-            }
-            useSaved.setSelected(true);
-            autoTuneBox.setSelected(false);
-            sensitivityBox.setSelected(false);
-            savedLevel = choice.profile();
-            levelBox.setSelectedItem(savedLevel == null ? lastFacts.calibration.saved().result().level : savedLevel);
-            FixedCameraStore.apply(settings, choice.thresholds());
-            applySettings(settings);
-        } finally {
-            loading = false;
-        }
+        CameraSettings settings = currentSettings();
+        if (ownThresholds == null) ownThresholds = settings.copy();
+        if (choice.profile() != null) applied = choice.profile();
+        FixedCameraStore.apply(settings, choice.thresholds());
+        applySettings(settings);
+        loading = before;
         settingsChanged();
-        showMore(true);
-        packOnScreen();
     }
 
-    /** Restores the user's own threshold preferences when changing folders or requesting fresh tuning. */
-    private void leaveCalibration() {
-        if (priorSettings == null) return;
+    /** Gives the user's own thresholds back when the folder, or its Auto-Tune, is left. */
+    private void leaveTune() {
+        applied = null;
+        if (ownThresholds == null) return;
+        boolean before = loading;
         loading = true;
-        try {
-            useSaved.setSelected(false);
-            replay.setSelected(false);
-            autoTuneBox.setSelected(priorAutoTune);
-            sensitivityBox.setSelected(priorSensitivity);
-            streakSigma.setValue(priorSettings.streakSigma);
-            trackSigma.setValue(priorSettings.streakTrackSigma);
-            dottedSigma.setValue(priorSettings.dottedTrailSigma);
-            pointSigma.setValue(priorSettings.pointFlashSigma);
-            priorSettings = null;
-            savedLevel = null;
-        } finally {
-            loading = false;
+        CameraSettings settings = currentSettings();
+        FixedCameraStore.apply(settings, FixedCameraStore.thresholds(ownThresholds));
+        applySettings(settings);
+        ownThresholds = null;
+        loading = before;
+    }
+
+    /** The applied profile while the fields still hold its thresholds, or null. */
+    private AutoTuneProfile profileInUse() {
+        if (applied == null || lastFacts.calibration.saved() == null) return null;
+        var thresholds = lastFacts.calibration.saved().result().profileSigmas.get(applied.name());
+        return thresholds.equals(FixedCameraStore.thresholds(currentSettings())) ? applied : null;
+    }
+
+    /** Why the folder's Auto-Tune results do not fit the folder or the settings any more, or null. */
+    private String tuneProblem(FixedCameraTransientsConfig.Check check) {
+        var inspection = lastFacts.calibration;
+        if (inspection.problem() != null || inspection.saved() == null) return inspection.problem();
+        return inspection.saved().mismatch(currentSettings(), check.excludedFileNames, inspection.saved().pointTarget());
+    }
+
+    /** Why Detect has to search the frames although Auto-Tune has run, as the start of a sentence; null when it need not. */
+    private String searchReason(FixedCameraTransientsConfig.Check check) {
+        String problem = tuneProblem(check);
+        if (problem != null) return problem.replaceFirst("\\.$", "") + " since Auto-Tune ran";
+        if (FixedCameraStore.earlierDetector(lastFacts.calibration.saved())) return "Auto-Tune ran with an earlier detector";
+        if (!lastFacts.calibration.hasCandidates()) return "What Auto-Tune found was not saved";
+        return TransientsService.canFilterBroad(currentSettings()) ? null : "Auto-Tune did not look below 6 \u03c3";
+    }
+
+    /** Shows the folder's Auto-Tune results and what Detect does next, from facts the folder worker has read. */
+    private void showTune(FixedCameraTransientsConfig.Check check) {
+        var saved = lastFacts.calibration.saved();
+        String problem = tuneProblem(check);
+        Double target = currentConfig().autoTunePointTarget;
+        if (problem == null && saved != null && !java.util.Objects.equals(saved.pointTarget(), target)) {
+            problem = "The point-flash target changed.";
         }
+        String shown = problem == null ? null : saved == null ? problem
+                : problem + " Run Auto-Tune again to measure with the change.";
+        boolean checked = lastFacts.errors.isEmpty();
+        if (checked) tuneView.show(saved, shown, currentSettings(), profileInUse());
+        else tuneView.clear();
+        detectNote.setHtml(checked ? esc(detectText(check)) : " ");
+        // Enter starts the step that comes next.
+        getRootPane().setDefaultButton(saved == null || tuneProblem(check) != null ? tuneButton : runButton);
+    }
+
+    /** Which thresholds Detect uses and whether it has to search the frames. */
+    private String detectText(FixedCameraTransientsConfig.Check check) {
+        if (lastFacts.calibration.saved() == null) {
+            return "Without Auto-Tune, Detect searches the frames with the thresholds under More settings. Run Auto-Tune"
+                    + " first for thresholds that suit this night.";
+        }
+        String thresholds = profileInUse() != null ? "Auto-Tune's " + applied.displayName() + " thresholds"
+                : applied != null ? "Auto-Tune's " + applied.displayName() + " thresholds with your changes" : "your thresholds";
+        String reason = searchReason(check);
+        return reason == null ? "Detect uses " + thresholds + ". The frames have been searched already, so it only writes the report."
+                : reason + ", so Detect searches the frames again, with " + thresholds + ".";
     }
 }

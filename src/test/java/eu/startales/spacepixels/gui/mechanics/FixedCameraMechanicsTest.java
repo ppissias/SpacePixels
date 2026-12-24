@@ -29,8 +29,8 @@ import static org.junit.Assert.assertTrue;
 
 /**
  * The fixed-camera window from its menu to the report on small synthetic nights: camera RAW files whose converted
- * frames an earlier run saved are used without Siril, the changed settings reach the run and are remembered, areas drawn
- * on a frame become the exclusions file, and Cancel leaves nothing behind. No RAW file is decoded, since that needs Siril.
+ * frames an earlier run saved are used without Siril, the changed settings reach the run and are remembered, Auto-Tune
+ * shows its results and Detect writes the report from them, areas drawn on a frame become the exclusions file, and Cancel leaves nothing behind. No RAW file is decoded, since that needs Siril.
  */
 public class FixedCameraMechanicsTest extends MechanicsTestCase {
     private static final String CUSTOM = "Custom: points on; dotted 4 dots; chance test on; at most 30 events a frame";
@@ -50,7 +50,7 @@ public class FixedCameraMechanicsTest extends MechanicsTestCase {
         dialog.label(VisibleText.labelContaining("converted in an earlier run")).requireVisible();
         dialog.checkBox("fixedCamera.saveConvertedFrames").requireDisabled();
 
-        dialog.checkBox(VisibleText.checkBox("Auto-Tune levels")).uncheck();
+        // Detect without Auto-Tune takes the settings of the window.
         dialog.checkBox(VisibleText.checkBox("Measure detection sensitivity (+~10 min)")).uncheck();
         dialog.button(VisibleText.button("More settings ▾")).click();
         dialog.checkBox(VisibleText.checkBox("Point flashes")).check();
@@ -76,7 +76,7 @@ public class FixedCameraMechanicsTest extends MechanicsTestCase {
         assertEquals(4, settings.get("dottedTrailMinDots").getAsInt());
         assertTrue(settings.get("dotChanceTest").getAsBoolean());
         assertEquals(30, settings.get("maxEventsPerFrame").getAsInt());
-        assertFalse("Auto-Tune was switched off", root.has("autoTune"));
+        assertFalse("Auto-Tune did not run", root.has("autoTune") || root.has("savedAutoTune"));
         String decoder = root.getAsJsonObject("frames").get("rawDecoder").getAsString();
         assertTrue(decoder, decoder.contains("converted in an earlier run (" + saved + ")"));
         for (String kind : List.of("STREAK", "DOTTED_TRAIL", "POINT_FLASH")) {
@@ -91,7 +91,6 @@ public class FixedCameraMechanicsTest extends MechanicsTestCase {
         robot().pressAndReleaseKeys(KeyEvent.VK_ESCAPE);
         DialogFixture again = openAnalysis();
         again.textBox("fixedCamera.source").requireText(night.getAbsolutePath());
-        again.checkBox(VisibleText.checkBox("Auto-Tune levels")).requireNotSelected();
         again.checkBox(VisibleText.checkBox("Measure detection sensitivity (+~10 min)")).requireNotSelected();
         again.label("fixedCamera.custom").requireText(CUSTOM);
         again.spinner("fixedCamera.minDots").requireValue(4);
@@ -102,7 +101,7 @@ public class FixedCameraMechanicsTest extends MechanicsTestCase {
         again.spinner("fixedCamera.minDots").requireValue(3);
         again.spinner("fixedCamera.maxEvents").requireValue(50);
         again.checkBox("fixedCamera.chanceTest").requireNotSelected();
-        again.button(VisibleText.button("Cancel")).click();
+        again.button(VisibleText.button("Close")).click();
         again.requireNotVisible();
 
         List<String> after = names(night);
@@ -110,7 +109,39 @@ public class FixedCameraMechanicsTest extends MechanicsTestCase {
         assertEquals("only the run's folder was added", before, after);
     }
 
-    /** Cancel stops a run, removes only the folder it created, and opens the window again with the same choices. */
+    /** Auto-Tune opens the window again with its results, and Detect then writes the report from them. */
+    @Test(timeout = 180_000)
+    public void autoTuneShowsItsResultsAndDetectWritesTheReport() throws Exception {
+        File night = folder.newFolder("night");
+        SyntheticFixedCameraFolder.write(night, true);
+
+        DialogFixture dialog = openAnalysis();
+        dialog.textBox("fixedCamera.source").setText(night.getAbsolutePath());
+        waitForRun(dialog);
+        dialog.label("fixedCamera.lastAutoTune").requireText(java.util.regex.Pattern.compile("(?s).*has not run yet.*"));
+        dialog.checkBox(VisibleText.checkBox("Measure detection sensitivity (+~10 min)")).uncheck();
+        dialog.button("fixedCamera.tune").click();
+        dialog.requireNotVisible();
+
+        waitFor("the main window after Auto-Tune", () -> new File(night, "fixed_camera_auto_tune.json").isFile()
+                && GuiActionRunner.execute(() -> application().getJobCoordinator().current() == null));
+        DialogFixture tuned = dialog("Meteor Watch");
+        waitForRun(tuned);
+        assertEquals("Auto-Tune writes no report", null, runFolder(night));
+        tuned.label("fixedCamera.lastAutoTune").requireText(java.util.regex.Pattern.compile("(?s).*Auto-Tune ran on .*"));
+        tuned.table("fixedCamera.profileTable").requireRowCount(4);
+        tuned.button("fixedCamera.run").click();
+
+        JOptionPaneFixture finished = JOptionPaneFinder.findOptionPane().withTimeout(90_000).using(robot());
+        finished.requireTitle("Meteor Watch finished");
+        finished.button(VisibleText.button("Close")).click();
+        JsonObject root = JsonParser.parseString(Files.readString(new File(runFolder(night), "transients.json").toPath()))
+                .getAsJsonObject();
+        assertTrue("written from the results of Auto-Tune", root.has("savedAutoTune"));
+        assertFalse(root.has("autoTune"));
+    }
+
+    /** Cancel stops Auto-Tune, leaves nothing in the folder, and opens the window again with the same choices. */
     @Test(timeout = 120_000)
     public void cancelLeavesNothingAndOpensTheWindowAgain() throws Exception {
         File night = folder.newFolder("night");
@@ -120,21 +151,20 @@ public class FixedCameraMechanicsTest extends MechanicsTestCase {
         DialogFixture dialog = openAnalysis();
         dialog.textBox("fixedCamera.source").setText(night.getAbsolutePath());
         waitForRun(dialog);
-        // Auto-Tune and the sensitivity check stay on, as they are by default, so the run lasts long enough to cancel.
+        // The sensitivity check stays on, as it is by default, so the run lasts long enough to cancel.
         dialog.checkBox(VisibleText.checkBox("Measure detection sensitivity (+~10 min)")).requireSelected();
-        dialog.button("fixedCamera.run").click();
+        dialog.button("fixedCamera.tune").click();
         DialogFixture progress = dialog("Processing...");
-        assertNotNull("the run's folder while it works", runFolder(night));
         progress.button(VisibleText.button("Cancel")).click();
 
         JOptionPaneFixture cancelled = JOptionPaneFinder.findOptionPane().withTimeout(30_000).using(robot());
-        cancelled.requireMessage("Run cancelled. No report was written.");
+        cancelled.requireMessage("Auto-Tune cancelled. Nothing was changed.");
         cancelled.okButton().click();
         DialogFixture again = dialog("Meteor Watch");
         again.textBox("fixedCamera.source").requireText(night.getAbsolutePath());
         waitForRun(again);
         assertEquals("the source folder is as it was", before, names(night));
-        again.button(VisibleText.button("Cancel")).click();
+        again.button(VisibleText.button("Close")).click();
         again.requireNotVisible();
         assertTrue(GuiActionRunner.execute(() -> application().getFrame().isEnabled()));
     }
@@ -164,7 +194,7 @@ public class FixedCameraMechanicsTest extends MechanicsTestCase {
         JsonObject saved = JsonParser.parseString(Files.readString(file.toPath())).getAsJsonObject();
         assertEquals(2, saved.getAsJsonArray("areas").size());
         waitForRun(dialog);
-        dialog.button(VisibleText.button("Cancel")).click();
+        dialog.button(VisibleText.button("Close")).click();
         dialog.requireNotVisible();
     }
 

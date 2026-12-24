@@ -200,6 +200,21 @@ public final class TransientAutoTuneResult {
         this.notes = Collections.unmodifiableList(new ArrayList<>(notes));
     }
 
+    /**
+     * The false alarms per hour measured or estimated for a kind at a threshold this run tried.
+     *
+     * @param kind event kind name
+     * @param sigma threshold
+     * @return the rate at the thresholds chosen for the run, else at a profile's, or null for another threshold
+     */
+    public Double nullRate(String kind, double sigma) {
+        if (chosenSigmas.get(kind) == sigma) return measuredNullRates.get(kind);
+        for (Map.Entry<String, Map<String, Double>> profile : profileSigmas.entrySet()) {
+            if (profile.getValue().get(kind) == sigma) return profileNullRates.get(profile.getKey()).get(kind);
+        }
+        return null;
+    }
+
     private static String amplitudeKey(double amp) {
         return String.format(java.util.Locale.ROOT, "%.0f", amp);
     }
