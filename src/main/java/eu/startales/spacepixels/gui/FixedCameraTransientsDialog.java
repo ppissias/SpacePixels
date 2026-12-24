@@ -123,8 +123,8 @@ class FixedCameraTransientsDialog extends JDialog {
     private static final String SIRIL_TIP =
             "Only needed for camera RAW files: the siril-cli program that converts them.";
     private static final String SIRIL_INFO =
-            "Siril decodes camera RAW files (CR2, CR3, NEF, NRW, ARW, DNG, ORF, RW2, PEF, RAF, SRW) into a private"
-            + " half-size monochrome cache inside the output folder. The original files are not changed.<br><br>Without"
+            "Siril decodes camera RAW files (CR2, CR3, NEF, NRW, ARW, DNG, ORF, RW2, PEF, RAF, SRW) into"
+            + " half-size monochrome frames. The original files are not changed.<br><br>Without"
             + " a path, RAW files are skipped and only standard images are analysed; when only RAW files remain, the run"
             + " is refused. The path is saved as the application's Siril path when you run.";
     private static final String RAW_NOTE =
@@ -477,7 +477,7 @@ class FixedCameraTransientsDialog extends JDialog {
         saveFramesBox.setToolTipText(SAVE_TIP);
         savePanel.setVisible(false);
         savePanel.add(saveFramesBox);
-        savePanel.add(infoIcon("fixedCamera.info.saveConvertedFrames", "Save converted RAW frames", SAVE_TIP, SAVE_INFO));
+        savePanel.add(infoIcon("fixedCamera.info.saveConvertedFrames", "Keep the converted frames", SAVE_TIP, SAVE_INFO));
         raw.wide(savePanel);
 
         SettingsGroup tuning = new SettingsGroup("2. Auto-Tune");

@@ -146,9 +146,9 @@ final class StartupTips {
                     + "session instead of one large run.", "detect-iteratively-large-datasets"),
             new Tip("<b>Prepare Frames…</b> can calibrate and register a raw observing session with Siril, then import the "
                     + "result, so you can start from your light frames and masters.", "preparing-an-observing-session"),
-            new Tip("A tripod sequence of the night sky can be analysed without importing a session: <b>Meteor Watch ▾ → "
-                    + "Analyse frames…</b> at the right end of the tab bar screens, detects and reports streaks, tracks, dotted "
-                    + "trails and flashes in a browser report.", "meteor-watch"));
+            new Tip("Did your camera stand on a tripod all night, for example during a meteor shower? <b>Meteor Watch ▾ → "
+                    + "Analyse frames…</b> at the right end of the tab bar finds the meteors, satellites, aircraft and "
+                    + "flashes in its pictures. No session is needed.", "meteor-watch"));
 
     private StartupTips() {
     }
