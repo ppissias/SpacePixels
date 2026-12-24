@@ -2725,7 +2725,7 @@ public class MainApplicationPanel extends JPanel implements ActiveSettingsReadou
                 case PLATE_SOLVE -> new JobTexts("Plate solving image...", "Plate solving selected image...", true, "Plate solve finished");
                 case AUTO_TUNE -> new JobTexts("Auto-Tuning mathematical sequence...", "Initializing Auto-Tuner...", false, "Auto-Tune finished");
                 case QUALITY_CONTROL -> new JobTexts("Checking all imported frames...", "Measuring registration and frame quality...", false, "Quality control finished");
-                case FIXED_CAMERA_TRANSIENTS -> new JobTexts("Analysing fixed-camera frames...", "Starting fixed-camera analysis...", false, "Fixed-camera analysis finished");
+                case FIXED_CAMERA_TRANSIENTS -> new JobTexts("Meteor Watch: analysing the frames...", "Starting Meteor Watch...", false, "Meteor Watch finished");
                 default -> new JobTexts("Object detection started...", "Initializing object detection...", false, "Object detection completed");
             };
         }

@@ -863,19 +863,19 @@ public class ApplicationWindow {
         tabbedPane.putClientProperty("JTabbedPane.trailingComponent", trailing);
     }
 
-    /** The Fixed camera menu: analyse a tripod sequence without a workspace or session, or reopen the latest report. */
+    /** The Meteor Watch menu: analyse a tripod sequence without a workspace or session, or reopen the latest report. */
     private JButton fixedCameraMenuButton() {
-        JButton button = new JButton("Fixed camera \u25be");
+        JButton button = new JButton("Meteor Watch \u25be", new MeteorWatchIcon(18));
         button.setName("fixedCameraMenu");
         button.putClientProperty("JButton.buttonType", "borderless");
         button.setForeground(UiStyle.linkColor());
         button.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         button.setBorder(BorderFactory.createEmptyBorder(0, 10, 0, 10));
-        button.setToolTipText("Fixed-camera (all-sky) transient analysis of a folder of tripod frames.");
-        button.getAccessibleContext().setAccessibleName("Fixed camera menu");
+        button.setToolTipText("Finds meteors, satellites, aircraft and flashes in a night of pictures from a camera on a fixed tripod.");
+        button.getAccessibleContext().setAccessibleName("Meteor Watch menu");
         button.addActionListener(event -> {
             JPopupMenu menu = new JPopupMenu();
-            menu.add(helpItem("Analyse frames\u2026", "Choose a fixed-camera source folder, a few settings and run; no session is needed.",
+            menu.add(helpItem("Analyse frames\u2026", "Choose the folder with the night's pictures, a few settings and run; no session is needed.",
                     () -> FixedCameraTransientsDialog.open(frmIpodImage, mainApplicationPanel, applicationSettings, storage)));
             File last = FixedCameraTransientsDialog.latestReport();
             if (last != null) {

@@ -364,10 +364,10 @@ public class FixedCameraTransientsConfigTest {
     @Test
     public void memoryQuestionLeavesOutASizeThatIsNotKnown() {
         String known = FixedCameraTransientsDialog.memoryQuestion(1920, 1280, 1_400_000_000L, true, 500_000_000L);
-        assertTrue(known, known.contains("Fixed-camera analysis of 1920x1280 frames needs about 1.40 GB of free heap"
+        assertTrue(known, known.contains("Meteor Watch of 1920x1280 frames needs about 1.40 GB of free heap"
                 + " with sensitivity measurement, but only about 0.50 GB is free."));
         String unknown = FixedCameraTransientsDialog.memoryQuestion(0, 0, 1_000_000_000L, false, 500_000_000L);
-        assertTrue(unknown, unknown.contains("Fixed-camera analysis needs about 1.00 GB of free heap, but only"));
+        assertTrue(unknown, unknown.contains("Meteor Watch needs about 1.00 GB of free heap, but only"));
     }
 
     @Test

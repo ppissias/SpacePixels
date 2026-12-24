@@ -126,8 +126,8 @@ final class TransientReportPage {
     }
 
     private String report() {
-        head("Fixed-camera transients", null);
-        h.append("<h1>Fixed-camera transients</h1>\n");
+        head("Meteor Watch report", null);
+        h.append("<h1>Meteor Watch report</h1>\n");
         sessionHeader();
         toolbar();
         highlights();
@@ -883,7 +883,7 @@ final class TransientReportPage {
             frames.add(new FrameEntry(index, time(info), info.fileName, view, hrefFor(r.outputFolder, info.file),
                     info.width, info.height, events));
         });
-        head("Fixed-camera frame", "frame-page");
+        head("Meteor Watch frame", "frame-page");
         h.append("<div class='report-toolbar'><div class='report-controls'><a class='id-link' id='frame-back' href='")
                 .append(esc(r.reportFile.getName())).append("'>Back to the report</a>")
                 .append("<button type='button' class='id-link' id='frame-previous'>Previous frame</button>")

@@ -199,7 +199,7 @@ final class FixedCameraTuneView {
         }
         body.add(bottom, BorderLayout.SOUTH);
         Object[] options = problem == null ? new Object[]{"Apply settings", "Cancel"} : new Object[]{"Close"};
-        int answer = JOptionPane.showOptionDialog(parent, body, "Saved fixed-camera Auto-Tune",
+        int answer = JOptionPane.showOptionDialog(parent, body, "Saved Auto-Tune",
                 JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, options, options[0]);
         int row = table.getSelectedRow();
         if (problem != null || answer != 0 || row < 0) return null;

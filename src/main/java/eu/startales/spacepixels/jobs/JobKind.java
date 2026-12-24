@@ -27,7 +27,7 @@ public enum JobKind {
     BLINK("Blink", false),
     IMPORT("Import", true),
     WRITE_WCS("Write WCS header", false),
-    FIXED_CAMERA_TRANSIENTS("Fixed-camera transients", true);
+    FIXED_CAMERA_TRANSIENTS("Meteor Watch", true);
 
     private final String title;
     private final boolean cancellable;

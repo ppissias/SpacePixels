@@ -70,7 +70,7 @@ public class AcknowledgementsDialogTest {
                 assertTrue(tab3Text.contains("Stellarium"));
                 assertTrue(tab3Text.contains("FlatLaf"));
                 assertTrue(tab3Text.contains("JOCL"));
-                assertTrue(tab3Normalized.contains("decodes camera RAW frames for fixed-camera analysis"));
+                assertTrue(tab3Normalized.contains("decodes camera RAW frames for Meteor Watch"));
                 assertTrue(tab3Text.contains("JTransient"));
                 assertTrue(tab3Text.contains("JPlateSolve"));
                 assertTrue(tab3Text.contains("Claude"));

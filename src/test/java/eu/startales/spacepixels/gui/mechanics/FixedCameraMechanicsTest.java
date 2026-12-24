@@ -62,7 +62,7 @@ public class FixedCameraMechanicsTest extends MechanicsTestCase {
         dialog.button("fixedCamera.run").click();
 
         JOptionPaneFixture finished = JOptionPaneFinder.findOptionPane().withTimeout(90_000).using(robot());
-        finished.requireTitle("Fixed-camera analysis finished");
+        finished.requireTitle("Meteor Watch finished");
         String message = GuiActionRunner.execute(() -> String.valueOf(finished.target().getMessage()));
         assertTrue(message, message.startsWith("Analysis finished: " + SyntheticFixedCameraFolder.FRAME_COUNT + " frames"));
         // Close, not Open report: that would start the browser.
@@ -130,7 +130,7 @@ public class FixedCameraMechanicsTest extends MechanicsTestCase {
         JOptionPaneFixture cancelled = JOptionPaneFinder.findOptionPane().withTimeout(30_000).using(robot());
         cancelled.requireMessage("Run cancelled. No report was written.");
         cancelled.okButton().click();
-        DialogFixture again = dialog("Fixed-camera transients");
+        DialogFixture again = dialog("Meteor Watch");
         again.textBox("fixedCamera.source").requireText(night.getAbsolutePath());
         waitForRun(again);
         assertEquals("the source folder is as it was", before, names(night));
@@ -178,11 +178,11 @@ public class FixedCameraMechanicsTest extends MechanicsTestCase {
         robot().waitForIdle();
     }
 
-    /** Opens the window from the Fixed camera menu. */
+    /** Opens the window from the Meteor Watch menu. */
     private DialogFixture openAnalysis() {
         window().button("fixedCameraMenu").click();
         window().menuItem(item("Analyse frames…")).click();
-        return dialog("Fixed-camera transients");
+        return dialog("Meteor Watch");
     }
 
     private DialogFixture dialog(String title) {

@@ -272,7 +272,7 @@ final class FixedCameraTransientsDialog extends JDialog {
                                 ApplicationSettings applicationSettings, ApplicationStorage storage,
                                 Preferences prefs,
                                 Function<FixedCameraTransientsConfig, FixedCameraTransientsConfig.FolderFacts> folderProbe) {
-        super(owner, "Fixed-camera transients", ModalityType.APPLICATION_MODAL);
+        super(owner, "Meteor Watch", ModalityType.APPLICATION_MODAL);
         this.mainPanel = mainPanel;
         this.applicationSettings = applicationSettings;
         this.storage = storage;
@@ -326,7 +326,7 @@ final class FixedCameraTransientsDialog extends JDialog {
                      ApplicationStorage storage) {
         if (mainPanel != null && mainPanel.isUiLocked()) {
             JOptionPane.showMessageDialog(owner, "Wait until the current task has finished then try again.",
-                    "Fixed-camera transients", JOptionPane.INFORMATION_MESSAGE);
+                    "Meteor Watch", JOptionPane.INFORMATION_MESSAGE);
             return;
         }
         new FixedCameraTransientsDialog(owner, mainPanel, applicationSettings, storage).setVisible(true);
@@ -1039,12 +1039,12 @@ final class FixedCameraTransientsDialog extends JDialog {
         if (config.outputFolder != null) {
             if (!outputParent.exists() && !outputParent.mkdirs()) {
                 JOptionPane.showMessageDialog(this, "Could not create the output folder: " + outputParent,
-                        "Fixed-camera transients", JOptionPane.ERROR_MESSAGE);
+                        "Meteor Watch", JOptionPane.ERROR_MESSAGE);
                 return;
             }
             if (!outputParent.isDirectory()) {
                 JOptionPane.showMessageDialog(this, "The output folder is not a folder: " + outputParent,
-                        "Fixed-camera transients", JOptionPane.ERROR_MESSAGE);
+                        "Meteor Watch", JOptionPane.ERROR_MESSAGE);
                 return;
             }
         }
@@ -1053,7 +1053,7 @@ final class FixedCameraTransientsDialog extends JDialog {
             createdDir = RunDirectories.create(outputParent.toPath(), "transients_").toFile();
         } catch (IOException failure) {
             JOptionPane.showMessageDialog(this, "Could not create the output folder: " + failure.getMessage(),
-                    "Fixed-camera transients", JOptionPane.ERROR_MESSAGE);
+                    "Meteor Watch", JOptionPane.ERROR_MESSAGE);
             return;
         }
         boolean reuse = useSaved.isSelected();
@@ -1087,7 +1087,7 @@ final class FixedCameraTransientsDialog extends JDialog {
     /** The question for too little free heap; it leaves the frame size out when no header gave one. */
     static String memoryQuestion(int width, int height, long needed, boolean sensitivity, long free) {
         String frames = width > 0 && height > 0 ? " of " + width + "x" + height + " frames" : "";
-        return String.format(Locale.ROOT, "<html>Fixed-camera analysis%s needs about %.2f GB of free heap%s, but only about %.2f GB is free.<br>"
+        return String.format(Locale.ROOT, "<html>Meteor Watch%s needs about %.2f GB of free heap%s, but only about %.2f GB is free.<br>"
                         + "Close an open session, blink or other job, or start SpacePixels with more memory.<br><br>Try anyway?</html>",
                 frames, needed / 1e9, sensitivity ? " with sensitivity measurement" : "", free / 1e9);
     }
@@ -1115,7 +1115,7 @@ final class FixedCameraTransientsDialog extends JDialog {
                     context.progress(percent, line);
                 });
                 TransientRunResult result = TransientsService.run(request, progress);
-                context.progress(100, "Fixed-camera analysis finished");
+                context.progress(100, "Meteor Watch finished");
                 return JobOutcome.completed(result);
             }
         };
@@ -1138,7 +1138,7 @@ final class FixedCameraTransientsDialog extends JDialog {
                 if (suggestions != null) options.add(REVIEW_AREAS);
                 if (canReview) options.add("Try other settings…");
                 options.add("Close");
-                int choice = JOptionPane.showOptionDialog(mainPanel, message, "Fixed-camera analysis finished",
+                int choice = JOptionPane.showOptionDialog(mainPanel, message, "Meteor Watch finished",
                         JOptionPane.DEFAULT_OPTION, JOptionPane.INFORMATION_MESSAGE, null, options.toArray(), options.get(0));
                 String answer = choice < 0 ? "" : options.get(choice);
                 if (choice == 0) openReport(r.reportFile, mainPanel);
@@ -1148,15 +1148,15 @@ final class FixedCameraTransientsDialog extends JDialog {
             } else if (outcome instanceof JobOutcome.Cancelled<?>) {
                 FixedCameraOutputCleanup.removeCreatedFolder(config.sourceFolder, chosenParent, createdDir);
                 JOptionPane.showMessageDialog(mainPanel, "Run cancelled. No report was written.",
-                        "Fixed-camera analysis", JOptionPane.INFORMATION_MESSAGE);
+                        "Meteor Watch", JOptionPane.INFORMATION_MESSAGE);
                 reopen(config);
             } else if (outcome instanceof JobOutcome.Failed<?> failed) {
                 FixedCameraOutputCleanup.removeCreatedFolder(config.sourceFolder, chosenParent, createdDir);
-                FailureDialog.show(mainPanel, "Fixed-camera analysis failed", failed.reason(), failed.cause());
+                FailureDialog.show(mainPanel, "Meteor Watch failed", failed.reason(), failed.cause());
                 reopen(config);
             } else if (outcome instanceof JobOutcome.Declined<?> declined) {
                 FixedCameraOutputCleanup.removeCreatedFolder(config.sourceFolder, chosenParent, createdDir);
-                JOptionPane.showMessageDialog(mainPanel, declined.reason(), "Fixed-camera analysis",
+                JOptionPane.showMessageDialog(mainPanel, declined.reason(), "Meteor Watch",
                         JOptionPane.WARNING_MESSAGE);
                 reopen(config);
             }
@@ -1164,7 +1164,7 @@ final class FixedCameraTransientsDialog extends JDialog {
         JobCoordinator.Admission admission = mainPanel.startFixedCameraTransients(job, handler);
         if (!admission.admitted()) {
             FixedCameraOutputCleanup.removeCreatedFolder(config.sourceFolder, chosenParent, createdDir);
-            JOptionPane.showMessageDialog(mainPanel, admission.refusal(), "Fixed-camera analysis",
+            JOptionPane.showMessageDialog(mainPanel, admission.refusal(), "Meteor Watch",
                     JOptionPane.WARNING_MESSAGE);
             open(mainPanel.getWindowFrame(), mainPanel, applicationSettings, storage);
         }

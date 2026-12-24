@@ -112,7 +112,7 @@ public class TransientsServiceTest {
         assertEquals(suggested.getName(), root.get("suggestedExcludedAreas").getAsString());
         assertTrue(root.getAsJsonArray("persistentPlaces").isJsonArray());
         String html = Files.readString(result.reportFile.toPath(), StandardCharsets.UTF_8);
-        assertTrue(html.contains("Fixed-camera transients"));
+        assertTrue(html.contains("Meteor Watch"));
         assertTrue(html.contains("Suggested exclusions"));
         assertTrue(html.contains("Open full-size viewable copy"));
         assertTrue(html.contains("Original file"));
