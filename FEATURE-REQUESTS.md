@@ -15,7 +15,6 @@ A request is a proposal until the maintainer decides on it. A settled choice is 
 | [F38](#f38-agent-board-the-agent-shows-results-and-the-user-reviews-them) | Agent board: the agent shows results and the user reviews them | Steps 1–2 and Board drill-down into HTML report & standalone Asteroids & Comets implemented (2026-12-09); later steps deferred |
 | [F40](#f40-sessions-with-changing-transparency-and-seeing) | Sessions with changing transparency and seeing | Report & Asteroids & Comets frame evening-out implemented (2026-12-07); main-window blink, cloudy tracks, seeing-adaptive mask and main-window chip remain |
 | [F45](#f45-faster-and-more-resilient-solar-system-predictions) | Faster and more resilient solar-system predictions | Stage 1 and within-session Horizons reuse implemented (2026-12-03, 2026-12-05); stages 2–4 remain |
-| [F59](#f59-live-image-view-during-fixed-camera-transients-analysis) | Live image view during fixed-camera transients analysis | Proposed (2026-12-20); the first GUI version shows normal progress only |
 | [F60](#f60-fixed-camera-analysis-follow-ups) | Fixed-camera analysis: follow-ups | Open follow-ups recorded when F23 closed (2026-12-20) |
 
 Registration quality is owned by JTransient: [registration quality](../JTransient/FEATURE-REQUESTS.md#pt-5-registration-quality-and-shared-jitter-tolerances). ST-7 is closed: the maintainer confirmed that the [existing single faint-streak retention](../JTransient/ALGORITHM.md#135-faint-streak-search), using the shared elongation/size and shape checks, meets the request; no separate threshold is needed. The requested [plain-English scientific photometry overview](../JTransient/ALGORITHM.md#photometry-in-plain-english) is now in the algorithm reference. Application settings, reports and callers must follow any agreed engine changes in the same work.
@@ -48,6 +47,7 @@ The engine's [XC-3 background proposal](../JTransient/FEATURE-REQUESTS.md#xc-3-l
 <a id="f56-follow-up-planner-usability-and-searching-processed-sessions"></a>
 <a id="f57-scientific-validation-of-the-decam-evidence-packs"></a>
 <a id="f23-fixed-camera-and-all-sky-sequence-analysis"></a>
+<a id="f59-live-image-view-during-fixed-camera-transients-analysis"></a>
 
 ## F04. Command line for asteroid searches by AI agents
 
@@ -258,26 +258,11 @@ The saved Gaia star model (`SkyCatalogue.Star`) still contains source identity, 
 - Time and sky-separation thresholds for grouping sessions into one field search.
 - For Stage 4: MPC vs JPL elements, and the epoch gap beyond which local predictions defer to SkyBoT and JPL.
 
-## F59. Live image view during fixed-camera transients analysis
-
-**Request (2026-12-20).** The maintainer asked for a live image view during a fixed-camera (all-sky) transients run, like the normal detection shows, of what is going on. The framing is mostly to entertain the user so they are not bored, and so they can look at the internals of what is going on. It must be done with performance in mind.
-
-**Requirements.**
-
-- Render only from data already in memory; never extra disk reads or extra passes.
-- Downscale for display off the EDT and throttle updates (for example at most one every 1-2 s).
-- Drop a frame rather than queue it when the UI is behind.
-- Acceptance check measured on the 2017 night: run time with the view on versus off within noise (state the target, for example at most 2 %), and no added peak heap beyond a few display buffers.
-
-**Possible content per stage (proposed):** screening masks (foreground/hot pixels) on the current frame; residual with detections outlined during detection; star matches during the motion fit; injected test objects during sensitivity.
-
-**Decision (2026-12-20).** The first fixed-camera GUI version shows the normal progress only. The maintainer decides whether F59 ships with that first version or after it.
-
 ## F60. Fixed-camera analysis: follow-ups
 
 **Request (2026-12-20).** Keep the still-open fixed-camera items in one place after the first version was completed and F23 closed; none blocks the current fixed-camera mode.
 
-- **Large frames.** Full analysis has been measured on frames up to about 2.5 megapixels (a 1920 x 1280 JPEG night and a 1752 x 1168 half-size Canon CR2 night); a 2604 x 1738 half-size CR2 night was screening-only, and larger frames such as 20+ megapixels are untested for time and memory (the maintainer has no such frames now). RAW metadata and Siril decoding were sample-checked on larger NEF/CR3 files, but no full analysis was run. Measure time and memory on a large night when frames are available.
+- **Large frames.** Full analysis has been measured on frames up to about 4.5 megapixels (a 2604 x 1738 half-size Canon CR2 night of 515 frames); larger frames such as 20+ megapixels are untested for time and memory (the maintainer has no such frames now). RAW metadata and Siril decoding were sample-checked on larger NEF/CR3 files, but no full analysis was run. Measure time and memory on a large night when frames are available.
 - **Satellite trains.** Real satellite trains (for example Starlink satellites on the same path seconds apart) may be chained by the track linker's along-line tolerance (5 x expected + 30 px) into one long track, as same-row synthetic satellites were. Measure on a modern fixed-camera sequence with a train when one is available, and consider tightening the linker tolerance if needed.
 - **Nikon NEF and Canon CR3.** After the CR3 CMT1+CMT2 and NEF SubIFD fixes, metadata and decoding were sample-checked on 11 files across camera models and crop modes: correct EXIF times/exposures and all decoded with Siril 1.4.4; header half-sizes matched the decoded NEF sizes and were 12 x 10-11 px smaller for CR3. No full-night NEF or CR3 run has been done (full-night RAW validation is Canon CR2 only); confirm on a full night when available, including the exact exclusion-size check after decoding.
 - **HEIC through Siril.** Modern phone sequences: Siril reads HEIC (three 8-bit layers, no usable DATE-OBS), so this needs `.heic` inventory, colour-to-luminance handling and a Java HEIF/ISO-BMFF EXIF reader for times; not implemented.

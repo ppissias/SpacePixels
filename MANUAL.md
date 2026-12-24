@@ -4,6 +4,8 @@
 
 SpacePixels searches your astrophotography exposures for moving objects and brightness changes. Give it a sequence of aligned sub-exposures to obtain an HTML report with candidate tracks, crops, animations, maps and optional variable-star light curves. Catalogue searches help investigate candidates; a detection or catalogue association is not, by itself, a confirmed discovery.
 
+For overnight pictures from a camera on a fixed tripod, such as those of a meteor shower, use [Meteor Watch](#meteor-watch). It works on its own, without the steps below.
+
 This manual walks through the everyday workflows with screenshots from real sessions. For the detailed meaning of every setting, hover the setting in the program: each one has a description. Watch the [latest video tutorial](https://youtu.be/LhA1izPFql0) or the [earlier tutorial](https://youtu.be/7XBdYh0Wn7A). The detection engine is documented in the [JTransient repository](https://github.com/ppissias/JTransient).
 
 <a href="https://youtu.be/LhA1izPFql0" target="_blank" rel="noopener noreferrer">
@@ -18,7 +20,7 @@ This manual walks through the everyday workflows with screenshots from real sess
 4. [Reading the report](#4-reading-the-report)
 5. [Identifying objects](#5-identifying-objects)
 6. [Examples from real sessions](#6-examples-from-real-sessions)
-7. [Other tools](#7-other-tools): [prepare exposures](#preparing-an-observing-session), [faint movers](#faint-movers-experimental), [variable stars](#variable-stars), [Asteroids & Comets](#asteroids--comets), [Blink](#blink-selected), [Image Stretch](#image-stretch), [iterative detection](#detect-iteratively-large-datasets), [command line](#command-line)
+7. [Other tools](#7-other-tools): [prepare exposures](#preparing-an-observing-session), [faint movers](#faint-movers-experimental), [variable stars](#variable-stars), [Asteroids & Comets](#asteroids--comets), [Blink](#blink-selected), [Image Stretch](#image-stretch), [iterative detection](#detect-iteratively-large-datasets), [Meteor Watch](#meteor-watch), [command line](#command-line)
 8. [Detection settings in brief](#8-detection-settings-in-brief)
 9. [Tips and troubleshooting](#9-tips-and-troubleshooting)
 
@@ -124,7 +126,7 @@ The window has four tabs:
 
 **4 Detect** says under its heading which settings are in use and, after this folder has a saved auto-tune, when that auto-tune was run. Below it is split in two. On the left, **Auto-Tune Settings** sits over a small box with the detection settings now in use: **Sigma**, **Grow** and **Min px** of the detection and of the star mask, then the mask overlap, the star jitter and the star width (*measured* until Auto-Tune sets it). **Edit settings…** in the corner of that box opens Detection Settings. On the right are **Detect Moving Targets**, **Detect Iteratively** and, once there is a report, **Open last report** and **Open output folder**.
 
-**Help**, at the right end of the tab bar, holds **User Manual**, which opens this manual in your browser, **Tips**, **Acknowledgements** and **About SpacePixels**, which shows the version, the copyright and the license. Beside it, **Meteor Watch ▾** holds **Analyse frames…**, which searches a night of pictures from a camera on a fixed tripod without a session, and **Open last report** once one exists.
+**Help**, at the right end of the tab bar, holds **User Manual**, which opens this manual in your browser, **Tips**, **Acknowledgements** and **About SpacePixels**, which shows the version, the copyright and the license. Beside it, **[Meteor Watch](#meteor-watch) ▾** holds **Analyse frames…**, which searches a night of pictures from a camera on a fixed tripod without a session, and **Open last report** once one exists.
 
 **Tips** opens a short **Did you know?** screen with a link to the manual for each tip. It also opens when SpacePixels starts, with a new tip each time, without blocking the main window. Untick **Show tips at startup** to stop that; **Help** keeps offering it.
 
@@ -1148,50 +1150,167 @@ Results are written in an `iterative_detections_*` folder beside the source file
 
 ### Meteor Watch
 
-Meteor Watch finds meteors, satellites, aircraft and flashes in the pictures of a camera that stands still all night on a tripod or a roof. The frames (a sequence of JPEG, PNG, BMP, GIF, TIFF, FITS or, when Siril is configured, camera RAW frames decoded through Siril) are analysed without a workspace or plate solving with `spacepixels-cli transients <folder>`. The command screens the sequence (sky, noise, condition flags, foreground and hot-pixel masks, local star shape, star motion and its rate check), then finds single-frame streaks, cross-frame streak tracks, dotted trails and point flashes; fragments of an aircraft trail (dotted pieces, streak pieces and dots on one line or curve) are merged into one event within a frame and across consecutive frames, and writes `transient_report.html` and `transients.json` into a new `transients_<date>_<time>` folder inside the frames' folder or into `--output <dir>`. Frames are only read. Frames of different pixel sizes or file types are not mixed in one run: the command refuses such a folder, naming the sets and the largest set to use. `--screen-only` writes the screening report only; `--exclude` takes rectangles from an `excluded_areas.json` file; `--clock-offset +HH:MM` converts camera-clock times to UTC; `--again` reruns a completed output folder. Each run also writes `suggested_excluded_areas.json` with boxes around places where false alarms keep coming back through the night, as from moving branches, and lists them in a Suggested exclusions section of the report. They are suggestions only and are never applied automatically. Nothing is searched in an excluded area, so review the boxes before using them with `--exclude`; the report says which clear trails each would have hidden. By default streaks, streak tracks and dotted trails are on at 6 sigma with a minimum streak length of 15 px, and point flashes are off; each kind has its own on/off switch and threshold (`--streaks`, `--streak-tracks`, `--dotted-trails`, `--point-flashes` with their `-sigma` options, and `--min-streak-length`), and point flashes use 15 sigma when switched on. `--dotted-trail-min-dots` (default 3) is the fewest dots in a dotted trail, `--dot-chance-test on` (off by default) leaves out dotted trails and dots joining a track that the frame's stray dots would make by chance, and a frame with more events than `--max-events-per-frame` (default 50; the streaks, dotted trails and point flashes, when on, found in that frame, and a streak track once in each frame it crosses) reports none of them and is listed as having too many events, also with Auto-Tune. The values used appear in the report's general information and in `transients.json`. The report and JSON separate single-frame streaks (meteor candidates) from multi-frame tracks (satellites), with a count and a section for each, alongside dotted trails (possible aircraft) and point flashes. Events on frames flagged in poor conditions (screening flags high sky, high noise or star count, night-baseline sky/star flags, or a null-rate flag covering every frame in a five-minute window with at least three distinct places of streak-shaped null events; chance dotted trails, which noise forms even under a clear sky, do not count), and events that cross a cloud patch (a part of the frame, one of 8 x 6 tiles, whose sky brightened or darkened against its own level over the surrounding 15 minutes and against the rest of the frame, as under a passing cloud; the rest of that frame stays clean), are kept in a separate Poor-condition events section with their own counts, not mixed into the main counts; the map of all events shows them when you switch them on. Auto-Tune (`--auto-tune low|medium|high|maximum`, off by default) uses the whole-night clean-frame negated-residual null events and broad real events from the detection pass (or block sampling in a screen-only run), chooses per-kind thresholds for the requested level (null targets 0.25, 1, 3 and 10 events per hour; `--auto-tune-point-target` overrides the point-flash target), verifies them, and injects 50 synthetic meteors, satellite tracks and point flashes per brightness, each in its own time slot and with random placement, angle and length, and reports recovery fractions with 90 % confidence intervals and separate merged, wrong-kind and missed counts; sensitivity is measured by default even with Auto-Tune off (at the configured thresholds), and `--no-sensitivity` skips it so the report says sensitivity not measured; a level can confirm its target only when the clean exposure is at least three times the inverse of its null target in hours (three hours for Medium); with less, Auto-Tune still raises a threshold when the false alarms clearly exceed the target (at least three of them, and too many to be chance), but never lowers the configured one, and the report says there was not enough clean data when it kept it; explicit `-sigma` options override the tuned threshold for that kind. The chosen thresholds, profiles, measured rates and sensitivity appear in the report and `transients.json`. See [CLI.md](CLI.md#transients) for the JSON layout and options. Camera RAW files are decoded with Siril when configured via `--siril <siril-cli>` or the saved Siril path and skipped with the reason otherwise.
+Meteor Watch looks through a large number of pictures from a camera that did not move, such as a night of exposures from a tripod during a meteor shower, or from an all-sky camera on a roof. It finds the meteors and other interesting things: satellites, aircraft and flashes. The result is an HTML report with pictures of every finding.
 
-**FITS from a fixed camera.** Select the folder of unpacked `.fit`, `.fits` or `.fts` exposures directly in **Meteor Watch ▾ → Analyse frames…**. You can use monochrome or RGB images with 16-bit or 32-bit integer samples or 32-bit or 64-bit floating-point samples. SpacePixels reads the observation time from the FITS header and the exposure from `EXPTIME` or `EXPOSURE`. If the camera recorded local time in `DATE-OBS`, set the camera clock offset to show UTC. Leave the offset unset for UTC observations. Check the reported time source because a file without a usable observation time falls back to its modification time.
+It works apart from the sessions in the rest of this manual. The pictures need no alignment, calibration or plate solving, and nothing is imported. They are only read, never changed.
 
-SpacePixels measures the brightness range across the selected frames, then converts one frame at a time to full-resolution monochrome in memory. It averages the RGB channels before rounding and uses the same scale throughout the run. Auto-Tune saves that scale with the settings. You do not need Siril or converted copies for these images.
+Meteor Watch reports four kinds of findings:
 
-**Running it from the window.** Without importing a session, open **Meteor Watch ▾ → Analyse frames…** at the top right of the main window. The window has three steps:
+| Kind | What it looks like | What it often is | At the start |
+|---|---|---|---|
+| **Streak** | a line in one picture | a meteor | on |
+| **Streak track** | a line that goes on over several pictures | a satellite | on |
+| **Dotted trail** | a row of dots or dashes | an aircraft with flashing lights | on |
+| **Point flash** | a bright point in one picture | a glint from a satellite, or a cosmic ray hitting the sensor | off, because noise often looks the same |
 
-1. **Pictures.** Choose the source folder, and draw areas to leave out if trees, roofs or lamps are in view. **Camera RAW files** below it is only needed for files such as CR2, NEF or ARW, which Siril converts.
-2. **Auto-Tune.** Click **Run Auto-Tune**. When it finishes, the window opens again with the results. The next time you choose this folder, they are shown with the date of the run.
-3. **Detect.** Click **Detect** to write the report with the thresholds in use. The line above the output folder names them.
+The kind describes the shape. What the object was is a suggestion, and you decide from the pictures.
 
-**Why Auto-Tune takes longest here.** In the main window, Auto-Tune measures a sample of the frames and **Detect** then searches all of them. Meteor Watch chooses its thresholds from how often noise alone looks like an event. That is rare, about once an hour for the Medium profile, so it takes hours of sky to measure, and Auto-Tune searches the whole night. It searches at 6 σ, the lowest threshold, and keeps everything it finds. A stricter threshold only leaves some of that out, so **Detect** just writes the report, and you can try another profile without a new search.
+#### What you need
 
-**Settings and checks.** Leave the output folder blank for a new `transients_<date>_<time>` folder inside the source folder; a chosen output folder gets a new `transients_<date>_<time>` folder inside it. Earlier reports stay intact. You may draw areas to leave out (see below) or choose an exclusions file (such as a reviewed `suggested_excluded_areas.json` from an earlier run), and set the Siril path; when the source holds camera RAW files and no Siril path is set, the dialog says they will be skipped (RAW frames converted in an earlier run are used even without Siril, and the line under the Siril path says how many), and a folder with no readable images is refused. **Keep the converted frames** (on by default, remembered) keeps the frames Siril decodes in a `prepared_<date>_<time>` folder inside the source folder, two bytes per half-size pixel (about 9 MB a frame for an 18-megapixel camera); the line under the Siril path gives the expected size. The frames are 16-bit FITS files (`<RAW name>.fits`) that other programs, such as Siril, open, with the frame's time, exposure and RAW file name in the header; each pixel is the mean of a 2×2 block of the camera's colour pixels, so for full-size colour work convert the RAW files in Siril instead. Every later run on that folder, with or without the option and even without a Siril path, uses the saved frame of each RAW file whose size and date are unchanged and decodes only the rest. The frames are recorded after each batch of 25, so a cancelled run keeps the batches it finished; delete the folder to free the space. Choosing the `prepared_` folder itself as the source is refused, with the folder to choose instead. Controls show hover tooltips, and the ⓘ icons beside the settings open a fuller explanation on click. **More settings** has a group for each kind of event, with the switch of the kind, its sigma threshold and its own settings; settings that the current choices leave unused are greyed out. The slider under a number covers its usual values, and the field also takes values beyond them. The settings are **Dots in a dotted trail** (default 3; on a frame with many stray dots, as under thin cloud or haze, asking for more removes most chance lines through them, and also aircraft trails with fewer dots), **Chance test for dots** (off by default; when ticked, a dotted trail, or a dot joining a track, is kept only when the stray dots around it, scattered at random, would make one like it less than once in a hundred frames, so the more stray dots around, the more dots a trail needs), the minimum streak length, the **Auto-Tune target** of point flashes (false alarms per hour; 0 takes each profile's own) and **Most events in a frame** (default 50; a safety net for broken frames: a frame with more events reports none of them and is listed as having too many events; it counts the streaks, dotted trails and point flashes, when on, found in that frame above their thresholds, and a streak track once in each frame it crosses), with **Reset to defaults**; when any value differs from the defaults a short **Custom: …** summary shows beside **More settings**. Text that is not a number in its range is marked in red, and **Run Auto-Tune** and **Detect** stay disabled until it is corrected. When the source folder, exclusions file or Siril path changes, the dialog checks the folder in the background, shows "Checking frames…" beside the buttons and keeps both buttons disabled until the check finishes; changing detection settings reuses the finished check. If the folder holds frames of more than one pixel size or file type, the check names the sets and suggests using only the largest set: tick **Use only the largest set: …** to run on those frames and exclude the smaller sets. The other files stay in the folder and are never moved or changed, and the report lists them as skipped. A largest set of camera RAW frames needs the Siril path; exclusions and the RAW note are checked against the frames that will be used. The dialog checks free heap before running, scaling the preflight figures (1295 MB peak with sensitivity on under `-Xmx1500m`, 996 MB without it under `-Xmx1200m`) by the first frame's pixel count against 1920x1280; the window is locked while running, runs in the background with the normal progress window and Cancel, and locks SpacePixels until it ends. The progress bar follows the whole run, each stage (RAW decoding, screening, detection, Auto-Tune, sensitivity and the report) taking a share in proportion to its expected work. About every three seconds the progress window shows a picture of the work: the frame being decoded or screened; during detection, the frame with the events just found outlined in the report's colours (during Auto-Tune, everything above 6 σ); and during the sensitivity measurement, a full-size cut-out of one injected object, ringed green when the detector found it, amber when it found it as another kind or merged with a real object, and red when it missed it; while the report is written, each event's cut-out as it is saved. **Hide picture** works as for detection. Cancel stops the run within about a frame, including a Siril RAW batch under way and the sensitivity threads. On success it reports the frames and main/poor-condition counts, mentions any suggested exclusion areas written to the report folder, and asks whether to open the HTML report; **Meteor Watch ▾ → Open last report** reopens the latest one. Cancelling or a failure leaves the main window unlocked, removes only the timestamped folder this run created (the exact recorded path named `transients_<date>_<time>` directly inside the source or chosen output folder), and reopens the dialog with the same settings; the service also deletes `<output>/raw_cache` in a finally block. Before loading sensitivity blocks the service checks their estimated heap against live free heap; when the full estimate does not fit it collects garbage once and re-measures, then uses fewer blocks if needed, and if even one does not fit it skips sensitivity with a report note giving the full need, free heap and reserve ("Sensitivity not measured: all N clean blocks need about X GB; Y GB free, Z GB kept in reserve"); a trimmed run notes how many clean blocks were used and gives the same three figures. Source and output folders, the switches, σ values, dots in a dotted trail, chance test, minimum length, most events in a frame, Auto-Tune level, point target and sensitivity choice are remembered between runs; the Siril path is the application's saved Siril path.
+- **A camera that stood still.** A mount that follows the stars is not supported. The report warns you when the motion of the stars suggests one, or when the recorded times look wrong.
+- **One folder with the pictures of the night.** Subfolders are not read. The pictures must have the same size and file type. If the folder holds more than one set, the window names them and offers **Use only the largest set**; the other files stay where they are.
+- **JPEG, PNG, BMP, GIF, TIFF or FITS files**, or camera RAW files if you have Siril (see [below](#camera-raw-and-fits-files)). XISF and HEIC files are not read.
+- **Correct times.** They come from the camera's EXIF data or the FITS header, and otherwise from the date of the file. SpacePixels uses them to follow the stars from picture to picture.
 
-**The Auto-Tune results.** The line under **Run Auto-Tune** says when it ran, on how many frames and how many of those were in poor conditions. The table shows the four profiles: how many findings the report would list, how many of them are probably noise, and the threshold of each kind of event. **●** marks the profile in use. After a run, the profile chosen beside **Apply after run** is used.
+#### Step by step
 
-- To take another profile, select its row and click **Use Selected Profile**, then **Detect**. Selecting alone changes nothing.
-- To take one kind only, select its cell and use the button beside it. For example, choose **Streaks** in the Low row and click **Use Its Streaks Only**.
-- **Measurements…** shows the measured false alarms per hour, the notes of the run and, when **Measure detection sensitivity (+~10 min)** was ticked, how many artificial meteors, satellite tracks and flashes were found at each brightness.
-- You can also change a threshold under **More settings**. **Detect** uses the values shown there, and **Reset to defaults** goes back to those of the profile in use.
+1. Open **Meteor Watch ▾ → Analyse frames…** at the top right of the main window.
+2. Under **1. Pictures**, choose the **Source folder**. If trees, roofs or lamps are in view, click **Draw…** and [mark them](#leaving-out-trees-roofs-and-lamps) before you go on.
+3. Only for camera RAW files: set the **Siril path** under **Camera RAW files**.
+4. Under **2. Auto-Tune**, click **Run Auto-Tune**. It searches the whole night, so this step takes the longest. When it has finished, the window opens again with the results.
+5. Under **3. Detect**, click **Detect** to write the report. To use another profile, choose it first in the [table of results](#the-auto-tune-results).
+6. The message at the end offers **Open report**, **Review suggested areas…** when the report has any, **Try other settings…** and **Close**. **Meteor Watch ▾ → Open last report** opens the latest report again later.
 
-**When Detect searches again.** **Detect** has to search the frames itself, which takes longer, in these cases; the line in **3. Detect** gives the reason:
+While it works, the progress window shows a picture about every three seconds: the frame being read, what was just found in it, or an event being saved for the report. **Cancel** stops the run and removes what it had written of the report; finished conversions of camera RAW files are kept. You cannot use the rest of SpacePixels until the run ends.
+
+#### Why Auto-Tune takes the longest
+
+In the main window, Auto-Tune measures a sample of the frames, and **Detect Moving Targets** then searches all of them. Meteor Watch chooses its thresholds from how often noise alone looks like a finding. That is rare, about once an hour for the Medium profile, so it takes hours of sky to measure, and Auto-Tune searches the whole night.
+
+It searches at the lowest threshold, 6 σ, and keeps everything it finds. (σ is the noise of the sky: at 6 σ, a finding stands out six times as much as the noise.) A stricter threshold only leaves some of that out. So **Detect** just writes the report, and you can try another profile without a new search.
+
+#### The Auto-Tune results
+
+The line under **Run Auto-Tune** says when it ran, on how many frames, and how many of those were in poor conditions. You see it again whenever you choose this folder.
+
+The table shows four profiles. Each has a target for false alarms, for every kind of finding:
+
+| Profile | False alarms per hour | Clear sky needed to confirm it |
+|---|---|---|
+| **Low** | 0.25 | 12 hours |
+| **Medium** | 1 | 3 hours |
+| **High** | 3 | 1 hour |
+| **Maximum** | 10 | 18 minutes |
+
+With less clear sky, Auto-Tune raises a threshold only when the false alarms clearly exceed the target, and the window says that it could not confirm the profile.
+
+For each profile you see how many findings the report would list, how many of them are probably noise, and the threshold of each kind. **●** marks the profile in use. After a run, that is the one chosen beside **Apply after run**.
+
+- **Another profile:** select its row and click **Use Selected Profile**, then **Detect**. Selecting alone changes nothing.
+- **One kind only:** select its cell and use the button beside it. For example, choose **Streaks** in the Low row and click **Use Its Streaks Only**.
+- **Measurements…** shows the measured false alarms per hour and the notes of the run. If **Measure detection sensitivity (+~10 min)** was ticked, it also shows how many artificial meteors, satellite tracks and flashes were found at each brightness. This never changes the thresholds or the findings.
+
+The thresholds of a folder's Auto-Tune belong to that folder. Another folder gets its own, or the ones you set yourself.
+
+**When Detect searches again.** In these cases **Detect** has to search the pictures itself, which takes longer. The line under **3. Detect** gives the reason:
 
 - Auto-Tune has not run on this folder. **Detect** then uses the thresholds under **More settings**.
-- The frames, the excluded areas, the minimum streak length or the settings for dots changed after Auto-Tune. The thresholds stay in use, but run Auto-Tune again to measure them with the change.
+- The pictures, the areas to leave out, the minimum streak length or the settings for dots changed after Auto-Tune. The thresholds stay in use, but run Auto-Tune again to measure them with the change.
 - A threshold is below 6 σ, or the results come from an earlier version of the detector.
 
-The thresholds of a folder's Auto-Tune belong to that folder. Another folder gets its own, or the ones you set yourself. SpacePixels saves the results beside the frames, in `fixed_camera_auto_tune.json` and `fixed_camera_candidates.json.gz`. Without the second file, the thresholds can still be used and **Detect** searches again. Keep the original pictures: the report takes its cut-outs from them. After a report, **Try other settings…** opens the window again.
+#### Leaving out trees, roofs and lamps
 
-**Drawing the areas to leave out.** **Draw…** beside the exclusions file opens a frame of the source folder. Drag on it to mark each area that should not be searched, such as trees, a roof or a lamp; the areas may overlap. Right-click an area, or click its ✕ in the list, to remove it; the wheel zooms and a right-drag moves the image. The slider, **Previous** and **Next** show other frames, to see how far branches move, and **Open image…** opens another image of the same size. A camera RAW frame is taken from an earlier run's saved frames, or decoded by Siril in a few seconds. **Save and use** writes `fixed_camera_excluded_areas.json` into the source folder and puts it in the field. The areas belong to that folder: choosing the folder again loads them, and drawing goes on from there. Another folder has its own areas, or none. To search the whole frame once, clear the field; to drop the areas for good, remove them in the drawing window and save. Drag an edge or a corner of an area to resize it. A report's `suggested_excluded_areas.json` can be opened and changed the same way: it is saved under the new name and the report's file stays as it is. A file you choose yourself is remembered for its source folder until you use another folder. If its areas are for frames of another size, the drawing window says so and shows the areas saved with the folder.
+**Draw…** beside **Exclusions file** opens a picture from the source folder. Nothing is searched in the areas you mark there.
 
-**Suggested areas.** Where false alarms keep coming back through the night, the newest report on the folder's frames suggests areas to leave out. Reports on other nights in the same output folder are not used. **Draw…** shows them on the frame as dashed amber boxes, and **Review suggested areas…** in the message at the end of a run opens the same window. If you leave it without new areas, that message comes back, so you can still open the report; with new areas, the Meteor Watch window opens for another run. Each box says how many findings of the report it removes and names the clear trails it would have hidden. Click a box, or **Leave out** in the list, to accept it; **Accept all** takes them all and **Ignore** puts one aside. An accepted area turns red and can be resized like a drawn one; remove it and it is offered again. Nothing is left out until you accept it and choose **Save and use**. A passing cloud gives no suggestion. A night without such places has none.
+- **Mark an area:** drag over it. Areas may overlap.
+- **Resize it:** drag an edge or a corner.
+- **Remove it:** right-click it, or click its ✕ in the list.
+- **Look around:** the wheel zooms and a right-drag moves the picture. The slider, **Previous** and **Next** show other pictures, so you can see how far branches move. **Open image…** opens another picture of the same size.
 
-**The report.** Open `transient_report.html` and start with **Night highlights**. Choose **Blink** to alternate a trail with the same patch of sky in neighbouring exposures. **Stop** returns to the selected frame. A crossing can have several event numbers. Choose any of them to inspect that piece. Strong trails can appear here even in poor conditions. **Searched** near the top says how much of the frame was open sky; trees, roofs and other things that stand still are left out. A warning near the top tells you if star motion suggests tracking or incorrect times.
+**Save and use** saves the areas as `fixed_camera_excluded_areas.json` in the source folder. They belong to that folder: choosing it again loads them, and another folder has its own areas, or none. To search the whole picture once, clear the **Exclusions file** field. To drop the areas for good, remove them in the drawing window and save.
 
-**How stars are filtered.** For a short streak or a row of dots, SpacePixels looks for the same bright peaks in other exposures, allowing for the motion of the stars. A match in two exposures usually removes the candidate. It also compares the light along the whole trail with the neighbouring exposures: a real trail is new light, a row of stars was there before. A continuous bright line that stands out in the current exposure can still pass when it crosses stars. A single match leaves the candidate available for review, under **Probably stars or foreground** at the end of its section. Fisheye and other wide lenses bend the paths of the stars; SpacePixels measures this from the night itself.
+You can also choose a file of areas yourself, such as one from an earlier report. It is remembered for that source folder until you use another folder. If its areas are for pictures of another size, the drawing window says so and shows the areas saved with the folder.
 
-The gallery favours narrow lines that stand out from the sky on both sides and fade in the adjacent frames. Short flashes and faint trails can still appear in the full list. It also looks for spaced lights. Recurring stars, branches and cloud edges can fool these checks. Look through **Overview** for faint, broken or unusual events that did not make the gallery. The counts and map keep individual detections, so a group in the gallery may count several times. Object names are suggestions.
+**Suggested areas.** Where false alarms keep coming back through the night, as from moving branches, the report suggests areas to leave out. **Draw…** shows those of the newest report on this folder as dashed amber boxes, and **Review suggested areas…** at the end of a run opens the same window. Each box says how many findings it would remove, and names the clear trails it would hide.
 
-Each event card shows the frame before, the selected exposure and the frame after. A track shows one of its clearest pieces. You can inspect every exposure using the links below it. The pictures are free of marks, so the event itself can be seen: move the mouse over a picture to outline it, or set **Outlines** in the bar at the top to **Always**. **Detected pixels** shows the shape in red on the selected cutout and in the zoomable frame. Choose **On mouse-over**, **Always** or **Off** independently of outlines. The red pixels come from the smoothed image after subtracting the sky background. Gaps between dots remain visible. With Auto-Tune the search starts at 6 σ and each category then uses its own threshold to decide which events to keep. **Open full-size viewable copy** opens the whole frame in a page of its own, with the same outlines on mouse-over, zoom, and buttons for the frame's events and for the previous and next frame with an event. **Previous event** and **Next event** step through the cards. Poor-condition events, the screening results, suggested exclusions, Auto-Tune and the run's settings are folded sections below, and long tables scroll in their own box. **Theme** and **Text** are shared with the detection reports.
+- Click a box, or **Leave out** in the list, to accept it. It turns red and can be resized like an area you drew.
+- **Accept all** takes them all, and **Ignore** puts one aside.
+- Nothing is left out until you choose **Save and use**. The Meteor Watch window then opens for another run. If you leave the review without new areas, you are back at the message at the end of the run, where you can still open the report.
 
-**Measured limits.** Meteor Watch has been tested on 1920 x 1280 JPEG frames and half-size Canon CR2 frames up to 2604 x 1738 pixels. The 2604 x 1738 test used 150 frames with sensitivity measurement off. Time and memory use on larger frames remain untested. The full 1,458-frame 1920 x 1280 night (Auto-Tune medium with sensitivity on) completed in 31-35 minutes; with the heap-retry admission it used all 3 clean blocks and peaked at 1342-1445 MB under `-Xmx1500m`, while under `-Xmx1200m` it used 2 of 3 clean blocks, peaked at 1046 MB and completed without running out of memory, noting in the report "Sensitivity measured with 2 of 3 clean blocks to fit the available heap (all 3 need about 0.90 GB; 1.25 GB free, 0.40 GB kept in reserve)." Without sensitivity it peaked at 996 MB under `-Xmx1200m`. Camera RAW has been validated with Canon CR2 and sample-checked with Nikon NEF and Canon CR3 (a few frames across camera models, including crop modes: metadata, sizes and Siril decoding; no full-night NEF or CR3 run yet). RAW header sizes are approximate: for CR3 the header half-size was about 12 x 10 pixels smaller than the decoded half-size frame, so exclusion sizes are checked exactly after decoding (the window only warns for RAW header mismatches). HEIC is not read (it could follow through Siril). A tracked mount is reported by the rate check ("star motion is ... what a fixed camera would show: tracked mount or wrong times") but is outside the supported fixed-camera path. Real satellite trains (several satellites on the same path seconds apart) are an open linking risk: the track linker's along-line tolerance can chain them into one long track. XISF inputs are not read by this command.
+A passing cloud gives no suggestion, and many nights have none.
+
+#### The report
+
+Start with **Night highlights**, the clearest trails of the night. **Blink** alternates a trail with the same patch of sky in the pictures before and after, and **Stop** returns to the trail. One crossing can have several event numbers; choose any of them to look at that piece. A strong trail can appear here even in poor conditions.
+
+**Overview** counts and lists every event, also the faint, broken or unusual ones that are not in the highlights. **Searched** says how much of the picture was open sky; trees, roofs and other things that stand still are left out. **Map of all events** shows where they were, with a button for each kind.
+
+Each event has a card with the picture before, the event and the picture after, its time and position, and what it matches. An event over several pictures is shown at one of its clearest pieces, with links to the others.
+
+- **Outlines.** The pictures carry no marks, so you can see the event itself. Move the mouse over a picture to outline it, or set **Outlines** at the top to **Always**.
+- **Detected pixels** shows the exact shape that was found, in red. The gaps between dots stay visible.
+- **Open full-size viewable copy** opens the whole picture with zoom, the same outlines, and buttons for the next and previous picture with an event.
+- **Previous event** and **Next event** step through the cards.
+
+Below the cards are sections you can unfold: **Poor-condition events**, the screening of the pictures, **Suggested exclusions**, Auto-Tune, and the settings of the run. **Theme** and **Text** work as in the detection reports. To share a report, copy its whole folder.
+
+#### How false alarms are kept apart
+
+- **Stars.** The stars move from picture to picture, and SpacePixels learns how, also through a fisheye or other wide lens. A short streak or a row of dots that matches stars in the neighbouring pictures is left out. For a longer trail it compares the light along the line: a real trail is new light, while a row of stars was there before.
+- **Doubtful findings.** When only part of the evidence points to stars, a branch or a roof, the finding stays in the report, under **Probably stars or foreground** at the end of its section.
+- **Poor conditions.** Findings from pictures with clouds, twilight, a bright sky or few stars go to **Poor-condition events**, with their own counts. When a cloud covers only part of a picture, only the findings that cross it go there.
+- **Things that stand still.** Trees, roofs and hot pixels are found from the night itself and left out.
+
+Clouds, branches and stars can still get through. Look at the pictures before you count a meteor.
+
+#### Camera RAW and FITS files
+
+**Camera RAW.** SpacePixels reads CR2, CR3, NEF, NRW, ARW, DNG, ORF, RW2, PEF, RAF and SRW files through [Siril](https://siril.org/) 1.4.0 or newer. Set the **Siril path** to its `siril-cli` program. Without it, RAW files are skipped, and the window says so. RAW files from Fujifilm X-Trans sensors are not supported.
+
+The converted frames are monochrome and half the width and height of the original. **Keep the converted frames** is on at the start, because Auto-Tune and Detect both need them. They are saved in a `prepared_<date>_<time>` folder inside the source folder, about 9 MB each for an 18-megapixel camera; the line under the Siril path gives the expected size. Later runs use them for every RAW file that has not changed, even without Siril. Delete that folder to free the space. The frames are 16-bit FITS files that Siril and other programs also open, but for full-size colour work convert the RAW files in Siril instead.
+
+**FITS.** Monochrome and RGB files are read directly at full size, without Siril, with 16-bit or 32-bit integers or 32-bit or 64-bit floating-point values. All pictures share one brightness scale. SpacePixels takes the time from the header, usually `DATE-OBS`, and the exposure from `EXPTIME` or `EXPOSURE`.
+
+#### Meteor Watch settings
+
+The first three are under **Auto-Tune** and **Camera RAW files** (the third only when the folder has such files); the others are under **More settings**. SpacePixels remembers them between runs, and shows **Custom: …** beside **More settings** when one differs from its usual value. **Reset to defaults** brings the usual values back, with the thresholds of the Auto-Tune profile in use. Every setting has a tooltip, and an ⓘ that explains it in full.
+
+| Setting | Default | What it does |
+|---|---|---|
+| **Apply after run** | Medium | The profile that is used when Auto-Tune has finished. |
+| **Measure detection sensitivity** | on | Puts artificial meteors, satellite tracks and flashes into clear pictures during Auto-Tune, and counts how many are found. Adds about 10 minutes. |
+| **Keep the converted frames** | on | For camera RAW files, see above. |
+| **Streaks**, **Streak tracks**, **Dotted trails** | on, 6 σ | Switches the kind on or off and sets its threshold. Lower finds fainter events and more noise. |
+| **Point flashes** | off, 15 σ | The same for point flashes. |
+| **Minimum streak length** | 15 px | Shorter streaks and streak tracks are not reported. |
+| **Dots in a dotted trail** | 3 | The fewest dots that make a trail. Under thin cloud or haze, stray dots line up by chance; asking for more dots removes most of those lines, and also aircraft trails with fewer dots. |
+| **Chance test for dots** | off | Leaves out dotted trails that the stray dots around them would make by chance. The more stray dots there are, the more dots a trail needs. Try it when a hazy night gives many false dotted trails. |
+| **Auto-Tune target** | 0 | False alarms per hour for point flashes, for the next Auto-Tune. 0 uses the target of each profile. |
+| **Most events in a frame** | 50 | A picture with more events than this reports none of them and is listed as having too many. It guards against broken pictures, such as one taken while the tripod was knocked. |
+
+#### Files
+
+| Where | File | What it holds |
+|---|---|---|
+| Source folder | `fixed_camera_auto_tune.json`, `fixed_camera_candidates.json.gz` | the results of the last Auto-Tune, and everything it found; without the second file, **Detect** searches again |
+| | `fixed_camera_excluded_areas.json` | the areas to leave out |
+| | `prepared_<date>_<time>` | the converted camera RAW frames |
+| | `transients_<date>_<time>` | a report, unless you chose an **Output folder** for them |
+| Report folder | `transient_report.html` | the report, with its pictures beside it |
+| | `transients.json` | the same findings and settings for other programs ([layout](CLI.md#transients)) |
+| | `suggested_excluded_areas.json` | the suggested areas |
+
+Every **Detect** makes a new report folder, and earlier reports stay as they are. Keep the original pictures: the report takes its pictures from them.
+
+#### Time, memory and limits
+
+- **Time.** 141 JPEG frames of 1920 × 1280 pixels took 101 seconds for Auto-Tune, without the sensitivity check, and 7 to 8 seconds for a report with 25 events. A 515-frame night of camera RAW files (2604 × 1738 pixels after conversion) took 27 minutes in all with the sensitivity check, of which 10 went into a report with 10,862 events. Both were measured on a computer with 32 processor cores.
+- **Memory.** SpacePixels checks the free memory first and asks before it goes on with too little. For 1920 × 1280 frames it wants 1.3 GB, or 1.0 GB without the sensitivity check, and more for larger pictures. The 515-frame night above used up to 4.2 GB. When memory is short, the sensitivity check uses less data or is left out, and the report says so.
+- **Picture size.** Complete runs were tested on pictures up to 4.5 megapixels (after conversion, for camera RAW). Larger ones are untested.
+- **Camera RAW.** Whole nights were tested with Canon CR2 files. Nikon NEF and Canon CR3 were tested with a few files only, and the other formats not at all.
+- **Satellite trains.** Several satellites following each other on the same path can be joined into one long track.
+
+The command line runs the same analysis with `spacepixels-cli transients <folder>`, and has a few more options, such as the offset of a camera clock that was not set to UTC. See [CLI.md](CLI.md#transients).
 
 ### Command line
 

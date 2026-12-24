@@ -5,6 +5,8 @@ SpacePixels analyzes aligned image sequences and produces an HTML report with tr
 
 Use the individual exposures before stacking. Rejection during stacking can suppress moving objects and brief events; SpacePixels helps you inspect those signals. Findings are candidates for review, not automatic confirmation of an object's identity or a new discovery.
 
+**Meteor Watch** is for a camera that stands still. Point it at a folder of overnight pictures from a tripod, such as those of a meteor shower, and it finds the meteors, satellites, aircraft and flashes in them.
+
 [Download releases](https://github.com/ppissias/SpacePixels/releases) · [Website](https://startales.eu/SpacePixels/) · [User manual](MANUAL.md) · [Release notes](RELEASE_NOTES.md)
 
 ## Start here
@@ -12,6 +14,7 @@ Use the individual exposures before stacking. Rejection during stacking can supp
 - [Installation and launch](#installation-and-launch)
 - [Features for Your Observing Session](#features-for-your-observing-session)
 - [How SpacePixels Works](#how-spacepixels-works) ([Typical GUI Workflow](#typical-gui-workflow))
+- [Meteor Watch](#meteor-watch-overnight-pictures-from-a-fixed-camera)
 - [Video tutorials](#video-tutorials)
 - [Screenshots and sample reports](#screenshots-and-sample-reports)
 - [Acknowledgements](#acknowledgements)
@@ -48,7 +51,7 @@ From frame preparation and GPU-assisted faint-mover searches to photometry, visu
 - **Other Nights, Orbits & Light Curves.** Link an object's observations across nights, fit preliminary heliocentric orbits with SpacePixels' built-in solver (or optional Find_Orb), and explore them in an interactive 3D orbit viewer with time animation and uncertainty clouds. Measure relative moving-object light curves with transparency correction, frame binning and CSV export. Compare observed motion with expected main-belt motion to guide follow-up.
 - **Variable-Star Photometry.** Measure stationary stars with differential ensemble photometry and review variable candidates with light curves, comparison stars, readiness checks, noise diagnostics and CSV exports. AAVSO VSX matching and Gaia, VizieR and SIMBAD links support follow-up. Requires at least 20 frames after quality control.
 - **Interactive Reports & Exports.** Review HTML reports with animated crops, adjustable playback, finding navigation, trajectory maps and an interactive Unclassified Transient Inspector. Share the complete report folder for offline review, or export GIFs, CSV/JSON data and a noise-weighted enhanced FITS stack. Dark/light themes and text-size controls aid reading.
-- **Meteor Watch.** Finds meteors, satellites, aircraft and flashes in a night of pictures from a camera on a fixed tripod. `spacepixels-cli transients <folder>`, or **Meteor Watch ▾ → Analyse frames…** in the window, analyses JPEG/PNG/TIFF sequences (and camera RAW through a configured Siril) without plate solving or a session: it learns star motion, foreground and hot pixels, can Auto-Tune thresholds from clean null blocks, measures detection sensitivity with synthetic injections (on by default; `--no-sensitivity` skips it), separates poor-condition events, then reports streaks, streak tracks, dotted trails and point flashes in a browser report and `transients.json` (see [CLI.md](CLI.md#transients) and the manual).
+- **Meteor Watch.** Find meteors, satellites, aircraft and flashes in a night of pictures from a camera on a fixed tripod. It reads JPEG, PNG, TIFF, FITS and, with Siril, camera RAW files, without alignment, plate solving or a session. Auto-Tune measures the false alarms of your own night, and a browser report shows every finding with the pictures before and after it. [How it works](#meteor-watch-overnight-pictures-from-a-fixed-camera)
 - **Visual Inspection & Mask Tools.** Blink frames with report and catalogue overlays, export a region as a GIF, preview detections or inspect unlinked transients manually. Explore the star mask, exclude unusable image areas, and adjust display stretch with histograms. A separate export writes stretched copies.
 - **Prepare Your Frames.** Import supported FITS or XISF sequences, decompress and convert them to unsigned 16-bit FITS, and create linear monochrome copies. Prepare Frames uses a separately installed Siril to calibrate, debayer and register private copies of your exposures, with input inspection and an optional reference stack.
 - **Command Line & Java API.** Run headless batch detection with optional Auto-Tune, choose the GPU policy, and control report size or export data only. Integrate preparation and detection through the supported Java API. An artificial-star injection utility supports testing and validation.
@@ -83,6 +86,17 @@ SpacePixels checks frame quality, builds a median star map to mask stationary so
 8. Open the HTML report and inspect candidates in their image sequences. Use the identification links or **Asteroids & Comets…** for measurements, light curves, preliminary orbits and MPC export.
 
 The [illustrated manual](MANUAL.md#3-workflow-find-moving-objects-in-a-session) explains each step and how to interpret the results. Local detection works without an online solver; catalogue downloads and online identification require internet access. For supported formats and detailed preparation rules, see [Input requirements](#input-requirements).
+
+### Meteor Watch: Overnight Pictures from a Fixed Camera
+
+Meteor Watch looks through a large number of pictures from a camera that did not move, such as a night of exposures during a meteor shower or from an all-sky camera. It is separate from the workflow above: the pictures need no calibration, alignment or plate solving, and they are only read, never changed.
+
+1. Open **Meteor Watch ▾ → Analyse frames…** and choose the folder with your pictures. Mark trees, roofs or lamps with **Draw…** to leave them out.
+2. Click **Run Auto-Tune**. It searches the whole night and shows what each of four profiles would report, and how much of that is probably noise.
+3. Click **Detect** to write the report. Trying another profile needs no new search.
+4. Open the report. **Night highlights** shows the clearest trails, and every event has the pictures before and after it.
+
+Streaks in one picture are often meteors, lines over several pictures satellites, and rows of dots aircraft. These are suggestions; you decide from the pictures. Complete runs were tested on pictures up to 4.5 megapixels. The [manual](MANUAL.md#meteor-watch) explains the settings, camera RAW files and limits.
 
 ## Video Tutorials
 
@@ -364,6 +378,8 @@ Prepare frames, configure astrometry, inspect your sequence and run detection fr
 
 ## Input requirements
 
+These rules are for detection in aligned exposures. [Meteor Watch](MANUAL.md#what-you-need) reads ordinary pictures from a fixed camera and has its own, shorter list.
+
 - Use individual, linear (unstretched), calibrated sub-exposures registered on the stars. Keep the zero-filled registration borders; do not crop every frame to the common overlap. Detection needs at least three usable frames after quality control; Auto-Tune needs at least four input frames. Variable-star photometry needs at least 20 frames after quality control and must pass additional readiness checks.
 - All frames in a sequence must share the same dimensions, filename extension (case-insensitive), bit depth, sample scaling, colour layout, compression state and exposure time, and either all frames have timestamps or none. Import refuses a mixed folder. When the exposure times differ (exposures within 2 %, with a minimum tolerance of 0.1 s, count as the same), the GUI offers to copy the largest set of frames with one exposure time into a subfolder and import that.
 - The GUI can import FITS directories (`.fit`, `.fits`, `.fts`). Directories containing XISF files and no native FITS files are converted to 16-bit monochrome FITS during import. Compressed `.fz` inputs are detected and can be decompressed into a new directory during import.
@@ -392,7 +408,7 @@ Archive distributions keep the generated application and tool launchers in `bin`
 
 ### Headless command line (`spacepixels-cli`)
 
-Use the native Windows `spacepixels-cli.exe`, the archive's `spacepixels-cli` launcher or the `spacepixelsCli` Gradle task. You can run detection directly on a single aligned folder with `detect --folder <dir>`, or initialize a workspace with `init <folder>` (for either a single session folder or a parent folder of sessions) to run `prepare`, `solve`, `detect`, `identify`, `stamps`, `board`, `link` and `export`. See [CLI.md](CLI.md) for the full subcommand reference.
+Use the native Windows `spacepixels-cli.exe`, the archive's `spacepixels-cli` launcher or the `spacepixelsCli` Gradle task. You can run detection directly on a single aligned folder with `detect --folder <dir>`, or initialize a workspace with `init <folder>` (for either a single session folder or a parent folder of sessions) to run `prepare`, `solve`, `detect`, `identify`, `stamps`, `board`, `link` and `export`. `transients <folder>` runs Meteor Watch on a folder of pictures from a fixed camera. See [CLI.md](CLI.md) for the full subcommand reference.
 
 From a Windows installation folder (single aligned folder, Auto-Tune `maximum` and HTML report by default):
 
