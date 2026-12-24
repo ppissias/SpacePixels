@@ -41,6 +41,7 @@ import java.util.prefs.Preferences;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 /** The fixed-camera dialog checks folders off the event thread and refuses stale results. */
@@ -408,6 +409,117 @@ public class FixedCameraTransientsDialogTest {
             assertEquals(drawn, probe.lastExcludeFile);
         } finally {
             if (drawing[0] != null) SwingUtilities.invokeAndWait(drawing[0]::dispose);
+            close(ref, prefs);
+        }
+    }
+
+    private static JTextField field(FixedCameraTransientsDialog dialog, String name) {
+        return (JTextField) findByName(dialog.getContentPane(), "fixedCamera." + name);
+    }
+
+    /** Enters a text and waits until the folder has been checked with it. */
+    private static void enter(FixedCameraTransientsDialog dialog, String name, String text) throws Exception {
+        onEdt(() -> {
+            field(dialog, name).setText(text);
+            return null;
+        });
+        waitUntil("the check after " + name + " " + text, () -> runEnabled(dialog));
+    }
+
+    /** A folder with one frame of this size, and one excluded area when {@code ownAreas}. */
+    private File night(String name, int width, int height, boolean ownAreas) throws Exception {
+        File folder = temporary.newFolder(name);
+        writeJpeg(new File(folder, "frame_1.jpg"), width, height);
+        if (ownAreas) {
+            TransientExcludedAreas.write(new File(folder, FixedCameraExclusionsDialog.FILE_NAME), width, height,
+                    List.of(new int[]{0, 0, 8, 8}));
+        }
+        return folder;
+    }
+
+    /** The areas saved with a folder come and go with it, whatever file an earlier version remembered. */
+    @Test
+    public void everySourceFolderHasItsOwnAreas() throws Exception {
+        File first = night("first_night", 32, 24, true), second = night("second_night", 64, 48, true);
+        File bare = night("bare_night", 32, 24, false);
+        File firstAreas = new File(first, FixedCameraExclusionsDialog.FILE_NAME);
+        File secondAreas = new File(second, FixedCameraExclusionsDialog.FILE_NAME);
+        Preferences prefs = testPreferences(second);
+        prefs.put("fixedCamera.exclude", firstAreas.getAbsolutePath());
+        ControlledProbe probe = new ControlledProbe();
+        FixedCameraTransientsDialog[] ref = new FixedCameraTransientsDialog[1];
+        FixedCameraExclusionsDialog[] drawing = new FixedCameraExclusionsDialog[1];
+        try {
+            SwingUtilities.invokeAndWait(() -> ref[0] = new FixedCameraTransientsDialog(null, null, null, null,
+                    prefs, probe));
+            FixedCameraTransientsDialog dialog = ref[0];
+            waitUntil("first check", () -> runEnabled(dialog));
+            assertEquals("not the other night's file", secondAreas.getAbsolutePath(), onEdt(() -> field(dialog, "exclude").getText()));
+            assertEquals("the areas are checked", secondAreas, probe.lastExcludeFile);
+
+            enter(dialog, "source", first.getAbsolutePath());
+            assertEquals(firstAreas.getAbsolutePath(), onEdt(() -> field(dialog, "exclude").getText()));
+            enter(dialog, "source", bare.getAbsolutePath());
+            assertEquals("same frame size, but no areas of its own", "", onEdt(() -> field(dialog, "exclude").getText()));
+            assertNull(probe.lastExcludeFile);
+
+            // Draw before the check of the new folder has begun: its own areas are shown, not those of the last one.
+            enter(dialog, "source", first.getAbsolutePath());
+            drawing[0] = onEdt(() -> {
+                field(dialog, "source").setText(second.getAbsolutePath());
+                return dialog.exclusionsDrawing();
+            });
+            waitUntil("the frame", () -> drawing[0].areas().width() == 64);
+            assertEquals(1, (int) onEdt(() -> drawing[0].areas().areas().size()));
+            assertFalse(onEdt(() -> drawing[0].note.isVisible()));
+            onEdt(() -> {
+                drawing[0].saveAndUse();
+                return null;
+            });
+            waitUntil("the check after drawing", () -> runEnabled(dialog));
+            assertEquals(secondAreas.getAbsolutePath(), onEdt(() -> field(dialog, "exclude").getText()));
+            assertEquals("remembered with its folder at once", second.getAbsolutePath(), prefs.get("fixedCamera.excludeSource", ""));
+        } finally {
+            if (drawing[0] != null) SwingUtilities.invokeAndWait(drawing[0]::dispose);
+            close(ref, prefs);
+        }
+    }
+
+    /** Another file is kept for the folder it was chosen for, and clearing the field leaves the whole frame searched. */
+    @Test
+    public void aFileChosenByHandCountsForItsFolderOnly() throws Exception {
+        File folder = night("chosen_night", 32, 24, true), other = night("other_night", 32, 24, false);
+        File file = new File(temporary.getRoot(), "reviewed.json");
+        TransientExcludedAreas.write(file, 32, 24, List.of(new int[]{4, 4, 6, 6}));
+        Preferences prefs = testPreferences(folder);
+        prefs.put("fixedCamera.exclude", file.getAbsolutePath());
+        prefs.put("fixedCamera.excludeSource", folder.getAbsolutePath());
+        FixedCameraTransientsDialog[] ref = new FixedCameraTransientsDialog[1];
+        try {
+            SwingUtilities.invokeAndWait(() -> ref[0] = new FixedCameraTransientsDialog(null, null, null, null,
+                    prefs, new ControlledProbe()));
+            FixedCameraTransientsDialog dialog = ref[0];
+            waitUntil("first check", () -> runEnabled(dialog));
+            assertEquals(file.getAbsolutePath(), onEdt(() -> field(dialog, "exclude").getText()));
+            enter(dialog, "exclude", "");
+            assertEquals("cleared by hand", "", onEdt(() -> field(dialog, "exclude").getText()));
+            enter(dialog, "exclude", file.getAbsolutePath());
+            enter(dialog, "source", other.getAbsolutePath());
+            assertEquals("", onEdt(() -> field(dialog, "exclude").getText()));
+
+            // Chosen before there is a folder, it is for the folder that comes.
+            onEdt(() -> {
+                field(dialog, "source").setText("");
+                return null;
+            });
+            waitUntil("the check without a folder", () -> checkText(dialog).contains("Choose an existing source folder"));
+            onEdt(() -> {
+                field(dialog, "exclude").setText(file.getAbsolutePath());
+                return null;
+            });
+            enter(dialog, "source", other.getAbsolutePath());
+            assertEquals(file.getAbsolutePath(), onEdt(() -> field(dialog, "exclude").getText()));
+        } finally {
             close(ref, prefs);
         }
     }

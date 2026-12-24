@@ -216,6 +216,23 @@ public class FixedCameraExclusionsDialogTest {
         assertEquals("the drawn area stays", 1, (int) onEdt(() -> dialog.areas().areas().size()));
     }
 
+    /** A file for other frames gives way to the areas saved with the folder, and saving them asks nothing. */
+    @Test
+    public void theFoldersOwnAreasAreShownWhenTheFileIsForOtherFrames() throws Exception {
+        File other = new File(temporary.getRoot(), "for-other-frames.json");
+        TransientExcludedAreas.write(other, 1000, 800, List.of(new int[]{0, 0, 50, 50}));
+        File own = new File(folder, FixedCameraExclusionsDialog.FILE_NAME);
+        TransientExcludedAreas.write(own, 400, 300, List.of(new int[]{5, 5, 20, 20}));
+        open(other);
+        assertEquals(List.of(new ExcludedArea(5, 5, 20, 20)), onEdt(() -> dialog.areas().areas()));
+        assertTrue(onEdt(() -> dialog.note.isVisible() && dialog.note.getText().contains("1000 × 800")));
+        drag(0.5, 0.5, 0.9, 0.9);
+        onEdt(() -> { dialog.save.doClick(); return null; });
+        assertEquals("nothing is replaced that was not shown", 0, questions);
+        assertEquals(List.of(own), chosen);
+        assertEquals(2, TransientExcludedAreas.read(own).rectangles.size());
+    }
+
     private static String area(int x, int y, int width, int height, String more) {
         return "{\"x\":" + x + ",\"y\":" + y + ",\"width\":" + width + ",\"height\":" + height + more + "}";
     }

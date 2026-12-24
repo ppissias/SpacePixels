@@ -95,7 +95,8 @@ final class FixedCameraTransientsDialog extends JDialog {
             "Excluded areas are not searched for events. <b>Draw\u2026</b> shows a frame of the source folder, on which"
             + " you drag rectangles over trees, roofs or lamps; they may overlap. Areas suggested by the newest report"
             + " are shown there as dashed boxes: click one to leave it out, or accept all of them. The areas are saved as "
-            + FixedCameraExclusionsDialog.FILE_NAME + " in the source folder, and drawing again goes on from them."
+            + FixedCameraExclusionsDialog.FILE_NAME + " in the source folder. They belong to that folder: choosing it again"
+            + " loads them, and another folder has its own."
             + "<br><br>The file holds rectangles {x, y, width, height} for the frame size; the report's"
             + " suggested_excluded_areas.json uses the same format and can be opened and changed the same way."
             + "<br><br>Suggested areas mark places where false alarms keep coming back. Nothing is searched in an area that"
@@ -258,8 +259,10 @@ final class FixedCameraTransientsDialog extends JDialog {
     private FixedCameraTransientsConfig.FolderFacts lastFacts;
     private int checkGeneration;
     private boolean awaitingFolderCheck;
-    /** Source folder text the current facts were probed for, so a new folder clears the largest-set choice. */
+    /** Source folder text the current facts were probed for, so a new folder clears the choices made for the last one. */
     private String probedSource = "";
+    /** The next folder check looks for the areas saved with the source folder and puts their file in the field. */
+    private boolean areasPending;
 
     private FixedCameraTransientsDialog(JFrame owner, MainApplicationPanel mainPanel,
                                         ApplicationSettings applicationSettings, ApplicationStorage storage) {
@@ -289,14 +292,13 @@ final class FixedCameraTransientsDialog extends JDialog {
         runButton.setName("fixedCamera.run");
         checkTimer = new Timer(300, e -> startFolderCheck());
         checkTimer.setRepeats(false);
-        DocumentListener changed = new DocumentListener() {
-            @Override public void insertUpdate(DocumentEvent e) { fieldsChanged(); }
-            @Override public void removeUpdate(DocumentEvent e) { fieldsChanged(); }
-            @Override public void changedUpdate(DocumentEvent e) { fieldsChanged(); }
-        };
-        sourceField.getDocument().addDocumentListener(changed);
-        excludeField.getDocument().addDocumentListener(changed);
-        sirilField.getDocument().addDocumentListener(changed);
+        onChange(sourceField, this::fieldsChanged);
+        onChange(sirilField, this::fieldsChanged);
+        onChange(excludeField, () -> {
+            // A file chosen or cleared by hand counts, not the one saved with the folder.
+            if (!loading) areasPending = false;
+            fieldsChanged();
+        });
         for (JCheckBox box : new JCheckBox[]{autoTuneBox, sensitivityBox, saveFramesBox, streaksBox, tracksBox,
                 dottedBox, pointsBox, chanceBox}) {
             box.addActionListener(e -> settingsChanged());
@@ -322,14 +324,34 @@ final class FixedCameraTransientsDialog extends JDialog {
         setLocationRelativeTo(owner);
     }
 
+    /** Calls the action after every change of the field's text. */
+    private static void onChange(JTextField field, Runnable action) {
+        field.getDocument().addDocumentListener(new DocumentListener() {
+            @Override public void insertUpdate(DocumentEvent e) { action.run(); }
+            @Override public void removeUpdate(DocumentEvent e) { action.run(); }
+            @Override public void changedUpdate(DocumentEvent e) { action.run(); }
+        });
+    }
+
     static void open(JFrame owner, MainApplicationPanel mainPanel, ApplicationSettings applicationSettings,
                      ApplicationStorage storage) {
+        open(owner, mainPanel, applicationSettings, storage, null);
+    }
+
+    /** Opens the window; after a finished run with the areas that run used, or with none when it used none. */
+    private static void open(JFrame owner, MainApplicationPanel mainPanel, ApplicationSettings applicationSettings,
+                             ApplicationStorage storage, FixedCameraTransientsConfig finished) {
         if (mainPanel != null && mainPanel.isUiLocked()) {
             JOptionPane.showMessageDialog(owner, "Wait until the current task has finished then try again.",
                     "Meteor Watch", JOptionPane.INFORMATION_MESSAGE);
             return;
         }
-        new FixedCameraTransientsDialog(owner, mainPanel, applicationSettings, storage).setVisible(true);
+        FixedCameraTransientsDialog dialog = new FixedCameraTransientsDialog(owner, mainPanel, applicationSettings, storage);
+        if (finished != null) {
+            dialog.showAreas(finished.excludeFile);
+            dialog.startFolderCheck();
+        }
+        dialog.setVisible(true);
     }
 
     static File latestReport() {
@@ -566,6 +588,7 @@ final class FixedCameraTransientsDialog extends JDialog {
 
     /** The window that draws excluded areas on the source folder's frames and puts their file in the field. */
     FixedCameraExclusionsDialog exclusionsDrawing() {
+        followSource();
         FixedCameraTransientsConfig config = currentConfig();
         File source = config.sourceFolder != null && config.sourceFolder.isDirectory() ? config.sourceFolder : null;
         return new FixedCameraExclusionsDialog(this, source, config.excludeFile, config.sirilPath,
@@ -574,6 +597,8 @@ final class FixedCameraTransientsDialog extends JDialog {
                     // The same file may hold other areas now, which the folder check has to read again.
                     if (path.equals(excludeField.getText())) fieldsChanged();
                     else excludeField.setText(path);
+                    // Now, as this window may be closed without Cancel or Run.
+                    rememberAreas();
                 }, TransientSuggestions.ofNewestReport(source, config.outputFolder));
     }
 
@@ -703,7 +728,7 @@ final class FixedCameraTransientsDialog extends JDialog {
     private void loadState() {
         sourceField.setText(prefs.get("fixedCamera.source", ""));
         outputField.setText(prefs.get("fixedCamera.output", ""));
-        excludeField.setText(prefs.get("fixedCamera.exclude", ""));
+        excludeField.setText(rememberedAreas(sourceField.getText()));
         savedSirilPath = applicationSettings == null ? "" : applicationSettings.getConfig().sirilExecutablePath;
         sirilField.setText(savedSirilPath == null ? "" : savedSirilPath);
         autoTuneBox.setSelected(prefs.getBoolean("fixedCamera.autoTune", true));
@@ -748,10 +773,28 @@ final class FixedCameraTransientsDialog extends JDialog {
         return Math.max(lowest, Math.min(highest, value));
     }
 
+    /**
+     * The exclusions file last used for this source folder, or blank when the last one was for another folder. The file
+     * saved with the folder is left to the folder check, which finds it when it still holds areas.
+     */
+    private String rememberedAreas(String source) {
+        String file = prefs.get("fixedCamera.exclude", "");
+        File folder = new File(source);
+        boolean own = new File(folder, FixedCameraExclusionsDialog.FILE_NAME).equals(new File(file));
+        return own || !folder.equals(new File(prefs.get("fixedCamera.excludeSource", ""))) ? "" : file;
+    }
+
+    /** Remembers the exclusions file together with the source folder it is for. */
+    private void rememberAreas() {
+        followSource();
+        prefs.put("fixedCamera.exclude", excludeField.getText().trim());
+        prefs.put("fixedCamera.excludeSource", sourceField.getText().trim());
+    }
+
     private void rememberState() {
         prefs.put("fixedCamera.source", sourceField.getText().trim());
         prefs.put("fixedCamera.output", outputField.getText().trim());
-        prefs.put("fixedCamera.exclude", excludeField.getText().trim());
+        rememberAreas();
         prefs.putBoolean("fixedCamera.saveCandidates", saveCandidatesBox.isSelected());
         prefs.putBoolean("fixedCamera.autoTune", priorSettings == null ? autoTuneBox.isSelected() : priorAutoTune);
         prefs.put("fixedCamera.level", levelBox.getSelectedItem() == null ? FixedCameraTransientsConfig.DEFAULT_LEVEL.name()
@@ -892,28 +935,52 @@ final class FixedCameraTransientsDialog extends JDialog {
         else if (largestSetPanel.getParent() != null) largestSetPanel.getParent().revalidate();
     }
 
+    /** Drops the choices made for the last source folder when another one was entered; its own areas are looked for. */
+    private void followSource() {
+        String source = sourceField.getText().trim();
+        if (source.equals(probedSource)) return;
+        // A file chosen while no folder was entered is meant for this one.
+        boolean keepAreas = probedSource.isEmpty() && hasText(excludeField);
+        probedSource = source;
+        useLargestSetBox.setSelected(false);
+        if (keepAreas) return;
+        showAreas(null);
+        areasPending = true;
+    }
+
+    /** Puts an exclusions file in the field, or none for null, without starting a folder check. */
+    private void showAreas(File file) {
+        boolean before = loading;
+        loading = true;
+        excludeField.setText(file == null ? "" : file.getAbsolutePath());
+        loading = before;
+        areasPending = false;
+    }
+
     /** Starts a background folder check; settings changes reuse its result. */
     private void startFolderCheck() {
         checkTimer.stop();
         if (folderWorker != null && !folderWorker.isDone()) folderWorker.cancel(false);
         final int generation = ++checkGeneration;
-        String sourceKey = sourceField.getText().trim();
-        if (!sourceKey.equals(probedSource)) {
-            probedSource = sourceKey;
-            useLargestSetBox.setSelected(false);
-        }
+        followSource();
+        final boolean findAreas = areasPending;
         final FixedCameraTransientsConfig snapshot = currentConfig();
         awaitingFolderCheck = true;
         lastFacts = null;
         showCheckingState();
         folderWorker = new SwingWorker<FixedCameraTransientsConfig.FolderFacts, Void>() {
             @Override protected FixedCameraTransientsConfig.FolderFacts doInBackground() {
+                FixedCameraTransientsConfig config = findAreas
+                        ? snapshot.withExcludeFile(FixedCameraTransientsConfig.ownAreas(snapshot.sourceFolder)) : snapshot;
+                FixedCameraTransientsConfig.FolderFacts facts;
                 try {
-                    return folderProbe.apply(snapshot);
+                    facts = folderProbe.apply(config);
                 } catch (RuntimeException failure) {
-                    return FixedCameraTransientsConfig.failed("Could not check the source folder: "
+                    facts = FixedCameraTransientsConfig.failed("Could not check the source folder: "
                             + (failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage()));
                 }
+                facts.excludeFile = config.excludeFile;
+                return facts;
             }
 
             @Override protected void done() {
@@ -921,6 +988,7 @@ final class FixedCameraTransientsDialog extends JDialog {
                 FixedCameraTransientsConfig.FolderFacts facts;
                 try {
                     facts = get();
+                    if (findAreas) showAreas(facts.excludeFile);
                 } catch (java.util.concurrent.CancellationException cancelled) {
                     return;
                 } catch (Exception failure) {
@@ -1144,7 +1212,7 @@ final class FixedCameraTransientsDialog extends JDialog {
                 if (choice == 0) openReport(r.reportFile, mainPanel);
                 if (answer.equals(REVIEW_AREAS)) reviewSuggestions(config, suggestions);
                 if (answer.startsWith("Try")) SwingUtilities.invokeLater(() ->
-                        open(mainPanel.getWindowFrame(), mainPanel, applicationSettings, storage));
+                        open(mainPanel.getWindowFrame(), mainPanel, applicationSettings, storage, config));
             } else if (outcome instanceof JobOutcome.Cancelled<?>) {
                 FixedCameraOutputCleanup.removeCreatedFolder(config.sourceFolder, chosenParent, createdDir);
                 JOptionPane.showMessageDialog(mainPanel, "Run cancelled. No report was written.",
@@ -1183,7 +1251,7 @@ final class FixedCameraTransientsDialog extends JDialog {
             dialog.loading = true;
             dialog.sourceField.setText(config.sourceFolder == null ? "" : config.sourceFolder.getAbsolutePath());
             dialog.outputField.setText(config.outputFolder == null ? "" : config.outputFolder.getAbsolutePath());
-            dialog.excludeField.setText(config.excludeFile == null ? "" : config.excludeFile.getAbsolutePath());
+            dialog.showAreas(config.excludeFile);
             dialog.sirilField.setText(config.sirilPath);
             dialog.autoTuneBox.setSelected(config.autoTuneEnabled);
             if (config.autoTuneLevel != null) dialog.levelBox.setSelectedItem(config.autoTuneLevel);
@@ -1193,6 +1261,7 @@ final class FixedCameraTransientsDialog extends JDialog {
             dialog.useLargestSetBox.setSelected(config.useLargestSet);
             dialog.probedSource = dialog.sourceField.getText().trim();
             dialog.loading = false;
+            dialog.rememberAreas();
             dialog.startFolderCheck();
             dialog.updateCustomSummary();
             dialog.updateEnabled();

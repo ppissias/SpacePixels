@@ -92,8 +92,17 @@ class FixedCameraExclusionsDialog extends JDialog {
 
     /** The areas in the size of the frames; empty with size 0 x 0 until the first picture is shown. */
     private ExcludedAreas areas = ExcludedAreas.none(0, 0);
-    /** Areas read from a file, taken over when the first picture has their size; null when there are none. */
-    private TransientExcludedAreas waiting;
+    /** A file with areas; those of the first one for the size of the first picture are taken over. */
+    private record Loaded(File file, TransientExcludedAreas areas) {
+        /** A file may leave its size out; its areas are then for these frames. */
+        boolean fits(int width, int height) {
+            return (areas.width == 0 || areas.width == width) && (areas.height == 0 || areas.height == height);
+        }
+    }
+
+    private final List<Loaded> waiting = new ArrayList<>();
+    /** Why a file's areas are not shown, or null. */
+    private String areasProblem;
     private File loadedFrom;
     private boolean changed;
 
@@ -127,7 +136,8 @@ class FixedCameraExclusionsDialog extends JDialog {
     /**
      * @param owner the fixed-camera window
      * @param source the source folder, or null when none is chosen yet: an image is then opened by hand
-     * @param current the exclusions file in use, whose areas are shown for editing, or null
+     * @param current the exclusions file in use, whose areas are shown for editing; for null, or when its areas are for
+     *                frames of another size, those saved in the source folder are shown
      * @param sirilPath the Siril executable that decodes camera RAW frames, or blank
      * @param chosen receives the saved file, or null when no area is left
      * @param suggestions the areas a report suggests, offered on the picture, or null
@@ -319,15 +329,19 @@ class FixedCameraExclusionsDialog extends JDialog {
                 area.y(), area.y() + area.height() - 1);
     }
 
-    /** Reads the areas in use, or an earlier drawing for the folder, to go on from. */
+    /** Reads the areas in use and an earlier drawing for the folder, to go on from the first that fits the frames. */
     private void readAreas(File current) {
-        File file = current != null && current.isFile() ? current : folder == null ? null : new File(folder, FILE_NAME);
-        if (file == null || !file.isFile()) return;
-        try {
-            waiting = TransientExcludedAreas.read(file);
-            loadedFrom = file;
-        } catch (IOException | IllegalArgumentException unreadable) {
-            showNote("The areas of " + file.getName() + " could not be read: " + unreadable.getMessage());
+        File own = folder == null ? null : new File(folder, FILE_NAME);
+        for (File file : new File[]{current, own}) {
+            if (file == null || !file.isFile() || file == own && own.equals(current)) continue;
+            try {
+                waiting.add(new Loaded(file, TransientExcludedAreas.read(file)));
+            } catch (IOException | IllegalArgumentException unreadable) {
+                if (areasProblem == null) {
+                    areasProblem = "The areas of " + file.getName() + " could not be read: " + unreadable.getMessage();
+                    showNote(areasProblem);
+                }
+            }
         }
     }
 
@@ -436,16 +450,20 @@ class FixedCameraExclusionsDialog extends JDialog {
     private void takeWaitingAreas(int width, int height) {
         areas = ExcludedAreas.none(width, height);
         takeSuggestions(width, height);
-        if (waiting == null) return;
-        // A file may leave its size out; its areas are then for these frames.
-        if ((waiting.width == 0 || waiting.width == width) && (waiting.height == 0 || waiting.height == height)) {
-            areas = new ExcludedAreas(width, height, ExcludedAreas.fromRectangles(waiting.rectangles));
-        } else {
-            showNote("The areas of " + loadedFrom.getName() + " are for " + waiting.width + " × " + waiting.height
-                    + " px frames, so they are not shown on these frames of " + width + " × " + height + " px.");
-            loadedFrom = null;
+        for (Loaded loaded : waiting) {
+            if (loaded.fits(width, height)) {
+                areas = new ExcludedAreas(width, height, ExcludedAreas.fromRectangles(loaded.areas.rectangles));
+                loadedFrom = loaded.file;
+                break;
+            }
+            if (areasProblem == null) {
+                areasProblem = "The areas of " + loaded.file.getName() + " are for " + loaded.areas.width + " × "
+                        + loaded.areas.height + " px frames, so they are not shown on these frames of " + width + " × "
+                        + height + " px.";
+            }
         }
-        waiting = null;
+        waiting.clear();
+        if (areasProblem != null) showNote(areasProblem);
     }
 
     private void change(ExcludedAreas now) {
@@ -511,7 +529,7 @@ class FixedCameraExclusionsDialog extends JDialog {
             return;
         }
         if (target == null) target = askTarget(null);
-        else if (!own && target.exists() && !confirmReplace(target)) target = askTarget(folder);
+        else if (!own && FixedCameraTransientsConfig.ownAreas(folder) != null && !confirmReplace(target)) target = askTarget(folder);
         while (target != null && !write(target)) target = askTarget(folder);
         if (target != null) finish(target);
     }

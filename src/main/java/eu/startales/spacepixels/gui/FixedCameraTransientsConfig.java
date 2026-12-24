@@ -52,6 +52,8 @@ final class FixedCameraTransientsConfig {
         /** Error when the folder has no readable standard image frames, shown after a mixed-set refusal. */
         String noReadableError;
         FixedCameraStore.Inspection calibration = new FixedCameraStore.Inspection(null, null, false);
+        /** The exclusions file that was checked, or null. */
+        File excludeFile;
         String excludeError;
         int excludeWidth;
         int excludeHeight;
@@ -136,6 +138,23 @@ final class FixedCameraTransientsConfig {
     FixedCameraTransientsConfig withExcludeFile(File file) {
         return new FixedCameraTransientsConfig(sourceFolder, outputFolder, file, sirilPath, settings, autoTuneEnabled,
                 autoTuneLevel, autoTunePointTarget, measureSensitivity, useLargestSet, saveConvertedFrames);
+    }
+
+    /**
+     * The areas saved with a source folder, which belong to its frames only. Reads that file.
+     *
+     * @param sourceFolder source frame folder, or null
+     * @return the file the drawing window saved there, or null when there is none or it holds no area; a file that
+     *         cannot be read is returned too, for the folder check to say so
+     */
+    static File ownAreas(File sourceFolder) {
+        File file = sourceFolder == null ? null : new File(sourceFolder, FixedCameraExclusionsDialog.FILE_NAME);
+        if (file == null || !file.isFile()) return null;
+        try {
+            return TransientExcludedAreas.read(file).rectangles.isEmpty() ? null : file;
+        } catch (IOException | RuntimeException unreadable) {
+            return file;
+        }
     }
 
     /** Names of files with camera RAW extensions directly in the folder. */

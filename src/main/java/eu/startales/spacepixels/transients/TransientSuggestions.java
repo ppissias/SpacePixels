@@ -11,12 +11,16 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.stream.JsonReader;
 
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * The areas a report suggests to leave out, with what each would have taken out of that report.
@@ -70,22 +74,50 @@ public record TransientSuggestions(File file, int width, int height, List<Area> 
     }
 
     /**
-     * The suggestions of the newest finished report in these folders. Only that report counts: an older one may have
-     * been made before some areas were left out.
+     * The suggestions of the newest finished report on a source folder's frames. Only that report counts: an older one
+     * may have been made before some areas were left out. Reports on other frames in the same output folder are skipped.
      *
-     * @param folders folders that hold {@code transients_<date>_<time>} report folders; null entries are skipped
+     * @param source the folder of the frames, or null when none is chosen: no report is then known to be about them
+     * @param output another folder that {@code transients_<date>_<time>} report folders are made in, or null
      * @return the newest report's suggestions, or null when it has none
      */
-    public static TransientSuggestions ofNewestReport(File... folders) {
-        File newest = null;
-        for (File folder : folders) {
-            File[] reports = folder == null ? null : folder.listFiles(f -> f.isDirectory()
-                    && f.getName().startsWith("transients_") && new File(f, TransientReportWriter.SUGGESTED_EXCLUSIONS_FILE).isFile());
-            if (reports == null) continue;
-            for (File report : reports) {
-                if (newest == null || report.getName().compareTo(newest.getName()) > 0) newest = report;
-            }
+    public static TransientSuggestions ofNewestReport(File source, File output) {
+        if (source == null) return null;
+        File frames = source.getAbsoluteFile();
+        List<File> reports = new ArrayList<>();
+        for (File folder : output == null ? Set.of(frames) : new LinkedHashSet<>(List.of(frames, output.getAbsoluteFile()))) {
+            File[] found = folder.listFiles(f -> f.isDirectory() && f.getName().startsWith("transients_")
+                    && new File(f, TransientReportWriter.SUGGESTED_EXCLUSIONS_FILE).isFile());
+            if (found != null) reports.addAll(List.of(found));
         }
-        return newest == null ? null : read(new File(newest, TransientReportWriter.SUGGESTED_EXCLUSIONS_FILE));
+        reports.sort(Comparator.comparing(File::getName).reversed());
+        for (File report : reports) {
+            if (isAbout(report, frames)) return read(new File(report, TransientReportWriter.SUGGESTED_EXCLUSIONS_FILE));
+        }
+        return null;
+    }
+
+    /**
+     * Whether a report was made from the frames of this folder. A report that was made beside its frames still belongs
+     * to them after the folder was moved or copied.
+     */
+    private static boolean isAbout(File report, File source) {
+        boolean beside = source.equals(report.getParentFile());
+        File frames = null, output = null;
+        // Both stand near the start of the file, which is long.
+        try (JsonReader json = new JsonReader(Files.newBufferedReader(new File(report, TransientsService.JSON_FILE).toPath()))) {
+            json.beginObject();
+            while ((frames == null || output == null) && json.hasNext()) {
+                switch (json.nextName()) {
+                    case "folder" -> frames = new File(json.nextString());
+                    case "outputFolder" -> output = new File(json.nextString());
+                    default -> json.skipValue();
+                }
+            }
+        } catch (IOException | RuntimeException unreadable) {
+            return beside;
+        }
+        return source.equals(frames) || beside && (output == null || output.getParentFile() == null
+                || output.getParentFile().equals(frames));
     }
 }
