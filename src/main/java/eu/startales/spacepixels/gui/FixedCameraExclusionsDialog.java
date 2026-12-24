@@ -567,6 +567,11 @@ class FixedCameraExclusionsDialog extends JDialog {
         return null;
     }
 
+    /** Whether an area was accepted, drawn, resized or removed in this window. */
+    final boolean areasChanged() {
+        return changed;
+    }
+
     /** Closes without saving, after asking when areas were changed. */
     private void cancelDrawing() {
         if (changed && JOptionPane.showConfirmDialog(this, "Close without saving the changed areas?", TITLE,

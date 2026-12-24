@@ -10,6 +10,7 @@ package eu.startales.spacepixels.gui;
 import eu.startales.spacepixels.transients.FixedCameraStore;
 import eu.startales.spacepixels.transients.TransientExcludedAreas;
 import eu.startales.spacepixels.transients.TransientRequest;
+import eu.startales.spacepixels.transients.TransientSuggestions;
 import eu.startales.spacepixels.transients.TransientsService;
 import io.github.ppissias.jtransient.engine.AutoTuneProfile;
 import org.junit.Rule;
@@ -919,6 +920,73 @@ public class FixedCameraTransientsDialogTest {
                 });
                 assertEquals("the user's own stay remembered", "6.5", prefs.get("fixedCamera.streakSigma", ""));
             }
+        } finally {
+            close(ref, prefs);
+        }
+    }
+
+    /**
+     * Leaving the review of the suggested areas without new ones brings back the message at the end of the run, with its
+     * report. Only new areas open the window for another run.
+     */
+    @Test
+    public void theMessageAfterARunComesBackWhenTheReviewChangesNothing() throws Exception {
+        File frames = night("reviewed_night", 240, 160, false), report = temporary.newFolder("report");
+        File file = new File(report, "suggested_excluded_areas.json");
+        java.nio.file.Files.writeString(file.toPath(), "{\"width\":240,\"height\":160,\"areas\":["
+                + "{\"x\":10,\"y\":10,\"width\":40,\"height\":30,\"findings\":[\"E1\"],\"clearTrails\":[]}]}");
+        Preferences prefs = testPreferences(frames);
+        var config = new FixedCameraTransientsConfig(frames, null, null, "", null, true, AutoTuneProfile.MEDIUM, null, false);
+        var run = new FixedCameraTransientsDialog.Finished(new FixedCameraTransientsDialog.Choices(config, false, null, false),
+                "Analysis finished", new File(report, "transient_report.html"), TransientSuggestions.read(file));
+
+        // What is done in the review each time the message offers it; the message is closed after the last.
+        var steps = new java.util.ArrayDeque<String>(List.of("Cancel", "Ignore", "Accept"));
+        List<String> log = new java.util.concurrent.CopyOnWriteArrayList<>();
+        List<FixedCameraTransientsDialog.Choices> again = new java.util.concurrent.CopyOnWriteArrayList<>();
+        FixedCameraTransientsDialog[] ref = new FixedCameraTransientsDialog[1];
+        try {
+            SwingUtilities.invokeAndWait(() -> ref[0] = new FixedCameraTransientsDialog(null, null, null, null, prefs,
+                    new ControlledProbe()) {
+                @Override String ask(String message, List<String> options) {
+                    log.add("message");
+                    assertTrue("the report can still be opened", options.contains("Open report"));
+                    return steps.isEmpty() ? "Close" : "Review suggested areas\u2026";
+                }
+
+                @Override void showReview(FixedCameraExclusionsDialog review) {
+                    String step = steps.poll();
+                    log.add(step);
+                    // Stands in for the modal window: waits for its picture, answers, and goes on when it is closed.
+                    var open = java.awt.Toolkit.getDefaultToolkit().getSystemEventQueue().createSecondaryLoop();
+                    var timer = new javax.swing.Timer(20, null);
+                    timer.addActionListener(e -> {
+                        if (!review.offersTitle.getText().endsWith("(1)")) return;
+                        timer.stop();
+                        if (step.equals("Cancel")) {
+                            review.cancel.doClick();
+                        } else {
+                            if (step.equals("Ignore")) findButton(review.getContentPane(), "Ignore").doClick();
+                            else review.acceptAll.doClick();
+                            review.save.doClick();
+                        }
+                        open.exit();
+                    });
+                    timer.start();
+                    open.enter();
+                }
+
+                @Override void reopen(Choices choices) {
+                    log.add("window");
+                    again.add(choices);
+                }
+            });
+            SwingUtilities.invokeLater(() -> ref[0].showFinished(run));
+            waitUntil("the review with new areas", () -> !again.isEmpty());
+            assertEquals(List.of("message", "Cancel", "message", "Ignore", "message", "Accept", "window"), log);
+            File saved = again.get(0).config().excludeFile;
+            assertEquals(frames, saved.getParentFile());
+            assertEquals(1, TransientExcludedAreas.read(saved).rectangles.size());
         } finally {
             close(ref, prefs);
         }

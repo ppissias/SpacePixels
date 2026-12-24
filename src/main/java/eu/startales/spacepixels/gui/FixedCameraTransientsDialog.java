@@ -51,7 +51,7 @@ import java.util.prefs.Preferences;
  * again when they do not. The thresholds in the fields are always the ones Detect uses; those of a folder's Auto-Tune
  * are put there when the folder is chosen and never replace the user's own.
  */
-final class FixedCameraTransientsDialog extends JDialog {
+class FixedCameraTransientsDialog extends JDialog {
     private static final String PREF_LATEST_REPORT = "fixedCamera.latestReport";
     /** Measured peak heap of the full 2017 night with sensitivity on (peak 1295 MB under -Xmx1500m). */
     static final long NEEDED_SENSITIVITY_BYTES = 1295L * 1024L * 1024L;
@@ -1226,17 +1226,7 @@ final class FixedCameraTransientsDialog extends JDialog {
                 String message = "Analysis finished: " + r.inventory.frames.size() + " frames, " + main
                         + " main events (" + poor + " poor-condition)." + suggested
                         + "\n\nOpen the HTML report now?";
-                TransientSuggestions suggestions = TransientSuggestions.read(r.suggestedExclusionsFile);
-                List<String> options = new ArrayList<>(List.of("Open report"));
-                if (suggestions != null) options.add(REVIEW_AREAS);
-                options.add("Try other settings…");
-                options.add("Close");
-                int choice = JOptionPane.showOptionDialog(mainPanel, message, "Meteor Watch finished",
-                        JOptionPane.DEFAULT_OPTION, JOptionPane.INFORMATION_MESSAGE, null, options.toArray(), options.get(0));
-                String answer = choice < 0 ? "" : options.get(choice);
-                if (choice == 0) openReport(r.reportFile, mainPanel);
-                if (answer.equals(REVIEW_AREAS)) reviewSuggestions(choices, suggestions);
-                if (answer.startsWith("Try")) reopen(choices);
+                showFinished(new Finished(choices, message, r.reportFile, TransientSuggestions.read(r.suggestedExclusionsFile)));
                 return;
             }
             // Auto-Tune made no folder here: the service removes its own.
@@ -1261,14 +1251,55 @@ final class FixedCameraTransientsDialog extends JDialog {
         }
     }
 
-    /** Offers a finished run's suggested areas on a frame, and opens this window with the accepted ones for a new run. */
-    private void reviewSuggestions(Choices choices, TransientSuggestions suggestions) {
-        FixedCameraTransientsConfig config = choices.config;
-        SwingUtilities.invokeLater(() -> new FixedCameraExclusionsDialog(mainPanel.getWindowFrame(), config.sourceFolder,
-                config.excludeFile, config.sirilPath, file -> reopen(choices.withExcludeFile(file)), suggestions).setVisible(true));
+    /**
+     * What the message at the end of a run shows, without the run's events, which would stay in memory with it.
+     *
+     * @param suggestions the areas the report suggests, or null
+     */
+    record Finished(Choices choices, String message, File report, TransientSuggestions suggestions) { }
+
+    /** Says that the report is written and does what is chosen. */
+    void showFinished(Finished run) {
+        List<String> options = new ArrayList<>(List.of("Open report"));
+        if (run.suggestions != null) options.add(REVIEW_AREAS);
+        options.add("Try other settings…");
+        options.add("Close");
+        String answer = ask(run.message, options);
+        if (answer.equals("Open report")) openReport(run.report, mainPanel);
+        else if (answer.equals(REVIEW_AREAS)) SwingUtilities.invokeLater(() -> reviewSuggestions(run));
+        else if (answer.startsWith("Try")) reopen(run.choices);
     }
 
-    private void reopen(Choices choices) {
+    /** Shows the message at the end of a run and returns the button that was pressed; empty when it was closed. */
+    String ask(String message, List<String> options) {
+        int choice = JOptionPane.showOptionDialog(mainPanel, message, "Meteor Watch finished",
+                JOptionPane.DEFAULT_OPTION, JOptionPane.INFORMATION_MESSAGE, null, options.toArray(), options.get(0));
+        return choice < 0 ? "" : options.get(choice);
+    }
+
+    /**
+     * Offers a finished run's suggested areas on a frame. New areas open this window for another run with them; when the
+     * review leaves the areas as they were, the message at the end of the run comes back.
+     */
+    private void reviewSuggestions(Finished run) {
+        FixedCameraTransientsConfig config = run.choices.config;
+        List<File> saved = new ArrayList<>(1);
+        var review = new FixedCameraExclusionsDialog(mainPanel == null ? null : mainPanel.getWindowFrame(), config.sourceFolder,
+                config.excludeFile, config.sirilPath, saved::add, run.suggestions);
+        showReview(review);
+        boolean same = saved.isEmpty()
+                || !review.areasChanged() && java.util.Objects.equals(saved.get(0), config.excludeFile);
+        if (same) showFinished(run);
+        else reopen(run.choices.withExcludeFile(saved.get(0)));
+    }
+
+    /** Shows the review and returns when it is closed. */
+    void showReview(FixedCameraExclusionsDialog review) {
+        review.setVisible(true);
+    }
+
+    /** Opens the window again for another run. */
+    void reopen(Choices choices) {
         SwingUtilities.invokeLater(() -> open(mainPanel.getWindowFrame(), mainPanel, applicationSettings, storage, choices));
     }
 
