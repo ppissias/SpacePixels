@@ -6,6 +6,7 @@
 - [Unreleased](#unreleased)
   - [Meteor Watch](#meteor-watch)
   - [Window fix](#window-fix)
+  - [Faint-mover search fix](#faint-mover-search-fix)
   - [Asking your own AI agent](#asking-your-own-ai-agent)
   - [Checks before reporting to the MPC](#checks-before-reporting-to-the-mpc)
   - [Import and preparation fix](#import-and-preparation-fix)
@@ -108,6 +109,10 @@ Adds **Meteor Watch**, which finds meteors, satellites, aircraft and flashes in 
 ### Window fix
 
 - **Save to settings keeps its click.** In the trial settings of Preview and Blink, typing a number and clicking **Save to settings** straight away could lose the click, which then had to be repeated.
+
+### Faint-mover search fix
+
+- **The search keeps using the graphics card when memory is short.** On a large session with little memory to spare, the search for faint movers could move from the graphics card to the processor without a reason you could see, and differently from one run to the next. It then took longer or, at its time limit, covered less of the picture. SpacePixels now frees unused memory before it decides.
 
 ### Asking your own AI agent
 
