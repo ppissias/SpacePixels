@@ -3,7 +3,7 @@
 <!-- root-toc:start -->
 ## Contents
 
-- [Unreleased](#unreleased)
+- [2026.12-03](#202612-03)
   - [Meteor Watch](#meteor-watch)
   - [Window fix](#window-fix)
   - [Faint-mover search fix](#faint-mover-search-fix)
@@ -88,9 +88,9 @@
   - [Under the hood](#under-the-hood)
 <!-- root-toc:end -->
 
-## Unreleased
+## 2026.12-03
 
-Adds **Meteor Watch**, which finds meteors, satellites, aircraft and flashes in a night of pictures from a camera on a fixed tripod. You can also copy a prompt for your own AI agent about the open session, and nights recovered along an orbit are checked before you report them to the MPC. Detection engine: **JTransient 1.1.6** (not yet published to Maven Central; see Library versions).
+Adds **Meteor Watch**, which finds meteors, satellites, aircraft and flashes in a night of pictures from a camera on a fixed tripod. You can also copy a prompt for your own AI agent about the open session, and nights recovered along an orbit are checked before you report them to the MPC. Detection engine: **JTransient 1.1.6**.
 
 ### Meteor Watch
 
@@ -134,7 +134,7 @@ Adds **Meteor Watch**, which finds meteors, satellites, aircraft and flashes in 
 
 ### Library versions
 
-- **Libraries.** This release uses **JTransient 1.1.6**, which adds the `io.github.ppissias.jtransient.fixedcamera` package used by the fixed-camera mode (screening, detection, rolling window, star-shape and motion models, track linker; grid star selection, sky-only star widths in the motion fit and a lower bound on along-track offset in the linker). JTransient 1.1.6 contains the release-notes entry for the package but is not yet published to Maven Central or tagged; until it is published, build SpacePixels against the sibling JTransient checkout with the local-build flags.
+- **Libraries.** This release uses **JTransient 1.1.6**, whose new package `io.github.ppissias.jtransient.fixedcamera` does the detection work of Meteor Watch, and **JPlateSolve 1.0.4**, as before.
 
 ## 2026.12-02
 
