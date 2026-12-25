@@ -1,5 +1,6 @@
 package eu.startales.spacepixels.tools;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import eu.startales.spacepixels.api.DefaultSpacePixelsPipelineApi;
@@ -9,6 +10,14 @@ import eu.startales.spacepixels.api.SpacePixelsPipelineResult;
 import eu.startales.spacepixels.config.SpacePixelsDetectionProfileIO;
 import eu.startales.spacepixels.config.SpacePixelsDetectionProfile;
 import eu.startales.spacepixels.fits.FitsInput;
+import eu.startales.spacepixels.transients.FixedCameraStore;
+import eu.startales.spacepixels.transients.TransientRequest;
+import eu.startales.spacepixels.transients.TransientRunResult;
+import eu.startales.spacepixels.transients.TransientsService;
+import io.github.ppissias.jtransient.engine.AutoTuneProfile;
+import io.github.ppissias.jtransient.fixedcamera.CameraEvent;
+import io.github.ppissias.jtransient.fixedcamera.CameraEventKind;
+import io.github.ppissias.jtransient.fixedcamera.CameraSettings;
 import io.github.ppissias.jtransient.photometry.PhotometricReadiness;
 import io.github.ppissias.jtransient.photometry.VariabilityTier;
 import nom.tam.fits.Fits;
@@ -22,16 +31,20 @@ import org.junit.rules.TemporaryFolder;
 import javax.imageio.ImageIO;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.TreeMap;
+import java.util.regex.Pattern;
 
 import static org.junit.Assert.*;
 
 /**
  * Release smoke for Tier 1 of the local reference inventory, on scratch copies.
  * Outcomes use the distributed detection profile. Photometry is enabled for the globular cluster and the cropped
- * variable-star check. The two golden references are outside this task. The sessions are loaded by their folder names
- * in the inventory.
+ * variable-star check. Meteor Watch runs on a cloudy night from a camera that stood still, against labels made by eye.
+ * The two golden references are outside this task. The sessions are loaded by their folder names in the inventory.
  */
 public class SpacePixelsRealDataSmokeTest {
     @Rule public final TemporaryFolder temporary = new TemporaryFolder();
@@ -134,6 +147,122 @@ public class SpacePixelsRealDataSmokeTest {
             if (previousHome == null) System.clearProperty("user.home");
             else System.setProperty("user.home", previousHome);
         }
+    }
+
+    /**
+     * Meteor Watch on a cloudy night: Auto-Tune, then Detect from what it found, as the window's two buttons run them.
+     * Every meteor, satellite and plane labelled by eye must be in the main list, with few other findings beside them,
+     * and the satellites seen in five or more pictures must be joined into tracks, not left as separate streaks.
+     */
+    @Test public void meteorWatchAutoTuneThenDetect() throws Exception {
+        Path source = dataset("Perseids-2017-fixed-camera-JPEG-clouds");
+        Path copy = temporary.newFolder("meteor-watch").toPath();
+        try (var paths = Files.list(source.resolve("frames"))) {
+            for (Path image : paths.filter(path -> path.toString().toLowerCase(Locale.ROOT).endsWith(".jpg")).toList()) {
+                Files.copy(image, copy.resolve(image.getFileName()), StandardCopyOption.COPY_ATTRIBUTES);
+            }
+        }
+        var before = stamps(copy);
+        assertEquals("Meteor Watch source frame count", 141, before.size());
+
+        var settings = new CameraSettings();
+        settings.dotChanceTest = true;
+        var tuned = TransientsService.run(meteorWatch(copy, null, settings, AutoTuneProfile.MEDIUM, false)
+                .withStorage(TransientRequest.Storage.TUNE_ONLY), (java.util.function.Consumer<String>) null);
+        assertNull("Auto-Tune alone writes no report", tuned.outputFolder);
+        var inspection = FixedCameraStore.inspect(copy.toFile(), settings.excludedAreas);
+        assertNull("Saved Auto-Tune run", inspection.problem());
+        assertTrue("What Auto-Tune found is kept for Detect", inspection.hasCandidates());
+
+        var saved = inspection.saved();
+        FixedCameraStore.apply(settings, saved.result().chosenSigmas);
+        Path output = temporary.getRoot().toPath().resolve("meteor-watch-report");
+        var result = TransientsService.run(meteorWatch(copy, output, settings, AutoTuneProfile.MEDIUM, true)
+                .withStorage(new TransientRequest.Storage(false, true, true, saved.id())),
+                (java.util.function.Consumer<String>) null);
+
+        List<CameraEvent> others = new ArrayList<>(result.mainEvents());
+        JsonObject labels = JsonParser.parseString(Files.readString(source.resolve("expected.json"))).getAsJsonObject();
+        for (var element : labels.getAsJsonArray("objects")) {
+            JsonObject label = element.getAsJsonObject();
+            List<CameraEvent> found = result.mainEvents().stream().filter(event -> isLabelled(result, event, label)).toList();
+            assertFalse("Labelled " + label.get("type").getAsString() + " " + label.get("id").getAsString()
+                    + " is missing from the main list", found.isEmpty());
+            if (label.getAsJsonArray("files").size() >= 5) {
+                assertTrue("Labelled " + label.get("id").getAsString() + " is not joined into a track over several pictures",
+                        found.stream().anyMatch(event -> event.kind == CameraEventKind.STREAK_TRACK && event.frameIndices.length >= 3));
+            }
+            others.removeAll(found);
+        }
+        System.out.printf(Locale.ROOT, "Real-data smoke Meteor Watch: main=%d, poor conditions=%d, not labelled in the main list=%d, thresholds=%s%n",
+                result.mainEvents().size(), result.poorConditionEvents().size(), others.size(), saved.result().chosenSigmas);
+        assertTrue("Findings in the main list that match no label: " + others.size(), others.size() <= 10);
+        verifyMeteorWatchReport(result);
+        var after = stamps(copy);
+        assertEquals("The source pictures stay as they were", before, after);
+    }
+
+    /** The window's request: no sensitivity measurement, and for Detect the thresholds that Auto-Tune chose. */
+    private static TransientRequest meteorWatch(Path frames, Path output, CameraSettings settings, AutoTuneProfile level,
+                                                boolean ownThresholds) {
+        return new TransientRequest(frames.toFile(), output == null ? null : output.toFile(), null, false, null, false,
+                settings, level, null, ownThresholds, ownThresholds, ownThresholds, ownThresholds, null, false, false,
+                null, false);
+    }
+
+    /** Names, sizes and times of the pictures in a folder. */
+    private static TreeMap<String, String> stamps(Path folder) throws Exception {
+        var stamps = new TreeMap<String, String>();
+        try (var paths = Files.list(folder)) {
+            for (Path image : paths.filter(path -> path.toString().toLowerCase(Locale.ROOT).endsWith(".jpg")).toList()) {
+                stamps.put(image.getFileName().toString(), Files.size(image) + " " + Files.getLastModifiedTime(image));
+            }
+        }
+        return stamps;
+    }
+
+    /** An event is a labelled object when it shares a picture with it and lies along the labelled line, within 30 px. */
+    private static boolean isLabelled(TransientRunResult result, CameraEvent event, JsonObject label) {
+        var files = label.getAsJsonArray("files").asList().stream().map(file -> file.getAsString()).toList();
+        boolean shared = false;
+        for (int frame : event.frameIndices) shared |= files.contains(result.inventory.frames.get(frame).fileName);
+        if (!shared) return false;
+        JsonArray start = label.getAsJsonArray("start"), end = label.getAsJsonArray("end");
+        double startX = start.get(0).getAsDouble(), startY = start.get(1).getAsDouble();
+        double dx = end.get(0).getAsDouble() - startX, dy = end.get(1).getAsDouble() - startY, length = Math.hypot(dx, dy);
+        double from = Double.POSITIVE_INFINITY, to = Double.NEGATIVE_INFINITY;
+        for (double[] point : new double[][]{{event.x1, event.y1}, {event.x2, event.y2}}) {
+            double px = point[0] - startX, py = point[1] - startY;
+            if (Math.abs(px * dy - py * dx) / length > 30.0) return false;
+            double along = (px * dx + py * dy) / length;
+            from = Math.min(from, along);
+            to = Math.max(to, along);
+        }
+        return to >= -30.0 && from <= length + 30.0;
+    }
+
+    /** The report is complete, counts what the run found, and every file it links to exists and is readable. */
+    private static void verifyMeteorWatchReport(TransientRunResult result) throws Exception {
+        assertTrue("Complete Meteor Watch run", TransientsService.isComplete(result.jsonFile));
+        JsonObject data = JsonParser.parseString(Files.readString(result.jsonFile.toPath())).getAsJsonObject();
+        assertEquals(result.mainEvents().size(), data.getAsJsonObject("counts").get("total").getAsInt());
+        assertEquals(result.poorConditionEvents().size(),
+                data.getAsJsonObject("poorConditions").getAsJsonObject("counts").get("total").getAsInt());
+        assertFalse("Night highlights", data.getAsJsonArray("highlights").isEmpty());
+        String html = Files.readString(result.reportFile.toPath());
+        assertTrue(html.contains("Meteor Watch report"));
+        Path folder = result.outputFolder.toPath();
+        int pictures = 0;
+        var link = Pattern.compile("(?:href|src)=['\"]([^'\"#]+)").matcher(html);
+        while (link.find()) {
+            Path target = folder.resolve(link.group(1)).normalize();
+            assertTrue("Missing report file " + link.group(1), Files.isRegularFile(target));
+            if (link.group().startsWith("src") && link.group(1).matches(".*\\.(png|jpg)")) {
+                assertNotNull("Unreadable report picture " + link.group(1), ImageIO.read(target.toFile()));
+                pictures++;
+            }
+        }
+        assertTrue("Report pictures", pictures > 0);
     }
 
     /** Crops a 16-bit mono FITS frame while keeping timing and scaling keywords intact. */
