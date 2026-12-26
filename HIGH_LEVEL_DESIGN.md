@@ -466,7 +466,7 @@ Responsibilities:
 - preserve raw frame arrays needed by report export
 - create an effective config through `DetectionPipelineSupport`
 - call `JTransientEngine.runPipeline(...)`; when it keeps fewer than three frames, the engine stops after quality control and marks the result `tooFewFrames`, which the report presents as it is
-- hand the run's `DetectionOverlays` (tracks and variable-star candidates, no image buffers) to the caller as soon as the engine returns, before the report decision; Detect Moving Targets keeps them, iterative passes pass no receiver, and the API, which calls `runDetectionPipeline` and `ReportExporter.export` itself, does not ask for them
+- hand the run's `DetectionOverlays` (tracks and variable-star candidates, no image buffers) to the caller as soon as the engine returns, before the report decision; Detect Moving Targets keeps them, iterative passes pass no receiver, and the API does not ask for them
 - optionally run the UI detection-count safety prompt (`DetectionSafetyPrompt`, given a `DetectionSummary`) before report generation
 - export the standard report through `ReportExporter.export(ReportRequest)`
 
@@ -605,8 +605,9 @@ The engine receives unsigned-16-bit-equivalent pixels (`BZERO` 32768, `BSCALE` 1
 
 ```text
 DefaultSpacePixelsPipelineApi
--> DetectionInputPreparation.prepareInputDirectory(...)
--> FitsImportService(preparedDirectory, null).readFiles(), closed at once
+-> DetectionOperation.run(...), whose prepareFolder(...) calls
+   -> DetectionInputPreparation.prepareInputDirectory(...)
+   -> FitsImportService(preparedDirectory, null).readFiles(), closed at once
 ```
 
 `FAIL_IF_NOT_READY` keeps the original directory and requires detection-ready files.
@@ -616,12 +617,13 @@ DefaultSpacePixelsPipelineApi
 ### Standard Detection Flow
 
 ```text
-DetectionTask (GUI) / DefaultSpacePixelsPipelineApi (API, CLI)
--> StandardDetectionPipelineService.run(...), or runDetectionPipeline(...) then exportDetectionReport(...)
--> DetectionPipelineSupport.createEffectiveDetectionConfig(...)
--> JTransientEngine.runPipeline(...)
+DetectionTask (GUI) / DefaultSpacePixelsPipelineApi (API, CLI) / StandardDetectionPipelineService.run(...) (iterative passes)
+-> DetectionOperation.run(...): preparation and masks (folder input), quality warning, optional Auto-Tune
+-> StandardDetectionPipelineService.runDetectionPipeline(...)
+   -> DetectionPipelineSupport.createEffectiveDetectionConfig(...)
+   -> JTransientEngine.runPipeline(...)
 -> PipelineResult (PipelineExecutionData), DetectionOverlays to the caller
--> DetectionSafetyPrompt
+-> the report decision (DetectionSafetyPrompt in the GUI)
 -> ReportExporter
 ```
 
