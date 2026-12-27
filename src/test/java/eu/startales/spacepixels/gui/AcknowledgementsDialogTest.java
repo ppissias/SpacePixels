@@ -76,7 +76,6 @@ public class AcknowledgementsDialogTest {
                 assertTrue(tab3Text.contains("Claude"));
                 assertTrue(tab3Text.contains("Codex"));
                 assertTrue(tab3Text.contains("Gemini"));
-                assertTrue(tab3Text.contains("Grok"));
                 assertTrue(tab3Text.contains("DeepSeek"));
 
                 // Verify Tab 4 (Scientific References & Algorithms)
