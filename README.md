@@ -1,24 +1,128 @@
 # <img src="src/main/resources/eu/startales/spacepixels/gui/icons/spacepixels-128.png" alt="" width="40" height="40" /> SpacePixels
 
-### Find moving objects and brightness changes in your astrophotography exposures. 
-SpacePixels analyzes aligned image sequences and produces an HTML report with tracks, image crops, animations and optional variable-star light curves.
+### Find moving objects and brightness changes in your astrophotography exposures.
 
-Use the individual exposures before stacking. Rejection during stacking can suppress moving objects and brief events; SpacePixels helps you inspect those signals. Findings are candidates for review, not automatic confirmation of an object's identity or a new discovery.
+SpacePixels searches a night of exposures for everything that moved or changed, and shows it in a report you open in your browser.
 
-**Meteor Watch** is for a camera that stands still. Point it at a folder of overnight pictures from a tripod, such as those of a meteor shower, and it finds the meteors, satellites, aircraft and flashes in them.
+**[Download](https://github.com/ppissias/SpacePixels/releases)** · [Open a sample report](https://startales.eu/various_files/detections_20261107_141108/detection_report.html) · [Video tutorials](#video-tutorials) · [User manual](MANUAL.md) · [Website](https://startales.eu/SpacePixels/) · [Release notes](RELEASE_NOTES.md)
 
-[Download releases](https://github.com/ppissias/SpacePixels/releases) · [Website](https://startales.eu/SpacePixels/) · [User manual](MANUAL.md) · [Release notes](RELEASE_NOTES.md)
+## What It Finds
 
-## Start here
+<table>
+  <tr>
+    <td width="33%" valign="top">
+      <a href="docs/images/Bondia-moving_track_1_star_centric.gif">
+        <img src="docs/images/Bondia-moving_track_1_star_centric.gif" alt="Asteroid Bondia moving past the stars" width="260" />
+      </a>
+      <br />
+      <strong>Asteroids</strong><br />
+      Bondia, found in exposures taken in 2017.
+    </td>
+    <td width="33%" valign="top">
+      <a href="docs/images/aptrack_1_object_centric.gif">
+        <img src="docs/images/aptrack_1_object_centric.gif" alt="Comet Africano held at the centre while the stars move past" width="260" />
+      </a>
+      <br />
+      <strong>Comets</strong><br />
+      Africano in 2019, held at the centre while the stars move past.
+    </td>
+    <td width="33%" valign="top">
+      <a href="#meteor-watch-overnight-pictures-from-a-fixed-camera">
+        <img src="docs/images/meteor-watch-trail.gif" alt="A bright trail between the stars, gone in the next picture" width="260" />
+      </a>
+      <br />
+      <strong>Meteors (new: Meteor Watch)</strong><br />
+      A meteor candidate in one picture, gone in the next. From a camera on a tripod.
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" valign="top">
+      <a href="#which-satellite-made-this-trail">
+        <img src="docs/images/manual/report-satellite-trail.png" alt="A star field with a faint satellite trail crossing the middle" width="260" />
+      </a>
+      <br />
+      <strong>Satellite trails</strong><br />
+      A trail that SpacePixels compared with the predicted paths of satellites. Data: Klangwolke.
+    </td>
+    <td width="33%" valign="top">
+      <a href="docs/images/variable-star-detection.png">
+        <img src="docs/images/variable-star-detection.png" alt="Light curve and details of the variable star DK Per" width="260" />
+      </a>
+      <br />
+      <strong>Variable stars</strong><br />
+      DK Per, with its measured light curve.
+    </td>
+    <td width="33%" valign="top">
+      <a href="#interactive-3d-orbit-viewer">
+        <img src="docs/images/manual/ui-asteroids-orbit.png" alt="3D view of an asteroid orbit with the planets" width="260" />
+      </a>
+      <br />
+      <strong>Orbits</strong><br />
+      A preliminary asteroid orbit from one night, in the 3D viewer.
+    </td>
+  </tr>
+</table>
 
-- [Installation and launch](#installation-and-launch)
-- [Features for Your Observing Session](#features-for-your-observing-session)
-- [How SpacePixels Works](#how-spacepixels-works) ([Typical GUI Workflow](#typical-gui-workflow))
-- [Meteor Watch](#meteor-watch-overnight-pictures-from-a-fixed-camera)
-- [Video tutorials](#video-tutorials)
-- [Screenshots and sample reports](#screenshots-and-sample-reports)
-- [Acknowledgements](#acknowledgements)
+All pictures come from real sessions. Use the individual exposures, before stacking: rejection during stacking can suppress moving objects and brief events. Findings are candidates for review, not automatic confirmation of an object's identity or a new discovery.
 
+## Video Tutorials
+
+New to SpacePixels? Start with the basic workflow. The videos show the versions available when recorded; the [user manual](MANUAL.md) describes the current one.
+
+<table>
+  <tr>
+    <td width="50%" valign="top" align="center">
+      <a href="https://youtu.be/AwND7nSByDk" target="_blank" rel="noopener noreferrer">
+        <img src="docs/images/video-tutorial-basic-workflow-thumbnail.jpg" alt="Watch the SpacePixels basic workflow tutorial on YouTube" width="380" />
+      </a>
+      <br />
+      <a href="https://youtu.be/AwND7nSByDk" target="_blank" rel="noopener noreferrer"><strong>Basic workflow: moving objects and variable stars — watch on YouTube →</strong></a>
+    </td>
+    <td width="50%" valign="top" align="center">
+      <a href="https://youtu.be/cY2vQhim680" target="_blank" rel="noopener noreferrer">
+        <img src="docs/images/video-tutorial-siril-thumbnail.jpg" alt="Watch the SpacePixels tutorial on preparing data with Siril on YouTube" width="380" />
+      </a>
+      <br />
+      <a href="https://youtu.be/cY2vQhim680" target="_blank" rel="noopener noreferrer"><strong>Preparing your data with Siril — watch on YouTube →</strong></a>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top" align="center">
+      <a href="https://youtu.be/0dVAD4w90Oo" target="_blank" rel="noopener noreferrer">
+        <img src="docs/images/video-tutorial-asteroids-comets-thumbnail.jpg" alt="Watch the SpacePixels Asteroids and Comets screen tutorial on YouTube" width="380" />
+      </a>
+      <br />
+      <a href="https://youtu.be/0dVAD4w90Oo" target="_blank" rel="noopener noreferrer"><strong>The Asteroids &amp; Comets screen — watch on YouTube →</strong></a>
+    </td>
+    <td width="50%" valign="top" align="center">
+      <a href="https://youtu.be/LhA1izPFql0" target="_blank" rel="noopener noreferrer">
+        <img src="docs/images/video-tutorial-latest-thumbnail.jpg" alt="Watch the SpacePixels full tutorial (version 2026.10-02) on YouTube" width="380" />
+      </a>
+      <br />
+      <a href="https://youtu.be/LhA1izPFql0" target="_blank" rel="noopener noreferrer"><strong>Full tutorial (version 2026.10-02) — watch on YouTube →</strong></a>
+    </td>
+  </tr>
+</table>
+
+There is also an [earlier tutorial](https://youtu.be/7XBdYh0Wn7A?si=ymQmXHg92X651RmZ), and a [ScopeTrader article on SpacePixels (21 December 2026)](https://scopetrader.com/asteroid-detection-software-spacepixels/).
+
+## Sample Reports
+
+Open a full report in your browser, without installing anything. Finding counts and labels depend on the input data and settings.
+
+- [SpacePixels Report (Demonstrating digital tracking - 10 faint asteroids detected) - version 2026.11-01](https://startales.eu/various_files/detections_20261107_141108/detection_report.html) — HTML session report demonstrating digital tracking with 10 faint asteroids detected, known-asteroid comparisons, and diagnostics.
+
+<details>
+  <summary><strong>Reports from earlier versions</strong></summary>
+
+- [Sample SpacePixels session report (earlier version)](https://startales.eu/various_files/detections_20261015_144623/detection_report.html) — HTML session report with diagnostics and detection visualizations.
+- [SpacePixels session report (3 asteroids) (earlier version)](https://startales.eu/various_files/detections_20261004_131720/detection_report_public.html) — Complete detection analysis with diagnostics and visualizations.
+- [Sample SpacePixels report (Apophis) (earlier version)](https://startales.eu/various_files/detections_20260327_104057/detection_report.html) — Focused asteroid detection and tracking of Apophis.
+- [Sample SpacePixels report (earlier version)](https://startales.eu/various_files/detections_20260327_104830/detection_report.html) — Another example of a SpacePixels detection report.
+
+</details>
+
+Many thanks to Klangwolke, TheStarsabove and Austral Kiwi at Cloudynights, and to Duncan Warren for the Apophis raw images. Many thanks to [Kumar](https://github.com/chvvkumar) for providing many, very useful datasets! DECam data from the [NSF NOIRLab Astro Data Archive](https://astroarchive.noirlab.edu/) were also used to test and improve SpacePixels, and images from the all-sky camera of the [MMT Observatory](https://www.mmto.org/) to test and improve Meteor Watch.
 
 ## Installation and launch
 
@@ -34,6 +138,209 @@ Choose an application package under **Assets** at [SpacePixels Releases](https:/
 - Linux/macOS: `./StartSpacePixels`.
 
 The **Source code** ZIP/TAR links are source snapshots, not runnable application packages.
+
+## A Closer Look
+
+Examples from real sessions show how SpacePixels helps you find meteors in a night of pictures, inspect faint signals, understand your equipment and follow up moving objects. The [user manual](MANUAL.md) explains each of these tools. Select any image to view it at full size.
+
+### Meteor Watch: Overnight Pictures from a Fixed Camera
+
+Meteor Watch looks through a large number of pictures from a camera that did not move, such as a night of exposures during a meteor shower or from an all-sky camera. It is separate from the usual workflow: the pictures need no calibration, alignment or plate solving, and they are only read, never changed.
+
+<a href="docs/images/manual/meteor-watch-highlights.png">
+  <img src="docs/images/manual/meteor-watch-highlights.png" alt="Night highlights in a Meteor Watch report: six pictures of trails among the stars, each with its frame number and a Blink button" width="840" />
+</a>
+
+*The **Night highlights** of a real report, from 141 pictures taken in 40 minutes with a camera on a tripod during the Perseids of August 2017. The dots along the trail in frame 40 are the blinking lights of an aircraft; frame 91 shows a faint meteor candidate.*
+
+<a href="docs/images/manual/meteor-watch-event.png">
+  <img src="docs/images/manual/meteor-watch-event.png" alt="One event in the report: the sky before, the trail, the sky after, and the trail in the whole picture above the trees" width="840" />
+</a>
+
+*One event from another Perseid night, in August 2016: a meteor candidate, with the pictures before and after it, and its place in the whole picture.*
+
+1. Open **Meteor Watch ▾ → Analyse frames…** and choose the folder with your pictures. Mark trees, roofs or lamps with **Draw…** to leave them out.
+2. Click **Run Auto-Tune**. It searches the whole night and shows what each of four profiles would report, and how much of that is probably noise.
+3. Click **Detect** to write the report. Trying another profile needs no new search.
+4. Open the report. **Night highlights** shows the clearest trails, and every event has the pictures before and after it.
+
+Streaks in one picture are often meteors, lines over several pictures satellites, and rows of dots aircraft. These are suggestions; you decide from the pictures. Complete runs were tested on pictures up to 4.5 megapixels. The [manual](MANUAL.md#meteor-watch) explains the settings, camera RAW files and limits.
+
+### Finding Faint Movers with Digital Tracking
+
+*Experimental search · Confirmed asteroid*
+
+A moving object can be difficult to see in one exposure. Digital tracking, also called synthetic tracking or shift-and-stack, combines weak signals along trial motions so they can stand out together.
+
+This manual example compares a source exposure, a processed residual, the whole-session shift stack, and independent first/second half stacks. The candidate has since been confirmed as the asteroid **74326 (1998 UU37)**, predicted magnitude 18.5. The report still calls it a possible identification, because SpacePixels never confirms an identity by itself. [Read the faint-mover guide](MANUAL.md#faint-movers-experimental).
+
+<a href="docs/images/manual/report-faint-mover.png">
+  <img src="docs/images/manual/report-faint-mover.png" alt="Faint-mover report card showing source exposure, processed residual, whole-session shift stack, and first/second half stacks" width="760" />
+</a>
+
+### GPU Acceleration in One Measured Session
+
+The full faint-mover stage ran **8.8× faster** with OpenCL in this paired validation run. GPU acceleration handles the first search pass; preparation and refinement still use the CPU.
+
+| Compute backend | Faint-mover stage wall time | Relative speed |
+| --- | ---: | ---: |
+| Java CPU | 226.1 s | 1.0× |
+| OpenCL GPU | 25.7 s | **8.8× faster** |
+
+*M101 aligned sequence: 111 imported frames, 106 searched after quality control. AMD Ryzen 9 9955HX CPU and NVIDIA GeForce RTX 5060 Laptop GPU, Windows 11, SpacePixels 2026.11-04, 18 November 2026. Times show the full faint-mover stage wall time, excluding other detection stages and report generation. These are single-run measurements; gains vary with hardware and workload, and preparation can dominate on large sensors.*
+
+### Understand Your Night & Equipment
+
+Follow seeing, transparency and sky brightness through the session. Field maps reveal patterns in star size, shape and coma that can help investigate focus, tilt or optical spacing.
+
+<a href="docs/images/manual/report-night-equipment.png">
+  <img src="docs/images/manual/report-night-equipment.png" alt="Night and Equipment report with seeing, transparency and sky-brightness charts above maps of star size, shape and coma" width="840" />
+</a>
+
+*Measurements from a real session, with explanations below each chart. Optical patterns guide investigation and do not establish a unique diagnosis.*
+
+### From Detection to Asteroid Follow-up
+
+In **Asteroids & Comets**, check which known object you found, scan unmatched tracks against the MPC Isolated Tracklet File (ITF), and measure exact sky positions in each frame against Gaia DR3 stars, which is what the Minor Planet Center needs. Link observations across nights, fit preliminary orbits with SpacePixels' built-in solver (or optional Find_Orb), and prepare the ADES file you submit.
+
+<a href="docs/images/manual/ui-asteroids-comets.png">
+  <img src="docs/images/manual/ui-asteroids-comets.png" alt="Asteroids and Comets workspace showing object identifications, an object-centred image and measured positions" width="840" />
+</a>
+
+*Identify objects, review measured Gaia DR3 positions and prepare the ADES observations you will export.*
+
+### Interactive 3D Orbit Viewer
+
+**Compute orbit** fits a preliminary heliocentric orbit directly inside SpacePixels with no external download required (optional local **Find_Orb** is also supported) and opens an interactive 3D viewer. Rotate, zoom and animate the object and planets through time, inspect the short-arc **Uncertainty cloud**, and compare one night alone against linked multi-night observations. [Read the orbit guide](MANUAL.md#orbits-built-in-solver-and-optional-find_orb).
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/images/manual/ui-asteroids-orbit.png">
+        <img src="docs/images/manual/ui-asteroids-orbit.png" alt="Interactive 3D orbit viewer showing the preliminary single-night orbit of 2022 QJ95 with planets, Earth-object sightline, sample uncertainty cloud, orbital elements and animation bar" />
+      </a>
+      <br />
+      <em>Single night (4.3 h): preliminary 3D orbit of 2022 QJ95 with its uncertainty cloud. One night leaves the orbit wide open.</em>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/images/manual/ui-asteroids-orbit-2nights.png">
+        <img src="docs/images/manual/ui-asteroids-orbit-2nights.png" alt="Interactive 3D orbit viewer comparing the two-night linked orbit of 2320 Blarney in cyan against one night alone in dashed violet, with Jupiter, inner planets and orbital elements" />
+      </a>
+      <br />
+      <em>Two linked nights (3.1 days): revised orbit of 2320 Blarney (cyan) compared with one night alone (dashed violet).</em>
+    </td>
+  </tr>
+</table>
+
+<details>
+  <summary><strong>See a moving-object light curve</strong></summary>
+  <br />
+  <a href="docs/images/manual/ui-asteroids-lightcurve.png">
+    <img src="docs/images/manual/ui-asteroids-lightcurve.png" alt="Relative asteroid brightness over 75 frames with uncertainty bars and transparency correction from 27 comparison stars" width="680" />
+  </a>
+  <br />
+  <em>Measure relative brightness, compare frame bins and save the measurements as CSV. This example is not calibrated photometry or a rotation-period determination.</em>
+</details>
+
+### Which Satellite Made This Trail?
+
+A trail across several exposures may come from a satellite. On a streak track, **Compare track with satellites** asks SatChecker which satellites crossed the field during each exposure, then compares their predicted paths with the measured pieces of the trail. [Read how to identify objects](MANUAL.md#5-identifying-objects).
+
+<a href="docs/images/manual/report-satellite-trail.png">
+  <img src="docs/images/manual/report-satellite-trail.png" alt="A star field with a faint satellite trail crossing the middle" width="560" />
+</a>
+
+*The trail in one exposure of a real session (data: Klangwolke at Cloudynights).*
+
+<a href="docs/images/manual/report-satellite-overlay.png">
+  <img src="docs/images/manual/report-satellite-overlay.png" alt="Six coloured line segments, the predicted path of USA 65 during each exposure, with the measured trail pieces as dots lying on them" width="760" />
+</a>
+
+*The same track in the report. Lines: the predicted path of USA 65 during each exposure. Dots: the measured pieces of the trail. Each colour is one exposure; north and east are as in the frames.*
+
+| Satellite | Typical distance from the trail | Exposures covered | Direction difference | Speed, predicted / measured |
+| --- | ---: | ---: | ---: | ---: |
+| USA 65 (NORAD 20929) | 11.4″ (7.4 px) | 6 of 6 | 0.06° | 15.03 / 15.01 ″/s |
+| Next candidate: THORAD AGENA D DEB (NORAD 4143) | 121,810″ | 6 of 6 | 86.7° | 340.17 / 15.01 ″/s |
+
+USA 65 follows the trail through all six exposures, in the same direction and at the same speed. A close fit like this is an association to inspect, not a confirmed identity.
+
+### SpacePixels Main Interface
+
+Prepare frames, configure astrometry, inspect your sequence and run detection from one workspace. This manual example shows an imported monochrome sequence.
+
+<a href="docs/images/manual/ui-imported.png">
+  <img src="docs/images/manual/ui-imported.png" alt="SpacePixels main workspace with Prepare, Astrometry, Inspect and Detect groups above the imported-frame table" />
+</a>
+
+### More Detections
+
+<table>
+  <tr>
+    <td width="33%" valign="top">
+      <a href="docs/images/Prokne-moving_track_2_star_centric.gif">
+        <img src="docs/images/Prokne-moving_track_2_star_centric.gif" alt="Asteroid Prokne — Star-Centric View" width="260" />
+      </a>
+      <br />
+      <code>Asteroid</code><br />
+      <strong>Asteroid Prokne</strong><br />
+      <em>Star-Centric View</em><br />
+      Animated detection of Prokne moving against the star field (data credit: Klangwolke @ Cloudynights).
+    </td>
+    <td width="33%" valign="top">
+      <a href="docs/images/Sutoku-micro_drift_1_context.gif">
+        <img src="docs/images/Sutoku-micro_drift_1_context.gif" alt="Asteroid Sutoku — Context View" width="260" />
+      </a>
+      <br />
+      <code>Asteroid</code><br />
+      <strong>Asteroid Sutoku</strong><br />
+      <em>Context View</em><br />
+      Animated context view of Sutoku's slow local drift (data credit: Klangwolke @ Cloudynights).
+    </td>
+    <td width="33%" valign="top">
+      <a href="docs/images/variable-star-tsvsc1-tn-n213111103-25-82-2.png">
+        <img src="docs/images/variable-star-tsvsc1-tn-n213111103-25-82-2.png" alt="Variable Star TSVSC1 TN-N213111103-25-82-2 — W UMa-Type Eclipsing Binary" width="260" />
+      </a>
+      <br />
+      <code>Variable Star</code><br />
+      <strong>Variable Star TSVSC1 TN-N213111103-25-82-2</strong><br />
+      <em>W UMa-Type Eclipsing Binary</em><br />
+      High-confidence detection showing 0.61 mag variation over 299 minutes, with a light curve and a limited catalogue comparison.
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" valign="top">
+      <a href="docs/images/track_5_star_centric.gif">
+        <img src="docs/images/track_5_star_centric.gif" alt="Apophis Asteroid 2021 — Star-Centric View" width="260" />
+      </a>
+      <br />
+      <code>Asteroid</code><br />
+      <strong>Apophis Asteroid 2021</strong><br />
+      <em>Star-Centric View</em><br />
+      Apophis moving against the star field (raw images credit: Duncan Warren).
+    </td>
+    <td width="33%" valign="top">
+      <a href="docs/images/streak_track_3_star_centric.gif">
+        <img src="docs/images/streak_track_3_star_centric.gif" alt="Streak Track Detection — Star-Centric View" width="260" />
+      </a>
+      <br />
+      <code>Streak Track</code><br />
+      <strong>Streak Track Detection</strong><br />
+      <em>Star-Centric View</em><br />
+      Sample detection — streak track.
+    </td>
+    <td width="33%" valign="top">
+      <a href="docs/images/anomaly_17_context.gif">
+        <img src="docs/images/anomaly_17_context.gif" alt="Single-Frame Anomaly Candidate — Cause Unconfirmed" width="260" />
+      </a>
+      <br />
+      <code>Anomaly Candidate</code><br />
+      <strong>Single-Frame Anomaly Candidate</strong><br />
+      <em>Cause Unconfirmed</em><br />
+      A bright event in one exposure; its physical cause is not established (data credit: Cloudynights user TheStarsabove).
+    </td>
+  </tr>
+</table>
 
 ## Features for Your Observing Session
 
@@ -86,295 +393,6 @@ SpacePixels checks frame quality, builds a median star map to mask stationary so
 8. Open the HTML report and inspect candidates in their image sequences. Use the identification links or **Asteroids & Comets…** for measurements, light curves, preliminary orbits and MPC export.
 
 The [illustrated manual](MANUAL.md#3-workflow-find-moving-objects-in-a-session) explains each step and how to interpret the results. Local detection works without an online solver; catalogue downloads and online identification require internet access. For supported formats and detailed preparation rules, see [Input requirements](#input-requirements).
-
-### Meteor Watch: Overnight Pictures from a Fixed Camera
-
-Meteor Watch looks through a large number of pictures from a camera that did not move, such as a night of exposures during a meteor shower or from an all-sky camera. It is separate from the workflow above: the pictures need no calibration, alignment or plate solving, and they are only read, never changed.
-
-1. Open **Meteor Watch ▾ → Analyse frames…** and choose the folder with your pictures. Mark trees, roofs or lamps with **Draw…** to leave them out.
-2. Click **Run Auto-Tune**. It searches the whole night and shows what each of four profiles would report, and how much of that is probably noise.
-3. Click **Detect** to write the report. Trying another profile needs no new search.
-4. Open the report. **Night highlights** shows the clearest trails, and every event has the pictures before and after it.
-
-Streaks in one picture are often meteors, lines over several pictures satellites, and rows of dots aircraft. These are suggestions; you decide from the pictures. Complete runs were tested on pictures up to 4.5 megapixels. The [manual](MANUAL.md#meteor-watch) explains the settings, camera RAW files and limits.
-
-## Video Tutorials
-
-These videos show the versions available when recorded. Use the [user manual](MANUAL.md) and [release notes](RELEASE_NOTES.md) for current controls and installation instructions.
-
-<table>
-  <tr>
-    <td width="50%" valign="top" align="center">
-      <a href="https://youtu.be/AwND7nSByDk" target="_blank" rel="noopener noreferrer">
-        <img src="docs/images/video-tutorial-basic-workflow-thumbnail.jpg" alt="Watch the SpacePixels basic workflow tutorial on YouTube" width="380" />
-      </a>
-      <br />
-      <a href="https://youtu.be/AwND7nSByDk" target="_blank" rel="noopener noreferrer"><strong>Basic workflow: moving objects and variable stars — watch on YouTube →</strong></a>
-    </td>
-    <td width="50%" valign="top" align="center">
-      <a href="https://youtu.be/cY2vQhim680" target="_blank" rel="noopener noreferrer">
-        <img src="docs/images/video-tutorial-siril-thumbnail.jpg" alt="Watch the SpacePixels tutorial on preparing data with Siril on YouTube" width="380" />
-      </a>
-      <br />
-      <a href="https://youtu.be/cY2vQhim680" target="_blank" rel="noopener noreferrer"><strong>Preparing your data with Siril — watch on YouTube →</strong></a>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top" align="center">
-      <a href="https://youtu.be/0dVAD4w90Oo" target="_blank" rel="noopener noreferrer">
-        <img src="docs/images/video-tutorial-asteroids-comets-thumbnail.jpg" alt="Watch the SpacePixels Asteroids and Comets screen tutorial on YouTube" width="380" />
-      </a>
-      <br />
-      <a href="https://youtu.be/0dVAD4w90Oo" target="_blank" rel="noopener noreferrer"><strong>The Asteroids &amp; Comets screen — watch on YouTube →</strong></a>
-    </td>
-    <td width="50%" valign="top" align="center">
-      <a href="https://youtu.be/LhA1izPFql0" target="_blank" rel="noopener noreferrer">
-        <img src="docs/images/video-tutorial-latest-thumbnail.jpg" alt="Watch the SpacePixels full tutorial (version 2026.10-02) on YouTube" width="380" />
-      </a>
-      <br />
-      <a href="https://youtu.be/LhA1izPFql0" target="_blank" rel="noopener noreferrer"><strong>Full tutorial (version 2026.10-02) — watch on YouTube →</strong></a>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top" align="center">
-      <a href="https://youtu.be/7XBdYh0Wn7A?si=ymQmXHg92X651RmZ" target="_blank" rel="noopener noreferrer">
-        <img src="docs/images/video-tutorial-thumbnail.jpg" alt="Watch the earlier SpacePixels tutorial on YouTube" width="380" />
-      </a>
-      <br />
-      <a href="https://youtu.be/7XBdYh0Wn7A?si=ymQmXHg92X651RmZ" target="_blank" rel="noopener noreferrer"><strong>Earlier tutorial — watch on YouTube →</strong></a>
-    </td>
-  </tr>
-</table>
-
-**Articles**
-
-- [ScopeTrader article on SpacePixels (21 December 2026)](https://scopetrader.com/asteroid-detection-software-spacepixels/)
-
-## Screenshots and sample reports
-
-Explore full reports and animated detections from real sessions. Finding counts and labels depend on the input data and settings.
-
-Many thanks to Klangwolke, TheStarsabove and Austral Kiwi at Cloudynights, and to Duncan Warren for the Apophis raw images. Many thanks to [Kumar](https://github.com/chvvkumar) for providing many, very useful datasets! DECam data from the [NSF NOIRLab Astro Data Archive](https://astroarchive.noirlab.edu/) were also used to test and improve SpacePixels, and images from the all-sky camera of the [MMT Observatory](https://www.mmto.org/) to test and improve Meteor Watch.
-
-**Check out sample reports:**
-
-- [SpacePixels Report (Demonstrating digital tracking - 10 faint asteroids detected) - version 2026.11-01](https://startales.eu/various_files/detections_20261107_141108/detection_report.html) — HTML session report demonstrating digital tracking with 10 faint asteroids detected, known-asteroid comparisons, and diagnostics.
-- [Sample SpacePixels session report (earlier version)](https://startales.eu/various_files/detections_20261015_144623/detection_report.html) — HTML session report with diagnostics and detection visualizations.
-- [SpacePixels session report (3 asteroids) (earlier version)](https://startales.eu/various_files/detections_20261004_131720/detection_report_public.html) — Complete detection analysis with diagnostics and visualizations.
-- [Sample SpacePixels report (Apophis) (earlier version)](https://startales.eu/various_files/detections_20260327_104057/detection_report.html) — Focused asteroid detection and tracking of Apophis.
-- [Sample SpacePixels report (earlier version)](https://startales.eu/various_files/detections_20260327_104830/detection_report.html) — Another example of a SpacePixels detection report.
-
-### A Closer Look at the Newer Tools
-
-Examples from the [user manual](MANUAL.md) show how SpacePixels helps you inspect faint signals, understand your equipment and follow up moving objects. Select any image to view it at full size.
-
-#### Finding Faint Movers with Digital Tracking
-
-*Experimental search · Confirmed asteroid*
-
-A moving object can be difficult to see in one exposure. Digital tracking, also called synthetic tracking or shift-and-stack, combines weak signals along trial motions so they can stand out together.
-
-This manual example compares a source exposure, a processed residual, the whole-session shift stack, and independent first/second half stacks. The candidate has since been confirmed as the asteroid **74326 (1998 UU37)**, predicted magnitude 18.5. The report still calls it a possible identification, because SpacePixels never confirms an identity by itself. [Read the faint-mover guide](MANUAL.md#faint-movers-experimental).
-
-<a href="docs/images/manual/report-faint-mover.png">
-  <img src="docs/images/manual/report-faint-mover.png" alt="Faint-mover report card showing source exposure, processed residual, whole-session shift stack, and first/second half stacks" width="760" />
-</a>
-
-#### GPU Acceleration in One Measured Session
-
-The full faint-mover stage ran **8.8× faster** with OpenCL in this paired validation run. GPU acceleration handles the first search pass; preparation and refinement still use the CPU.
-
-| Compute backend | Faint-mover stage wall time | Relative speed |
-| --- | ---: | ---: |
-| Java CPU | 226.1 s | 1.0× |
-| OpenCL GPU | 25.7 s | **8.8× faster** |
-
-*M101 aligned sequence: 111 imported frames, 106 searched after quality control. AMD Ryzen 9 9955HX CPU and NVIDIA GeForce RTX 5060 Laptop GPU, Windows 11, SpacePixels 2026.11-04, 18 November 2026. Times show the full faint-mover stage wall time, excluding other detection stages and report generation. These are single-run measurements; gains vary with hardware and workload, and preparation can dominate on large sensors.*
-
-#### Understand Your Night & Equipment
-
-Follow seeing, transparency and sky brightness through the session. Field maps reveal patterns in star size, shape and coma that can help investigate focus, tilt or optical spacing.
-
-<a href="docs/images/manual/report-night-equipment.png">
-  <img src="docs/images/manual/report-night-equipment.png" alt="Night and Equipment report with seeing, transparency and sky-brightness charts above maps of star size, shape and coma" width="840" />
-</a>
-
-*Measurements from a real session, with explanations below each chart. Optical patterns guide investigation and do not establish a unique diagnosis.*
-
-#### From Detection to Asteroid Follow-up
-
-In **Asteroids & Comets**, check which known object you found, scan unmatched tracks against the MPC Isolated Tracklet File (ITF), and measure exact sky positions in each frame against Gaia DR3 stars, which is what the Minor Planet Center needs. Link observations across nights, fit preliminary orbits with SpacePixels' built-in solver (or optional Find_Orb), and prepare the ADES file you submit.
-
-<a href="docs/images/manual/ui-asteroids-comets.png">
-  <img src="docs/images/manual/ui-asteroids-comets.png" alt="Asteroids and Comets workspace showing object identifications, an object-centred image and measured positions" width="840" />
-</a>
-
-*Identify objects, review measured Gaia DR3 positions and prepare the ADES observations you will export.*
-
-#### Interactive 3D Orbit Viewer
-
-**Compute orbit** fits a preliminary heliocentric orbit directly inside SpacePixels with no external download required (optional local **Find_Orb** is also supported) and opens an interactive 3D viewer. Rotate, zoom and animate the object and planets through time, inspect the short-arc **Uncertainty cloud**, and compare one night alone against linked multi-night observations. [Read the orbit guide](MANUAL.md#orbits-built-in-solver-and-optional-find_orb).
-
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <a href="docs/images/manual/ui-asteroids-orbit.png">
-        <img src="docs/images/manual/ui-asteroids-orbit.png" alt="Interactive 3D orbit viewer showing the preliminary single-night orbit of 2022 QJ95 with planets, Earth-object sightline, sample uncertainty cloud, orbital elements and animation bar" />
-      </a>
-      <br />
-      <em>Single night (4.3 h): preliminary 3D orbit of 2022 QJ95 with its uncertainty cloud. One night leaves the orbit wide open.</em>
-    </td>
-    <td width="50%" valign="top">
-      <a href="docs/images/manual/ui-asteroids-orbit-2nights.png">
-        <img src="docs/images/manual/ui-asteroids-orbit-2nights.png" alt="Interactive 3D orbit viewer comparing the two-night linked orbit of 2320 Blarney in cyan against one night alone in dashed violet, with Jupiter, inner planets and orbital elements" />
-      </a>
-      <br />
-      <em>Two linked nights (3.1 days): revised orbit of 2320 Blarney (cyan) compared with one night alone (dashed violet).</em>
-    </td>
-  </tr>
-</table>
-
-<details>
-  <summary><strong>See a moving-object light curve</strong></summary>
-  <br />
-  <a href="docs/images/manual/ui-asteroids-lightcurve.png">
-    <img src="docs/images/manual/ui-asteroids-lightcurve.png" alt="Relative asteroid brightness over 75 frames with uncertainty bars and transparency correction from 27 comparison stars" width="680" />
-  </a>
-  <br />
-  <em>Measure relative brightness, compare frame bins and save the measurements as CSV. This example is not calibrated photometry or a rotation-period determination.</em>
-</details>
-
-#### Which Satellite Made This Trail?
-
-A trail across several exposures may come from a satellite. On a streak track, **Compare track with satellites** asks SatChecker which satellites crossed the field during each exposure, then compares their predicted paths with the measured pieces of the trail. [Read how to identify objects](MANUAL.md#5-identifying-objects).
-
-<a href="docs/images/manual/report-satellite-trail.png">
-  <img src="docs/images/manual/report-satellite-trail.png" alt="A star field with a faint satellite trail crossing the middle" width="560" />
-</a>
-
-*The trail in one exposure of a real session (data: Klangwolke at Cloudynights).*
-
-<a href="docs/images/manual/report-satellite-overlay.png">
-  <img src="docs/images/manual/report-satellite-overlay.png" alt="Six coloured line segments, the predicted path of USA 65 during each exposure, with the measured trail pieces as dots lying on them" width="760" />
-</a>
-
-*The same track in the report. Lines: the predicted path of USA 65 during each exposure. Dots: the measured pieces of the trail. Each colour is one exposure; north and east are as in the frames.*
-
-| Satellite | Typical distance from the trail | Exposures covered | Direction difference | Speed, predicted / measured |
-| --- | ---: | ---: | ---: | ---: |
-| USA 65 (NORAD 20929) | 11.4″ (7.4 px) | 6 of 6 | 0.06° | 15.03 / 15.01 ″/s |
-| Next candidate: THORAD AGENA D DEB (NORAD 4143) | 121,810″ | 6 of 6 | 86.7° | 340.17 / 15.01 ″/s |
-
-USA 65 follows the trail through all six exposures, in the same direction and at the same speed. A close fit like this is an association to inspect, not a confirmed identity.
-
-### SpacePixels Main Interface
-
-Prepare frames, configure astrometry, inspect your sequence and run detection from one workspace. This manual example shows an imported monochrome sequence.
-
-<a href="docs/images/manual/ui-imported.png">
-  <img src="docs/images/manual/ui-imported.png" alt="SpacePixels main workspace with Prepare, Astrometry, Inspect and Detect groups above the imported-frame table" />
-</a>
-
-### Screenshots & Animated Detections
-
-<table>
-  <tr>
-    <td width="33%" valign="top">
-      <a href="docs/images/Bondia-moving_track_1_star_centric.gif">
-        <img src="docs/images/Bondia-moving_track_1_star_centric.gif" alt="Asteroid Bondia — Star-Centric View" width="260" />
-      </a>
-      <br />
-      <code>Asteroid</code><br />
-      <strong>Asteroid Bondia</strong><br />
-      <em>Star-Centric View</em><br />
-      Asteroid Bondia — hiding in a 2017 dataset.
-    </td>
-    <td width="33%" valign="top">
-      <a href="docs/images/Prokne-moving_track_2_star_centric.gif">
-        <img src="docs/images/Prokne-moving_track_2_star_centric.gif" alt="Asteroid Prokne — Star-Centric View" width="260" />
-      </a>
-      <br />
-      <code>Asteroid</code><br />
-      <strong>Asteroid Prokne</strong><br />
-      <em>Star-Centric View</em><br />
-      Animated detection of Prokne moving against the star field (data credit: Klangwolke @ Cloudynights).
-    </td>
-    <td width="33%" valign="top">
-      <a href="docs/images/Sutoku-micro_drift_1_context.gif">
-        <img src="docs/images/Sutoku-micro_drift_1_context.gif" alt="Asteroid Sutoku — Context View" width="260" />
-      </a>
-      <br />
-      <code>Asteroid</code><br />
-      <strong>Asteroid Sutoku</strong><br />
-      <em>Context View</em><br />
-      Animated context view of Sutoku's slow local drift (data credit: Klangwolke @ Cloudynights).
-    </td>
-  </tr>
-  <tr>
-    <td width="33%" valign="top">
-      <a href="docs/images/variable-star-detection.png">
-        <img src="docs/images/variable-star-detection.png" alt="Variable Star DK Per — Detection &amp; Light Curve" width="260" />
-      </a>
-      <br />
-      <code>Variable Star</code><br />
-      <strong>Variable Star DK Per</strong><br />
-      <em>Detection &amp; Light Curve</em><br />
-      Variable-star candidate details and light curve for DK Per.
-    </td>
-    <td width="33%" valign="top">
-      <a href="docs/images/variable-star-tsvsc1-tn-n213111103-25-82-2.png">
-        <img src="docs/images/variable-star-tsvsc1-tn-n213111103-25-82-2.png" alt="Variable Star TSVSC1 TN-N213111103-25-82-2 — W UMa-Type Eclipsing Binary" width="260" />
-      </a>
-      <br />
-      <code>Variable Star</code><br />
-      <strong>Variable Star TSVSC1 TN-N213111103-25-82-2</strong><br />
-      <em>W UMa-Type Eclipsing Binary</em><br />
-      High-confidence detection showing 0.61 mag variation over 299 minutes, with a light curve and a limited catalogue comparison.
-    </td>
-    <td width="33%" valign="top">
-      <a href="docs/images/aptrack_1_object_centric.gif">
-        <img src="docs/images/aptrack_1_object_centric.gif" alt="Comet Africano 2019 — Object-Centric View" width="260" />
-      </a>
-      <br />
-      <code>Comet</code><br />
-      <strong>Comet Africano 2019</strong><br />
-      <em>Object-Centric View</em><br />
-      Detection with the comet centered in the animation.
-    </td>
-  </tr>
-  <tr>
-    <td width="33%" valign="top">
-      <a href="docs/images/track_5_star_centric.gif">
-        <img src="docs/images/track_5_star_centric.gif" alt="Apophis Asteroid 2021 — Star-Centric View" width="260" />
-      </a>
-      <br />
-      <code>Asteroid</code><br />
-      <strong>Apophis Asteroid 2021</strong><br />
-      <em>Star-Centric View</em><br />
-      Apophis moving against the star field (raw images credit: Duncan Warren).
-    </td>
-    <td width="33%" valign="top">
-      <a href="docs/images/streak_track_3_star_centric.gif">
-        <img src="docs/images/streak_track_3_star_centric.gif" alt="Streak Track Detection — Star-Centric View" width="260" />
-      </a>
-      <br />
-      <code>Streak Track</code><br />
-      <strong>Streak Track Detection</strong><br />
-      <em>Star-Centric View</em><br />
-      Sample detection — streak track.
-    </td>
-    <td width="33%" valign="top">
-      <a href="docs/images/anomaly_17_context.gif">
-        <img src="docs/images/anomaly_17_context.gif" alt="Single-Frame Anomaly Candidate — Cause Unconfirmed" width="260" />
-      </a>
-      <br />
-      <code>Anomaly Candidate</code><br />
-      <strong>Single-Frame Anomaly Candidate</strong><br />
-      <em>Cause Unconfirmed</em><br />
-      A bright event in one exposure; its physical cause is not established (data credit: Cloudynights user TheStarsabove).
-    </td>
-  </tr>
-</table>
 
 ## Input requirements
 
