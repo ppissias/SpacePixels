@@ -78,6 +78,7 @@ public class AcknowledgementsDialogTest {
                 assertTrue(tab3Text.contains("Gemini"));
                 assertTrue(tab3Text.contains("Grok"));
                 assertTrue(tab3Text.contains("DeepSeek"));
+                assertTrue(tab3Text.contains("Copilot"));
 
                 // Verify Tab 4 (Scientific References & Algorithms)
                 String tab4Text = extractEditorText(tabs.getComponentAt(3));
@@ -93,7 +94,7 @@ public class AcknowledgementsDialogTest {
                 assertTrue(tab4Text.contains("Greisen"));
 
                 // Verify logo resources exist and load
-                for (String logo : new String[]{"nasa.png", "esa.png", "cds.png", "astrometry.png", "astap.png", "siril.png", "stellarium.png", "deepseek.png"}) {
+                for (String logo : new String[]{"nasa.png", "esa.png", "cds.png", "astrometry.png", "astap.png", "siril.png", "stellarium.png", "deepseek.png", "copilot.png"}) {
                     assertNotNull("Logo resource must exist: " + logo,
                             AcknowledgementsDialog.class.getResource("/eu/startales/spacepixels/gui/logos/" + logo));
                 }
