@@ -142,47 +142,7 @@ The **Source code** ZIP/TAR links are source snapshots, not runnable application
 
 ## A Closer Look
 
-Examples from real sessions show how SpacePixels helps you find meteors in a night of pictures, inspect faint signals, understand your equipment and follow up moving objects. The [user manual](MANUAL.md) explains each of these tools. Select any image to view it at full size.
-
-### Meteor Watch: Overnight Pictures from a Fixed Camera
-
-Meteor Watch looks through a large number of pictures from a camera that did not move, such as a night of exposures during a meteor shower or from an all-sky camera. It is separate from the usual workflow: the pictures need no calibration, alignment or plate solving, and they are only read, never changed.
-
-<a href="docs/images/manual/meteor-watch-allsky-highlights.png">
-  <img src="docs/images/manual/meteor-watch-allsky-highlights.png" alt="Night highlights in a Meteor Watch report: six pictures of trails among the stars, each with its frame number and a Blink button" width="840" />
-</a>
-
-*The **Night highlights** of a real report: 1,131 images from the night of the Geminids, 13–14 December 2026. The rows of dots in frames 173 and 174 are the blinking lights of aircraft. [Open the full report](https://startales.eu/various_files/transients_20261224_145628_clean/transient_report.html). Images: all-sky camera of the [MMT Observatory](https://www.mmto.org/).*
-
-<a href="docs/images/manual/meteor-watch-allsky-event.png">
-  <img src="docs/images/manual/meteor-watch-allsky-event.png" alt="One event in the report: the sky before, the trail, the sky after, and the trail in the picture of the whole sky" width="840" />
-</a>
-
-*One event of the same night: a meteor candidate, with the pictures before and after it, and its place in the whole sky. Images: all-sky camera of the [MMT Observatory](https://www.mmto.org/).*
-
-<details>
-  <summary><strong>Two Perseid nights from a camera on a tripod</strong></summary>
-
-<a href="docs/images/manual/meteor-watch-highlights.png">
-  <img src="docs/images/manual/meteor-watch-highlights.png" alt="Night highlights in a Meteor Watch report: six pictures of trails among the stars, each with its frame number and a Blink button" width="840" />
-</a>
-
-*The **Night highlights** of a real report, from 141 pictures taken in 40 minutes with a camera on a tripod during the Perseids of August 2017. The dots along the trail in frame 40 are the blinking lights of an aircraft; frame 91 shows a faint meteor candidate.*
-
-<a href="docs/images/manual/meteor-watch-event.png">
-  <img src="docs/images/manual/meteor-watch-event.png" alt="One event in the report: the sky before, the trail, the sky after, and the trail in the whole picture above the trees" width="840" />
-</a>
-
-*One event from another Perseid night, in August 2016: a meteor candidate, with the pictures before and after it, and its place in the whole picture.*
-
-</details>
-
-1. Open **Meteor Watch ▾ → Analyse frames…** and choose the folder with your pictures. Mark trees, roofs or lamps with **Draw…** to leave them out.
-2. Click **Run Auto-Tune**. It searches the whole night and shows what each of four profiles would report, and how much of that is probably noise.
-3. Click **Detect** to write the report. Trying another profile needs no new search.
-4. Open the report. **Night highlights** shows the clearest trails, and every event has the pictures before and after it.
-
-Streaks in one picture are often meteors, lines over several pictures satellites, and rows of dots aircraft. These are suggestions; you decide from the pictures. Complete runs were tested on pictures up to 4.5 megapixels. The [manual](MANUAL.md#meteor-watch) explains the settings, camera RAW files and limits.
+Examples from real sessions show how SpacePixels helps you inspect faint signals, understand your equipment, follow up moving objects and find meteors in a night of pictures. The [user manual](MANUAL.md) explains each of these tools. Select any image to view it at full size.
 
 ### Finding Faint Movers with Digital Tracking
 
@@ -282,6 +242,46 @@ A trail across several exposures may come from a satellite. On a streak track, *
 | Next candidate: THORAD AGENA D DEB (NORAD 4143) | 121,810″ | 6 of 6 | 86.7° | 340.17 / 15.01 ″/s |
 
 USA 65 follows the trail through all six exposures, in the same direction and at the same speed. A close fit like this is an association to inspect, not a confirmed identity.
+
+### Meteor Watch: Overnight Pictures from a Fixed Camera
+
+Meteor Watch looks through a large number of pictures from a camera that did not move, such as a night of exposures during a meteor shower or from an all-sky camera. It is separate from the usual workflow: the pictures need no calibration, alignment or plate solving, and they are only read, never changed.
+
+<a href="docs/images/manual/meteor-watch-allsky-highlights.png">
+  <img src="docs/images/manual/meteor-watch-allsky-highlights.png" alt="Night highlights in a Meteor Watch report: six pictures of trails among the stars, each with its frame number and a Blink button" width="840" />
+</a>
+
+*The **Night highlights** of a real report: 1,131 images from the night of the Geminids, 13–14 December 2026. The rows of dots in frames 173 and 174 are the blinking lights of aircraft. [Open the full report](https://startales.eu/various_files/transients_20261224_145628_clean/transient_report.html). Images: all-sky camera of the [MMT Observatory](https://www.mmto.org/).*
+
+<a href="docs/images/manual/meteor-watch-allsky-event.png">
+  <img src="docs/images/manual/meteor-watch-allsky-event.png" alt="One event in the report: the sky before, the trail, the sky after, and the trail in the picture of the whole sky" width="840" />
+</a>
+
+*One event of the same night: a meteor candidate, with the pictures before and after it, and its place in the whole sky. Images: all-sky camera of the [MMT Observatory](https://www.mmto.org/).*
+
+<details>
+  <summary><strong>Two Perseid nights from a camera on a tripod</strong></summary>
+
+<a href="docs/images/manual/meteor-watch-highlights.png">
+  <img src="docs/images/manual/meteor-watch-highlights.png" alt="Night highlights in a Meteor Watch report: six pictures of trails among the stars, each with its frame number and a Blink button" width="840" />
+</a>
+
+*The **Night highlights** of a real report, from 141 pictures taken in 40 minutes with a camera on a tripod during the Perseids of August 2017. The dots along the trail in frame 40 are the blinking lights of an aircraft; frame 91 shows a faint meteor candidate.*
+
+<a href="docs/images/manual/meteor-watch-event.png">
+  <img src="docs/images/manual/meteor-watch-event.png" alt="One event in the report: the sky before, the trail, the sky after, and the trail in the whole picture above the trees" width="840" />
+</a>
+
+*One event from another Perseid night, in August 2016: a meteor candidate, with the pictures before and after it, and its place in the whole picture.*
+
+</details>
+
+1. Open **Meteor Watch ▾ → Analyse frames…** and choose the folder with your pictures. Mark trees, roofs or lamps with **Draw…** to leave them out.
+2. Click **Run Auto-Tune**. It searches the whole night and shows what each of four profiles would report, and how much of that is probably noise.
+3. Click **Detect** to write the report. Trying another profile needs no new search.
+4. Open the report. **Night highlights** shows the clearest trails, and every event has the pictures before and after it.
+
+Streaks in one picture are often meteors, lines over several pictures satellites, and rows of dots aircraft. These are suggestions; you decide from the pictures. Complete runs were tested on pictures up to 4.5 megapixels. The [manual](MANUAL.md#meteor-watch) explains the settings, camera RAW files and limits.
 
 ### SpacePixels Main Interface
 
