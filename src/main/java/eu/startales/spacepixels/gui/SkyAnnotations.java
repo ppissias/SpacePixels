@@ -26,17 +26,19 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.prefs.Preferences;
 import eu.startales.spacepixels.platesolve.PlateSolutionCorrection;
 
 /**
  * The Catalog annotations section of a frame viewer (key A): the session's sky catalogue (stars, variable stars and
- * deep-sky objects) and its predicted asteroids and comets drawn on the frame, one row per kind, and the object under
- * the cursor named in the readout. Asteroids and comets are placed where JPL predicts them at the middle of each
- * frame's exposure, so they move from frame to frame. The viewers only show the catalogue and the predictions; both
- * are fetched in the main window. When either arrives while the viewer is open, the switch becomes available and a
- * note says so, but nothing changes on the frame until it is turned on. Below the rows, "Align markers to corrected
- * plate solution" (key C) switches the session's correction to the Gaia stars on or off, for all viewers at once and
- * for what else uses the plate solution. While the section's switch is off, its other controls are disabled.
+ * deep-sky objects) and its predicted asteroids and comets drawn on the frame, one row per kind, inline display filter
+ * sliders under Known stars, Known variables and Known asteroids &amp; comets, and the object under the cursor named
+ * in the readout. Asteroids and comets are placed where JPL predicts them at the middle of each frame's exposure, so
+ * they move from frame to frame. The viewers only show the catalogue and the predictions; both are fetched in the main
+ * window. When either arrives while the viewer is open, the switch becomes available and a note says so, but nothing
+ * changes on the frame until it is turned on. Below the rows, "Align markers to corrected plate solution" (key C)
+ * switches the session's correction to the Gaia stars on or off, for all viewers at once and for what else uses the
+ * plate solution. While the section's switch is off, its other controls are disabled.
  */
 final class SkyAnnotations {
 
@@ -44,28 +46,57 @@ final class SkyAnnotations {
     /** Marks are kept for this many plate solutions; aligned frames usually share one. */
     private static final int CACHED_SOLUTIONS = 3;
     private static final Color NOTICE_COLOR = new Color(255, 200, 80);
-    private static final String SETTINGS_TIP = "Catalogue display settings: the faintest stars and variables shown.";
     private static final String SWITCH_ON_FIRST = "<html>%s<br><i>Not available: switch on Catalog annotations first.</i></html>";
+    private static final String STAR_TIP = "<html>The faintest stars shown (Gaia G, or V for named stars).<br>"
+            + "Rightmost shows every star fetched; unknown magnitudes stay visible.<br>"
+            + "A display filter: the catalogue, detection and reports are not changed.</html>";
+    private static final String VARIABLE_MAG_TIP = "<html>The faintest variable stars shown, by catalogue brightest magnitude.<br>"
+            + "Rightmost shows every variable fetched; unknown magnitudes stay visible.<br>"
+            + "A display filter: the catalogue, detection and reports are not changed.</html>";
+    private static final String VARIABLE_CHANGE_TIP = "<html>Minimum estimated magnitude change during this session, from catalogued amplitude and period.<br>"
+            + "Rightmost shows every variable fetched; sliding left hides variables with smaller or unknown change.<br>"
+            + "Does not predict eclipse timing. A display filter: detection and reports are not changed.</html>";
+    private static final String SOLAR_TIP = "<html>The faintest asteroids and comets shown, by predicted V (a comet's total magnitude).<br>"
+            + "Rightmost shows every object fetched; unknown magnitudes stay visible.<br>"
+            + "A display filter: the predictions, detection and reports are not changed.</html>";
     private static final List<ViewerLayer> ROWS = List.of(ViewerLayer.KNOWN_STARS, ViewerLayer.KNOWN_VARIABLES,
             ViewerLayer.DEEP_SKY, ViewerLayer.SOLAR_SYSTEM);
 
     private final FrameView view;
     private final ViewerLayerState state;
+    /** Isolated preferences node for tests, or null to use {@link ViewerAnnotationPreferences#storage()}. */
+    private final Preferences preferenceStorage;
     private final JCheckBox annotateSwitch = SidePanelIcons.onOff("Show catalog annotations");
-    private final JButton settingsButton = new JButton("⋯");
     private final JLabel hint = new JLabel();
     private final Map<ViewerLayer, LayerRow> rows = new EnumMap<>(ViewerLayer.class);
     private ViewerAnnotationPreferences preferences = ViewerAnnotationPreferences.DEFAULT;
     private final JCheckBox correctBox = new JCheckBox("Align markers to corrected plate solution");
     private final JLabel correctHint = new JLabel("Uses the plate solution corrected to the Gaia stars.");
     private final JLabel notice = new JLabel(" ");
-    /** The faintest asteroid or comet shown, in half magnitudes over the range predicted; rightmost shows them all. */
+    /** Inline filter sliders under their respective rows; rightmost shows every fetched object. */
+    private final JLabel starTitle = new JLabel("Faintest");
+    private final JSlider starSlider = new JSlider(0, 1, 1);
+    private final JLabel starLimit = new JLabel(" ");
+    private final JPanel starFilter = new JPanel();
+    private final JLabel variableMagTitle = new JLabel("Faintest");
+    private final JSlider variableMagSlider = new JSlider(0, 1, 1);
+    private final JLabel variableMagLimit = new JLabel(" ");
+    private final JPanel variableMagFilter = new JPanel();
+    private final JLabel variableChangeTitle = new JLabel("Change");
+    private final JSlider variableChangeSlider = new JSlider(0, 1, 1);
+    private final JLabel variableChangeLimit = new JLabel(" ");
+    private final JPanel variableChangeFilter = new JPanel();
+    private final JLabel solarTitle = new JLabel("Faintest");
     private final JSlider solarSlider = new JSlider(0, 1, 1);
     private final JLabel solarLimit = new JLabel(" ");
     private final JPanel solarFilter = new JPanel();
-    /** The predicted magnitudes, {brightest, faintest} in half magnitudes; null without any. */
+    /** Magnitude ranges, {brightest, faintest} in half magnitudes; null without any finite magnitude. */
+    private int[] starRange;
+    private int[] variableMagRange;
     private int[] solarRange;
-    /** Set while the slider is moved by the code, not by the user. */
+    /** Descending minimum-change thresholds in magnitudes for the current session; null when unavailable. */
+    private double[] variableChangeThresholds;
+    /** Set while a slider is moved by the code, not by the user. */
     private boolean settingSlider;
     private final SidePanelSection section;
     private final Runnable catalogueListener = this::catalogueChanged;
@@ -92,28 +123,28 @@ final class SkyAnnotations {
 
     /** Creates viewer-owned controls, restoring display preferences without changing the session catalogue. */
     SkyAnnotations(FrameView view, ViewerLayerState state) {
+        this(view, state, null);
+    }
+
+    /** Creates viewer-owned controls backed by {@code preferenceStorage} (or shared preferences when null). */
+    SkyAnnotations(FrameView view, ViewerLayerState state, Preferences preferenceStorage) {
         this.view = view;
         this.state = state;
+        this.preferenceStorage = preferenceStorage;
         try {
-            preferences = ViewerAnnotationPreferences.load(ViewerAnnotationPreferences.storage());
+            preferences = ViewerAnnotationPreferences.load(storage());
         } catch (RuntimeException unavailable) {
             notice.setText("Cannot load annotation preferences; defaults are in use.");
         }
-        view.setSkyPreferences(preferences);
+        view.setSkyPreferences(effectivePreferences());
         annotateSwitch.addActionListener(e -> state.setVisible(ViewerLayer.CATALOGUE, annotateSwitch.isSelected()));
-        JPopupMenu settings = new JPopupMenu();
-        JMenuItem limitsItem = new JMenuItem("Faintest magnitude…");
-        limitsItem.addActionListener(e -> editMagnitudeLimits());
-        settings.add(limitsItem);
-        settingsButton.putClientProperty("JButton.buttonType", "borderless");
-        settingsButton.getAccessibleContext().setAccessibleName("Catalog annotation settings");
-        settingsButton.addActionListener(e -> settings.show(settingsButton, 0, settingsButton.getHeight()));
         correctBox.addActionListener(e -> setCorrection(correctBox.isSelected()));
         notice.setForeground(NOTICE_COLOR);
         hint.setForeground(UiStyle.helpColor());
         correctHint.setForeground(UiStyle.helpColor());
         correctHint.setBorder(BorderFactory.createEmptyBorder(0, correctBox.getIconTextGap() + UiStyle.space(20), 0, 0));
 
+        buildFilters();
         JPanel body = new JPanel();
         body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
         addLeft(body, hint);
@@ -121,44 +152,113 @@ final class SkyAnnotations {
             LayerRow row = new LayerRow(layer, state, null, 0);
             rows.put(layer, row);
             addLeft(body, row);
-            if (layer == ViewerLayer.SOLAR_SYSTEM) addLeft(body, solarFilter);
+            if (layer == ViewerLayer.KNOWN_STARS) {
+                addLeft(body, starFilter);
+            } else if (layer == ViewerLayer.KNOWN_VARIABLES) {
+                addLeft(body, variableMagFilter);
+                addLeft(body, variableChangeFilter);
+            } else if (layer == ViewerLayer.SOLAR_SYSTEM) {
+                addLeft(body, solarFilter);
+            }
         }
-        buildSolarFilter();
         body.add(Box.createVerticalStrut(UiStyle.space(6)));
         addLeft(body, correctBox);
         addLeft(body, correctHint);
         addLeft(body, notice);
         section = new SidePanelSection("Catalog annotations", body)
-                .addHeaderControl(settingsButton)
                 .addHeaderControl(annotateSwitch);
         updateEnabled();
         updateRows(null);
     }
 
-    /** The faintest-magnitude slider under the asteroids and comets row. */
-    private void buildSolarFilter() {
-        JLabel title = new JLabel("Faintest");
+    private Preferences storage() {
+        return preferenceStorage != null ? preferenceStorage : ViewerAnnotationPreferences.storage();
+    }
+
+    /** Configures all four inline filter rows with matching indentation and aligned title widths. */
+    private void buildFilters() {
+        int titleWidth = Math.max(starTitle.getPreferredSize().width, variableChangeTitle.getPreferredSize().width);
+        buildFilterRow(starFilter, starTitle, titleWidth, starSlider, starLimit,
+                "Faintest star shown", STAR_TIP, this::starSliderMoved);
+        buildFilterRow(variableMagFilter, variableMagTitle, titleWidth, variableMagSlider, variableMagLimit,
+                "Faintest variable star shown", VARIABLE_MAG_TIP, this::variableMagSliderMoved);
+        buildFilterRow(variableChangeFilter, variableChangeTitle, titleWidth, variableChangeSlider, variableChangeLimit,
+                "Minimum variable star change in this session", VARIABLE_CHANGE_TIP, this::variableChangeSliderMoved);
+        buildFilterRow(solarFilter, solarTitle, titleWidth, solarSlider, solarLimit,
+                "Faintest asteroid or comet shown", SOLAR_TIP, this::solarSliderMoved);
+    }
+
+    private static void buildFilterRow(JPanel row, JLabel title, int titleWidth, JSlider slider, JLabel readout,
+                                       String accessibleName, String tooltip, Runnable onChange) {
         title.setForeground(UiStyle.helpColor());
-        title.setLabelFor(solarSlider);
-        solarLimit.setForeground(UiStyle.helpColor());
-        solarSlider.setOpaque(false);
-        solarSlider.setFocusable(false);
-        solarSlider.getAccessibleContext().setAccessibleName("Faintest asteroid or comet shown");
-        String tip = "<html>The faintest asteroids and comets shown, by predicted V (a comet's total magnitude).<br>"
-                + "Rightmost shows every object fetched; unknown magnitudes stay visible.<br>"
-                + "A display filter: the predictions, detection and reports are not changed.</html>";
-        solarSlider.setToolTipText(tip);
-        title.setToolTipText(tip);
-        solarSlider.addChangeListener(e -> solarSliderMoved());
-        solarFilter.setOpaque(false);
-        solarFilter.setLayout(new BoxLayout(solarFilter, BoxLayout.X_AXIS));
-        solarFilter.setBorder(BorderFactory.createEmptyBorder(0, UiStyle.space(28), UiStyle.space(2), 0));
-        solarFilter.add(title);
-        solarFilter.add(Box.createHorizontalStrut(UiStyle.space(6)));
-        solarFilter.add(solarSlider);
-        solarFilter.add(Box.createHorizontalStrut(UiStyle.space(6)));
-        solarFilter.add(solarLimit);
-        solarFilter.setVisible(false);
+        title.setLabelFor(slider);
+        title.setToolTipText(tooltip);
+        Dimension labelSize = new Dimension(titleWidth, title.getPreferredSize().height);
+        title.setMinimumSize(labelSize);
+        title.setPreferredSize(labelSize);
+        title.setMaximumSize(labelSize);
+        readout.setForeground(UiStyle.helpColor());
+        slider.setOpaque(false);
+        slider.setFocusable(false);
+        slider.getAccessibleContext().setAccessibleName(accessibleName);
+        slider.setToolTipText(tooltip);
+        slider.addChangeListener(e -> onChange.run());
+        row.setOpaque(false);
+        row.setLayout(new BoxLayout(row, BoxLayout.X_AXIS));
+        row.setBorder(BorderFactory.createEmptyBorder(0, UiStyle.space(28), UiStyle.space(2), 0));
+        row.add(title);
+        row.add(Box.createHorizontalStrut(UiStyle.space(6)));
+        row.add(slider);
+        row.add(Box.createHorizontalStrut(UiStyle.space(6)));
+        row.add(readout);
+        row.setVisible(false);
+    }
+
+    /**
+     * The Gaia G and named-star V magnitudes of {@code catalogue}, {brightest, faintest} in half magnitudes
+     * (rounded outwards, at least half a magnitude apart); null without any finite star magnitude.
+     */
+    static int[] starMagnitudeRange(SkyCatalogue catalogue) {
+        if (catalogue == null) {
+            return null;
+        }
+        double brightest = Double.POSITIVE_INFINITY, faintest = Double.NEGATIVE_INFINITY;
+        for (SkyCatalogue.Star star : catalogue.stars) {
+            if (star == null || !Double.isFinite(star.g)) continue;
+            brightest = Math.min(brightest, star.g);
+            faintest = Math.max(faintest, star.g);
+        }
+        for (SkyCatalogue.NamedStar named : catalogue.namedStars) {
+            if (named == null || !Double.isFinite(named.vmag)) continue;
+            brightest = Math.min(brightest, named.vmag);
+            faintest = Math.max(faintest, named.vmag);
+        }
+        return halfMagnitudeRange(brightest, faintest);
+    }
+
+    /**
+     * The catalogue brightest magnitudes ({@code max}) of {@code catalogue.variables}, {brightest, faintest} in half
+     * magnitudes (rounded outwards, at least half a magnitude apart); null without any finite variable magnitude.
+     */
+    static int[] variableMagnitudeRange(SkyCatalogue catalogue) {
+        if (catalogue == null) {
+            return null;
+        }
+        double brightest = Double.POSITIVE_INFINITY, faintest = Double.NEGATIVE_INFINITY;
+        for (SkyCatalogue.VariableStar variable : catalogue.variables) {
+            if (variable == null || variable.max == null || !Double.isFinite(variable.max)) continue;
+            brightest = Math.min(brightest, variable.max);
+            faintest = Math.max(faintest, variable.max);
+        }
+        return halfMagnitudeRange(brightest, faintest);
+    }
+
+    /**
+     * Descending minimum-change thresholds in magnitudes for {@code catalogue.variables} over {@code spanMillis};
+     * null when no catalogue, no positive span, or no variable reaches the smallest threshold step.
+     */
+    static double[] variableChangeThresholds(SkyCatalogue catalogue, long spanMillis) {
+        return catalogue == null ? null : VariableSessionVariation.sliderThresholds(catalogue.variables, spanMillis);
     }
 
     /**
@@ -176,49 +276,147 @@ final class SkyAnnotations {
                 faintest = Math.max(faintest, sample.magnitude);
             }
         }
-        if (!Double.isFinite(brightest)) return null;
+        return halfMagnitudeRange(brightest, faintest);
+    }
+
+    private static int[] halfMagnitudeRange(double brightest, double faintest) {
+        if (!Double.isFinite(brightest)) {
+            return null;
+        }
         int low = (int) Math.floor(brightest * 2), high = (int) Math.ceil(faintest * 2);
         return new int[]{low, Math.max(high, low + 1)};
     }
 
-    /** Puts the slider over the magnitudes of the predictions shown, at the saved limit. */
-    private void refreshSolarFilter() {
+    /** Effective filter preferences; ignores saved {@code minVariableChange} while the Change slider is hidden. */
+    private ViewerAnnotationPreferences effectivePreferences() {
+        return variableChangeThresholds == null
+                ? preferences.withMinVariableChange(ViewerAnnotationPreferences.NO_CHANGE_LIMIT)
+                : preferences;
+    }
+
+    /** Updates all four filter sliders for the current catalogue, predictions and session span. */
+    private void refreshFilters() {
+        starRange = starMagnitudeRange(catalogue);
+        variableMagRange = variableMagnitudeRange(catalogue);
+        variableChangeThresholds = variableChangeThresholds(catalogue, sessionSpanMillis());
         solarRange = magnitudeRange(solarSystem);
-        solarFilter.setVisible(solarRange != null);
-        if (solarRange == null) return;
-        double limit = preferences.faintestSolarSystem();
+        refreshMagnitudeFilter(starFilter, starSlider, starLimit, starRange, preferences.faintestStar());
+        refreshMagnitudeFilter(variableMagFilter, variableMagSlider, variableMagLimit, variableMagRange, preferences.faintestVariable());
+        refreshVariableChangeFilter();
+        refreshMagnitudeFilter(solarFilter, solarSlider, solarLimit, solarRange, preferences.faintestSolarSystem());
+        view.setSkyPreferences(effectivePreferences());
+    }
+
+    private void refreshMagnitudeFilter(JPanel row, JSlider slider, JLabel readout, int[] range, double limit) {
+        row.setVisible(range != null);
+        if (range == null) {
+            return;
+        }
         settingSlider = true;
         try {
-            solarSlider.setMinimum(solarRange[0]);
-            solarSlider.setMaximum(solarRange[1]);
-            solarSlider.setValue(limit >= ViewerAnnotationPreferences.NO_LIMIT ? solarRange[1]
-                    : (int) Math.max(solarRange[0], Math.min(solarRange[1], Math.round(limit * 2))));
+            slider.setMinimum(range[0]);
+            slider.setMaximum(range[1]);
+            boolean showAll = limit >= ViewerAnnotationPreferences.NO_LIMIT || limit >= range[1] / 2.0;
+            slider.setValue(showAll ? range[1]
+                    : (int) Math.max(range[0], Math.min(range[1], Math.round(limit * 2))));
         } finally {
             settingSlider = false;
         }
-        showSolarLimit();
+        showMagnitudeLimit(readout, range, limit);
     }
 
-    /** The user moved the slider: the marks follow at once, and the choice is saved when the slider is let go. */
+    private void refreshVariableChangeFilter() {
+        double[] thresholds = variableChangeThresholds;
+        variableChangeFilter.setVisible(thresholds != null);
+        if (thresholds == null) {
+            return;
+        }
+        double saved = preferences.minVariableChange();
+        settingSlider = true;
+        try {
+            variableChangeSlider.setMinimum(0);
+            variableChangeSlider.setMaximum(thresholds.length);
+            if (saved <= ViewerAnnotationPreferences.NO_CHANGE_LIMIT) {
+                variableChangeSlider.setValue(thresholds.length);
+            } else {
+                int best = 0;
+                double bestDiff = Math.abs(thresholds[0] - saved);
+                for (int i = 1; i < thresholds.length; i++) {
+                    double diff = Math.abs(thresholds[i] - saved);
+                    if (diff < bestDiff) {
+                        best = i;
+                        bestDiff = diff;
+                    }
+                }
+                variableChangeSlider.setValue(best);
+            }
+        } finally {
+            settingSlider = false;
+        }
+        showVariableChangeLimit(saved);
+    }
+
+    private void starSliderMoved() {
+        if (settingSlider || starRange == null) return;
+        double limit = sliderMagnitude(starSlider, starRange);
+        showMagnitudeLimit(starLimit, starRange, limit);
+        applySliderPreference(starSlider, preferences.withFaintestStar(limit));
+    }
+
+    private void variableMagSliderMoved() {
+        if (settingSlider || variableMagRange == null) return;
+        double limit = sliderMagnitude(variableMagSlider, variableMagRange);
+        showMagnitudeLimit(variableMagLimit, variableMagRange, limit);
+        applySliderPreference(variableMagSlider, preferences.withFaintestVariable(limit));
+    }
+
+    private void variableChangeSliderMoved() {
+        if (settingSlider || variableChangeThresholds == null) return;
+        int value = variableChangeSlider.getValue();
+        double minChange = value >= variableChangeThresholds.length
+                ? ViewerAnnotationPreferences.NO_CHANGE_LIMIT
+                : variableChangeThresholds[value];
+        showVariableChangeLimit(minChange);
+        applySliderPreference(variableChangeSlider, preferences.withMinVariableChange(minChange));
+    }
+
+    /** The user moved the asteroid slider: the marks follow at once, and the choice is saved when released. */
     private void solarSliderMoved() {
         if (settingSlider || solarRange == null) return;
-        int value = solarSlider.getValue();
-        double limit = value >= solarRange[1] ? ViewerAnnotationPreferences.NO_LIMIT : value / 2.0;
-        showSolarLimit();
-        ViewerAnnotationPreferences updated = preferences.withFaintestSolarSystem(limit);
-        if (solarSlider.getValueIsAdjusting()) {
+        double limit = sliderMagnitude(solarSlider, solarRange);
+        showMagnitudeLimit(solarLimit, solarRange, limit);
+        applySliderPreference(solarSlider, preferences.withFaintestSolarSystem(limit));
+    }
+
+    private static double sliderMagnitude(JSlider slider, int[] range) {
+        int value = slider.getValue();
+        return value >= range[1] ? ViewerAnnotationPreferences.NO_LIMIT : value / 2.0;
+    }
+
+    private void applySliderPreference(JSlider slider, ViewerAnnotationPreferences updated) {
+        if (slider.getValueIsAdjusting()) {
             preferences = updated;
-            view.setSkyPreferences(preferences);
+            view.setSkyPreferences(effectivePreferences());
             apply();
         } else {
             updatePreferences(updated);
         }
     }
 
-    private void showSolarLimit() {
-        int value = solarSlider.getValue();
-        solarLimit.setText(value >= solarRange[1] ? String.format(Locale.US, "all (to %.1f)", solarRange[1] / 2.0)
-                : String.format(Locale.US, "%.1f", value / 2.0));
+    private static void showMagnitudeLimit(JLabel readout, int[] range, double limit) {
+        boolean showAll = limit >= ViewerAnnotationPreferences.NO_LIMIT || limit >= range[1] / 2.0;
+        readout.setText(showAll ? String.format(Locale.US, "all (to %.1f)", range[1] / 2.0)
+                : String.format(Locale.US, "%.1f", limit));
+    }
+
+    private void showVariableChangeLimit(double minChange) {
+        int value = variableChangeSlider.getValue();
+        if (variableChangeThresholds == null || value >= variableChangeThresholds.length
+                || minChange <= ViewerAnnotationPreferences.NO_CHANGE_LIMIT) {
+            variableChangeLimit.setText("all");
+        } else {
+            variableChangeLimit.setText(String.format(Locale.US, "≥ %.2f mag", minChange));
+        }
     }
 
     private static void addLeft(JPanel panel, JComponent component) {
@@ -255,7 +453,7 @@ final class SkyAnnotations {
         solarSystem = model.getSolarSystem();
         marksBySolution.clear();
         notice.setText(" ");
-        refreshSolarFilter();
+        refreshFilters();
         updateEnabled();
     }
 
@@ -269,7 +467,7 @@ final class SkyAnnotations {
         catalogue = null;
         solarSystem = null;
         marksBySolution.clear();
-        refreshSolarFilter();
+        refreshFilters();
         view.setSkyMarks(null, 0);
         updateRows(null);
     }
@@ -293,6 +491,7 @@ final class SkyAnnotations {
             shownInfo = updated;
         }
         marksBySolution.clear();
+        refreshFilters();
         apply();
         onSolutionChanged.run();
     }
@@ -362,12 +561,13 @@ final class SkyAnnotations {
         updateRows(marks);
     }
 
-    /** The count of each kind on the frame shown, within the magnitude limits, or why a kind is not available. */
+    /** The count of each kind on the frame shown, within the active display filters, or why a kind is not available. */
     private void updateRows(List<SkyMark> marks) {
+        ViewerAnnotationPreferences active = effectivePreferences();
         Map<ViewerLayer, Integer> counts = new EnumMap<>(ViewerLayer.class);
         if (marks != null) {
             for (SkyMark mark : marks) {
-                if (preferences.includes(mark)) counts.merge(ViewerLayer.of(mark.kind), 1, Integer::sum);
+                if (active.includes(mark)) counts.merge(ViewerLayer.of(mark.kind), 1, Integer::sum);
             }
         }
         for (ViewerLayer layer : ROWS) {
@@ -380,7 +580,7 @@ final class SkyAnnotations {
         int orange = 0;
         if (marks != null) {
             for (SkyMark mark : marks) {
-                if (mark.periodWithinSession && preferences.includes(mark)) {
+                if (mark.periodWithinSession && active.includes(mark)) {
                     orange++;
                 }
             }
@@ -405,56 +605,13 @@ final class SkyAnnotations {
         };
     }
 
-    /** Edits independent catalogue limits in a dialog so numeric keys belong to its editors, not navigation. */
-    private void editMagnitudeLimits() {
-        JSpinner stars = UiStyle.spinner(new DecimalSpinnerModel(preferences.faintestStar(), -10, 99, 0.5));
-        JSpinner variables = UiStyle.spinner(new DecimalSpinnerModel(preferences.faintestVariable(), -10, 99, 0.5));
-        UiStyle.numberInput(stars);
-        UiStyle.numberInput(variables);
-        JPanel fields = new JPanel(new GridBagLayout());
-        JLabel starLabel = new JLabel("Faintest star (Gaia G / named-star V):");
-        starLabel.setLabelFor(stars);
-        GridBagConstraints c = new GridBagConstraints();
-        c.anchor = GridBagConstraints.WEST;
-        c.insets = new Insets(4, 0, 4, 12);
-        c.gridy = 0;
-        fields.add(starLabel, c);
-        c.anchor = GridBagConstraints.EAST;
-        c.insets = new Insets(4, 0, 4, 0);
-        fields.add(stars, c);
-        JLabel variableLabel = new JLabel("Faintest variable (catalogue maximum):");
-        variableLabel.setLabelFor(variables);
-        c.gridy = 1;
-        c.anchor = GridBagConstraints.WEST;
-        c.insets = new Insets(4, 0, 4, 12);
-        fields.add(variableLabel, c);
-        c.anchor = GridBagConstraints.EAST;
-        c.insets = new Insets(4, 0, 4, 0);
-        fields.add(variables, c);
-        Object[] message = {"99 shows all available magnitudes. Unknown magnitudes remain visible.", fields,
-                "These display filters do not change catalogue downloads, detection or reports."};
-        while (JOptionPane.showConfirmDialog(view, message, "Catalogue magnitude limits",
-                JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) == JOptionPane.OK_OPTION) {
-            try {
-                stars.commitEdit();
-                variables.commitEdit();
-                updatePreferences(new ViewerAnnotationPreferences(((Number) stars.getValue()).doubleValue(),
-                        ((Number) variables.getValue()).doubleValue(), preferences.faintestSolarSystem()));
-                return;
-            } catch (java.text.ParseException | IllegalArgumentException invalid) {
-                JOptionPane.showMessageDialog(view, "Enter a magnitude between -10 and 99.",
-                        "Invalid magnitude", JOptionPane.WARNING_MESSAGE);
-            }
-        }
-    }
-
     /** Applies this viewer's filters immediately and persists them for viewers opened later. */
     private void updatePreferences(ViewerAnnotationPreferences updated) {
         preferences = updated;
-        view.setSkyPreferences(preferences);
+        view.setSkyPreferences(effectivePreferences());
         apply();
         try {
-            preferences.save(ViewerAnnotationPreferences.storage());
+            preferences.save(storage());
         } catch (RuntimeException unavailable) {
             notice.setText("Annotation preferences apply here but could not be saved.");
         }
@@ -466,7 +623,7 @@ final class SkyAnnotations {
         catalogue = model.get();
         solarSystem = model.getSolarSystem();
         marksBySolution.clear();
-        refreshSolarFilter();
+        refreshFilters();
         updateEnabled();
         // Labels already on are replaced in place; otherwise the frame stays as it is and the note offers them.
         apply();
@@ -534,9 +691,13 @@ final class SkyAnnotations {
         boolean available = hasContent();
         annotateSwitch.setEnabled(available);
         annotateSwitch.setSelected(showing);
-        settingsButton.setEnabled(available && showing);
-        solarSlider.setEnabled(solarSystem != null && showing);
-        settingsButton.setToolTipText(available && !showing ? SWITCH_ON_FIRST.formatted(SETTINGS_TIP) : SETTINGS_TIP);
+        setFilterEnabled(starTitle, starSlider, starLimit,
+                catalogue != null && showing && state.isVisible(ViewerLayer.KNOWN_STARS));
+        boolean variablesOn = catalogue != null && showing && state.isVisible(ViewerLayer.KNOWN_VARIABLES);
+        setFilterEnabled(variableMagTitle, variableMagSlider, variableMagLimit, variablesOn);
+        setFilterEnabled(variableChangeTitle, variableChangeSlider, variableChangeLimit, variablesOn);
+        setFilterEnabled(solarTitle, solarSlider, solarLimit,
+                solarSystem != null && showing && state.isVisible(ViewerLayer.SOLAR_SYSTEM));
         hint.setText(available ? "Known objects in this field." : "Nothing fetched for this session yet.");
         if (!available) {
             annotateSwitch.setToolTipText("<html>Show the known objects of the field (A).<br><i>Not available: "
@@ -554,6 +715,12 @@ final class SkyAnnotations {
         }
         hint.setToolTipText(annotateSwitch.getToolTipText());
         section.title().setToolTipText(annotateSwitch.getToolTipText());
+    }
+
+    private static void setFilterEnabled(JLabel title, JSlider slider, JLabel readout, boolean enabled) {
+        title.setEnabled(enabled);
+        slider.setEnabled(enabled);
+        readout.setEnabled(enabled);
     }
 
     /**
@@ -630,9 +797,11 @@ final class SkyAnnotations {
             if (position == null || !onFrame(position, width, height, -EDGE_ROOM)) {
                 continue;
             }
+            double sessionChange = VariableSessionVariation.sessionChange(variable, spanMillis);
             marks.add(new SkyMark(SkyMark.Kind.VARIABLE, position[0], position[1],
-                    variable.max == null ? Double.NaN : variable.max, 0, 0, 0, variable.name, variableDescription(variable),
-                    PeriodWithinSession.qualifies(variable, spanMillis)));
+                    variable.max == null ? Double.NaN : variable.max, 0, 0, 0, variable.name,
+                    variableDescription(variable, spanMillis),
+                    PeriodWithinSession.qualifies(variable, spanMillis), sessionChange));
         }
         long epochMillis = catalogue.gaiaEpochMillis();
         eu.startales.spacepixels.skycatalog.GaiaRelease release = catalogue.gaiaRelease();
@@ -793,6 +962,11 @@ final class SkyAnnotations {
     }
 
     static String variableDescription(SkyCatalogue.VariableStar variable) {
+        return variableDescription(variable, -1);
+    }
+
+    /** Variable hover readout, appending the estimated session change when {@code spanMillis > 0} and known. */
+    static String variableDescription(SkyCatalogue.VariableStar variable, long spanMillis) {
         StringBuilder text = new StringBuilder(variable.name);
         if (variable.type != null) {
             text.append(" · ").append(variable.type);
@@ -809,6 +983,10 @@ final class SkyAnnotations {
         }
         if (variable.periodDays != null) {
             text.append(String.format(Locale.US, " · period %s d", trimNumber(variable.periodDays)));
+        }
+        String changeNote = VariableSessionVariation.hoverNote(variable, spanMillis);
+        if (changeNote != null) {
+            text.append(" · ").append(changeNote);
         }
         return text.toString();
     }

@@ -59,7 +59,7 @@ final class PeriodWithinSession {
     }
 
     /** A VSX period limit of {@code >} (or {@code >=}): the true period may be longer than the published number. */
-    private static boolean isLowerLimit(String periodLimit) {
+    static boolean isLowerLimit(String periodLimit) {
         return periodLimit != null && periodLimit.trim().startsWith(">");
     }
 

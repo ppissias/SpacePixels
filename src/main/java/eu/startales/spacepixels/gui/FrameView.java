@@ -1159,9 +1159,14 @@ final class FrameView extends JComponent implements javax.accessibility.Accessib
         int variableTotal = variables.size();
         int deepSkyTotal = deepSky.size();
         int solarSystemTotal = solarSystem.size();
+        boolean byVariableChange = skyPreferences.minVariableChange() > ViewerAnnotationPreferences.NO_CHANGE_LIMIT;
+        java.util.Comparator<SkyMark> variableOrder = byVariableChange
+                ? java.util.Comparator.comparingDouble((SkyMark mark) -> Double.isNaN(mark.sessionDeltaMag) ? Double.MAX_VALUE : -mark.sessionDeltaMag)
+                        .thenComparing(brightestFirst)
+                : brightestFirst;
         stars = brightest(stars, (int) (area / SCREEN_AREA_PER_STAR), brightestFirst);
         solarSystem = brightest(solarSystem, Math.max(10, (int) (area / SCREEN_AREA_PER_SOLAR_SYSTEM)), brightestFirst);
-        variables = brightest(variables, (int) (area / SCREEN_AREA_PER_VARIABLE), brightestFirst);
+        variables = brightest(variables, (int) (area / SCREEN_AREA_PER_VARIABLE), variableOrder);
         deepSky = brightest(deepSky, (int) (area / SCREEN_AREA_PER_DEEP_SKY),
                 java.util.Comparator.comparingDouble((SkyMark mark) -> -mark.semiMajor));
 
@@ -1251,7 +1256,9 @@ final class FrameView extends JComponent implements javax.accessibility.Accessib
             clipped.add(String.format(Locale.US, "the brightest %,d of %,d stars", stars.size(), starTotal));
         }
         if (variables.size() < variableTotal) {
-            clipped.add(String.format(Locale.US, "the brightest %,d of %,d variables", variables.size(), variableTotal));
+            clipped.add(String.format(Locale.US,
+                    byVariableChange ? "the %,d largest-change of %,d variables" : "the brightest %,d of %,d variables",
+                    variables.size(), variableTotal));
         }
         if (deepSky.size() < deepSkyTotal) {
             clipped.add(String.format(Locale.US, "the largest %,d of %,d deep-sky objects", deepSky.size(), deepSkyTotal));

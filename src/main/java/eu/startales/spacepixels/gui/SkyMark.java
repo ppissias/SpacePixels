@@ -41,24 +41,38 @@ final class SkyMark {
      * False for every other mark.
      */
     final boolean periodWithinSession;
+    /**
+     * Estimated maximum magnitude variation of a known variable during this session; NaN when unknown or for other kinds.
+     */
+    final double sessionDeltaMag;
 
     SkyMark(Kind kind, double x, double y, double magnitude, double semiMajor, double semiMinor, double angle,
             String label, String description) {
-        this(kind, x, y, magnitude, semiMajor, semiMinor, angle, label, description, null, null, false);
+        this(kind, x, y, magnitude, semiMajor, semiMinor, angle, label, description, null, null, false, Double.NaN);
     }
 
     SkyMark(Kind kind, double x, double y, double magnitude, double semiMajor, double semiMinor, double angle,
             String label, String description, boolean periodWithinSession) {
-        this(kind, x, y, magnitude, semiMajor, semiMinor, angle, label, description, null, null, periodWithinSession);
+        this(kind, x, y, magnitude, semiMajor, semiMinor, angle, label, description, null, null, periodWithinSession, Double.NaN);
+    }
+
+    SkyMark(Kind kind, double x, double y, double magnitude, double semiMajor, double semiMinor, double angle,
+            String label, String description, boolean periodWithinSession, double sessionDeltaMag) {
+        this(kind, x, y, magnitude, semiMajor, semiMinor, angle, label, description, null, null, periodWithinSession, sessionDeltaMag);
     }
 
     SkyMark(Kind kind, double x, double y, double magnitude, double semiMajor, double semiMinor, double angle,
             String label, String description, double[] path, double[] trail) {
-        this(kind, x, y, magnitude, semiMajor, semiMinor, angle, label, description, path, trail, false);
+        this(kind, x, y, magnitude, semiMajor, semiMinor, angle, label, description, path, trail, false, Double.NaN);
     }
 
     SkyMark(Kind kind, double x, double y, double magnitude, double semiMajor, double semiMinor, double angle,
             String label, String description, double[] path, double[] trail, boolean periodWithinSession) {
+        this(kind, x, y, magnitude, semiMajor, semiMinor, angle, label, description, path, trail, periodWithinSession, Double.NaN);
+    }
+
+    SkyMark(Kind kind, double x, double y, double magnitude, double semiMajor, double semiMinor, double angle,
+            String label, String description, double[] path, double[] trail, boolean periodWithinSession, double sessionDeltaMag) {
         this.kind = kind;
         this.x = x;
         this.y = y;
@@ -71,6 +85,7 @@ final class SkyMark {
         this.path = path;
         this.trail = trail;
         this.periodWithinSession = periodWithinSession;
+        this.sessionDeltaMag = sessionDeltaMag;
     }
 
     /** Whether the mark has a position on this frame (an asteroid or comet outside its predicted times has none). */

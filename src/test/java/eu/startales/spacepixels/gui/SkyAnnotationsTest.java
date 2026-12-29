@@ -77,66 +77,283 @@ public class SkyAnnotationsTest {
         });
     }
 
-    /** Catalog annotations switched off disables its rows, settings menu and correction, and C does nothing. */
+    /** Catalog annotations switched off disables its controls and correction, and C does nothing; layer eyes disable their sliders. */
     @Test
     public void theSectionSwitchDisablesItsControls() throws Exception {
-        javax.swing.SwingUtilities.invokeAndWait(() -> {
-            var model = new eu.startales.spacepixels.session.SkyCatalogueModel();
-            var correction = new eu.startales.spacepixels.platesolve.PlateSolutionCorrection();
-            correction.global = new eu.startales.spacepixels.platesolve.PlateSolutionCorrection.Polynomial();
-            model.setCorrection(correction);
-            model.set(new SkyCatalogue());
-            ViewerLayerState state = new ViewerLayerState(null);
-            state.setVisible(ViewerLayer.CATALOGUE, true);
-            SkyAnnotations sky = new SkyAnnotations(new FrameView(), state);
-            sky.bind(model);
-            sky.attach(null);
-            sky.showFrame(null);
-            try {
-                var box = find(sky.section(), javax.swing.JCheckBox.class, "Align markers to corrected plate solution");
-                var eye = find(sky.section(), javax.swing.JCheckBox.class, "Show known stars");
-                var menu = find(sky.section(), javax.swing.JButton.class, "Catalog annotation settings");
-                assertTrue(box.isEnabled());
-                assertTrue(eye.isEnabled());
-                assertTrue(menu.isEnabled());
+        var storage = java.util.prefs.Preferences.userRoot().node("spacepixels-test/" + java.util.UUID.randomUUID());
+        try {
+            javax.swing.SwingUtilities.invokeAndWait(() -> {
+                var model = new eu.startales.spacepixels.session.SkyCatalogueModel();
+                var correction = new eu.startales.spacepixels.platesolve.PlateSolutionCorrection();
+                correction.global = new eu.startales.spacepixels.platesolve.PlateSolutionCorrection.Polynomial();
+                model.setCorrection(correction);
+                SkyCatalogue catalogue = new SkyCatalogue();
+                catalogue.stars.add(star(150.0, 20.0, 12.0, null, null));
+                SkyCatalogue.VariableStar variable = variableAt("Var", 2.5 / 24.0, null);
+                variable.max = 12.0;
+                variable.min = 12.8;
+                catalogue.variables.add(variable);
+                model.set(catalogue);
+                var solar = new eu.startales.spacepixels.solarsystem.SolarSystemObjects();
+                solar.bodies.add(asteroid(15.0, 15.2));
+                model.setSolarSystem(solar);
 
-                state.setVisible(ViewerLayer.CATALOGUE, false);
-                sky.layersChanged();
-                assertFalse(box.isEnabled());
-                assertFalse(eye.isEnabled());
-                assertFalse(menu.isEnabled());
-                assertTrue(box.getToolTipText(), box.getToolTipText().contains("switch on Catalog annotations first"));
-                boolean corrected = model.isCorrectionEnabled();
-                sky.toggleCorrection();
-                assertEquals("C does nothing while the section is off", corrected, model.isCorrectionEnabled());
+                var first = new FitsFileInformation("f1.fit", "f1.fit", true, 2000, 1600,
+                        timedHeader("2026-03-10T02:00:00", "60"));
+                var last = new FitsFileInformation("f2.fit", "f2.fit", true, 2000, 1600,
+                        timedHeader("2026-03-10T04:59:00", "60"));
 
+                ViewerLayerState state = new ViewerLayerState(null);
                 state.setVisible(ViewerLayer.CATALOGUE, true);
-                sky.layersChanged();
-                assertTrue(box.isEnabled());
-                assertTrue(eye.isEnabled());
-                assertTrue(menu.isEnabled());
-            } finally {
-                sky.detach();
-            }
-        });
+                SkyAnnotations sky = new SkyAnnotations(new FrameView(), state, storage);
+                sky.bind(model);
+                sky.attach(new FitsFileInformation[]{first, last});
+                sky.showFrame(first);
+                try {
+                    var box = find(sky.section(), javax.swing.JCheckBox.class, "Align markers to corrected plate solution");
+                    var eye = find(sky.section(), javax.swing.JCheckBox.class, "Show known stars");
+                    var starSlider = findComponent(sky.section(), javax.swing.JSlider.class, "Faintest star shown");
+                    var varMagSlider = findComponent(sky.section(), javax.swing.JSlider.class, "Faintest variable star shown");
+                    var varChangeSlider = findComponent(sky.section(), javax.swing.JSlider.class, "Minimum variable star change in this session");
+                    var solarSlider = findComponent(sky.section(), javax.swing.JSlider.class, "Faintest asteroid or comet shown");
+                    assertTrue(box.isEnabled());
+                    assertTrue(eye.isEnabled());
+                    assertTrue(starSlider.isEnabled());
+                    assertTrue(varMagSlider.isEnabled());
+                    assertTrue(varChangeSlider.isEnabled());
+                    assertTrue(solarSlider.isEnabled());
+
+                    state.setVisible(ViewerLayer.KNOWN_STARS, false);
+                    sky.layersChanged();
+                    assertFalse(starSlider.isEnabled());
+                    assertTrue(varMagSlider.isEnabled());
+                    state.setVisible(ViewerLayer.KNOWN_STARS, true);
+
+                    state.setVisible(ViewerLayer.KNOWN_VARIABLES, false);
+                    sky.layersChanged();
+                    assertFalse(varMagSlider.isEnabled());
+                    assertFalse(varChangeSlider.isEnabled());
+                    assertTrue(solarSlider.isEnabled());
+                    state.setVisible(ViewerLayer.KNOWN_VARIABLES, true);
+
+                    state.setVisible(ViewerLayer.SOLAR_SYSTEM, false);
+                    sky.layersChanged();
+                    assertFalse(solarSlider.isEnabled());
+                    state.setVisible(ViewerLayer.SOLAR_SYSTEM, true);
+
+                    state.setVisible(ViewerLayer.CATALOGUE, false);
+                    sky.layersChanged();
+                    assertFalse(box.isEnabled());
+                    assertFalse(eye.isEnabled());
+                    assertFalse(starSlider.isEnabled());
+                    assertFalse(varMagSlider.isEnabled());
+                    assertFalse(varChangeSlider.isEnabled());
+                    assertFalse(solarSlider.isEnabled());
+                    assertTrue(box.getToolTipText(), box.getToolTipText().contains("switch on Catalog annotations first"));
+                    boolean corrected = model.isCorrectionEnabled();
+                    sky.toggleCorrection();
+                    assertEquals("C does nothing while the section is off", corrected, model.isCorrectionEnabled());
+
+                    state.setVisible(ViewerLayer.CATALOGUE, true);
+                    sky.layersChanged();
+                    assertTrue(box.isEnabled());
+                    assertTrue(eye.isEnabled());
+                    assertTrue(starSlider.isEnabled());
+                    assertTrue(varMagSlider.isEnabled());
+                    assertTrue(varChangeSlider.isEnabled());
+                    assertTrue(solarSlider.isEnabled());
+                } finally {
+                    sky.detach();
+                }
+            });
+        } finally {
+            storage.removeNode();
+        }
+    }
+
+    /** Star, variable-magnitude and variable-change slider helpers span the catalogue values and ignore missing ones. */
+    @Test
+    public void theStarAndVariableSlidersSpanTheirRangesAndChangeThresholds() {
+        assertEquals(null, SkyAnnotations.starMagnitudeRange(null));
+        assertEquals(null, SkyAnnotations.starMagnitudeRange(new SkyCatalogue()));
+        SkyCatalogue catalogue = new SkyCatalogue();
+        catalogue.stars.add(star(150.0, 20.0, 12.1, null, null));
+        SkyCatalogue.NamedStar named = new SkyCatalogue.NamedStar();
+        named.name = "Alpha";
+        named.ra = 150.0;
+        named.dec = 20.0;
+        named.vmag = 4.3;
+        catalogue.namedStars.add(named);
+        assertEquals(List.of(8, 25), java.util.Arrays.stream(SkyAnnotations.starMagnitudeRange(catalogue)).boxed().toList());
+
+        assertEquals(null, SkyAnnotations.variableMagnitudeRange(null));
+        assertEquals(null, SkyAnnotations.variableMagnitudeRange(catalogue));
+        SkyCatalogue.VariableStar v1 = variableAt("V1", 0.1, null);
+        v1.max = 10.2;
+        v1.min = 10.8;
+        SkyCatalogue.VariableStar v2 = variableAt("V2", null, null);
+        v2.max = null;
+        catalogue.variables.add(v1);
+        catalogue.variables.add(v2);
+        assertEquals(List.of(20, 21), java.util.Arrays.stream(SkyAnnotations.variableMagnitudeRange(catalogue)).boxed().toList());
+
+        assertEquals(null, SkyAnnotations.variableChangeThresholds(null, 3L * 3_600_000L));
+        assertEquals(null, SkyAnnotations.variableChangeThresholds(catalogue, -1));
+        double[] thresholds = SkyAnnotations.variableChangeThresholds(catalogue, 3L * 3_600_000L);
+        assertEquals(0.60, thresholds[0], 1e-9);
+        assertEquals(0.02, thresholds[thresholds.length - 1], 1e-9);
+    }
+
+    /** When a session has no timestamps, a saved minVariableChange preference does not hide variables behind the hidden slider. */
+    @Test
+    public void hiddenChangeSliderDoesNotHideVariablesWithoutTimestamps() throws Exception {
+        var storage = java.util.prefs.Preferences.userRoot().node("spacepixels-test/" + java.util.UUID.randomUUID());
+        try {
+            new ViewerAnnotationPreferences(99, 99, 0.50, 99).save(storage);
+            javax.swing.SwingUtilities.invokeAndWait(() -> {
+                var model = new eu.startales.spacepixels.session.SkyCatalogueModel();
+                SkyCatalogue catalogue = new SkyCatalogue();
+                SkyCatalogue.VariableStar variable = variableAt("Untimed", 2.0 / 24.0, null);
+                variable.max = 12.0;
+                variable.min = 12.8;
+                catalogue.variables.add(variable);
+                model.set(catalogue);
+                var untimed = new FitsFileInformation("u.fit", "u.fit", true, 2000, 1600, header());
+                FrameView view = new FrameView();
+                view.setSize(400, 320);
+                ViewerLayerState state = new ViewerLayerState(null);
+                state.setVisible(ViewerLayer.CATALOGUE, true);
+                SkyAnnotations sky = new SkyAnnotations(view, state, storage);
+                sky.bind(model);
+                sky.attach(new FitsFileInformation[]{untimed});
+                sky.showFrame(untimed);
+                try {
+                    var changeSlider = findComponent(sky.section(), javax.swing.JSlider.class,
+                            "Minimum variable star change in this session");
+                    var variablesRow = findRow(sky.section(), ViewerLayer.KNOWN_VARIABLES);
+                    assertFalse("Change slider is hidden without exposure times", changeSlider.getParent().isVisible());
+                    assertEquals("1", variablesRow.countText());
+                    view.showFrame(BlinkSequence.fromMono(untimed, new short[1600][2000]), new byte[1][65536], false);
+                    var img = new java.awt.image.BufferedImage(400, 320, java.awt.image.BufferedImage.TYPE_INT_RGB);
+                    var g = img.createGraphics();
+                    try {
+                        view.paint(g);
+                    } finally {
+                        g.dispose();
+                    }
+                    assertTrue(view.skyMarkAt(new java.awt.Point(999, 799)) != null);
+                } finally {
+                    sky.detach();
+                }
+            });
+        } finally {
+            storage.removeNode();
+        }
+    }
+
+    /** Moving the star, variable-magnitude and variable-change sliders updates row and orange counts live. */
+    @Test
+    public void movingInlineSlidersUpdatesRowAndOrangeCountsLive() throws Exception {
+        var storage = java.util.prefs.Preferences.userRoot().node("spacepixels-test/" + java.util.UUID.randomUUID());
+        try {
+            javax.swing.SwingUtilities.invokeAndWait(() -> {
+                var model = new eu.startales.spacepixels.session.SkyCatalogueModel();
+                SkyCatalogue catalogue = new SkyCatalogue();
+                catalogue.stars.add(star(150.0, 20.0, 10.0, null, null));
+                catalogue.stars.add(star(150.01, 20.0, 14.0, null, null));
+                SkyCatalogue.VariableStar brightSlow = variableAt("BrightSlow", 2.0, null);
+                brightSlow.max = 10.0;
+                brightSlow.min = 10.5; // ~0.098 mag in 3 h, not orange
+                SkyCatalogue.VariableStar dimmerFast = variableAt("DimmerFast", 2.5 / 24.0, null);
+                dimmerFast.max = 13.0;
+                dimmerFast.min = 13.8; // 0.80 mag in 3 h, orange
+                catalogue.variables.add(brightSlow);
+                catalogue.variables.add(dimmerFast);
+                model.set(catalogue);
+
+                var first = new FitsFileInformation("f1.fit", "f1.fit", true, 2000, 1600,
+                        timedHeader("2026-03-10T02:00:00", "60"));
+                var last = new FitsFileInformation("f2.fit", "f2.fit", true, 2000, 1600,
+                        timedHeader("2026-03-10T04:59:00", "60"));
+
+                ViewerLayerState state = new ViewerLayerState(null);
+                state.setVisible(ViewerLayer.CATALOGUE, true);
+                SkyAnnotations sky = new SkyAnnotations(new FrameView(), state, storage);
+                sky.bind(model);
+                sky.attach(new FitsFileInformation[]{first, last});
+                sky.showFrame(first);
+                try {
+                    var starsRow = findRow(sky.section(), ViewerLayer.KNOWN_STARS);
+                    var varsRow = findRow(sky.section(), ViewerLayer.KNOWN_VARIABLES);
+                    var starSlider = findComponent(sky.section(), javax.swing.JSlider.class, "Faintest star shown");
+                    var varMagSlider = findComponent(sky.section(), javax.swing.JSlider.class, "Faintest variable star shown");
+                    var varChangeSlider = findComponent(sky.section(), javax.swing.JSlider.class,
+                            "Minimum variable star change in this session");
+
+                    assertEquals("2", starsRow.countText());
+                    assertEquals("2", varsRow.countText());
+                    assertTrue(varsRow.infoText().startsWith("1 of the known variables"));
+
+                    starSlider.setValue(24); // 12.0 mag
+                    assertEquals("1", starsRow.countText());
+
+                    varMagSlider.setValue(24); // 12.0 mag
+                    assertEquals("1", varsRow.countText());
+                    assertTrue(varsRow.infoText().startsWith("0 of the known variables"));
+
+                    varMagSlider.setValue(varMagSlider.getMaximum());
+                    assertEquals("2", varsRow.countText());
+
+                    varChangeSlider.setValue(0); // highest threshold (0.75 mag)
+                    assertEquals("1", varsRow.countText());
+                    assertTrue(varsRow.infoText().startsWith("1 of the known variables"));
+                } finally {
+                    sky.detach();
+                }
+            });
+        } finally {
+            storage.removeNode();
+        }
     }
 
     /** The control of this type with this visible text or accessible name. */
     private static <C extends javax.swing.AbstractButton> C find(java.awt.Container root, Class<C> type, String name) {
+        return findComponent(root, type, name);
+    }
+
+    /** The component of this type with this accessible name (or button text). */
+    private static <C extends java.awt.Component> C findComponent(java.awt.Container root, Class<C> type, String name) {
         for (java.awt.Component child : root.getComponents()) {
             if (type.isInstance(child)) {
                 C control = type.cast(child);
-                if (name.equals(control.getText()) || name.equals(control.getAccessibleContext().getAccessibleName())) return control;
+                String text = control instanceof javax.swing.AbstractButton button ? button.getText() : null;
+                if (name.equals(text) || name.equals(control.getAccessibleContext().getAccessibleName())) return control;
             }
             if (child instanceof java.awt.Container container) {
                 try {
-                    return find(container, type, name);
+                    return findComponent(container, type, name);
                 } catch (AssertionError notInThisBranch) {
                     // The next branch can hold it.
                 }
             }
         }
         throw new AssertionError("no control named " + name);
+    }
+
+    private static LayerRow findRow(java.awt.Container root, ViewerLayer layer) {
+        for (java.awt.Component child : root.getComponents()) {
+            if (child instanceof LayerRow row && row.layer() == layer) {
+                return row;
+            }
+            if (child instanceof java.awt.Container container) {
+                try {
+                    return findRow(container, layer);
+                } catch (AssertionError notInThisBranch) {
+                    // The next branch can hold it.
+                }
+            }
+        }
+        throw new AssertionError("no row for " + layer);
     }
 
     @Test
@@ -348,11 +565,37 @@ public class SkyAnnotationsTest {
         variable.band = "V";
         variable.periodDays = 0.29575;
         assertEquals("V0959 Mon · NB · 9.86–18.40 V · period 0.296 d", SkyAnnotations.variableDescription(variable));
+        long threeHours = 3L * 3_600_000L;
+        assertEquals("V0959 Mon · NB · 9.86–18.40 V · period 0.296 d · up to ~8.29 mag in 3.0 h",
+                SkyAnnotations.variableDescription(variable, threeHours));
+        SkyCatalogue.VariableStar mira = new SkyCatalogue.VariableStar();
+        mira.name = "R Test";
+        mira.max = 8.0;
+        mira.min = 13.0;
+        mira.periodDays = 300.0;
+        assertTrue(SkyAnnotations.variableDescription(mira, threeHours).endsWith("· <0.01 mag in 3.0 h"));
         variable.min = 0.03;
         variable.minIsAmplitude = true;
         variable.periodDays = null;
         assertTrue(SkyAnnotations.variableDescription(variable).endsWith("9.86 V, amplitude 0.03"));
+        assertTrue(SkyAnnotations.variableDescription(variable, threeHours).endsWith("9.86 V, amplitude 0.03"));
         assertEquals("Gaia G 14.2 · BP−RP 0.90", SkyAnnotations.starDescription(star(0, 0, 14.2, null, null, 0.9)));
+    }
+
+    @Test
+    public void projectSetsSessionDeltaMagAndHoverNoteWhenSpanIsPositive() {
+        long threeHours = 3L * 3_600_000L;
+        SkyCatalogue catalogue = new SkyCatalogue();
+        SkyCatalogue.VariableStar variable = variableAt("RR Test", 0.5, null);
+        variable.max = 11.0;
+        variable.min = 11.9;
+        catalogue.variables.add(variable);
+        SkyMark timed = SkyAnnotations.project(catalogue, TRANSFORMER, 2000, 1600, 0, threeHours).getFirst();
+        assertEquals(0.9 * Math.sin(Math.PI / 4.0), timed.sessionDeltaMag, 1e-9);
+        assertTrue(timed.description, timed.description.endsWith("· up to ~0.64 mag in 3.0 h"));
+        SkyMark untimed = SkyAnnotations.project(catalogue, TRANSFORMER, 2000, 1600, 0, -1).getFirst();
+        assertTrue(Double.isNaN(untimed.sessionDeltaMag));
+        assertFalse(untimed.description, untimed.description.contains("mag in"));
     }
 
     private static SkyMark markNamed(List<SkyMark> marks, String name) {
@@ -383,6 +626,13 @@ public class SkyAnnotationsTest {
         star.pmdec = pmdec;
         star.bpRp = bpRp;
         return star;
+    }
+
+    private static Map<String, String> timedHeader(String dateObs, String expTime) {
+        Map<String, String> h = header();
+        h.put("DATE-OBS", dateObs);
+        h.put("EXPTIME", expTime);
+        return h;
     }
 
     private static Map<String, String> header() {
