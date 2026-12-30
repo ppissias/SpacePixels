@@ -610,6 +610,11 @@ SpacePixels was tested and improved with public data obtained with the Dark Ener
 
 Meteor Watch was tested and improved with public images from the [all-sky camera](https://www.mmto.org/all-sky-camera/) of the MMT Observatory on Mount Hopkins, Arizona, a joint facility of the Smithsonian Institution and the University of Arizona.
 
+The observatory asks that the software of this camera be cited. SpacePixels does not contain or use it.
+
+- Pickering, T. E. (2026). *omea: Linux control software for the Alcor OMEA 8C all-sky camera*. Zenodo. [doi:10.5281/zenodo.25772737](https://doi.org/10.5281/zenodo.25772737). Takes the images.
+- Pickering, T. E. (2026). *skycam\_utils: utilities for analyzing all-sky camera data*. Zenodo. [doi:10.5281/zenodo.25772683](https://doi.org/10.5281/zenodo.25772683). Analyses them.
+
 ### Software & Utilities
 
 #### Astronomical Software & Utilities
