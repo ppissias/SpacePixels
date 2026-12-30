@@ -95,6 +95,22 @@ New to SpacePixels? Start with the basic workflow. The videos show the versions 
       <a href="https://youtu.be/0dVAD4w90Oo" target="_blank" rel="noopener noreferrer"><strong>The Asteroids &amp; Comets screen — watch on YouTube →</strong></a>
     </td>
     <td width="50%" valign="top" align="center">
+      <a href="https://youtu.be/XhQjOIhkDhE" target="_blank" rel="noopener noreferrer">
+        <img src="docs/images/video-tutorial-meteor-watch-thumbnail.jpg" alt="Watch the SpacePixels Meteor Watch tutorial on capturing meteors in overnight exposures on YouTube" width="380" />
+      </a>
+      <br />
+      <a href="https://youtu.be/XhQjOIhkDhE" target="_blank" rel="noopener noreferrer"><strong>How to capture meteors in overnight exposures (Meteor Watch) — watch on YouTube →</strong></a>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top" align="center">
+      <a href="https://youtu.be/O5JI3rbfve0" target="_blank" rel="noopener noreferrer">
+        <img src="docs/images/video-tutorial-animated-gif-thumbnail.jpg" alt="Watch the SpacePixels tutorial on creating an animated GIF from deep-sky exposures on YouTube" width="380" />
+      </a>
+      <br />
+      <a href="https://youtu.be/O5JI3rbfve0" target="_blank" rel="noopener noreferrer"><strong>How to create an animated GIF from your deep sky astrophotography subs — watch on YouTube →</strong></a>
+    </td>
+    <td width="50%" valign="top" align="center">
       <a href="https://youtu.be/LhA1izPFql0" target="_blank" rel="noopener noreferrer">
         <img src="docs/images/video-tutorial-latest-thumbnail.jpg" alt="Watch the SpacePixels full tutorial (version 2026.10-02) on YouTube" width="380" />
       </a>
