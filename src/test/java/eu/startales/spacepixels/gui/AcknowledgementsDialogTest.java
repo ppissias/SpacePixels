@@ -48,10 +48,11 @@ public class AcknowledgementsDialogTest {
                 assertTrue(tab1Text.contains("TheStarsabove"));
                 assertTrue(tab1Text.contains("Kumar"));
                 assertTrue(tab1Text.contains("https://github.com/chvvkumar"));
-                // The MMT Observatory asks that the software of its all-sky camera be cited.
+                // The camera software is listed for further reading.
                 assertTrue(tab1Text.contains("MMT Observatory"));
                 assertTrue(tab1Text.contains("https://doi.org/10.5281/zenodo.25772737"));
                 assertTrue(tab1Text.contains("https://doi.org/10.5281/zenodo.25772683"));
+                assertTrue(tab1Text.replaceAll("\\s+", " ").contains("SpacePixels does not include or use either of these programs."));
 
                 // Verify Tab 2 (Services & APIs)
                 String tab2Text = extractEditorText(tabs.getComponentAt(1));
